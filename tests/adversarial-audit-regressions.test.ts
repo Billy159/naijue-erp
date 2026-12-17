@@ -517,6 +517,9 @@ test("P1-02, P1-03, P1-04, P1-05, P2-03: replenishment validation, IP rate limit
           if (sql.includes("FROM naijue_erp.hall h WHERE h.id=$1 AND h.enabled=true")) {
             return { rows: [{ id: uid(20), name: "温岭店", target_warehouse_id: uid(21) }] };
           }
+          if (sql.includes("FROM naijue_erp.staff s")) {
+            return { rows: [{ id: uid(25) }] };
+          }
           if (sql.includes("FROM naijue_erp.sku s JOIN naijue_erp.product p")) {
             return { rows: [{ sku_id: uid(30), product_id: uid(31), fit_id: uid(32), product_code: "NJ01", product_name: "羊毛衫", category_name: "针织", color_name: "黑色", size_name: "L", source_stock: 5 }] };
           }
@@ -580,11 +583,22 @@ test("P1-02, P1-03, P1-04, P1-05, P2-03: replenishment validation, IP rate limit
     ["GET", "/replenishment/list?page=0", undefined],
     ["GET", "/replenishment/list?pageSize=77", undefined],
     ["POST", "/replenishment/ship", { orderIds: ["invalid-uuid"], trackings: ["SF1234567890"] }],
-    ["POST", "/replenishment/create", { hallId: uid(20), items: [{ skuId: "bad-sku", quantity: 1 }] }],
   ] as const) {
     const res = await app.inject({ method, url, ...(payload ? { payload } : {}) });
     assert.equal(res.statusCode, 400, `Expected 400 for ${method} ${url}, got ${res.statusCode}: ${res.body}`);
   }
+  const warehouseCreate = await app.inject({ method: "POST", url: "/replenishment/create", payload: { hallId: uid(20), authorName: "营业员", items: [{ skuId: "bad-sku", quantity: 1 }] } });
+  assert.equal(warehouseCreate.statusCode, 403, "WAREHOUSE must be forbidden from creating replenishment orders");
+
+  const salesApp = Fastify({ logger: false });
+  t.after(() => salesApp.close());
+  salesApp.register(createReplenishmentHttpPlugin({
+    authenticate: async () => ({ accountId: entityId("account", uid(2)), hallId: entityId("hall", uid(20)), role: "SALESPERSON" }),
+    store: repStore as ReplenishmentStorePort,
+    now: () => nowIso,
+  }));
+  const badSkuCreate = await salesApp.inject({ method: "POST", url: "/replenishment/create", payload: { hallId: uid(20), authorName: "营业员", items: [{ skuId: "bad-sku", quantity: 1 }] } });
+  assert.equal(badSkuCreate.statusCode, 400);
 
   // P1-05: Brute-forcing invalid public token with rotating hallIds from same IP triggers 429 RATE_LIMITED
   let got429 = false;
@@ -784,6 +798,9 @@ test("Audit remediation (0034): warehouse-deleted replenishment cannot be withdr
           if (sql.includes("FROM naijue_erp.transfer_header")) return { rows: [] };
           if (sql.includes("FROM naijue_erp.hall h WHERE h.id=$1 AND h.enabled=true")) {
             return { rows: [{ id: hallId, name: "温岭店", target_warehouse_id: uid(21) }] };
+          }
+          if (sql.includes("FROM naijue_erp.staff s")) {
+            return { rows: [{ id: uid(25) }] };
           }
           if (sql.includes("FROM naijue_erp.sku s JOIN naijue_erp.product p")) {
             return {

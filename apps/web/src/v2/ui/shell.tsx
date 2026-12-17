@@ -5,7 +5,7 @@ export interface UiAppShellProps { sidebar?: React.ReactNode; children: React.Re
 export function UiAppShell({ sidebar, children, className = '' }: UiAppShellProps) {
   return <div className={`nj-theme nj-app-shell ${className}`}>{sidebar}{children}</div>;
 }
-export interface UiNavigationItem { key: string; label: string; href?: string; disabled?: boolean; }
+export interface UiNavigationItem { key: string; label: string; badge?: { count: number; description: string }; href?: string; disabled?: boolean; }
 export interface UiNavigationGroup { key: string; title: string; icon?: React.ReactNode; items: UiNavigationItem[]; }
 export interface UiSidebarProps {
   brandMark: React.ReactNode; brandName: string; groups: UiNavigationGroup[];
@@ -53,6 +53,11 @@ export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedG
                   {group.items.map(item => {
                     const href = !item.disabled ? (item.href ?? getItemHref?.(item.key)) : undefined;
                     const isCurrent = item.key === selectedKey;
+                    const badge = item.badge && item.badge.count > 0 ? (
+                      <span className="nj-nav-badge" title={item.badge.description} aria-label={item.badge.description} role="status">
+                        <span aria-hidden="true">{item.badge.count > 99 ? '99+' : item.badge.count}</span>
+                      </span>
+                    ) : null;
                     if (href) {
                       return (
                         <a
@@ -68,7 +73,7 @@ export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedG
                             onNavigate?.(item.key);
                           }}
                         >
-                          {item.label}
+                          {item.label}{badge}
                         </a>
                       );
                     }
@@ -83,7 +88,7 @@ export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedG
                         onFocus={() => { if (!item.disabled) onPrefetch?.(item.key); }}
                         onClick={() => { if (!item.disabled) onNavigate?.(item.key); }}
                       >
-                        {item.label}
+                        {item.label}{badge}
                       </Button>
                     );
                   })}

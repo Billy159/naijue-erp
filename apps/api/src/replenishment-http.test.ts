@@ -21,18 +21,11 @@ const PUBLIC_TOKEN = "pub-token-valid-123456";
 function makeConfig(): InternalReplenishmentConfig {
   return {
     publicToken: PUBLIC_TOKEN,
-    printToken: "print-token-secret",
     publicPath: `/m/replenish/${PUBLIC_TOKEN}`,
-    printWindowStart: "08:30",
-    printWindowEnd: "20:30",
     bufferMinutes: 10,
     sfSenderPhoneLast4: "1881",
     sourceWarehouseId: "66666666-6666-4666-8666-666666666666",
     sourceWarehouseName: "多立方总仓",
-    printerName: "HP LaserJet P1106",
-    printerStatus: "ONLINE",
-    printerErrorMessage: null,
-    printerHeartbeatAt: "2026-12-15T04:00:00.000Z",
     logisticsApiUrl: null,
     logisticsApiKey: null,
   };
@@ -63,8 +56,6 @@ function makeOrderDetail(hallId: string): ReplenishmentOrderDetailDto {
     sourceWarehouseName: "多立方总仓",
     targetWarehouseId: "77777777-7777-4777-8777-777777777777",
     printClaimed: true,
-    linkedTransferDraftId: "88888888-8888-4888-8888-888888888888",
-    linkedTransferDraftNumber: "DB-202612-0009",
     lines: [
       {
         id: "99999999-9999-4999-8999-999999999999",
@@ -88,6 +79,7 @@ function createFakeStore(): ReplenishmentStorePort {
   const cfg = makeConfig();
   const order = makeOrderDetail(HALL_A);
   return {
+    getReminders: async () => ({ pending: 3, unprinted: 2 }),
     getConfig: async () => cfg,
     updateConfig: async () => cfg,
     listStores: async () => [
@@ -95,7 +87,7 @@ function createFakeStore(): ReplenishmentStorePort {
       { hallId: HALL_B, hallName: "宁波天一店", defaultWarehouseId: "77777777-7777-4777-8777-777777777778", staffNames: ["陈梅"] },
     ],
     searchProductStock: async () => [],
-    createOrder: async input => ({ ...order, hallId: input.hallId, ...(input.businessDate ? { businessDate: input.businessDate } : {}) }),
+    createOrder: async input => ({ ...order, hallId: input.hallId, source: input.source }),
     listOrders: async (filter, restrictHallId) => {
       const storeOk = !restrictHallId || restrictHallId === HALL_A;
       const productOk = !filter.productId || order.lines.some(l => l.productId === filter.productId);
@@ -121,9 +113,7 @@ function createFakeStore(): ReplenishmentStorePort {
     },
     shipOrders: async () => ({ updatedCount: 1 }),
     revertToPending: async () => {},
-    createTransferFromOrder: async () => ({ transferId: "88888888-8888-4888-8888-888888888888", reused: false }),
     markPrinted: async () => ({ printCount: 1, printedAt: "2026-12-15T04:01:00.000Z", claimedAt: "2026-12-15T04:01:00.000Z" }),
-    pollForPrintAgent: async () => ({ orders: [], inWindow: true, resolvedAckIds: [] }),
     getTrackingCache: async () => null,
     saveTrackingCache: async () => {},
   };
@@ -229,21 +219,32 @@ test("role boundaries enforce FINANCE block, SALESPERSON store isolation, and mu
   assert.equal((await app.inject({ method: "POST", url: "/replenishment/00000000-0000-4000-8000-000000000000/delete", payload: {} })).statusCode, 404);
   assert.equal((await app.inject({ method: "POST", url: "/replenishment/cccccccc-cccc-4ccc-8ccc-cccccccccccc/delete", payload: {} })).statusCode, 409);
 
-  // Explicit businessDate on ERP create is validated & forwarded
-  const datedCreate = await app.inject({
-    method: "POST",
-    url: "/replenishment/create",
-    payload: { hallId: HALL_A, businessDate: "2026-12-10", authorName: "王水姣", note: "带衣架", items: [] },
-  });
-  assert.equal(datedCreate.statusCode, 201);
-  assert.equal((datedCreate.json() as { order: { businessDate: string } }).order.businessDate, "2026-12-10");
 
-  const badDateCreate = await app.inject({
-    method: "POST",
-    url: "/replenishment/create",
-    payload: { hallId: HALL_A, businessDate: "2026-02-30", authorName: "王水姣", note: "带衣架", items: [] },
+  const create = (authorName: unknown, url = "/replenishment/create") => app.inject({
+    method: "POST", url, payload: { hallId: HALL_A, authorName, items: [], note: "衣架", businessDate: "2020-01-01" },
   });
-  assert.equal(badDateCreate.statusCode, 400);
+  const reminders = () => app.inject({ method: "GET", url: "/replenishment/reminders" });
+  assert.deepEqual((await reminders()).json(), { pending: 3, unprinted: 2 });
+  assert.equal((await create("小林")).statusCode, 403);
+  for (const url of ["/replenishment/print-agent/poll", `/replenishment/print-agent/${ORDER_A}/ack`, `/replenishment/${ORDER_A}/create-transfer`]) {
+    assert.equal((await app.inject({ method: "POST", url })).statusCode, 404);
+  }
+  currentActor = makeActor(["ADMIN"], HALL_A);
+  const adminReminders = await reminders();
+  assert.equal(adminReminders.statusCode, 200);
+  assert.deepEqual(adminReminders.json(), { pending: 3, unprinted: 2 });
+  assert.equal((await create("小林")).statusCode, 403);
+  currentActor = makeActor(["FINANCE"], null);
+  assert.equal((await reminders()).statusCode, 403);
+  currentActor = makeActor(["SALESPERSON"], HALL_A);
+  assert.equal((await reminders()).statusCode, 403);
+  for (const url of ["/replenishment/create", `/replenishment/public/${PUBLIC_TOKEN}/orders`]) {
+    assert.equal((await create("  ", url)).statusCode, 400);
+    assert.equal((await create(["小林"], url)).statusCode, 400);
+    const response = await create("小林", url);
+    assert.equal(response.statusCode, 201);
+    assert.equal(response.json().order.businessDate, "2026-12-15");
+  }
 
   // productId query filter on list endpoint is validated and forwarded
   const matchedList = await app.inject({ method: "GET", url: `/replenishment/list?productId=${PROD_1}` });

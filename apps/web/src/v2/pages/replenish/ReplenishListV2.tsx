@@ -44,7 +44,10 @@ import {
 } from './model.ts';
 import { ReplenishLogisticsModalV2, ReplenishPrintModalV2, ReplenishSettingsModalV2, ReplenishShipModalV2, ReplenishWithdrawConfirmModalV2 } from './ReplenishModalsV2.tsx';
 
-const BATCH_LIMIT = 50;
+import { useReplenishmentReminders } from './reminders.ts';
+import { listUnprinted, loadPrintDetails } from './print-selection.ts';
+
+const SHIP_LIMIT = 50;
 
 export function ReplenishListV2(p: {
   scope: ReadScope;
@@ -74,15 +77,18 @@ export function ReplenishListV2(p: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pageData, setPageData] = useState<ReplenishmentListPageDto | null>(null);
-  const [pendingTotal, setPendingTotal] = useState<number | undefined>(undefined);
+  const reminders = useReplenishmentReminders();
+  const pendingTotal = reminders?.pending;
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]);
   const [config, setConfig] = useState<ReplenishmentConfigDto | null>(null);
-  const [batchMode, setBatchMode] = useState<'normal' | 'ship'>('normal');
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [batchMode, setBatchMode] = useState<'normal' | 'ship' | 'print'>('normal');
+  const [selected, setSelected] = useState<ReadonlyMap<string, ReplenishmentOrderSummaryDto>>(() => new Map());
+  const [preparing, setPreparing] = useState(false);
+  const printCtrl = useRef<AbortController | null>(null);
   const [batchNotice, setBatchNotice] = useState('');
   const [actionErr, setActionErr] = useState('');
   const [shipTargets, setShipTargets] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
-  const [printOrder, setPrintOrder] = useState<ReplenishmentOrderDetailDto | null>(null);
+  const [printOrders, setPrintOrders] = useState<readonly ReplenishmentOrderDetailDto[]>([]);
   const [logisticsOrder, setLogisticsOrder] = useState<ReplenishmentOrderSummaryDto | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [withdrawTarget, setWithdrawTarget] = useState<{ id: string; number: string; storeName?: string } | null>(null);
@@ -132,10 +138,6 @@ export function ReplenishListV2(p: {
     Message.success({ content: msg, duration: 3200 });
   }, [p.createdNotice, hasActiveFilter]);
 
-  const fetchPendingTotal = useCallback(() => {
-    if (!p.scope.active) return;
-    void p.client.listOrders({ status: 'PENDING', page: 1, pageSize: 20 }, p.scope.signal).then(res => { if (!p.scope.signal.aborted) setPendingTotal(res.totalCount); }, () => {});
-  }, [p.client, p.scope]);
 
   const loadList = useCallback((f: ReplenishmentListFilter, nextPage: number, nextSize: 20 | 50 | 100 | 200) => {
     reqCtrl.current?.abort();
@@ -158,7 +160,11 @@ export function ReplenishListV2(p: {
         }
       }
       setApplied({ ...f }); setPage(currentPage); setPageSize(sizeNow);
-      setPageData(res); setSelectedIds(new Set()); setBatchNotice(''); fetchPendingTotal();
+      setPageData(res);
+      if (JSON.stringify(f) !== JSON.stringify(appliedRef.current)) {
+        printCtrl.current?.abort();
+        setSelected(new Map()); setBatchNotice('');
+      }
     }, err => {
       if (signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -167,7 +173,7 @@ export function ReplenishListV2(p: {
         setError(err instanceof Error ? err.message : '补货表列表读取失败');
       }
     }).finally(() => { if (reqCtrl.current === ctrl && !signal.aborted) setBusy(false); });
-  }, [p.client, p.scope, p.denied, fetchPendingTotal, commitRecentStores]);
+  }, [p.client, p.scope, p.denied, commitRecentStores]);
 
   useEffect(() => {
     const s = p.scope.signal;
@@ -177,8 +183,18 @@ export function ReplenishListV2(p: {
     void p.client.listStores(s).then(r => { if (!s.aborted) setStores(r.stores); }, onAccessErr);
     if (!isSales) void p.client.getConfig(s).then(r => { if (!s.aborted) setConfig(r.config); }, onAccessErr);
     loadList(appliedRef.current, pageRef.current, pageSizeRef.current);
-    return () => reqCtrl.current?.abort();
+    return () => { reqCtrl.current?.abort(); printCtrl.current?.abort(); };
   }, [p.scope, isSales, p.client, p.denied]);
+
+  const lastReminders = useRef(reminders);
+  useEffect(() => {
+    if (busy || !reminders || reminders === lastReminders.current) return;
+    const previous = lastReminders.current;
+    lastReminders.current = reminders;
+    if (previous && (previous.pending !== reminders.pending || previous.unprinted !== reminders.unprinted)) {
+      loadList(appliedRef.current, pageRef.current, pageSizeRef.current);
+    }
+  }, [busy, reminders, loadList]);
 
   const prevRefreshEpoch = useRef(p.refreshEpoch);
   useEffect(() => {
@@ -198,31 +214,46 @@ export function ReplenishListV2(p: {
   ], [pendingTotal]);
   const draftStatuses = draft.status === 'PENDING' ? ['PENDING'] : draft.status === 'COMPLETED' ? ['COMPLETED'] : [];
 
-  const lockedStore = useMemo(() => { for (const id of selectedIds) { const h = items.find(o => o.id === id && o.status === 'PENDING'); if (h) return { hallId: h.hallId, storeName: h.storeName }; } return null; }, [selectedIds, items]);
-  const pendingItems = useMemo(() => items.filter(o => o.status === 'PENDING'), [items]);
-  const sameStorePending = useMemo(() => (lockedStore ? pendingItems.filter(o => o.hallId === lockedStore.hallId) : []), [lockedStore, pendingItems]);
-  const selectedOrders = useMemo(() => items.filter(o => selectedIds.has(o.id) && o.status === 'PENDING'), [items, selectedIds]);
+  const selectedOrders = useMemo(() => Array.from(selected.values()), [selected]);
   const selectedTotalQty = useMemo(() => selectedOrders.reduce((s, o) => s + o.totalQuantity, 0), [selectedOrders]);
 
-  const toggleRow = (row: ReplenishmentOrderSummaryDto) => {
-    if (row.status !== 'PENDING' || (lockedStore && row.hallId !== lockedStore.hallId)) return;
+  const selectRows = (rows: readonly ReplenishmentOrderSummaryDto[], checked: boolean) => {
+    if (preparing || busy) return;
+    const next = new Map(selected);
     setBatchNotice('');
-    setSelectedIds(prev => {
-      const n = new Set(prev);
-      if (n.has(row.id)) n.delete(row.id);
-      else if (n.size >= BATCH_LIMIT) setBatchNotice(`单次批量合箱最多选择 ${BATCH_LIMIT} 张补货单。`);
-      else n.add(row.id);
-      return n;
-    });
+    for (const row of rows) {
+      if (!checked) next.delete(row.id);
+      else if (batchMode === 'ship' && next.size >= SHIP_LIMIT && !next.has(row.id)) {
+        setBatchNotice(`批量填单号一次最多选 ${SHIP_LIMIT} 张。`);
+        break;
+      } else next.set(row.id, row);
+    }
+    setSelected(next);
   };
-  const selectAllSameStore = () => {
-    if (!lockedStore) return;
-    setSelectedIds(new Set(sameStorePending.slice(0, BATCH_LIMIT).map(o => o.id)));
-    if (sameStorePending.length > BATCH_LIMIT) setBatchNotice(`该门店待处理超过 ${BATCH_LIMIT} 张，已选前 ${BATCH_LIMIT} 张。`);
-  };
-  const handleOpenPrint = async (id: string) => {
-    try { const r = await p.client.getDetail(id, p.scope.signal); if (!p.scope.signal.aborted) setPrintOrder(r.order); }
-    catch (err) { if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err); else setActionErr(err instanceof Error ? err.message : '读取打印数据失败'); }
+  const toggleRow = (row: ReplenishmentOrderSummaryDto) => selectRows([row], !selected.has(row.id));
+  const preparePrint = async (rows?: readonly ReplenishmentOrderSummaryDto[]) => {
+    if (preparing || busy) return;
+    const ctrl = new AbortController();
+    printCtrl.current = ctrl;
+    const signal = AbortSignal.any([ctrl.signal, p.scope.signal]);
+    setPreparing(true); setActionErr(''); setBatchNotice('');
+    try {
+      if (rows) {
+        const details = await loadPrintDetails(p.client, rows, signal);
+        if (!signal.aborted) setPrintOrders(details);
+      } else {
+        const all = await listUnprinted(p.client, signal);
+        if (signal.aborted) return;
+        setSelected(all);
+        setBatchNotice(all.size ? '已跨页选择全部待处理未打印补货单。' : '暂无待处理未打印补货单。');
+      }
+    } catch (err) {
+      if (signal.aborted) return;
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      else setActionErr(err instanceof Error ? err.message : '读取打印数据失败');
+    } finally {
+      if (printCtrl.current === ctrl) setPreparing(false);
+    }
   };
   const executeWithdraw = async (id: string, number: string) => {
     if (withdrawing) return;
@@ -240,20 +271,22 @@ export function ReplenishListV2(p: {
   };
   const handleReset = () => { const e = emptyReplenishFilter(); setDraft(e); setProductLabel(''); loadList(e, 1, pageSize); };
 
-  const showCheckCol = !isSales && batchMode === 'ship';
-  const allSameChecked = Boolean(lockedStore && sameStorePending.length > 0 && sameStorePending.slice(0, BATCH_LIMIT).every(o => selectedIds.has(o.id)));
-  const exitBatchMode = () => { setBatchMode('normal'); setSelectedIds(new Set()); setBatchNotice(''); };
+  const showCheckCol = p.caps.canManage && batchMode !== 'normal';
+  const pageSelected = items.filter(row => selected.has(row.id)).length;
+  const exitBatchMode = () => {
+    printCtrl.current?.abort();
+    setBatchMode('normal'); setSelected(new Map()); setBatchNotice(''); setActionErr('');
+  };
 
   const columns: UiDataColumn<ReplenishmentOrderSummaryDto>[] = [
     ...(showCheckCol ? [{
       key: 'select', headerClassName: 'nj-check-col', className: 'nj-check-col',
-      header: <UiCheckbox aria-label="全选同门店待处理补货单" disabled={!lockedStore} checked={allSameChecked} indeterminate={Boolean(lockedStore && selectedIds.size > 0 && !allSameChecked)} onChange={(c: boolean) => (c ? selectAllSameStore() : setSelectedIds(new Set()))} />,
-      render: (row: ReplenishmentOrderSummaryDto) => {
-        const isDone = row.status === 'COMPLETED', cross = Boolean(lockedStore && row.hallId !== lockedStore.hallId);
-        return <span title={isDone ? '已完成补货单无需合箱填单号' : cross ? `当前已锁定「${lockedStore!.storeName}」，批量合箱仅限同一家门店` : '勾选同门店待处理补货单合箱填单号'} onClick={e => e.stopPropagation()}><UiCheckbox aria-label={`选择 ${row.number}`} checked={selectedIds.has(row.id)} disabled={isDone || cross} onChange={() => toggleRow(row)} /></span>;
-      },
+      header: <UiCheckbox aria-label="全选本页补货单" disabled={preparing || busy || !items.length} checked={pageSelected > 0 && pageSelected === items.length} indeterminate={pageSelected > 0 && pageSelected < items.length} onChange={(checked: boolean) => selectRows(items, checked)} />,
+      render: (row: ReplenishmentOrderSummaryDto) => (
+        <span onClick={e => e.stopPropagation()}><UiCheckbox aria-label={`选择 ${row.number}`} checked={selected.has(row.id)} disabled={preparing || busy} onChange={() => toggleRow(row)} /></span>
+      ),
     }] : []),
-    { key: 'date', header: '日期', className: 'nj-tabular', render: row => row.businessDate },
+    { key: 'createdAt', header: '创建时间', className: 'nj-tabular', render: row => formatBeijingTime(row.createdAt) },
     { key: 'number', header: '补货单号', render: row => <UiCellLink variant="number" onClick={e => { e.stopPropagation(); p.onOpenDetail(row.id); }}>{row.number}</UiCellLink> },
     {
       key: 'status', header: '状态',
@@ -284,7 +317,7 @@ export function ReplenishListV2(p: {
         <span className="rp-row-actions">
           <UiCellLink onClick={e => { e.stopPropagation(); p.onOpenDetail(row.id); }}>查看</UiCellLink>
           {isSales ? (row.canWithdraw ? <UiCellLink status="danger" onClick={e => { e.stopPropagation(); setWithdrawTarget({ id: row.id, number: row.number, storeName: row.storeName }); }}>撤回</UiCellLink> : null)
-            : (<><UiCellLink onClick={e => { e.stopPropagation(); setShipTargets([row]); }}>{row.status === 'COMPLETED' ? '改单号' : '填单号'}</UiCellLink><UiCellLink onClick={e => { e.stopPropagation(); void handleOpenPrint(row.id); }}>打印</UiCellLink></>)}
+            : (<><UiCellLink onClick={e => { e.stopPropagation(); setShipTargets([row]); }}>{row.status === 'COMPLETED' ? '改单号' : '填单号'}</UiCellLink><UiCellLink onClick={e => { e.stopPropagation(); void preparePrint([row]); }}>打印</UiCellLink></>)}
         </span>
       ),
     },
@@ -292,24 +325,31 @@ export function ReplenishListV2(p: {
 
   const isEmptySource = Boolean(pageData && !pageData.items.length && !hasActiveFilter);
   const showStaleQueryError = Boolean(error && pageData && pageData.items.length > 0);
-  const hasTopAlerts = Boolean((!isSales && config?.printerStatus === 'ERROR') || retryWithdraws.length > 0 || actionErr || showStaleQueryError || showCheckCol);
+  const hasTopAlerts = Boolean(retryWithdraws.length > 0 || actionErr || showStaleQueryError || showCheckCol);
 
   return (
     <UiListPage className="replenish-list-page">
       <UiPageHeader
         title="补货表列表"
-        actions={!isSales && batchMode === 'ship' ? (
+        actions={isSales ? <UiButton type="primary" onClick={p.onCreate}>+ 新增补货单</UiButton> : p.caps.canManage ? (
           <>
-            <UiButton onClick={exitBatchMode}>取消</UiButton>
-            <UiButton type="primary" disabled={selectedOrders.length === 0 || busy} onClick={() => setShipTargets(selectedOrders)}>确认批量填单号</UiButton>
+            {reminders ? <span className="nj-tabular">待处理 {reminders.pending} 张 · 未打印 {reminders.unprinted} 张</span> : null}
+            {showCheckCol ? (
+              <>
+                <UiButton onClick={exitBatchMode}>取消</UiButton>
+                {batchMode === 'print' ? (
+                  <UiButton type="primary" disabled={!selected.size || busy || preparing} onClick={() => void preparePrint(selectedOrders)}>确认批量打印</UiButton>
+                ) : <UiButton type="primary" disabled={!selected.size || busy} onClick={() => setShipTargets(selectedOrders)}>确认批量填单号</UiButton>}
+              </>
+            ) : (
+              <>
+                <UiButton disabled={busy || preparing} onClick={() => setSettingsOpen(true)}>设置</UiButton>
+                <UiButton disabled={busy || preparing} onClick={() => setBatchMode('ship')}>批量填单号</UiButton>
+                <UiButton type="primary" disabled={busy || preparing} onClick={() => setBatchMode('print')}>批量打印</UiButton>
+              </>
+            )}
           </>
-        ) : (
-          <>
-            {!isSales ? <UiButton disabled={busy} onClick={() => { setActionErr(''); setBatchNotice(''); setSelectedIds(new Set()); setBatchMode('ship'); }}>批量填单号</UiButton> : null}
-            {!isSales ? <UiButton disabled={busy} onClick={() => setSettingsOpen(true)}>设置</UiButton> : null}
-            <UiButton type="primary" onClick={p.onCreate}>+ 新增补货单</UiButton>
-          </>
-        )}
+        ) : null}
       />
       <UiFilterRegion aria-label="补货表筛选">
         <UiFilterBar
@@ -384,7 +424,6 @@ export function ReplenishListV2(p: {
         />
         {hasTopAlerts ? (
           <div className="rp-alerts-stack">
-            {!isSales && config?.printerStatus === 'ERROR' ? <UiAlertBar tone="danger" label="打印机异常" actions={<UiCellLink onClick={() => setSettingsOpen(true)}>查看设置</UiCellLink>}>仓库打印机（{config.printerName || 'HP LaserJet P1106'}）{config.printerErrorMessage || '缺纸或脱机'}，已暂停自动拉单。</UiAlertBar> : null}
             {retryWithdraws.map(rw => <UiAlertBar key={rw.id} tone="warning" label="撤回待恢复" actions={<UiButton disabled={withdrawing} onClick={() => void executeWithdraw(rw.id, rw.number)}>重新恢复</UiButton>}>刚才撤回补货单 {rw.number} 没有收到确认，点右侧「重新恢复」即可安全找回原单内容。</UiAlertBar>)}
             {showStaleQueryError ? (
               <UiAlertBar
@@ -405,19 +444,17 @@ export function ReplenishListV2(p: {
             {actionErr ? <UiAlertBar tone="danger" label="操作提示" onClose={() => setActionErr('')}>{actionErr}</UiAlertBar> : null}
             {showCheckCol ? (
               <UiBatchBar
-                label="批量填单号" tone="primary"
+                label={batchMode === 'print' ? '批量打印' : '批量填单号'} tone="primary"
                 actions={(
                   <>
-                    {lockedStore && sameStorePending.length > selectedOrders.length ? <UiCellLink onClick={selectAllSameStore}>全选本店待处理</UiCellLink> : null}
-                    {selectedOrders.length > 0 ? <UiCellLink onClick={() => { setSelectedIds(new Set()); setBatchNotice(''); }}>清空选择</UiCellLink> : null}
+                    {batchMode === 'print' ? <UiCellLink disabled={busy || preparing} onClick={() => void preparePrint()}>全选全部待处理未打印单</UiCellLink> : null}
+                    {selected.size > 0 ? <UiCellLink disabled={preparing} onClick={() => { setSelected(new Map()); setBatchNotice(''); }}>清空选择</UiCellLink> : null}
                     <UiCellLink onClick={exitBatchMode}>退出</UiCellLink>
                   </>
                 )}
               >
                 {batchNotice ? <span>{batchNotice} </span> : null}
-                {lockedStore
-                  ? <span>已锁定 <strong>{lockedStore.storeName}</strong> · 已选 <strong>{selectedOrders.length}</strong> 张（合计 {selectedTotalQty} 件）</span>
-                  : <span>已选 <strong>0</strong> 张（当前页共 {pendingItems.length} 张待处理，同一家门店可合箱）</span>}
+                {preparing ? '正在读取打印数据…' : <span>已选 <strong>{selected.size}</strong> 张（合计 {selectedTotalQty} 件）</span>}
               </UiBatchBar>
             ) : null}
           </div>
@@ -425,8 +462,8 @@ export function ReplenishListV2(p: {
       </UiFilterRegion>
       <UiDataTable
         scrollRef={scrollRef} loading={busy} rows={items} columns={columns} rowKey={row => row.id} ariaLabel={busy ? '正在读取补货单' : '补货表数据列表'}
-        isRowSelected={row => showCheckCol && selectedIds.has(row.id)}
-        isRowInteractive={row => (showCheckCol ? row.status === 'PENDING' && (!lockedStore || row.hallId === lockedStore.hallId) : true)}
+        isRowSelected={row => showCheckCol && selected.has(row.id)}
+        isRowInteractive={() => !showCheckCol || (!preparing && !busy)}
         onRowClick={row => (showCheckCol ? toggleRow(row) : p.onOpenDetail(row.id))}
         selectionTone="primary"
         empty={<UiEmpty message={error || (isEmptySource ? '暂无补货单' : '没有符合条件的补货单')} actions={<UiButton onClick={error || isEmptySource ? () => { const retry = failedQueryRef.current; loadList(retry?.filter ?? applied, retry?.page ?? page, retry?.pageSize ?? pageSize); } : handleReset}>{error ? '重试' : isEmptySource ? '刷新' : '重置筛选条件'}</UiButton>} />}
@@ -437,10 +474,30 @@ export function ReplenishListV2(p: {
         onPageChange={n => { if (scrollRef.current) scrollRef.current.scrollTop = 0; loadList(applied, n, pageSize); }}
         onPageSizeChange={ns => { if (scrollRef.current) scrollRef.current.scrollTop = 0; loadList(applied, 1, ns as 20 | 50 | 100 | 200); }}
       />
-      <ReplenishPrintModalV2 order={printOrder} client={p.client} denied={p.denied} onClose={() => setPrintOrder(null)} onPrinted={async (ord, ca) => { const r = await p.client.markPrinted(ord.id, undefined, 'confirm', ca); Message.success(`已确认 ${ord.number} 出纸并标记已打印`); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); return r; }} />
+      <ReplenishPrintModalV2
+        order={printOrders[0] ?? null}
+        {...(printOrders.length > 1 ? { orders: printOrders } : {})}
+        client={p.client} denied={p.denied}
+        onClose={() => setPrintOrders([])}
+        onPrinted={async (ord, ca) => {
+          const result = await p.client.markPrinted(ord.id, undefined, 'confirm', ca);
+          if (printOrders.length > 1) {
+            setSelected(prev => { const next = new Map(prev); next.delete(ord.id); return next; });
+          } else {
+            Message.success(`已确认 ${ord.number} 出纸并标记已打印`);
+            if (batchMode === 'print') exitBatchMode();
+            loadList(appliedRef.current, pageRef.current, pageSizeRef.current);
+          }
+          return result;
+        }}
+        onBatchDone={() => {
+          exitBatchMode();
+          loadList(appliedRef.current, pageRef.current, pageSizeRef.current);
+        }}
+      />
       <ReplenishShipModalV2 targets={shipTargets} denied={p.denied} onClose={() => setShipTargets([])} onConfirm={async (ids, tks, exp, expNos, expUpd) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos, expUpd); exitBatchMode(); Message.success(tks.length ? `已完成 ${ids.length} 张补货单发货` : `已无单号完成 ${ids.length} 张补货单`); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); }} />
       <ReplenishLogisticsModalV2 order={logisticsOrder} client={p.client} denied={p.denied} onClose={() => setLogisticsOrder(null)} onNotify={msg => Message.info(msg)} />
-      <ReplenishSettingsModalV2 visible={settingsOpen} config={config} denied={p.denied} onClose={() => setSettingsOpen(false)} onNotify={msg => Message.info(msg)} onSave={async patch => { setConfig((await p.client.updateConfig(patch, p.scope.signal)).config); Message.success('补货表设置已保存'); }} />
+      <ReplenishSettingsModalV2 visible={settingsOpen} config={config} denied={p.denied} onClose={() => setSettingsOpen(false)} onNotify={msg => Message.info(msg)} onSave={async ({ bufferMinutes }) => { setConfig((await p.client.updateConfig({ bufferMinutes }, p.scope.signal)).config); Message.success('补货表设置已保存'); }} />
       <ReplenishWithdrawConfirmModalV2 target={withdrawTarget} busy={withdrawing} onCancel={() => setWithdrawTarget(null)} onConfirm={() => { if (withdrawTarget) void executeWithdraw(withdrawTarget.id, withdrawTarget.number); }} />
     </UiListPage>
   );

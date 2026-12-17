@@ -223,15 +223,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!data) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "目标门店不存在或已停用" } });
       return data;
     });
-    app.post("/dispatch-reference/replenishment-hints", async (req, reply) => {
-      if (!(await requireReadPrincipal(req, reply))) return;
-      const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
-      const hallId = parseBodyStr(b.hallId, "hallId");
-      const productIds = parseBodyStringList(b.productIds, "productIds");
-      const days = parseDays(b.days);
-      if (!hallId || !productIds.length) return { hints: [] };
-      return { hints: await store.getReplenishmentHints(hallId, productIds, days) };
-    });
     // 跟踪在途提交与已主动取消的 requestKey，防止断线重连或在途请求尚未拿锁时被误解锁导致重复建单
     const inFlightByKey = new Map<string, Promise<void>>();
     const cancelledKeys = new Set<string>();

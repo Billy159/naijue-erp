@@ -4,6 +4,8 @@ import { Input } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { isLabelPrintActive } from '../../labels/api.ts';
 import { UiAlertBar, UiButton, UiCheckbox, UiModal } from '../ui/controls.tsx';
+import { effectiveOperationalRole } from '../../../../../packages/domain/src/roles.ts';
+import { ReminderContext, useReminderFeed } from '../pages/replenish/reminders.ts';
 import { UiAppShell, UiSidebar, type UiNavigationGroup } from '../ui/shell.tsx';
 import { V2RouteWorkbenchSkeleton, preloadV2Component } from './lazy-page.tsx';
 import {
@@ -276,7 +278,14 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
       window.removeEventListener('hashchange', onHash);
     };
   }, [activateV2Route, getActiveGuard]);
-  const navGroups = useMemo<UiNavigationGroup[]>(() => filterNavGroupsForSubject(principal), [principal]);
+  const role = principal && effectiveOperationalRole(principal);
+  const reminders = useReminderFeed(p.session.http, role === 'ADMIN' || role === 'WAREHOUSE' ? activeScopeKey : '');
+  const navGroups = useMemo<UiNavigationGroup[]>(() => {
+    const groups = filterNavGroupsForSubject(principal);
+    if (!reminders?.unprinted) return groups;
+    const badge = { count: reminders.unprinted, description: `${reminders.unprinted} 张待打印，共 ${reminders.pending} 张待处理` };
+    return groups.map(group => ({ ...group, items: group.items.map(item => item.key === 'replenish' ? { ...item, badge } : item) }));
+  }, [principal, reminders]);
   if (authState.phase === 'unresolved' || authState.phase === 'resolving' || authState.phase === 'logging-out') {
     return (
       <div className="nj-theme nj-v2-root">
@@ -448,6 +457,7 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
   };
   return (
     <div className="nj-theme nj-v2-root">
+      <ReminderContext.Provider value={reminders}>
       <UiAppShell
         sidebar={
           <UiSidebar
@@ -528,6 +538,7 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
           </div>
         )}
       </UiAppShell>
+      </ReminderContext.Provider>
       <UiModal
         visible={pendingAction !== null}
         title={pendingAction?.title ?? activePrompts.leaveTitle}

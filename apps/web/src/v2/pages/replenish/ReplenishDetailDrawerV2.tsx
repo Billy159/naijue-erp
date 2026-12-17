@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Message } from '@arco-design/web-react';
-import type { DispatchReplenishmentHintDto } from '../../../../../../packages/application/src/dispatch-reference-contracts.ts';
 import type { ReplenishmentOrderDetailDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
-import { createDispatchReferenceHttpClient } from '../../../dispatch/api.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
-import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiActionMenu, UiAlertBar, UiButton, UiCellLink, UiDrawer, UiSizeMatrix, UiStatusTag } from '../../ui/index.ts';
-import { addErpRetryWithdraw, buildDetailMatrixSections, canonicalLineSig, classifyDispatchHint, formatBufferCountdown, loadTransferReqKey, removeErpRetryWithdraw, saveTransferReqKey, transferReqStorageKey, type PendingTransferDraftReq, type ReplenishRoleCapabilities } from './model.ts';
-import { ReplenishDeleteConfirmModalV2, ReplenishLogisticsModalV2, ReplenishPrintModalV2, ReplenishRevertConfirmModalV2, ReplenishShipModalV2, ReplenishTransferModalV2, ReplenishWithdrawConfirmModalV2 } from './ReplenishModalsV2.tsx';
+import { addErpRetryWithdraw, buildDetailMatrixSections, formatBufferCountdown, removeErpRetryWithdraw, type ReplenishRoleCapabilities } from './model.ts';
+import { ReplenishDeleteConfirmModalV2, ReplenishLogisticsModalV2, ReplenishPrintModalV2, ReplenishRevertConfirmModalV2, ReplenishShipModalV2, ReplenishWithdrawConfirmModalV2 } from './ReplenishModalsV2.tsx';
 import { ReplenishProductSidePanelV2, type ReplenishViewedProductTarget } from './ReplenishProductSidePanelV2.tsx';
 
 function ReplenishDetailSkeletonV2() {
@@ -81,16 +79,13 @@ export function ReplenishDetailDrawerV2(p: {
   accountId: string;
   caps: ReplenishRoleCapabilities;
   scope: ReadScope;
-  httpOptions: HttpQueryOptions;
   client: ReplenishmentHttpClient;
   productReader: ProductReadOnlyReader;
-  newRequestKey: () => string;
   onWritingChange?: (writing: boolean) => void;
   onClose: () => void;
   onMutated: () => void;
   onRetrySync?: () => void;
   onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void;
-  onOpenTransfer: (transferId: string) => void;
   denied: (error: HttpQueryError) => void;
 }) {
   const isSales = p.caps.isSalesperson;
@@ -100,32 +95,15 @@ export function ReplenishDetailDrawerV2(p: {
   const [actionError, setActionError] = useState('');
   const [tick, setTick] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [hintsByProduct, setHintsByProduct] = useState<Readonly<Record<string, DispatchReplenishmentHintDto>>>({});
   const [viewProduct, setViewProduct] = useState<ReplenishViewedProductTarget | null>(null);
   const [shipOpen, setShipOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [logisticsOpen, setLogisticsOpen] = useState(false);
-  const [transferOpen, setTransferOpen] = useState(false);
   const [withdrawConfirmOpen, setWithdrawConfirmOpen] = useState(false);
   const [revertConfirmOpen, setRevertConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
-  const [pendingTransfer, setPendingTransfer] = useState<PendingTransferDraftReq | null>(() => loadTransferReqKey(p.accountId, p.orderId));
-  const transferKeyRef = useRef<PendingTransferDraftReq | null>(pendingTransfer);
   const clockSkewRetriesRef = useRef(0);
-
-  useEffect(() => {
-    const sync = () => {
-      const loaded = loadTransferReqKey(p.accountId, p.orderId);
-      transferKeyRef.current = loaded;
-      setPendingTransfer(loaded);
-    };
-    sync();
-    const k = transferReqStorageKey(p.accountId, p.orderId);
-    const onStorage = (ev: StorageEvent) => { if (!ev.key || ev.key === k) sync(); };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [p.accountId, p.orderId]);
 
   useEffect(() => {
     setError('');
@@ -171,45 +149,8 @@ export function ReplenishDetailDrawerV2(p: {
     };
   }, [needsCountdown, order?.id, order?.printReadyAt, order?.canWithdraw, tick]);
 
-  useEffect(() => {
-    if (isSales || !order?.lines.length) {
-      setHintsByProduct({});
-      return;
-    }
-    const pids = [...new Set(order.lines.map(l => l.productId))];
-    const ac = new AbortController();
-    const signal = AbortSignal.any([p.scope.signal, ac.signal]);
-    const dc = createDispatchReferenceHttpClient(p.httpOptions);
-    setHintsByProduct({});
-    void (async () => {
-      try {
-        const map: Record<string, DispatchReplenishmentHintDto> = {};
-        for (let i = 0; i < pids.length; i += 200) {
-          const r = await dc.getReplenishmentHints(order.hallId, pids.slice(i, i + 200), 90, signal);
-          if (signal.aborted) return;
-          for (const h of r.hints) map[h.productId] = h;
-        }
-        if (!signal.aborted) setHintsByProduct(map);
-      } catch {
-        if (!signal.aborted) setHintsByProduct({});
-      }
-    })();
-    return () => ac.abort();
-  }, [isSales, order?.id, order?.hallId, order?.updatedAt, tick, p.httpOptions, p.scope]);
-
   const sections = useMemo(() => (order ? buildDetailMatrixSections(order.lines) : []), [order]);
   const styleCount = useMemo(() => (order ? new Set(order.lines.map(l => l.productId)).size : 0), [order]);
-  const riskSummary = useMemo(() => {
-    if (isSales) return { press: 0, out: 0 };
-    let press = 0;
-    let out = 0;
-    for (const h of Object.values(hintsByProduct)) {
-      const c = classifyDispatchHint(h);
-      if (c.kind === 'press') press++;
-      else if (c.kind === 'out') out++;
-    }
-    return { press, out };
-  }, [isSales, hintsByProduct]);
 
   const handleWithdraw = async () => {
     if (!order || busyAction) return;
@@ -281,70 +222,10 @@ export function ReplenishDetailDrawerV2(p: {
     } finally { setBusyAction(false); p.onWritingChange?.(false); }
   };
 
-  const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
-    if (!order) return;
-    p.onWritingChange?.(true);
-    try {
-      const sig = canonicalLineSig(lines);
-      const existing = transferKeyRef.current ?? loadTransferReqKey(p.accountId, order.id);
-      let entry: PendingTransferDraftReq;
-      if (existing) {
-        if (existing.sig !== sig) {
-          transferKeyRef.current = existing;
-          setPendingTransfer(existing);
-          throw new Error('上次生成调拨草稿尚未收到确认，已锁住上次填写的实配数量，请核对后点「重试确认原草稿」。');
-        }
-        entry = existing;
-      } else {
-        entry = { ownerAccountId: p.accountId, sig, key: p.newRequestKey(), lines: lines.map(l => ({ skuId: l.skuId, quantity: l.quantity })) };
-      }
-      transferKeyRef.current = entry;
-      setPendingTransfer(entry);
-      saveTransferReqKey(p.accountId, order.id, entry);
-      try {
-        const res = await p.client.createTransfer(order.id, { requestKey: entry.key, lines: entry.lines });
-        transferKeyRef.current = null;
-        setPendingTransfer(null);
-        saveTransferReqKey(p.accountId, order.id, null);
-        p.onWritingChange?.(false);
-        p.onMutated();
-        p.onOpenTransfer(res.transferId);
-      } catch (err) {
-        if (err instanceof HttpQueryError && err.kind === 'unauthenticated') {
-          p.denied(err);
-          return;
-        }
-        if ((err instanceof ReplenishmentHttpError && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 408 && err.status !== 429) || (err instanceof HttpQueryError && err.kind === 'forbidden')) {
-          transferKeyRef.current = null;
-          setPendingTransfer(null);
-          saveTransferReqKey(p.accountId, order.id, null);
-          setTick(v => v + 1);
-        }
-        throw err;
-      }
-    } finally {
-      p.onWritingChange?.(false);
-    }
-  };
-
   const isDone = order?.status === 'COMPLETED';
   const countdown = order ? formatBufferCountdown(order.printReadyAt, nowMs) : { active: false, remainingMs: 0, shortText: '', longText: '' };
-  const transferBlocked = Boolean(order && (order.canWithdraw || (order.printStatus === 'PENDING' && countdown.active)));
-  const printFooterText = !order
-    ? ''
-    : order.printStatus === 'PRINTED'
-      ? `已打印 ${order.printCount} 次`
-      : order.printClaimed
-        ? '正在打印中'
-        : countdown.active
-          ? '过可撤回期后自动打印'
-          : '待自动打印';
-
-  const hasAlerts = Boolean(
-    actionError
-    || (isSales && !isDone && countdown.active)
-    || (!isSales && (riskSummary.press > 0 || riskSummary.out > 0)),
-  );
+  const canWithdraw = Boolean(order?.canWithdraw && countdown.active);
+  const hasAlerts = actionError || (isSales && canWithdraw);
 
   return (
     <>
@@ -360,14 +241,14 @@ export function ReplenishDetailDrawerV2(p: {
             <span className="td-doc-no">{order ? order.number : '补货单详情'}</span>
             {order ? (
               isDone ? <UiStatusTag tone="success" label="已完成" />
-                : countdown.active ? <UiStatusTag tone="info" label={`可撤回 · 剩 ${countdown.shortText}`} />
+                : order.printStatus === 'PENDING' && countdown.active ? <UiStatusTag tone="info" label={`可撤回 · 剩 ${countdown.shortText}`} />
                   : <UiStatusTag tone="warning" label="待处理" />
             ) : null}
           </div>
         )}
         extra={order ? (
           isSales ? (
-            order.canWithdraw ? (
+            canWithdraw ? (
               <div className="td-head-actions">
                 <UiButton status="danger" disabled={busyAction} onClick={() => setWithdrawConfirmOpen(true)}>撤回并重填</UiButton>
               </div>
@@ -375,21 +256,6 @@ export function ReplenishDetailDrawerV2(p: {
           ) : (
             <div className="td-head-actions">
               <UiButton onClick={() => setPrintOpen(true)}>打印配货单</UiButton>
-              {order.lines.length > 0 ? (
-                order.linkedTransferDraftId ? (
-                  <UiButton onClick={() => p.onOpenTransfer(order.linkedTransferDraftId!)}>
-                    调拨单 {order.linkedTransferDraftNumber ?? ''}
-                  </UiButton>
-                ) : (
-                  <UiButton
-                    disabled={transferBlocked}
-                    title={transferBlocked ? (countdown.active ? `门店刚提交，${countdown.longText}内仍可撤回修改，到时后即可转调拨单` : '可撤回时间即将结束，正在刷新状态') : undefined}
-                    onClick={() => setTransferOpen(true)}
-                  >
-                    一键转调拨单
-                  </UiButton>
-                )
-              ) : null}
               <UiActionMenu label="更多" buttonType="secondary" disabled={busyAction} items={isDone ? [{ key: 'revert', label: '退回待处理', danger: true }] : [{ key: 'delete', label: '删除补货单', danger: true }]} onSelect={key => { if (key === 'revert') setRevertConfirmOpen(true); else if (key === 'delete') setDeleteConfirmOpen(true); }} />
               <span className="td-head-sep" aria-hidden="true" />
               {!isDone ? (
@@ -405,11 +271,11 @@ export function ReplenishDetailDrawerV2(p: {
             <div className="td-footer-left">
               <strong className="td-footer-total">{order.lines.length > 0 ? `共 ${styleCount} 款 · 合计 ${order.totalQuantity} 件` : '仅备注'}</strong>
             </div>
-            <div className="td-footer-right">
-              <span className="td-kbd-hint">
-                提交于 {formatBeijingTime(order.createdAt).slice(5)}{!isSales && printFooterText ? ` · ${printFooterText}` : ''}
-              </span>
-            </div>
+            {!isSales ? (
+              <div className="td-footer-right">
+                <span className="td-kbd-hint">{order.printStatus === 'PRINTED' ? `已打印 ${order.printCount} 次` : order.printClaimed ? '正在打印中' : '未打印'}</span>
+              </div>
+            ) : null}
           </div>
         ) : null}
       >
@@ -425,15 +291,15 @@ export function ReplenishDetailDrawerV2(p: {
           <>
             <div className="td-doc-meta is-readonly">
               <div className="td-meta-grid-12">
-                <div className="td-meta-field td-col-2">
-                  <span className="td-meta-label">单据日期</span>
-                  <div className="td-ro-val nj-tabular">{order.businessDate}</div>
+                <div className="td-meta-field td-col-3">
+                  <span className="td-meta-label">创建时间</span>
+                  <div className="td-ro-val nj-tabular">{formatBeijingTime(order.createdAt)}</div>
                 </div>
                 <div className="td-meta-field td-col-2">
                   <span className="td-meta-label">营业员</span>
                   <div className="td-ro-val">{order.authorName}</div>
                 </div>
-                <div className="td-meta-field td-col-4">
+                <div className="td-meta-field td-col-3">
                   <span className="td-meta-label">申请营业厅</span>
                   <div className="td-ro-val" title={order.storeName}>{order.storeName}</div>
                 </div>
@@ -460,16 +326,9 @@ export function ReplenishDetailDrawerV2(p: {
             {hasAlerts ? (
               <div className="td-alerts">
                 {actionError ? <UiAlertBar tone="danger" label="提示" onClose={() => setActionError('')}>{actionError}</UiAlertBar> : null}
-                {isSales && !isDone && countdown.active ? (
+                {isSales && canWithdraw ? (
                   <UiAlertBar tone="info" label="可撤回修改">
-                    提交后还剩约 {countdown.longText} 可撤回重填，到时后仓库将自动打单配货。
-                  </UiAlertBar>
-                ) : null}
-                {!isSales && (riskSummary.press > 0 || riskSummary.out > 0) ? (
-                  <UiAlertBar tone={riskSummary.press > 0 ? 'danger' : 'success'} label="审单参考">
-                    {riskSummary.press > 0 ? `本单有 ${riskSummary.press} 款门店压货预警（近90天零动销）` : ''}
-                    {riskSummary.press > 0 && riskSummary.out > 0 ? '；' : ''}
-                    {riskSummary.out > 0 ? `${riskSummary.out} 款热销断货建议优先配货` : ''}，详见下方款号标记。
+                    还剩 {countdown.longText} 可撤回重填。
                   </UiAlertBar>
                 ) : null}
               </div>
@@ -488,20 +347,6 @@ export function ReplenishDetailDrawerV2(p: {
                   emptyText="本单无商品明细"
                   {...(viewProduct ? { activeRowKey: viewProduct.rowKey } : {})}
                   onViewProduct={row => setViewProduct(prev => (prev?.rowKey === row.key ? null : { rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName }))}
-                  {...(!isSales ? {
-                    renderProductExtra: row => {
-                      const h = hintsByProduct[row.productId];
-                      if (!h) return null;
-                      const c = classifyDispatchHint(h);
-                      if (c.kind !== 'press' && c.kind !== 'out') return null;
-                      return (
-                        <div className={`rp-hint-row rp-hint-row--${c.kind}`}>
-                          <span className="rp-hint-tag">{c.badge}</span>
-                          <span className="rp-hint-text">{c.text}</span>
-                        </div>
-                      );
-                    },
-                  } : {})}
                 />
               </div>
             </div>
@@ -539,12 +384,6 @@ export function ReplenishDetailDrawerV2(p: {
         onNotify={msg => Message.info(msg)}
         denied={p.denied}
       />
-      <ReplenishTransferModalV2
-        order={transferOpen && order ? order : null}
-        pendingLines={transferOpen ? (pendingTransfer?.lines ?? null) : null}
-        onClose={() => setTransferOpen(false)}
-        onGenerate={handleGenTransfer}
-      />
       <ReplenishWithdrawConfirmModalV2
         target={withdrawConfirmOpen && order ? { id: order.id, number: order.number, storeName: order.storeName } : null}
         busy={busyAction}
@@ -552,7 +391,7 @@ export function ReplenishDetailDrawerV2(p: {
         onConfirm={() => void handleWithdraw()}
       />
       <ReplenishRevertConfirmModalV2 orderNumber={revertConfirmOpen && order ? order.number : null} busy={busyAction} onCancel={() => setRevertConfirmOpen(false)} onConfirm={() => void handleRevert()} />
-      <ReplenishDeleteConfirmModalV2 target={deleteConfirmOpen && order ? { number: order.number, storeName: order.storeName, linkedTransferNumber: order.linkedTransferNumber ?? order.linkedTransferDraftNumber ?? null } : null} busy={busyAction} onCancel={() => setDeleteConfirmOpen(false)} onConfirm={() => void handleDelete()} />
+      <ReplenishDeleteConfirmModalV2 target={deleteConfirmOpen && order ? { number: order.number, storeName: order.storeName } : null} busy={busyAction} onCancel={() => setDeleteConfirmOpen(false)} onConfirm={() => void handleDelete()} />
     </>
   );
 }
