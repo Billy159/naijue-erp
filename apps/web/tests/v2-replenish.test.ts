@@ -322,7 +322,7 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.match(listSrc, /全选全部待处理未打印单/);
   assert.match(listSrc, /创建时间/);
   assert.match(listSrc, /createdAt/);
-  assert.doesNotMatch(listSrc, /自动打印|单据日期|businessDate/);
+  assert.doesNotMatch(listSrc, /自动打印|单据日期|业务日期|businessDate/);
   assert.ok(!/(?:批量填单号|填单号完成|确认批量填单号)\s*\(\$\{/.test(listSrc), 'ReplenishListV2 batch ship buttons must not embed dynamic counts in button labels');
   assert.ok(listSrc.includes("header: '营业员'"), 'ReplenishListV2 staff column header must be 营业员');
   assert.ok(listSrc.includes('Message.success') && !/<UiAlertBar[^>]*tone="success"/.test(listSrc), 'ReplenishListV2 must use floating Message.success toast instead of green success banner');

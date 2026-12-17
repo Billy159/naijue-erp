@@ -360,8 +360,8 @@ export function ReplenishListV2(p: {
           {...(changed ? { actionHint: '筛选条件已修改，点击「查询」更新列表' } : {})}
           fields={[
             {
-              key: 'date', label: '业务日期', active: Boolean(draft.startDate || draft.endDate),
-              render: id => <UiDateRange id={id} label="业务日期" start={draft.startDate ?? ''} end={draft.endDate ?? ''} onChange={(s, e) => setDraft(d => ({ ...d, startDate: s || null, endDate: e || null }))} />,
+              key: 'date', label: '创建时间', active: Boolean(draft.startDate || draft.endDate),
+              render: id => <UiDateRange id={id} label="创建时间" start={draft.startDate ?? ''} end={draft.endDate ?? ''} onChange={(s, e) => setDraft(d => ({ ...d, startDate: s || null, endDate: e || null }))} />,
             },
             {
               key: 'product', label: '商品', active: Boolean(draft.productId),
