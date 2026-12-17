@@ -171,7 +171,12 @@ export function SalesReadBodyV2(p: {
     p.data.stockBasis === 'CUTOFF_HISTORY',
     p.data.historicalHallDiffersFromCurrent,
   );
-  const typeDisplay = h.businessType === 'SALE' ? '销售' : pureReturn ? '退货' : '退货/换货';
+  const hasNegLine = d.lines.some(r => /^-[1-9]\d*$/.test(r.quantity.trim()));
+  const hasPosLine = d.lines.some(r => /^[1-9]\d*$/.test(r.quantity.trim()));
+  const displayKind = h.businessType === 'SALE'
+    ? (hasNegLine ? (hasPosLine ? 'MIXED' : 'RETURN') : 'SALE')
+    : (hasPosLine ? 'MIXED' : (pureReturn || hasNegLine ? 'RETURN' : (h.businessType === 'EXCHANGE' ? 'MIXED' : 'RETURN')));
+  const typeDisplay = displayKind === 'SALE' ? '销售' : displayKind === 'RETURN' ? '退货' : '销售含退';
   const orderDiscountMinor = BigInt(h.orderDiscount);
   const showRoundOffRead = h.businessType === 'SALE' && orderDiscountMinor > 0n;
   const showStockCol = h.status === 'DRAFT';
@@ -192,7 +197,7 @@ export function SalesReadBodyV2(p: {
           </div>
           <div className="td-meta-field sales-span-3">
             <span className="td-meta-label">业务类型</span>
-            <div className={`td-ro-val${h.businessType !== 'SALE' ? ' sales-neg-num' : ''}`}>{typeDisplay}</div>
+            <div className={`td-ro-val${displayKind !== 'SALE' ? ' sales-neg-num' : ''}`}>{typeDisplay}</div>
           </div>
           <div className="td-meta-field sales-span-5">
             <span className="td-meta-label">营业员</span>
@@ -323,7 +328,7 @@ export function SalesReadBodyV2(p: {
         <div className="td-matrix-pane">
           <div className="td-section-bar">
             <div className="td-section-title">
-              <strong>{h.businessType === 'SALE' ? '销售明细' : pureReturn ? '退货明细' : '退换货明细'}</strong>
+              <strong>{displayKind === 'SALE' ? '销售明细' : displayKind === 'RETURN' ? '退货明细' : '销售含退明细'}</strong>
               <span className="td-section-sub">
                 共 {d.lines.length} 条{showStockCol && n.warehouseName ? ` · 库存按「${n.warehouseName}」` : ''}
               </span>

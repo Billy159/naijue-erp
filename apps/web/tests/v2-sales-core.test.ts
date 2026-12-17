@@ -522,9 +522,9 @@ test('batch approve impact description & list cell formatting for sale / pure re
   assert.equal(formatSalesBusinessTypeCell(saleRow), '销售');
   assert.equal(formatSalesBusinessTypeCell(retRow), '退货');
   assert.equal(formatSalesBusinessTypeCell(importedRetRow), '退货');
-  assert.equal(formatSalesBusinessTypeCell(mixRow), '退换货');
-  assert.equal(formatSalesBusinessTypeCell(saleWithReturnRow), '退换货');
-  assert.equal(formatSalesBusinessTypeCell(returnWithOutgoingOnly), '退换货');
+  assert.equal(formatSalesBusinessTypeCell(mixRow), '销售含退');
+  assert.equal(formatSalesBusinessTypeCell(saleWithReturnRow), '销售含退');
+  assert.equal(formatSalesBusinessTypeCell(returnWithOutgoingOnly), '销售含退');
 
   assert.equal(formatSalesListQtyCell(saleRow), '5');
   assert.equal(formatSalesListQtyCell(retRow), '-2');
