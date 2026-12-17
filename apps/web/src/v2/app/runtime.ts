@@ -1,6 +1,6 @@
 import { createAuthHttpClient } from '../../authentication/http-client.ts';
 import { AuthenticationController, readContextAuthenticationLifecycle } from '../../authentication/model.ts';
-import { clearCatalogBootstrapMemory, ensureCatalogBootstrap } from '../../catalog/bootstrap-client.ts';
+import { clearCatalogBootstrapMemory, ensureCatalogBootstrap, getCatalogBootstrapSnapshot } from '../../catalog/bootstrap-client.ts';
 import { clearAllDocumentListSwrSnapshots } from '../../documents/list-swr-cache.ts';
 import { ReadContext } from '../../loading/read-scope.ts';
 import type { HttpQueryOptions } from '../../transport/http-query.ts';
@@ -8,7 +8,8 @@ import type { HttpQueryOptions } from '../../transport/http-query.ts';
 type PrefetchedSessionBox = Promise<{ readonly ok: true; readonly r: Response } | { readonly ok: false; readonly e: unknown }>;
 interface PrefetchedRouteEntry { readonly url: string; readonly body: string; readonly promise: PrefetchedSessionBox; accountId?: string; sessionRevision?: string }
 interface PrefetchedCatalogEntry { readonly stamp: string | null; readonly promise: PrefetchedSessionBox; accountId?: string; sessionRevision?: string }
-const NON_MUTATING_POST_RE = /\/(?:query|by-id|list|meta|sku-matrix|resolve|search|workspace|product-stock)(?:\?|$)/;
+const NON_MUTATING_POST_RE = /\/(?:query|by-id|list|meta|sku-matrix|resolve|search|workspace|product-stock|prepare-create|prepare-existing|candidates)(?:\?|$)/;
+const CATALOG_MUTATION_RE = /\/(?:products\/v2\/commands|products\/media\/uploads|catalogue\/|organization\/|dictionary)/;
 
 function clearBootstrapPrefetches(): void {
   const g = globalThis as { __njSessionPrefetch?: unknown; __njCatalogPrefetch?: unknown; __njRoutePrefetch?: PrefetchedRouteEntry };
@@ -25,6 +26,8 @@ export function createV2Session(options: HttpQueryOptions) {
   let mutationEpoch = 0;
   let activeAccountId: string | null = null;
   let initialResolvePending = true;
+  let catalogDeferTimer: ReturnType<typeof setTimeout> | null = null;
+  const cancelCatalogDefer = () => { if (catalogDeferTimer !== null) { clearTimeout(catalogDeferTimer); catalogDeferTimer = null; } };
   const listeners = new Set<() => void>();
   const publish = () => {
     for (const listener of [...listeners]) {
@@ -47,12 +50,13 @@ export function createV2Session(options: HttpQueryOptions) {
     const isMutation = method !== 'GET' && method !== 'HEAD' && !NON_MUTATING_POST_RE.test(input);
     const pending = options.fetch(input, init);
     if (!isMutation) return pending;
+    const shouldRefreshCatalog = CATALOG_MUTATION_RE.test(input);
     initialResolvePending = false;
     clearBootstrapPrefetches();
     return pending.finally(() => {
       mutationEpoch++;
       clearAllDocumentListSwrSnapshots();
-      if (activeAccountId) void ensureCatalogBootstrap(http, activeAccountId, true);
+      if (activeAccountId && shouldRefreshCatalog) void ensureCatalogBootstrap(http, activeAccountId, true);
       publish();
     });
   };
@@ -67,10 +71,12 @@ export function createV2Session(options: HttpQueryOptions) {
   const auth = new AuthenticationController({
     client: createAuthHttpClient(http),
     onIdentityChange(change) {
+      cancelCatalogDefer();
       const prevAccountId = activeAccountId;
       const nextAccountId = change.principal?.accountId ?? null;
+      const mustChangePassword = change.principal?.mustChangePassword === true;
       activeAccountId = nextAccountId;
-      if (change.reason === 'identity' && nextAccountId && initialResolvePending) {
+      if (change.reason === 'identity' && nextAccountId && !mustChangePassword && initialResolvePending) {
         initialResolvePending = false;
         const g = globalThis as { __njRoutePrefetch?: PrefetchedRouteEntry; __njCatalogPrefetch?: PrefetchedCatalogEntry };
         if (g.__njRoutePrefetch) { g.__njRoutePrefetch.accountId = nextAccountId; g.__njRoutePrefetch.sessionRevision = change.sessionRevision; }
@@ -86,8 +92,17 @@ export function createV2Session(options: HttpQueryOptions) {
       baseLifecycle(change);
       generation++;
       forbidden = false;
-      if (nextAccountId) {
-        void ensureCatalogBootstrap(http, nextAccountId, false, change.sessionRevision);
+      if (nextAccountId && !mustChangePassword) {
+        const hasWarmOrPrefetch = Boolean(getCatalogBootstrapSnapshot(nextAccountId) || (globalThis as { __njCatalogPrefetch?: PrefetchedCatalogEntry }).__njCatalogPrefetch);
+        if (hasWarmOrPrefetch) {
+          void ensureCatalogBootstrap(http, nextAccountId, false, change.sessionRevision);
+        } else {
+          catalogDeferTimer = setTimeout(() => {
+            catalogDeferTimer = null;
+            if (activeAccountId === nextAccountId) void ensureCatalogBootstrap(http, nextAccountId, false, change.sessionRevision);
+          }, 800);
+          (catalogDeferTimer as { unref?: () => void }).unref?.();
+        }
       }
       publish();
     },
@@ -108,6 +123,7 @@ export function createV2Session(options: HttpQueryOptions) {
       await auth.resolveSession();
     },
     onAccessFailure(error: { readonly kind: string }): void {
+      cancelCatalogDefer();
       initialResolvePending = false;
       clearBootstrapPrefetches();
       clearAllDocumentListSwrSnapshots();
@@ -121,6 +137,7 @@ export function createV2Session(options: HttpQueryOptions) {
       }
     },
     dispose(): void {
+      cancelCatalogDefer();
       initialResolvePending = false;
       clearBootstrapPrefetches();
       listeners.clear();

@@ -46,7 +46,7 @@ test('production build emits unified V2 index.html, v2.html, replenish-mobile.ht
       assert.ok(html.includes('/assets/test-verify/v2.js'), `Expected ${htmlName} to reference build-scoped v2.js for retained-asset fallback`);
       assert.ok(!html.includes('/assets/immutable/'), `${htmlName} must keep build-scoped /assets/<buildId>/ URLs so nginx @retained_assets prevents cross-release chunk 404s`);
       assert.ok(html.includes('nj-instant-shell') && !html.includes('nj-startup-card'), `Expected ${htmlName} to render instant workbench shell without blocking splash card`);
-      assert.ok(html.includes('__njSessionPrefetch') && html.includes('__njCatalogPrefetch'), `Expected ${htmlName} to start parallel session & catalog preflight in <head>`);
+      assert.ok(html.includes('__njSessionPrefetch') && html.includes('if(st){window.__njCatalogPrefetch='), `Expected ${htmlName} to guard catalog preflight behind activeStamp so logged-out/cold loads avoid wasted 401/bandwidth contention`);
       assert.ok(!html.includes('source-styles/'), `${htmlName} must not load retired legacy source-styles/`);
     }
 

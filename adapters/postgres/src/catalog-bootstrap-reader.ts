@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   CatalogBootstrapProductRecord,
   CatalogBootstrapQueryInput,
@@ -21,6 +22,13 @@ interface CachedCatalogProjection {
   readonly fits: readonly string[];
   readonly products: readonly CatalogBootstrapProductRecord[];
   readonly allWarehouses: readonly CatalogBootstrapWarehouseRecord[];
+}
+type CatalogPayloadBody = Omit<Extract<CatalogBootstrapResponse, { readonly unchanged: false }>, "unchanged" | "stamp">;
+interface CachedCatalogEnvelope { readonly stamp: string; readonly payload: CatalogPayloadBody }
+
+export function computeCatalogContentStamp(cacheKey: string, payload: CatalogPayloadBody): string {
+  const hash16 = createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 16);
+  return `h:${hash16}|${cacheKey}`;
 }
 
 function intern(dict: string[], map: Map<string, number>, raw: unknown): number {
@@ -180,13 +188,12 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
         const opRole = effectiveOperationalRole(fastIdentity);
         const canSeeSupplyChain = hasAnyStaffRole(fastIdentity, "ADMIN", "WAREHOUSE");
         const isSp = opRole === "SALESPERSON";
-        const domains = isSp ? (["CATALOG", "PHOTOS", "TRANSFERS"] as const) : (["CATALOG", "PHOTOS"] as const);
+        const domains = isSp ? (["CATALOG", "TRANSFERS"] as const) : (["CATALOG"] as const);
         const cacheKey = isSp ? `sc:${canSeeSupplyChain ? 1 : 0}:sp:${fastIdentity.hallId ?? ""}` : `sc:${canSeeSupplyChain ? 1 : 0}:all`;
-        const fastHit = this.#mvccCache.tryGetFast<Omit<Extract<CatalogBootstrapResponse, { unchanged: false }>, "unchanged" | "stamp">>(domains, "cb:payload", cacheKey);
+        const fastHit = this.#mvccCache.tryGetFast<CachedCatalogEnvelope>(domains, "cb:payload", cacheKey);
         if (fastHit) {
-          const clientStamp = `${fastHit.stamp}|${cacheKey}`;
-          if (input.ifNoneMatchStamp === clientStamp) return { unchanged: true, stamp: clientStamp };
-          return { unchanged: false, stamp: clientStamp, ...fastHit.value };
+          if (input.ifNoneMatchStamp === fastHit.value.stamp) return { unchanged: true, stamp: fastHit.value.stamp };
+          return { unchanged: false, stamp: fastHit.value.stamp, ...fastHit.value.payload };
         }
       }
     }
@@ -205,24 +212,18 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
       const opRole = effectiveOperationalRole(identity);
       const canSeeSupplyChain = hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE");
       const isSp = opRole === "SALESPERSON";
-      const domains = isSp ? (["CATALOG", "PHOTOS", "TRANSFERS"] as const) : (["CATALOG", "PHOTOS"] as const);
+      const domains = isSp ? (["CATALOG", "TRANSFERS"] as const) : (["CATALOG"] as const);
       const cacheKey = isSp ? `sc:${canSeeSupplyChain ? 1 : 0}:sp:${identity.hallId ?? ""}` : `sc:${canSeeSupplyChain ? 1 : 0}:all`;
 
-      const probe = this.#mvccCache ? await this.#mvccCache.probe(query, domains) : null;
-      const clientStamp = probe ? `${probe.stamp}|${cacheKey}` : "";
-      if (clientStamp && input.ifNoneMatchStamp === clientStamp) {
-        return { unchanged: true, stamp: clientStamp };
-      }
-
-      const computePayload = async () => {
+      const computeEnvelope = async (): Promise<CachedCatalogEnvelope> => {
         const baseKey = `sc:${canSeeSupplyChain ? 1 : 0}`;
         const base = this.#mvccCache
-          ? await this.#mvccCache.getOrCompute(query, ["CATALOG", "PHOTOS"], "cb:base", baseKey, () => this.#buildCatalogProjection(query, canSeeSupplyChain), 4)
+          ? await this.#mvccCache.getOrCompute(query, ["CATALOG"], "cb:base", baseKey, () => this.#buildCatalogProjection(query, canSeeSupplyChain), 4)
           : await this.#buildCatalogProjection(query, canSeeSupplyChain);
         const transferWarehouseIds = isSp
           ? (identity.hallId ? await this.#readSalespersonTransferWarehouseIds(query, identity.hallId) : [])
           : undefined;
-        return {
+        const payload: CatalogPayloadBody = {
           canSeeSupplyChain,
           categories: base.categories,
           seasons: base.seasons,
@@ -233,12 +234,14 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
           warehouses: base.allWarehouses,
           ...(transferWarehouseIds !== undefined ? { transferWarehouseIds } : {}),
         };
+        return { stamp: computeCatalogContentStamp(cacheKey, payload), payload };
       };
 
-      const payload = this.#mvccCache
-        ? await this.#mvccCache.getOrCompute(query, domains, "cb:payload", cacheKey, computePayload, 32)
-        : await computePayload();
-      return { unchanged: false, stamp: clientStamp || `uncached:${Date.now()}|${cacheKey}`, ...payload };
+      const envelope = this.#mvccCache
+        ? await this.#mvccCache.getOrCompute(query, domains, "cb:payload", cacheKey, computeEnvelope, 32)
+        : await computeEnvelope();
+      if (input.ifNoneMatchStamp === envelope.stamp) return { unchanged: true, stamp: envelope.stamp };
+      return { unchanged: false, stamp: envelope.stamp, ...envelope.payload };
     });
   }
 }
