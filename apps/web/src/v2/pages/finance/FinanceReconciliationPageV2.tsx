@@ -5,7 +5,7 @@ import type { FinancePartyKind } from '../../../../../../packages/domain/src/fin
 import { PARTY_KIND_LABELS, createFinanceHttpClient, formatMoney, formatSignedBalance, isDefiniteFinanceWriteFailure, todayIso } from '../../../finance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, UiSwitch, type UiDataColumn, type UiFilterChoice } from '../../ui/index.ts';
-import { buildDebtFinalDirection, classifyDebtDisplay, clearPendingDebtKey, formatDebtExportAmount, formatExactMoney, formatPlainMoneyExact, formatSignedExactPlain, getOrCreatePendingDebtKey, isDebtPayableDirection, isZeroDecimal, negateDecimal, parseExactMoneyMinor, resolveCrossModuleHash, toMinorBig, type ReconciliationRouteState } from './finance-v2-core.ts';
+import { buildDebtFinalDirection, classifyDebtDisplay, clearPendingDebtKey, formatDebtExportAmount, formatExactMoney, formatExactQuantity, formatPlainMoneyExact, formatSignedExactPlain, getOrCreatePendingDebtKey, isDebtPayableDirection, isZeroDecimal, negateDecimal, parseExactInt, parseExactMoneyMinor, resolveCrossModuleHash, toMinorBig, type ReconciliationRouteState } from './finance-v2-core.ts';
 import { FinanceKpiStrip, FinanceSingleFilterSelect, FinanceTabs, buildPartyChoices, dispatchFinanceError, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useAbortableRef, useExportGuard, useFinanceNotice, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
 import { FinanceDebtDrawerV2, type DebtEditingTarget } from './FinanceDebtDrawerV2.tsx';
 
@@ -17,7 +17,7 @@ interface SelectedPartyTarget { readonly partyKind: FinancePartyKind; readonly p
 type StatementDisplayRow =
   | { readonly kind: 'opening'; readonly key: 'OPENING'; readonly openMinor: bigint; readonly dateLabel: string }
   | { readonly kind: 'entry'; readonly key: string; readonly rowIndex: number; readonly entry: PartyStatementEntry }
-  | { readonly kind: 'total'; readonly key: 'TOTAL'; readonly totalEntries: number; readonly dueTotal: bigint; readonly paidTotal: bigint; readonly discTotal: bigint; readonly totalChangeMinor: bigint; readonly closeMinor: bigint };
+  | { readonly kind: 'total'; readonly key: 'TOTAL'; readonly totalEntries: number; readonly qtyTotal: string | null; readonly dueTotal: bigint; readonly paidTotal: bigint; readonly discTotal: bigint; readonly totalChangeMinor: bigint; readonly closeMinor: bigint };
 
 export function FinanceReconciliationPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<ReconciliationRouteState>) {
   const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]);
@@ -304,9 +304,9 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
     const full = await client.queryPartyStatement({ partyKind: selectedParty.partyKind, partyId: selectedParty.partyId, dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null, hideCashSettled, page: 1, pageSize: 0 });
     const isSup = full.partyKind === 'SUPPLIER', openStr = isSup ? negateDecimal(full.openingNetReceivable) : full.openingNetReceivable;
     await exportFinanceXlsx([
-      ['序号', '日期', '单据类型', '单据编号', '归属', '备注', isSup ? '应付' : '应收', isSup ? '已付' : '已收', '抹零', '本笔增减', '余额'],
-      ['—', applied.dateFrom || '期初', '期初余额', '', '期初结转', '', '', '', '', '—', openStr],
-      ...full.entries.map((e, i) => [String(i + 1), e.businessDate, STATEMENT_LABELS[e.sourceKind], e.number, e.scopeLabel ?? e.summary, e.note ?? '', isZeroDecimal(e.dueDelta) ? '' : (e.dueDelta ?? ''), isZeroDecimal(e.paidDelta) ? '' : (e.paidDelta ?? ''), isZeroDecimal(e.discountAmount) ? '' : e.discountAmount, formatSignedExactPlain(isSup ? -toMinorBig(e.netDelta) : toMinorBig(e.netDelta)), isSup ? negateDecimal(e.runningNetReceivable) : e.runningNetReceivable]),
+      ['序号', '日期', '单据类型', '单据编号', '数量', '归属', '备注', isSup ? '应付' : '应收', isSup ? '已付' : '已收', '抹零', '本笔增减', '余额'],
+      ['—', applied.dateFrom || '期初', '期初余额', '', '', '期初结转', '', '', '', '', '—', openStr],
+      ...full.entries.map((e, i) => [String(i + 1), e.businessDate, STATEMENT_LABELS[e.sourceKind], e.number, e.quantity ?? '', e.scopeLabel ?? e.summary, e.note ?? '', isZeroDecimal(e.dueDelta) ? '' : (e.dueDelta ?? ''), isZeroDecimal(e.paidDelta) ? '' : (e.paidDelta ?? ''), isZeroDecimal(e.discountAmount) ? '' : e.discountAmount, formatSignedExactPlain(isSup ? -toMinorBig(e.netDelta) : toMinorBig(e.netDelta)), isSup ? negateDecimal(e.runningNetReceivable) : e.runningNetReceivable]),
     ], `${full.partyName}${isSup ? '应付明细账' : '应收明细账'}`, `${full.partyName}_${isSup ? '应付明细账' : '应收明细账'}_${todayIso()}.xlsx`);
   }) : undefined;
 
@@ -372,7 +372,7 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
     if (statement) {
       if (displayedPage === 1) stmtRows.push({ kind: 'opening', key: 'OPENING', openMinor, dateLabel: applied.dateFrom || '期初' });
       statement.entries.forEach((entry, idx) => stmtRows.push({ kind: 'entry', key: `${entry.businessDate}-${entry.number}-${idx}`, rowIndex: rowOffset + idx + 1, entry }));
-      if (statement.entries.length > 0 || displayedPage === 1) stmtRows.push({ kind: 'total', key: 'TOTAL', totalEntries, dueTotal, paidTotal, discTotal, totalChangeMinor, closeMinor });
+      if (statement.entries.length > 0 || displayedPage === 1) stmtRows.push({ kind: 'total', key: 'TOTAL', totalEntries, qtyTotal: statement.periodQuantityTotal ?? null, dueTotal, paidTotal, discTotal, totalChangeMinor, closeMinor });
     }
     const renderBal = (val: bigint) => {
       if (val === 0n) return <span className="fin-v2-muted">0.00</span>;
@@ -394,6 +394,15 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
         if (canOpen && e.sourceKind === 'PARTY_ADJUST') return <UiCellLink variant="number" onClick={() => void openEditDebt(e.documentId!)}>{e.number}</UiCellLink>;
         if (canOpen && e.sourceKind !== 'OPENING' && e.sourceKind !== 'PARTY_ADJUST') { const h = resolveCrossModuleHash(e.sourceKind, e.documentId, canViewPurchase); if (h) return <UiCellLink variant="number" onClick={() => navigateV2Hash(h)}>{e.number}</UiCellLink>; }
         return <span className="fin-v2-muted">{e.number}</span>;
+      } },
+      { key: 'qty', header: '数量', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => {
+        const raw = r.kind === 'entry' ? r.entry.quantity : r.kind === 'total' ? r.qtyTotal : null;
+        const q = parseExactInt(raw);
+        if (q === null) return '';
+        const txt = formatExactQuantity(raw);
+        if (q < 0n) return <span className="fin-v2-neg">{txt}</span>;
+        if (q === 0n && r.kind === 'entry') return <span className="fin-v2-muted">0</span>;
+        return txt;
       } },
       { key: 'scope', header: '归属', className: 'fin-v2-ellipsis-sm', cellTitle: r => (r.kind === 'entry' ? (r.entry.scopeLabel !== undefined ? r.entry.scopeLabel || '—' : r.entry.summary) : undefined), render: r => (r.kind === 'opening' ? '期初结转' : r.kind === 'total' ? `期间共 ${r.totalEntries} 笔业务` : (r.entry.scopeLabel !== undefined ? r.entry.scopeLabel || '—' : r.entry.summary)) },
       { key: 'note', header: '备注', className: 'fin-v2-wrap', cellTitle: r => (r.kind === 'entry' ? r.entry.note ?? undefined : undefined), render: r => (r.kind === 'opening' ? <span className="fin-v2-muted">—</span> : r.kind === 'total' ? '' : (r.entry.note || <span className="fin-v2-muted">—</span>)) },

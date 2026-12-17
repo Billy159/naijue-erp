@@ -1220,3 +1220,106 @@ test("finance query reader: CUTOFF_HISTORY sale with empty sales_settlement coun
   assert.ok(pmSql.includes("FROM naijue_erp.sales_header h"), "partyMovementsCte must query sales_header");
   assert.equal(pmSql.includes("stock_basis"), false, "partyMovementsCte must include CUTOFF_HISTORY sales alongside RUNTIME_LEDGER sales");
 });
+
+test("finance query reader: party statement attaches batched exact quantities for sales/purchases and computes full-period periodQuantityTotal", async () => {
+  const ID_S1 = "11111111-1111-4111-8111-111111111101";
+  const ID_S2 = "11111111-1111-4111-8111-111111111102";
+  const ID_S3 = "11111111-1111-4111-8111-111111111103";
+  const ID_S4 = "11111111-1111-4111-8111-111111111104";
+  const ID_P1 = "22222222-2222-4222-8222-222222222201";
+  const ID_P2 = "22222222-2222-4222-8222-222222222202";
+  const ID_BRIDGE = "22222222-2222-4222-8222-222222222299";
+  const purchaseLineParams: unknown[][] = [];
+
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string, params?: unknown[]) {
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.customer WHERE id")) {
+            return { rows: [{ id: ID_PARTY, code: "C-001", name: "测试客户" }] };
+          }
+          if (sql.includes("FROM naijue_erp.supplier WHERE id")) {
+            return { rows: [{ id: ID_PARTY, code: "S-001", name: "测试供应商" }] };
+          }
+          if (sql.includes("FROM party_movements") && params?.[0] === "CUSTOMER") {
+            return {
+              rows: [
+                { business_date: "2026-12-01", source_kind: "SALES", document_id: ID_S1, has_detail_page: true, number: "SA-001", summary: "销货单", scope_label: "杭州多立方", doc_note: null, amount: "1000.00", discount_amount: "0.00", settled_amount: "0.00", net_delta: "1000.00", sort_rank: 2 },
+                { business_date: "2026-12-02", source_kind: "SALES", document_id: ID_S2, has_detail_page: true, number: "SA-002", summary: "退货", scope_label: "杭州多立方（退货）", doc_note: null, amount: "300.00", discount_amount: "0.00", settled_amount: "0.00", net_delta: "-300.00", sort_rank: 2 },
+                { business_date: "2026-12-03", source_kind: "SALES", document_id: ID_S3, has_detail_page: true, number: "SA-003", summary: "换货", scope_label: "杭州多立方（换货）", doc_note: null, amount: "0.00", discount_amount: "0.00", settled_amount: "100.00", net_delta: "0.00", sort_rank: 2 },
+                { business_date: "2026-12-04", source_kind: "SALES", document_id: ID_S4, has_detail_page: true, number: "SA-004", summary: "现结销货", scope_label: "杭州多立方", doc_note: null, amount: "200.00", discount_amount: "0.00", settled_amount: "200.00", net_delta: "0.00", sort_rank: 2 },
+                { business_date: "2026-12-05", source_kind: "RECEIPT", document_id: ID_DOC, has_detail_page: true, number: "SK-001", summary: "收款", scope_label: "微信", doc_note: null, amount: "500.00", discount_amount: "0.00", settled_amount: "500.00", net_delta: "-500.00", sort_rank: 3 },
+              ],
+            };
+          }
+          if (sql.includes("FROM party_movements") && params?.[0] === "SUPPLIER") {
+            return {
+              rows: [
+                { business_date: "2026-12-01", source_kind: "PURCHASE", document_id: ID_P1, has_detail_page: true, number: "PO-001", summary: "采购进货", scope_label: "总仓", doc_note: null, amount: "5000.00", discount_amount: "0.00", settled_amount: "0.00", net_delta: "-5000.00", sort_rank: 1 },
+                { business_date: "2026-12-02", source_kind: "PURCHASE", document_id: ID_P2, has_detail_page: true, number: "PO-002", summary: "采购退货", scope_label: "总仓（退货）", doc_note: null, amount: "900.00", discount_amount: "0.00", settled_amount: "0.00", net_delta: "900.00", sort_rank: 1 },
+                { business_date: "2026-12-03", source_kind: "PURCHASE", document_id: ID_BRIDGE, has_detail_page: false, number: "PO-OLD", summary: "采购进货（历史桥接）", scope_label: "总仓", doc_note: null, amount: "400.00", discount_amount: "0.00", settled_amount: "0.00", net_delta: "-400.00", sort_rank: 1 },
+                { business_date: "2026-12-04", source_kind: "PAYMENT", document_id: ID_DOC, has_detail_page: true, number: "FK-001", summary: "付款", scope_label: "工行", doc_note: null, amount: "2000.00", discount_amount: "0.00", settled_amount: "2000.00", net_delta: "2000.00", sort_rank: 3 },
+              ],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.sales_line")) {
+            const ids = new Set((params?.[0] as string[]) ?? []);
+            return {
+              rows: [
+                { doc_id: ID_S1, qty: "12" },
+                { doc_id: ID_S2, qty: "-5" },
+                { doc_id: ID_S3, qty: "0" },
+                { doc_id: ID_S4, qty: "3" },
+              ].filter(r => ids.has(r.doc_id)),
+            };
+          }
+          if (sql.includes("FROM naijue_erp.purchase_line")) {
+            purchaseLineParams.push((params?.[0] as unknown[]) ?? []);
+            const ids = new Set((params?.[0] as string[]) ?? []);
+            return {
+              rows: [
+                { doc_id: ID_P1, qty: "100" },
+                { doc_id: ID_P2, qty: "-18" },
+              ].filter(r => ids.has(r.doc_id)),
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  // Customer statement with all entries: 12 + (-5) + 0 + 3 = 10
+  const custAll = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "CUSTOMER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31", page: 1, pageSize: 50 },
+    new AbortController().signal,
+  );
+  assert.deepEqual(custAll.entries.map(e => e.quantity), ["12", "-5", "0", "3", null]);
+  assert.equal(custAll.periodQuantityTotal, "10");
+
+  // hideCashSettled filters out zero-delta settled SA-003 (qty 0) and SA-004 (qty 3) -> 12 + (-5) = 7
+  const custFiltered = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "CUSTOMER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31", hideCashSettled: true, page: 1, pageSize: 50 },
+    new AbortController().signal,
+  );
+  assert.deepEqual(custFiltered.entries.map(e => e.quantity), ["12", "-5", null]);
+  assert.equal(custFiltered.periodQuantityTotal, "7");
+
+  // Supplier statement: PO-001 (100), PO-002 (-18), bridge-only PO-OLD (null, excluded from purchase_line lookup), FK-001 (null) -> 82
+  const supStmt = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31" },
+    new AbortController().signal,
+  );
+  assert.deepEqual(supStmt.entries.map(e => e.quantity), ["100", "-18", null, null]);
+  assert.equal(supStmt.periodQuantityTotal, "82");
+  assert.deepEqual(purchaseLineParams[0], [ID_P1, ID_P2]);
+});

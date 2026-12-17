@@ -65,6 +65,18 @@ export function resolveCrossModuleHash(kind: FinanceCrossLinkKind, id: string | 
 }
 
 const EXACT_MONEY_RE = /^(-)?(\d+)(?:\.(\d{1,2}))?$/;
+const EXACT_INT_RE = /^-?\d+$/;
+export const parseExactInt = (raw: string | undefined | null): bigint | null => {
+  if (!raw) return null;
+  const t = raw.trim();
+  return EXACT_INT_RE.test(t) ? BigInt(t) : null;
+};
+export const formatExactQuantity = (raw: string | undefined | null): string => {
+  const n = parseExactInt(raw);
+  if (n === null) return '';
+  const abs = n < 0n ? -n : n;
+  return `${n < 0n ? '-' : ''}${abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+};
 export const parseExactMoneyMinor = (raw: string): bigint | null => { const m = EXACT_MONEY_RE.exec(raw.trim()); return m ? (m[1] ? -1n : 1n) * (BigInt(m[2]!) * 100n + BigInt((m[3] ?? '').padEnd(2, '0'))) : null; };
 export const toMinorBig = (s: string | undefined | null): bigint => parseExactMoneyMinor(s ?? '0') ?? 0n;
 export const absBigInt = (v: bigint): bigint => (v < 0n ? -v : v);

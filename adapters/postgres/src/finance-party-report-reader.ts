@@ -191,17 +191,64 @@ export async function queryFinancePartyStatement(
     });
   }
 
+  const salesIds = Array.from(new Set(allEntries.filter(e => e.sourceKind === "SALES" && e.documentId).map(e => e.documentId!)));
+  const purchaseIds = Array.from(new Set(allEntries.filter(e => e.sourceKind === "PURCHASE" && e.hasDetailPage !== false && e.documentId).map(e => e.documentId!)));
+  const qtyMap = new Map<string, string>();
+  const parseQtyText = (v: unknown): string | null => {
+    if (v === null || v === undefined) return null;
+    const s = String(v).trim();
+    return /^-?\d+$/.test(s) ? s : null;
+  };
+  if (salesIds.length > 0) {
+    const sq = await query(
+      `SELECT l.sales_id AS doc_id, SUM(l.quantity::numeric)::text AS qty
+       FROM naijue_erp.sales_line l
+       WHERE l.sales_id = ANY($1::uuid[]) AND l.is_current
+       GROUP BY l.sales_id`,
+      [salesIds],
+    );
+    for (const row of sq.rows) {
+      const qt = parseQtyText(row.qty);
+      if (row.doc_id && qt !== null) qtyMap.set(`SALES:${String(row.doc_id)}`, qt);
+    }
+  }
+  if (purchaseIds.length > 0) {
+    const pq = await query(
+      `SELECT l.purchase_id AS doc_id, SUM(l.quantity::numeric)::text AS qty
+       FROM naijue_erp.purchase_line l
+       WHERE l.purchase_id = ANY($1::uuid[]) AND l.is_current
+       GROUP BY l.purchase_id`,
+      [purchaseIds],
+    );
+    for (const row of pq.rows) {
+      const qt = parseQtyText(row.qty);
+      if (row.doc_id && qt !== null) qtyMap.set(`PURCHASE:${String(row.doc_id)}`, qt);
+    }
+  }
+  let periodQty = 0n;
+  let hasAnyQty = false;
+  const enrichedEntries: PartyStatementEntry[] = allEntries.map(entry => {
+    const canHaveQty = entry.documentId && (entry.sourceKind === "SALES" || (entry.sourceKind === "PURCHASE" && entry.hasDetailPage !== false));
+    const quantity = canHaveQty ? (qtyMap.get(`${entry.sourceKind}:${entry.documentId}`) ?? null) : null;
+    if (quantity !== null) {
+      periodQty += BigInt(quantity);
+      hasAnyQty = true;
+    }
+    return { ...entry, quantity };
+  });
+
   const pageSize = q.pageSize ?? 200, requestedPage = q.page ?? 1;
-  const maxPage = pageSize === 0 ? 1 : Math.max(1, Math.ceil(allEntries.length / pageSize));
+  const maxPage = pageSize === 0 ? 1 : Math.max(1, Math.ceil(enrichedEntries.length / pageSize));
   const page = pageSize === 0 ? 1 : Math.min(requestedPage, maxPage);
-  const entries = pageSize === 0 ? allEntries : allEntries.slice((page - 1) * pageSize, page * pageSize);
+  const entries = pageSize === 0 ? enrichedEntries : enrichedEntries.slice((page - 1) * pageSize, page * pageSize);
 
   return {
     partyKind: q.partyKind, partyId: q.partyId, partyCode: String(party.code), partyName: String(party.name),
     openingNetReceivable: formatMinorMoney(opening), periodIncreaseDebt: formatMinorMoney(periodIncreaseDebt),
     periodSettled: formatMinorMoney(periodSettled), periodDueTotal: formatMinorMoney(periodDueTotal),
     periodPaidTotal: formatMinorMoney(periodPaidTotal), periodDiscountTotal: formatMinorMoney(periodDiscountTotal),
+    periodQuantityTotal: hasAnyQty ? periodQty.toString() : null,
     periodNetDelta: formatMinorMoney(running - opening), closingNetReceivable: formatMinorMoney(running),
-    totalEntries: allEntries.length, page, pageSize, entries,
+    totalEntries: enrichedEntries.length, page, pageSize, entries,
   };
 }
