@@ -90,6 +90,7 @@ test('unified redesign guard: no custom grey inputs, no summary strip, 3-tab dra
   const mediaSrc = fs.readFileSync(path.join(prodDir, 'ProductMediaPanelsV2.tsx'), 'utf8');
 
   assert.ok(!cssSrc.includes('.nj-prod-input'), 'custom grey .nj-prod-input must stay deleted');
+  assert.ok(cssSrc.includes('.nj-prod-form-surface .nj-filter-control > .arco-input'), 'bare allowClear={false} UiFilterInput must get white-bg 1px border in modals and drawer');
   assert.ok(!drawerSrc.includes('nj-prod-summary-strip'), 'redundant summary strip must stay deleted');
   assert.ok(drawerSrc.includes('UiMoneyInput') && drawerSrc.includes('UiSwitch') && drawerSrc.includes('UiSegmented'), 'drawer must reuse public V2 controls');
   assert.ok(panelsSrc.includes('UiSwitch') && !panelsSrc.includes('UiCheckbox'), 'dictionary modal must use UiSwitch');
