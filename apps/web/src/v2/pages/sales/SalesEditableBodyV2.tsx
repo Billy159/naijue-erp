@@ -19,6 +19,7 @@ import {
   type UiProductSearchPageResult,
 } from '../../ui/index.ts';
 import { groupSalesRetouchedImages } from './adapters.ts';
+import { readCatalogProductDetailFast, useCatalogBootstrapSnapshot } from '../../ui/use-catalog-bootstrap.ts';
 import { SalesEditableHeaderMetaV2, type SalesHeaderFieldErrors } from './SalesEditableHeaderMetaV2.tsx';
 import { SalesEditableRowModalsV2, type SalesSpecMergePrompt } from './SalesEditableRowModalsV2.tsx';
 import type {
@@ -218,6 +219,7 @@ export function SalesEditableBodyV2(p: {
     return () => ctrl.abort();
   }, [m, p.session.scope, groupIdsWanted, groupRetry, p.denied]);
 
+  const catalogSnap = useCatalogBootstrapSnapshot(p.session.scope.identity.accountId);
   const showEntrySupplier = canViewProductSupplier(p.session.scope.identity);
   const showEntryYear = canViewProductYear(p.session.scope.identity);
 
@@ -247,6 +249,10 @@ export function SalesEditableBodyV2(p: {
 
   const readEntryProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
+    if (catalogSnap) {
+      const fast = await readCatalogProductDetailFast(catalogSnap, id, p.productReader, p.session.scope, signal, showEntrySupplier, showEntryYear, groupSalesRetouchedImages);
+      if (fast) return fast;
+    }
     const req = { parameters: { productId: id }, signal, identity: p.session.scope.identity, routeInstanceId: p.session.scope.routeInstanceId, entityId: id };
     let accessErr: HttpQueryError | null = null;
     const safePart = async <T,>(task: Promise<T>): Promise<T | null> => {
@@ -284,7 +290,7 @@ export function SalesEditableBodyV2(p: {
       ...(photoGroups.length ? { photoGroups } : {}),
       ...(Object.keys(attrs).length ? { attributes: attrs } : {}),
     };
-  }, [p.productReader, p.session.scope, p.denied, showEntrySupplier, showEntryYear]);
+  }, [catalogSnap, p.productReader, p.session.scope, p.denied, showEntrySupplier, showEntryYear]);
 
   const entryProductChoices = useMemo<ProductChoice[]>(() => {
     const byId = new Map<string, ProductChoice>();

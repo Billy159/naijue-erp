@@ -45,3 +45,51 @@ test('createV2Session binds __njRoutePrefetch only to initial verified identity 
 
   session.dispose();
 });
+
+test('createV2Session skips catalog-bootstrap for mustChangePassword and non-catalog POSTs while refreshing on catalog mutations', async () => {
+  const accountA = '00000000-0000-4000-8000-000000000001';
+  const staffA = '00000000-0000-4000-8000-000000000011';
+  const hallA = '00000000-0000-4000-8000-000000000021';
+  let catalogCalls = 0;
+  let mustChange = true;
+  const session = createV2Session({
+    origin: 'https://1n5635n614.goho.co',
+    basePath: '/api',
+    fetch: async (input) => {
+      if (input.endsWith('/auth/session')) {
+        return new Response(JSON.stringify({
+          principal: { accountId: accountA, staffId: staffA, loginName: 'a', authVersion: 1, role: 'ADMIN', roles: ['ADMIN'], hallId: hallA, staffName: 'A', mustChangePassword: mustChange },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (input.endsWith('/catalog-bootstrap/query')) {
+        catalogCalls++;
+        return new Response(JSON.stringify({
+          unchanged: false, stamp: 'h:0123456789abcdef|sc:1:all', canSeeSupplyChain: true,
+          categories: [], seasons: [], suppliers: [], colors: [], fits: [], products: [], warehouses: [],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  await session.auth.resolveSession();
+  assert.equal(catalogCalls, 0);
+
+  // Regular authenticated session: prepare-create is non-mutating and sales/commands must NOT trigger catalog bootstrap
+  mustChange = false;
+  await session.auth.resolveSession();
+  const epochBefore = session.getAccessState().mutationEpoch;
+  await session.http.fetch('https://1n5635n614.goho.co/api/transfers/prepare-create', { method: 'POST', body: '{}' });
+  assert.equal(session.getAccessState().mutationEpoch, epochBefore);
+  assert.equal(catalogCalls, 0);
+
+  await session.http.fetch('https://1n5635n614.goho.co/api/sales/commands', { method: 'POST', body: '{}' });
+  assert.equal(session.getAccessState().mutationEpoch, epochBefore + 1);
+  assert.equal(catalogCalls, 0);
+
+  // Catalog mutation DOES trigger catalog bootstrap revalidation
+  await session.http.fetch('https://1n5635n614.goho.co/api/products/v2/commands', { method: 'POST', body: '{}' });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(catalogCalls, 1);
+
+  session.dispose();
+});

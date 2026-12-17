@@ -258,7 +258,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     + `var b=location.origin+${apiBaseJson},w=function(p){return p.then(function(r){return{ok:true,r:r}},function(e){return{ok:false,e:e}})};`
     + `window.__njSessionPrefetch=w(fetch(b+"/auth/session",{method:"GET",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json"}}));`
     + `var st=null;try{st=sessionStorage.getItem("nj.erp.catalog.activeStamp")||null}catch(e){}`
-    + `window.__njCatalogPrefetch={stamp:st,promise:w(fetch(b+"/catalog-bootstrap/query",{method:"POST",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json","Content-Type":"application/json"},body:st?JSON.stringify({ifNoneMatchStamp:st}):"{}"}))};`
+    + `if(st){window.__njCatalogPrefetch={stamp:st,promise:w(fetch(b+"/catalog-bootstrap/query",{method:"POST",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json","Content-Type":"application/json"},body:JSON.stringify({ifNoneMatchStamp:st})}))};}`
     + `var h=(location.hash||"").replace(/^#\\/*/,"").split("?")[0];`
     + `var ru=h==="transfer"||h==="transfers"?"/transfers/query":h==="sales"?"/sales/query":"";`
     + `if(ru){var rb=ru==="/transfers/query"?${json(transferDefaultBody)}:${json(salesDefaultBody)};`

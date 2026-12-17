@@ -22,6 +22,7 @@ import {
 } from "../apps/web/src/catalog/bootstrap-client.ts";
 import { createOrdinaryListReader } from "../apps/web/src/documents/normal-list-reader.ts";
 import { MvccDomainCache } from "../adapters/postgres/src/mvcc-domain-cache.ts";
+import { computeCatalogContentStamp } from "../adapters/postgres/src/catalog-bootstrap-reader.ts";
 
 const REPO_ROOT = process.cwd();
 
@@ -296,6 +297,25 @@ test("ensureCatalogBootstrap rejects unbound or cross-account __njCatalogPrefetc
   assert.equal(liveCalls, 2);
   assert.equal(snapOk?.stamp, "bound-ok");
   clearCatalogBootstrapMemory();
+});
+
+test("computeCatalogContentStamp is deterministic across unchanged payloads and changes on product edits", () => {
+  const basePayload = {
+    canSeeSupplyChain: false,
+    categories: ["夹克"],
+    seasons: ["秋"],
+    suppliers: [],
+    colors: ["黑色"],
+    fits: ["A"],
+    products: [{ id: "00000000-0000-4000-8000-000000000010", code: "JW01", name: "夹克", systemCode: "S1", categoryIdx: 0, seasonIdx: 0, supplierIdx: -1, retailPrice: "999.00", colorIdxs: [0], fitIdxs: [0] }],
+    warehouses: [],
+  };
+  const s1 = computeCatalogContentStamp("sc:0:all", basePayload);
+  const s2 = computeCatalogContentStamp("sc:0:all", structuredClone(basePayload));
+  const s3 = computeCatalogContentStamp("sc:0:all", { ...basePayload, categories: ["羽绒服"] });
+  assert.match(s1, /^h:[a-f0-9]{16}\|sc:0:all$/);
+  assert.equal(s1, s2);
+  assert.notEqual(s1, s3);
 });
 
 test("production host serves /assets/immutable/ root & chunk content-hashed assets and rejects mismatched hashes", async () => {

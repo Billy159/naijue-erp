@@ -19,6 +19,7 @@ import {
   findMainWarehouseId, groupRetouchedImages, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince,
   isSameResponsibleHall, normalizeTransferQuantityInput, orderedResponsibleStaff,
 } from './adapters.ts';
+import { readCatalogProductDetailFast, useCatalogBootstrapSnapshot } from '../../ui/use-catalog-bootstrap.ts';
 import type { V2ResponsibleStaffOption, V2TransferSession } from './session.ts';
 import type {
   DocumentLabelLineInput as V2LabelLineInput,
@@ -455,11 +456,16 @@ export function TransferProposalBodyV2(p: {
     }
   }, [p.session.current, p.session.scope, p.denied]);
 
+  const catalogSnap = useCatalogBootstrapSnapshot(p.session.scope.identity.accountId);
   const showEntrySupplier = canViewProductSupplier(p.session.scope.identity);
   const showEntryYear = canViewProductYear(p.session.scope.identity);
 
   const readEntryProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
+    if (catalogSnap) {
+      const fast = await readCatalogProductDetailFast(catalogSnap, id, p.productReader, p.session.scope, signal, showEntrySupplier, showEntryYear, groupRetouchedImages);
+      if (fast) return fast;
+    }
     const req = { parameters: { productId: id }, signal, identity: p.session.scope.identity, routeInstanceId: p.session.scope.routeInstanceId, entityId: id };
     let accessErr: HttpQueryError | null = null;
     const safePart = async <T,>(task: Promise<T>): Promise<T | null> => {
@@ -500,7 +506,7 @@ export function TransferProposalBodyV2(p: {
       ...(groups.length ? { photoGroups: groups } : {}),
       ...(Object.keys(attrs).length ? { attributes: attrs } : {}),
     };
-  }, [p.productReader, p.session.scope, p.denied, showEntrySupplier, showEntryYear]);
+  }, [catalogSnap, p.productReader, p.session.scope, p.denied, showEntrySupplier, showEntryYear]);
 
   const committedMap = new Map<string, { key: string; identity: ReturnType<typeof transferProposalLineIdentity>; lines: (typeof draft.lines)[number][] }>();
   for (let i = 0; i < draft.lines.length; i++) {

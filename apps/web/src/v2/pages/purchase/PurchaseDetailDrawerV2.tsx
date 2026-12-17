@@ -28,6 +28,7 @@ import {
   buildSupplierChoice, buildWarehouseOptions, groupRetouchedImages, isSameResponsibleHall, orderedResponsibleStaff,
   pickDefaultPurchaseWarehouse, useProductArchive, usePurchaseResponsibleStaff, usePurchaseSuppliers, usePurchaseWarehouses,
 } from './adapters.ts';
+import { readCatalogProductDetailFast, useCatalogBootstrapSnapshot } from '../../ui/use-catalog-bootstrap.ts';
 import {
   applyPurchaseProductLoadedToRow, buildInitialPurchaseRows, canReplaceRowProduct, computePurchaseSummary,
   convertRowsForBusinessType, countRowsSignCells, DEFAULT_PURCHASE_EMPTY_SIZES, detectProductReplacementMergeConflict,
@@ -419,8 +420,13 @@ export function PurchaseDetailDrawerV2(p: {
       throw err;
     }
   }, [p.currentForm, p.scope.signal, p.denied]);
+  const catalogSnap = useCatalogBootstrapSnapshot(p.scope.identity.accountId);
   const readEntryProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+    if (catalogSnap) {
+      const fast = await readCatalogProductDetailFast(catalogSnap, id, p.productReader, p.scope, signal, showEntrySupplier, showEntryYear, groupRetouchedImages);
+      if (fast) return fast;
+    }
     const req = { parameters: { productId: id }, signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: id };
     let accessErr: HttpQueryError | null = null;
     const safe = async <T,>(task: Promise<T>): Promise<T | null> => { try { return await task; } catch (err) { if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind) && !accessErr) accessErr = err; return null; } };
@@ -443,7 +449,7 @@ export function PurchaseDetailDrawerV2(p: {
       ...(flatUrls.length ? { photos: flatUrls } : {}), ...(groups.length ? { photoGroups: groups } : {}),
       ...(Object.keys(attrs).length ? { attributes: attrs } : {}),
     };
-  }, [p.productReader, p.scope, p.denied, showEntrySupplier, showEntryYear]);
+  }, [catalogSnap, p.productReader, p.scope, p.denied, showEntrySupplier, showEntryYear]);
   const entryProductChoices = useMemo<ProductChoice[]>(() => {
     const m = new Map<string, ProductChoice>();
     for (const prod of entryProductMap.values()) m.set(prod.id, { id: prod.id, styleCode: prod.code, name: prod.name, systemCode: '', ...(prod.retailPrice ? { retailPrice: prod.retailPrice } : {}) });
