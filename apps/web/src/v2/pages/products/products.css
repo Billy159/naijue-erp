@@ -111,6 +111,10 @@
 .nj-prod-form-surface .nj-money-input .arco-input-group-wrapper, .nj-prod-form-surface .nj-money-input .arco-input-inner-wrapper { background: var(--nj-color-surface); border-color: var(--nj-color-border-control); }
 .nj-prod-form-surface .nj-money-input .arco-input-inner-wrapper:hover:not(.arco-input-inner-wrapper-disabled) { background: var(--nj-color-surface); border-color: var(--nj-color-primary-border); }
 .nj-prod-form-surface .nj-money-input .arco-input-inner-wrapper-focus { background: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); }
+.nj-prod-form-surface .nj-filter-control > .arco-input { background: var(--nj-color-surface); border-color: var(--nj-color-border-control); }
+.nj-prod-form-surface .nj-filter-control > .arco-input:hover:not(:disabled) { background: var(--nj-color-surface); border-color: var(--nj-color-primary-border); }
+.nj-prod-form-surface .nj-filter-control > .arco-input:focus { background: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); }
+.nj-prod-form-surface .nj-filter-control > .arco-input:disabled { background: var(--nj-color-surface-header); border-color: var(--nj-color-border); }
 .nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-select-view { min-height: var(--nj-control-height); height: auto; padding: 2px var(--nj-space-8); }
 .nj-prod-form-surface .nj-prod-multiselect.is-single-line.arco-select .arco-select-view { height: var(--nj-control-height); min-height: var(--nj-control-height); padding: 0 var(--nj-space-8) 0 var(--nj-space-9); overflow: hidden; }
 .nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-select-tag, .nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-tag { height: 22px; line-height: 20px; margin: 2px 4px 2px 0; padding: 0 7px; border-radius: var(--nj-radius-small); background: var(--nj-color-primary-soft) !important; border: 1px solid var(--nj-color-primary-border-soft) !important; color: var(--nj-color-primary) !important; font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-medium); }
