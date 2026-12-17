@@ -78,7 +78,17 @@
 .rp-logistics-timeline .arco-timeline-item-content { font-size: var(--nj-font-size-body); color: var(--nj-color-text-secondary); }
 .rp-logistics-timeline .arco-timeline-item:first-child .arco-timeline-item-content { color: var(--nj-color-text); font-weight: var(--nj-font-weight-medium); }
 .rp-logistics-timeline .arco-timeline-item-label { font-size: var(--nj-font-size-small); color: var(--nj-color-text-muted); font-variant-numeric: tabular-nums; }
-.rp-print-frame { width: 100%; height: 64vh; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); }
+.rp-btn-compact.arco-btn { height: 24px; padding: 0 8px; font-size: var(--nj-font-size-small); line-height: 22px; }
+.rp-print-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface-header); }
+.rp-print-bar-left { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.rp-print-helper-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--nj-color-error-text); }
+.rp-print-helper-dot.is-ok { background: var(--nj-color-success); }
+.rp-print-helper-dot.is-warn { background: var(--nj-color-warning); }
+.rp-print-status-text { font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-medium); color: var(--nj-color-text); }
+.rp-print-printer-select { min-width: 220px; max-width: 300px; }
+.rp-print-helper-guide { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rp-print-helper-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.rp-print-frame { width: 100%; height: 62vh; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); }
 
 /* 商品资料侧拉窗款号复制按钮（与库存状况表一致） */
 .rp-prod-code-group { display: inline-flex; align-items: center; gap: var(--nj-space-4); min-width: 0; }

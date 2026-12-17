@@ -10,6 +10,7 @@ import {
 } from "../../../packages/application/src/replenishment-contracts.ts";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { createReplenishmentHttpPlugin } from "./replenishment-http.ts";
+import { buildDirectTrackingUrl, fetchUpstreamTracking, inferCourierCarrier } from "./replenishment-tracking.ts";
 
 const HALL_A = "11111111-1111-4111-8111-111111111111";
 const HALL_B = "22222222-2222-4222-8222-222222222222";
@@ -259,4 +260,11 @@ test("role boundaries enforce FINANCE block, SALESPERSON store isolation, and mu
   assert.equal(badProductList.statusCode, 400);
 
   await app.close();
+});
+
+test("tracking carrier inference covers ZTO 79xx prefix, builds carrier-scoped kuaidi100 URL, and never returns unauthenticated decoy tracks", async () => {
+  assert.deepEqual(inferCourierCarrier("79055744929344"), { code: "zhongtong", name: "中通快递" });
+  assert.equal(buildDirectTrackingUrl("79055744929344"), "https://www.kuaidi100.com/chaxun?com=zhongtong&nu=79055744929344");
+  const res = await fetchUpstreamTracking({ trackingNo: "79055744929344", phoneLast4: "1881", apiUrl: null, apiKey: null });
+  assert.deepEqual(res, { carrier: "中通快递", isSigned: false, tracks: [], ok: false });
 });

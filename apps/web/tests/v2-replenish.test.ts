@@ -284,8 +284,9 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   }
   const modalsSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishModalsV2.tsx'), 'utf8');
   assert.ok(modalsSrc.includes("addEventListener('pagehide'") && modalsSrc.includes("addEventListener('pageshow'"), 'print modal must release lease on pagehide and clear stale lease on bfcache pageshow');
-  assert.doesNotMatch(modalsSrc, /转调拨单|自动打印|AutoPrint|1106/);
-  assert.match(modalsSrc, /确认已出纸/);
+  assert.doesNotMatch(modalsSrc, /转调拨单|自动打印|AutoPrint|1106|确认已出纸/);
+  assert.ok(modalsSrc.includes('sendA4ToLocalPrintBridge') && !modalsSrc.includes('.print()'), 'print modal must send A4 jobs directly through local print bridge without browser native print');
+  assert.ok(modalsSrc.includes('<UiButton className="rp-btn-compact" onClick={() => copyNo(r.trackingNo)}>复制</UiButton>'), 'logistics copy button must be a compact secondary button next to tracking number');
   assert.match(modalsSrc, /二维码/);
   assert.match(modalsSrc, /提交后可撤回时间/);
   assert.ok(modalsSrc.includes('<Tag') && modalsSrc.includes('<Timeline') && modalsSrc.includes('<UiFilterInput'), 'modals must use Arco Tag, Timeline, and V2 UiFilterInput');
@@ -320,6 +321,7 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(listSrc.includes("batchMode === 'ship'"), 'ReplenishListV2 must use enter-mode batch ship pattern matching TransferListV2 batch approve');
   assert.match(listSrc, /批量打印/);
   assert.match(listSrc, /全选全部待处理未打印单/);
+  assert.ok(listSrc.includes('aria-label="全选本页待处理补货单"') && listSrc.includes('selectRows(pendingItems, checked)'), 'header select-all must default to pending orders while leaving completed rows manually selectable');
   assert.match(listSrc, /创建时间/);
   assert.match(listSrc, /createdAt/);
   assert.doesNotMatch(listSrc, /自动打印|单据日期|业务日期|businessDate/);

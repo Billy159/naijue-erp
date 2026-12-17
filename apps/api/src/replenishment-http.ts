@@ -93,12 +93,13 @@ function requireAuthor(value: unknown): string {
 export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions): FastifyPluginAsync {
   const { authenticate, store, now } = options, allowRead = limiter(600), allowWrite = limiter(60), allowProbe = limiter(600), allowBadToken = limiter(30);
   async function resolveTracking(trackingNo: string): Promise<ReplenishmentTrackingResultDto> {
-    const cleaned = trackingNo.trim().toUpperCase(), queryUrl = buildDirectTrackingUrl(cleaned), nowIso = now(), nowMs = new Date(nowIso).getTime();
+    const cleaned = trackingNo.trim().toUpperCase(), inferred = inferCourierCarrier(cleaned), queryUrl = buildDirectTrackingUrl(cleaned), nowIso = now(), nowMs = new Date(nowIso).getTime();
     const cached = await store.getTrackingCache(cleaned);
-    if (cached && (cached.isSigned || nowMs - new Date(cached.fetchedAt).getTime() < 3600_000)) return { trackingNo: cleaned, carrier: cached.carrier, isSigned: cached.isSigned, fallback: cached.tracks.length === 0, queryUrl, tracks: cached.tracks, fetchedAt: cached.fetchedAt };
+    const bestCarrier = (raw?: string | null) => (raw && raw !== "快递包裹" ? raw : inferred.name);
+    if (cached && (cached.isSigned || nowMs - new Date(cached.fetchedAt).getTime() < 3600_000)) return { trackingNo: cleaned, carrier: bestCarrier(cached.carrier), isSigned: cached.isSigned, fallback: cached.tracks.length === 0, queryUrl, tracks: cached.tracks, fetchedAt: cached.fetchedAt };
     const cfg = await store.getConfig(), up = await fetchUpstreamTracking({ trackingNo: cleaned, phoneLast4: cfg.sfSenderPhoneLast4, apiUrl: cfg.logisticsApiUrl, apiKey: cfg.logisticsApiKey });
     if (up.ok && up.tracks.length) { await store.saveTrackingCache({ trackingNo: cleaned, carrier: up.carrier, phoneLast4: cfg.sfSenderPhoneLast4, isSigned: up.isSigned, tracks: up.tracks }); return { trackingNo: cleaned, carrier: up.carrier, isSigned: up.isSigned, fallback: false, queryUrl, tracks: up.tracks, fetchedAt: nowIso }; }
-    return { trackingNo: cleaned, carrier: cached?.carrier ?? inferCourierCarrier(cleaned).name, isSigned: cached?.isSigned ?? false, fallback: true, queryUrl, tracks: cached?.tracks ?? [], fetchedAt: cached?.fetchedAt ?? nowIso };
+    return { trackingNo: cleaned, carrier: bestCarrier(cached?.carrier), isSigned: cached?.isSigned ?? false, fallback: true, queryUrl, tracks: cached?.tracks ?? [], fetchedAt: cached?.fetchedAt ?? nowIso };
   }
   return async function replenishmentHttp(app) {
     app.addHook("onRequest", async (_req, reply) => { reply.header("Cache-Control", "no-store").header("Pragma", "no-cache"); });

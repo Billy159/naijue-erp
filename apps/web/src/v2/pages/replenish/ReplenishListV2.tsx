@@ -272,7 +272,8 @@ export function ReplenishListV2(p: {
   const handleReset = () => { const e = emptyReplenishFilter(); setDraft(e); setProductLabel(''); loadList(e, 1, pageSize); };
 
   const showCheckCol = p.caps.canManage && batchMode !== 'normal';
-  const pageSelected = items.filter(row => selected.has(row.id)).length;
+  const pendingItems = useMemo(() => items.filter(row => row.status === 'PENDING'), [items]);
+  const pendingSelected = pendingItems.filter(row => selected.has(row.id)).length;
   const exitBatchMode = () => {
     printCtrl.current?.abort();
     setBatchMode('normal'); setSelected(new Map()); setBatchNotice(''); setActionErr('');
@@ -281,7 +282,7 @@ export function ReplenishListV2(p: {
   const columns: UiDataColumn<ReplenishmentOrderSummaryDto>[] = [
     ...(showCheckCol ? [{
       key: 'select', headerClassName: 'nj-check-col', className: 'nj-check-col',
-      header: <UiCheckbox aria-label="全选本页补货单" disabled={preparing || busy || !items.length} checked={pageSelected > 0 && pageSelected === items.length} indeterminate={pageSelected > 0 && pageSelected < items.length} onChange={(checked: boolean) => selectRows(items, checked)} />,
+      header: <UiCheckbox aria-label="全选本页待处理补货单" disabled={preparing || busy || !pendingItems.length} checked={pendingItems.length > 0 && pendingSelected === pendingItems.length} indeterminate={pendingSelected > 0 && pendingSelected < pendingItems.length} onChange={(checked: boolean) => selectRows(pendingItems, checked)} />,
       render: (row: ReplenishmentOrderSummaryDto) => (
         <span onClick={e => e.stopPropagation()}><UiCheckbox aria-label={`选择 ${row.number}`} checked={selected.has(row.id)} disabled={preparing || busy} onChange={() => toggleRow(row)} /></span>
       ),
@@ -483,15 +484,12 @@ export function ReplenishListV2(p: {
           const result = await p.client.markPrinted(ord.id, undefined, 'confirm', ca);
           if (printOrders.length > 1) {
             setSelected(prev => { const next = new Map(prev); next.delete(ord.id); return next; });
-          } else {
-            Message.success(`已确认 ${ord.number} 出纸并标记已打印`);
-            if (batchMode === 'print') exitBatchMode();
-            loadList(appliedRef.current, pageRef.current, pageSizeRef.current);
           }
           return result;
         }}
         onBatchDone={() => {
-          exitBatchMode();
+          setPrintOrders([]);
+          if (batchMode === 'print') exitBatchMode();
           loadList(appliedRef.current, pageRef.current, pageSizeRef.current);
         }}
       />
