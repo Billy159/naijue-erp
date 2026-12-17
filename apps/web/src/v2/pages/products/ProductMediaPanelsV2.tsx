@@ -597,7 +597,7 @@ export function RetouchedPhotosPanelV2(p: {
             <div className="nj-prod-inline-row">
               <span className="nj-prod-hint">{p.edit ? '尚未选择颜色，' : '暂无颜色配置'}</span>
               {p.edit && p.onPickColors ? (
-                <UiButton type="text" className="nj-prod-label-action" onClick={p.onPickColors}>去「商品与规格」选颜色</UiButton>
+                <UiButton type="text" className="nj-prod-label-action" onClick={p.onPickColors}>去「规格与条码」选颜色</UiButton>
               ) : null}
             </div>
           ) : (
@@ -673,12 +673,14 @@ export function MobileColorPhotosPanelV2(p: {
   topBarLeft?: ReactNode;
   onAccessFailure?: (kind: 'unauthenticated' | 'forbidden') => void;
   onSummaryChange?: (summary: MobilePhotoSummary) => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const base = useMemo(() => (p.baseUrl ?? '/api').replace(/\/$/, ''), [p.baseUrl]);
   const [data, setData] = useState<ProductColorPhotosDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  useEffect(() => { p.onBusyChange?.(Boolean(busyKey)); return () => p.onBusyChange?.(false); }, [busyKey, p.onBusyChange]);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState('');
   const loadAbortRef = useRef<AbortController | null>(null), actionAbortRef = useRef<AbortController | null>(null);
@@ -735,7 +737,7 @@ export function MobileColorPhotosPanelV2(p: {
   };
 
   const handleUpload = async (colorId: string, slot: ColorPhotoSlot, fileList: FileList | null, detailRemaining = 5) => {
-    if (!p.productId || !fileList?.length) return;
+    if (!p.canEdit || busyKey || !p.productId || !fileList?.length) return;
     const files = slot === 'DETAIL' ? Array.from(fileList).slice(0, Math.max(0, detailRemaining)) : [fileList[0]!];
     if (!files.length) return;
     const ctrl = nextAbort(actionAbortRef);
@@ -758,7 +760,7 @@ export function MobileColorPhotosPanelV2(p: {
   };
 
   const handleDelete = async (photo: ColorPhotoDto) => {
-    if (!p.productId) return;
+    if (!p.canEdit || busyKey || !p.productId) return;
     const ctrl = nextAbort(actionAbortRef);
     setBusyKey(`del:${photo.id}`); setError('');
     try {
@@ -794,7 +796,7 @@ export function MobileColorPhotosPanelV2(p: {
       ) : loading && !data ? (
         <p className="nj-prod-hint">正在读取手机实拍图…</p>
       ) : !data || !data.colors.length ? (
-        <p className="nj-prod-hint">当前商品尚未生成颜色规格，请先在「商品与规格」选择颜色并保存。</p>
+        <p className="nj-prod-hint">当前商品尚未生成颜色规格，请先在「规格与条码」选择颜色并保存。</p>
       ) : (
         <div className="nj-prod-mobile-list" aria-label="手机实拍图按颜色卡片">
           {data.colors.map(c => {

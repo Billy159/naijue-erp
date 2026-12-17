@@ -227,9 +227,7 @@ export function ProductCategoriesPageV2(p: V2RegisteredPageProps<ProductCategori
               {allExpanded ? '收起全部' : '展开全部'}
             </UiButton>
           ) : null}
-          {maint.canUndoOrder ? (
-            <UiButton disabled={maint.busy} onClick={maint.undoLastOrder}>撤销排序</UiButton>
-          ) : null}
+
         </div>
         <span className="nj-prod-hint">共 {categories.length} 个分类</span>
       </div>

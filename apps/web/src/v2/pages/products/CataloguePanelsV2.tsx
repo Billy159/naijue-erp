@@ -213,7 +213,7 @@ export function DictionaryManagerPanelV2(p: {
         return '保存已提交，最新资料读取失败，请重试。';
       }
     }
-    const outcome = await query.run({ ...curParams });
+    const outcome = await query.run({ ...curParams, page: action === 'DELETE' && data?.items.length === 1 ? Math.max(1, curParams.page - 1) : curParams.page });
     if (outcome.status !== 'success') return '保存已提交，但列表刷新失败，请重试。';
     setNotice(action === 'DELETE' ? `${tabLabel}已删除。` : `${tabLabel}已保存。`);
     return true;

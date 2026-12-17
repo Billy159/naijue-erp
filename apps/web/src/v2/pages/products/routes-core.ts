@@ -61,21 +61,31 @@ export function validateCreateRequiredFields(
     readonly systemItemCode?: string | null;
   },
   isCreate: boolean,
+  visibility = { supplier: true, year: true },
 ): string[] {
   if (!isCreate) return [];
   return [
     !values.productCode?.trim() && '款号',
     !values.name?.trim() && '商品名称',
     !values.categoryId && '商品分类',
-    (values.year === null || values.year === undefined) && '年份',
-    !values.supplierId && '供应商',
+    visibility.year && (values.year === null || values.year === undefined) && '年份',
+    visibility.supplier && !values.supplierId && '供应商',
     (values.seasonIds ?? []).length === 0 && '季节',
     !values.systemItemCode?.trim() && '系统货号',
   ].filter(Boolean) as string[];
 }
 
-export function validateEditRequiredFields(values: Parameters<typeof validateCreateRequiredFields>[0]): string[] {
-  return validateCreateRequiredFields(values, true).filter(label => label !== '款号' && label !== '系统货号');
+export function validateEditRequiredFields(values: Parameters<typeof validateCreateRequiredFields>[0], initialValues?: Parameters<typeof validateCreateRequiredFields>[0], visibility = { supplier: true, year: true }): string[] {
+  const legacyEmpty = initialValues ? historicalEmptyFields(initialValues) : [];
+  return validateCreateRequiredFields(values, true, visibility).filter(label => label !== '款号' && label !== '系统货号' && !legacyEmpty.includes(label));
+}
+export function historicalEmptyFields(values: Parameters<typeof validateCreateRequiredFields>[0]): string[] {
+  return [!values.supplierId && '供应商', values.year == null && '年份', !values.seasonIds?.length && '季节'].filter(Boolean) as string[];
+}
+export interface BarcodeFilters { colors: string[]; fits: string[]; sizes: string[]; search: string }
+export function matchesBarcodeFilters(row: { colorId: string; fitId: string; sizeId: string }, barcodes: readonly { barcode: string }[], filter: BarcodeFilters): boolean {
+  return (!filter.colors.length || filter.colors.includes(row.colorId)) && (!filter.fits.length || filter.fits.includes(row.fitId))
+    && (!filter.sizes.length || filter.sizes.includes(row.sizeId)) && (!filter.search.trim() || barcodes.some(b => b.barcode.toLowerCase().includes(filter.search.trim().toLowerCase())));
 }
 
 export function buildRetouchedDownloadList<T extends { readonly role?: string | null; readonly colorId?: string | null }>(
@@ -96,15 +106,17 @@ export function buildRetouchedDownloadList<T extends { readonly role?: string | 
 export function resolveColorSwatchHex(colorName: string): string {
   const name = colorName.trim();
   const swatches: readonly [string, string][] = [
-    ['藏青','#243b63'],['藏蓝','#243b63'],['深蓝','#234b78'],['牛仔蓝','#557b9b'],['宝蓝','#2455a4'],['天蓝','#79bce0'],['蓝','#3975b8'],
-    ['炭灰','#45484d'],['深灰','#55585e'],['浅灰','#c4c6c9'],['银灰','#b9bdc2'],['灰','#85888c'],
-    ['纯黑','#171717'],['深黑','#171717'],['黑','#222222'],['象牙白','#f1ead8'],['乳白','#f4f0e6'],['米白','#eee9dc'],['白','#ffffff'],
-    ['卡其','#b7a47a'],['驼','#b58b62'],['焦糖','#a86436'],['深咖','#493329'],['咖','#76513b'],['棕','#79533c'],
-    ['大红','#c62828'],['酒红','#722f3e'],['枣红','#7b2638'],['砖红','#a84e3c'],['红','#d33a36'],['粉','#e9a5b4'],['紫','#79549a'],
-    ['军绿','#59634a'],['墨绿','#315943'],['浅绿','#9dbc8a'],['绿','#4c8b58'],['姜黄','#c69b32'],['黄','#e5c447'],['橙','#e8873b'],
-    ['条纹','#8c9baa'],['格纹','#7e8f84'],['花','#bb8caa'],['米','#d9c8a5'],['杏','#e8c6a4'],
+    ['花蓝','#4b74a6'],['黑湖蓝','#1e465c'],['上青','#243b5c'],['青花蓝','#34639c'],['云彩蓝','#6f9cc6'],['夜蓝','#1b2d4f'],['湖蓝','#2e7d9b'],
+    ['雾霾蓝','#6c859c'],['灰蓝','#6c859c'],['藏青','#243b63'],['藏蓝','#243b63'],['深蓝','#234b78'],['牛仔蓝','#557b9b'],['宝蓝','#2455a4'],['天蓝','#79bce0'],
+    ['纯灰','#8e939b'],['炭灰','#45484d'],['深灰','#52565e'],['浅灰','#c4c6c9'],['银灰','#b9bdc2'],['花灰','#999da3'],
+    ['灰绿','#6e8273'],['青绿','#387d6b'],['墨绿','#254f3b'],['军绿','#59634a'],['豆绿','#7c9b76'],['浅绿','#9dbc8a'],
+    ['花驼','#a88660'],['黄咖','#8f6438'],['深咖','#493329'],['燕麦米','#ddd4c2'],['燕麦','#ddd4c2'],['雅白','#f7f6f2'],['象牙白','#f1ead8'],['乳白','#f4f0e6'],['米白','#eee9dc'],
+    ['靓红','#d6323b'],['大红','#c2262a'],['酒红','#722f3e'],['枣红','#7b2638'],['砖红','#a84e3c'],['暖黄','#e3b64b'],['姜黄','#c69b32'],
+    ['纯黑','#171717'],['深黑','#171717'],['卡其','#b7a47a'],['焦糖','#a86436'],['条纹','#8c9baa'],['格纹','#7e8f84'],
+    ['蓝','#3975b8'],['灰','#85888c'],['黑','#222222'],['白','#ffffff'],['驼','#b58b62'],['咖','#76513b'],['棕','#79533c'],
+    ['红','#d33a36'],['粉','#e9a5b4'],['紫','#79549a'],['绿','#4c8b58'],['黄','#e5c447'],['橙','#e8873b'],['花','#bb8caa'],['米','#d9c8a5'],['杏','#e8c6a4'],
   ];
-  const match = swatches.find(([keyword]) => name.includes(keyword));
+  const match = [...swatches].sort((a, b) => b[0].length - a[0].length).find(([keyword]) => name.includes(keyword));
   if (match) return match[1];
   let hash = 0;
   for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) | 0;
