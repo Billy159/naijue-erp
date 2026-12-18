@@ -780,7 +780,7 @@ export function SalesEditableBodyV2(p: {
                               data-sales-qty={dr.id}
                               aria-label={`${dr.product.code} 数量`}
                               title={stockShort ? stockTooltip : undefined}
-                              className={`sales-sku-input${qtyNeg ? ' is-negative' : ''}${rowErr?.qty || stockCell?.blocking ? ' is-danger' : stockShort ? ' is-warn' : ''}`}
+                              className={`sales-sku-input${!qtyClean ? ' is-empty' : ''}${qtyNeg ? ' is-negative' : ''}${rowErr?.qty || stockCell?.blocking ? ' is-danger' : stockShort ? ' is-warn' : ''}`}
                               placeholder={isReturn ? '-1' : '1'}
                               value={rawQty}
                               disabled={tableDisabled || dr.phase !== 'ready'}
@@ -855,7 +855,7 @@ export function SalesEditableBodyV2(p: {
                                   ariaLabel={`${dr.product.code} 成交单价`}
                                   {...(priceTitleParts.length ? { title: priceTitleParts.join(' · ') } : {})}
                                   dataRowId={dr.id}
-                                  className={`sales-sku-input${dealPriceErrText || (isBelowMin && p.caps.blockBelowMinimumApprove) ? ' is-danger' : isBelowMin ? ' is-warn' : priceNeg ? ' is-negative' : ''}`}
+                                  className={`sales-sku-input${!disp.dealPrice.trim() ? ' is-empty' : ''}${dealPriceErrText || (isBelowMin && p.caps.blockBelowMinimumApprove) ? ' is-danger' : isBelowMin ? ' is-warn' : priceNeg ? ' is-negative' : ''}`}
                                   disabled={tableDisabled}
                                   canShowMenu={canShowMenu}
                                   historyLabel={isHistoryMatch ? (dr.product.lastDealDate ? `历史价 ${dr.product.lastDealDate}` : '历史价') : null}
