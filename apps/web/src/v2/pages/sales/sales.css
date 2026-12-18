@@ -231,15 +231,19 @@
 .sales-sku-input.is-warn { background: var(--nj-color-warning-bg); color: var(--nj-color-warning-text); border-color: var(--nj-color-warning); box-shadow: none; }
 .sales-sku-input.is-danger { background: var(--nj-color-error-bg); color: var(--nj-color-error-text); border-color: var(--nj-color-error-text); box-shadow: none; }
 
-/* 原位置货号录入行（静息淡蓝框，聚焦/输入时深蓝框，下拉框 0px 左右对齐） */
+/* 原位置货号录入行（静息淡蓝框，聚焦/输入时深蓝框，内联 SVG 图标防 CSP 拦截，下拉框 0px 左右对齐） */
 .sales-sku-table .nj-mx-entry-tr td { height: 48px; background: var(--nj-color-primary-surface); border-top: 1px solid var(--nj-color-border); }
 .sales-sku-table .nj-mx-entry-tr:hover td { background: var(--nj-color-primary-surface); }
 .sales-sku-table .nj-mx-entry-tr td.sales-entry-cell { padding: 6px 8px; overflow: visible; }
 .sales-sku-table .nj-mx-entry-tr td.sales-entry-tail { padding: 6px 10px; }
-.sales-entry-cell .nj-product-input--inline { height: 34px; padding: 0 10px 0 32px; border: 1.5px solid var(--nj-color-primary-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%234080ff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E") no-repeat 10px center; box-shadow: none; transition: border-color 120ms ease, box-shadow 120ms ease; }
-.sales-entry-cell .nj-product-input--inline:hover:not(.open):not(.nj-product-input--disabled) { background-color: var(--nj-color-surface); border-color: var(--nj-color-primary); }
+.sales-entry-anchor { position: relative; width: 100%; min-width: 0; }
+.sales-entry-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--nj-color-primary-hover); pointer-events: none; z-index: 1; transition: color 120ms ease; }
+.sales-entry-anchor:hover .sales-entry-search-icon,
+.sales-entry-anchor:focus-within .sales-entry-search-icon { color: var(--nj-color-primary); }
+.sales-entry-cell .nj-product-input--inline { height: 34px; padding: 0 10px 0 32px; border: 1.5px solid var(--nj-color-primary-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); box-shadow: none; transition: border-color 120ms ease, box-shadow 120ms ease; }
+.sales-entry-cell .nj-product-input--inline:hover:not(.open):not(.nj-product-input--disabled) { background: var(--nj-color-surface); border-color: var(--nj-color-primary); }
 .sales-entry-cell .nj-product-input--inline.open,
-.sales-entry-cell .nj-product-input--inline:focus-within { background-color: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: 0 0 0 2px rgba(var(--nj-color-primary-rgb), 0.14); }
+.sales-entry-cell .nj-product-input--inline:focus-within { background: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: 0 0 0 2px rgba(var(--nj-color-primary-rgb), 0.14); }
 .sales-entry-cell .nj-product-input--inline input { font-size: 13.5px; font-weight: var(--nj-font-weight-medium); color: var(--nj-color-text); }
 .sales-entry-cell .nj-product-input--inline input::placeholder { color: var(--nj-color-primary-hover); font-weight: var(--nj-font-weight-medium); }
 .sales-entry-cell .nj-product-input--inline > svg { opacity: 0.85; color: var(--nj-color-primary-hover); }
