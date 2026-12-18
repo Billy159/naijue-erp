@@ -72,7 +72,7 @@
 .sales-roundoff-toggle { height: 32px; padding: 0 9px; border: 1px dashed var(--nj-color-border-control); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-small); font-family: inherit; white-space: nowrap; cursor: pointer; flex-shrink: 0; transition: border-color 120ms ease, color 120ms ease, background 120ms ease; }
 .sales-roundoff-toggle:hover:not(:disabled) { border-color: var(--nj-color-primary-border); color: var(--nj-color-primary); background: var(--nj-color-primary-surface); }
 .sales-roundoff-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
-.sales-roundoff-inline-wrap { flex-shrink: 0; }
+.nj-field-err-wrap.sales-roundoff-inline-wrap { width: auto; flex: 0 0 auto; }
 .sales-roundoff-box { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 9px 0 8px; border: 1px solid var(--nj-color-border-control); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); box-sizing: border-box; transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease; }
 .sales-roundoff-box--inline { width: 108px; padding: 0 5px 0 7px; }
 .sales-roundoff-prefix { font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); white-space: nowrap; user-select: none; flex-shrink: 0; }
