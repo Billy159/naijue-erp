@@ -68,17 +68,15 @@
 .sales-sku-table .arco-select-arrow-icon, .sales-sku-table .arco-select-suffix-icon { display: inline-flex; align-items: center; justify-content: center; line-height: 0; }
 .sales-sku-table .arco-select-suffix .nj-original-caret { display: block; }
 
-/* 顶部抹零输入格（未展开为实收右侧虚线按钮；展开后独立占实收列下方一行，与出库仓等宽 0px 对齐） */
+/* 顶部抹零输入格（未展开为实收右侧虚线按钮；展开后在同一行往左撑开，右缘与出库仓 0px 齐平） */
 .sales-roundoff-toggle { height: 32px; padding: 0 9px; border: 1px dashed var(--nj-color-border-control); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-small); font-family: inherit; white-space: nowrap; cursor: pointer; flex-shrink: 0; transition: border-color 120ms ease, color 120ms ease, background 120ms ease; }
 .sales-roundoff-toggle:hover:not(:disabled) { border-color: var(--nj-color-primary-border); color: var(--nj-color-primary); background: var(--nj-color-primary-surface); }
 .sales-roundoff-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
-.sales-roundoff-row-wrap { width: 100%; min-width: 0; }
-.sales-roundoff-box { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px 0 8px; border: 1px solid var(--nj-color-border-control); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); box-sizing: border-box; transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease; }
-.sales-roundoff-box--bar { width: 100%; padding: 0 8px 0 10px; }
-.sales-roundoff-quick { height: 22px; padding: 0 7px; border: 1px solid var(--nj-color-primary-border); border-radius: var(--nj-radius-small); background: var(--nj-color-primary-soft); color: var(--nj-color-primary); font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-medium); font-family: inherit; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
-.sales-roundoff-quick:hover:not(:disabled) { background: var(--nj-color-primary-soft-hover); border-color: var(--nj-color-primary); }
+.nj-field-err-wrap.sales-roundoff-inline-wrap { width: auto; flex: 0 0 auto; }
+.sales-roundoff-box { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 9px 0 8px; border: 1px solid var(--nj-color-border-control); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); box-sizing: border-box; transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease; }
+.sales-roundoff-box--inline { width: 104px; padding: 0 5px 0 7px; }
 .sales-roundoff-prefix { font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); white-space: nowrap; user-select: none; flex-shrink: 0; }
-.sales-roundoff-close { width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--nj-radius-small); background: transparent; color: var(--nj-color-text-muted); font-size: 14px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; }
+.sales-roundoff-close { width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--nj-radius-small); background: transparent; color: var(--nj-color-text-muted); font-size: 14px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; }
 .sales-roundoff-close:hover:not(:disabled) { background: var(--nj-color-fill-hover); color: var(--nj-color-text); }
 .sales-roundoff-box:hover:not(.is-disabled) { border-color: var(--nj-color-primary-border); }
 .sales-roundoff-box:focus-within:not(.is-disabled) { background: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); }
