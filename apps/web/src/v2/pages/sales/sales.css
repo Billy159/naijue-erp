@@ -238,7 +238,8 @@
 .sales-entry-picker-wrap { flex: 1 1 auto; min-width: 0; }
 .sales-entry-box .nj-product-input--inline { height: 30px; padding: 0 2px; border-color: transparent; background: transparent; box-shadow: none; }
 .sales-entry-box .nj-product-input--inline:hover:not(.open):not(.nj-product-input--disabled),
-.sales-entry-box .nj-product-input--inline:is(.open, :focus-within) { background: transparent; border-color: transparent; box-shadow: none; }
+.sales-entry-box .nj-product-input--inline.open,
+.sales-entry-box .nj-product-input--inline:focus-within { background: transparent; border-color: transparent; box-shadow: none; }
 .sales-entry-box .nj-product-input--inline input { font-size: 13.5px; font-weight: var(--nj-font-weight-medium); color: var(--nj-color-text); }
 .sales-entry-box .nj-product-input--inline input::placeholder { color: var(--nj-color-primary); font-weight: var(--nj-font-weight-medium); }
 .sales-entry-box .nj-product-input--inline > svg { opacity: 1; color: var(--nj-color-primary); }

@@ -963,94 +963,25 @@ export function SalesEditableBodyV2(p: {
                   })}
 
                   <tr className="nj-mx-entry-tr">
-                    <td
-                      colSpan={4}
-                      className="nj-mx-entry-cell sales-entry-cell"
-                      onInputCapture={() => { if (inlineScanError) setInlineScanError(''); }}
-                      onKeyDownCapture={e => {
-                        if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229 || tableDisabled) return;
-                        if (inlineScanBusyRef.current) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          return;
-                        }
-                        const raw = entryInputRef.current?.value.trim() ?? '';
-                        if (raw.length < 4) return;
-                        const lower = raw.toLowerCase();
-                        const exactProduct = [...entryProductMap.values()].find(item => item.code.toLowerCase() === lower);
-                        if (exactProduct) return;
-                        const hasOpenMatch = Boolean(document.querySelector('.nj-pp-pop .nj-pp-item.is-active, .nj-pp-pop .nj-pp-item'));
-                        if (hasOpenMatch && !/^[A-Za-z0-9_-]{8,}$/.test(raw)) return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        inlineScanBusyRef.current = true;
-                        setInlineScanError('');
-                        const playBeep = () => {
-                          try {
-                            const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-                            if (!AudioCtx) return;
-                            const ctx = new AudioCtx();
-                            const osc = ctx.createOscillator();
-                            const gain = ctx.createGain();
-                            osc.type = 'sine';
-                            osc.frequency.value = 320;
-                            gain.gain.value = 0.06;
-                            osc.connect(gain);
-                            gain.connect(ctx.destination);
-                            osc.start();
-                            osc.stop(ctx.currentTime + 0.14);
-                            osc.onended = () => { void ctx.close().catch(() => {}); };
-                          } catch { /* audio optional */ }
-                        };
-                        const ctrl = m.createScanner(isReturn ? 'IN' : 'OUT');
-                        void ctrl.scan(raw).then(ok => {
-                          if (!ok) {
-                            const reason = ctrl.getSnapshot().message || '未找到对应商品条码，请核对后重试。';
-                            setInlineScanError(`条码「${raw}」扫码失败：${reason}`);
-                            playBeep();
-                          }
-                        }).catch(() => {
-                          setInlineScanError(`条码「${raw}」扫码未完成，请重试。`);
-                          playBeep();
-                        }).finally(() => {
-                          ctrl.dispose();
-                          inlineScanBusyRef.current = false;
-                          setEntryPickerResetKey(n => n + 1);
-                          requestAnimationFrame(() => entryInputRef.current?.focus({ preventScroll: true }));
-                        });
-                      }}
-                    >
+                    <td colSpan={4} className="nj-mx-entry-cell sales-entry-cell" onInputCapture={() => { if (inlineScanError) setInlineScanError(''); }} onKeyDownCapture={e => {
+                      if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229 || tableDisabled) return;
+                      if (inlineScanBusyRef.current) { e.preventDefault(); e.stopPropagation(); return; }
+                      const raw = entryInputRef.current?.value.trim() ?? '';
+                      if (raw.length < 4) return;
+                      const lower = raw.toLowerCase();
+                      if ([...entryProductMap.values()].some(item => item.code.toLowerCase() === lower)) return;
+                      const hasOpenMatch = Boolean(document.querySelector('.nj-pp-pop .nj-pp-item.is-active, .nj-pp-pop .nj-pp-item'));
+                      if (hasOpenMatch && !/^[A-Za-z0-9_-]{8,}$/.test(raw)) return;
+                      e.preventDefault(); e.stopPropagation();
+                      inlineScanBusyRef.current = true; setInlineScanError('');
+                      const playBeep = () => { try { const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext; if (!AudioCtx) return; const ctx = new AudioCtx(); const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.type = 'sine'; osc.frequency.value = 320; gain.gain.value = 0.06; osc.connect(gain); gain.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.14); osc.onended = () => { void ctx.close().catch(() => {}); }; } catch { /* audio optional */ } };
+                      const ctrl = m.createScanner(isReturn ? 'IN' : 'OUT');
+                      void ctrl.scan(raw).then(ok => { if (!ok) { setInlineScanError(`条码「${raw}」扫码失败：${ctrl.getSnapshot().message || '未找到对应商品条码，请核对后重试。'}`); playBeep(); } }).catch(() => { setInlineScanError(`条码「${raw}」扫码未完成，请重试。`); playBeep(); }).finally(() => { ctrl.dispose(); inlineScanBusyRef.current = false; setEntryPickerResetKey(n => n + 1); requestAnimationFrame(() => entryInputRef.current?.focus({ preventScroll: true })); });
+                    }}>
                       <div className="sales-entry-box">
-                        <svg className="sales-entry-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <circle cx="11" cy="11" r="8" />
-                          <path d="m21 21-4.3-4.3" />
-                        </svg>
+                        <svg className="sales-entry-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
                         <div className="sales-entry-picker-wrap">
-                          <UiProductPicker
-                            key={entryPickerResetKey}
-                            mode="single"
-                            variant="inline"
-                            allowDisabledSelection={false}
-                            placeholder="搜索款号 / 名称 / 扫码回车添加商品"
-                            disabled={tableDisabled}
-                            inputRef={entryInputRef}
-                            products={entryProductChoices}
-                            searchPage={searchEntryProductsPage}
-                            readDetail={readEntryProductDetail}
-                            historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
-                            value={[]}
-                            onChange={ids => {
-                              setInlineScanError('');
-                              const pickedId = ids[0];
-                              if (!pickedId) return;
-                              const found = entryProductMap.get(pickedId);
-                              if (found) {
-                                void m.addProductRow(found).then(res => {
-                                  if (res.ok && res.rowId) setAutoFocusRowId(res.rowId);
-                                });
-                              }
-                            }}
-                          />
+                          <UiProductPicker key={entryPickerResetKey} mode="single" variant="inline" allowDisabledSelection={false} placeholder="搜索款号 / 名称 / 扫码回车添加商品" disabled={tableDisabled} inputRef={entryInputRef} products={entryProductChoices} searchPage={searchEntryProductsPage} readDetail={readEntryProductDetail} historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`} value={[]} onChange={ids => { setInlineScanError(''); const pickedId = ids[0]; if (!pickedId) return; const found = entryProductMap.get(pickedId); if (found) void m.addProductRow(found).then(res => { if (res.ok && res.rowId) setAutoFocusRowId(res.rowId); }); }} />
                         </div>
                       </div>
                     </td>

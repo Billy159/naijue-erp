@@ -421,27 +421,13 @@ export function SalesEditableHeaderMetaV2(p: {
   const showRoundOffTop = !isReturn;
   const showBalanceSlot = p.creditStatus.showBalance && !p.caps.lockRetailCustomer;
   const hasNonZeroRoundOff = p.money.orderDiscountMinor > 0n;
-  const showRoundOffInline = showRoundOffTop
-    && !roundOffBlocked
-    && (roundOffExpanded || hasNonZeroRoundOff || p.money.discountInvalid || Boolean(p.fieldErrors.orderDiscount));
+  const showRoundOffInline = showRoundOffTop && !roundOffBlocked && (roundOffExpanded || hasNonZeroRoundOff || p.money.discountInvalid || Boolean(p.fieldErrors.orderDiscount));
 
   const renderRoundOffControl = () => {
     if (!showRoundOffTop || roundOffBlocked) return null;
     if (!showRoundOffInline) {
       return (
-        <button
-          type="button"
-          className="sales-roundoff-toggle"
-          disabled={p.busy}
-          title="如有零头优惠，点此填写整单抹零"
-          onClick={() => {
-            setRoundOffExpanded(true);
-            requestAnimationFrame(() => {
-              roundOffInputRef.current?.focus();
-              roundOffInputRef.current?.select();
-            });
-          }}
-        >
+        <button type="button" className="sales-roundoff-toggle" disabled={p.busy} title="如有零头优惠，点此填写整单抹零" onClick={() => { setRoundOffExpanded(true); requestAnimationFrame(() => { roundOffInputRef.current?.focus(); roundOffInputRef.current?.select(); }); }}>
           + 抹零
         </button>
       );
@@ -450,46 +436,9 @@ export function SalesEditableHeaderMetaV2(p: {
       <div className={`nj-field-err-wrap sales-roundoff-inline-wrap${p.fieldErrors.orderDiscount ? ' is-field-error' : ''}`}>
         <div className={`sales-roundoff-box sales-roundoff-box--inline${p.money.discountInvalid ? ' is-invalid' : ''}${p.busy ? ' is-disabled' : ''}`}>
           <span className="sales-roundoff-prefix" aria-hidden="true">抹零 ¥</span>
-          <input
-            ref={roundOffInputRef}
-            type="text"
-            inputMode="decimal"
-            aria-label="抹零"
-            className="sales-pay-amt-input"
-            placeholder="0.00"
-            disabled={p.busy}
-            value={draft.orderDiscount}
-            onFocus={e => e.currentTarget.select()}
-            onChange={e => {
-              p.onClearFieldError('orderDiscount');
-              m.setHeader({ orderDiscount: e.target.value });
-            }}
-            onBlur={() => {
-              const current = m.getSnapshot().draft.orderDiscount;
-              const raw = current.trim();
-              if (raw === '') return;
-              const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw);
-              if (parsed !== null) {
-                const formatted = formatMinorToYuan(parsed);
-                if (formatted !== current) m.setHeader({ orderDiscount: formatted });
-              }
-            }}
-          />
+          <input ref={roundOffInputRef} type="text" inputMode="decimal" aria-label="抹零" className="sales-pay-amt-input" placeholder="0.00" disabled={p.busy} value={draft.orderDiscount} onFocus={e => e.currentTarget.select()} onChange={e => { p.onClearFieldError('orderDiscount'); m.setHeader({ orderDiscount: e.target.value }); }} onBlur={() => { const cur = m.getSnapshot().draft.orderDiscount; const raw = cur.trim(); if (!raw) return; const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw); if (parsed !== null) { const fmt = formatMinorToYuan(parsed); if (fmt !== cur) m.setHeader({ orderDiscount: fmt }); } }} />
           {!hasNonZeroRoundOff && !p.money.discountInvalid && !p.fieldErrors.orderDiscount ? (
-            <button
-              type="button"
-              className="sales-roundoff-close"
-              aria-label="收起抹零"
-              title="收起抹零"
-              disabled={p.busy}
-              onClick={() => {
-                p.onClearFieldError('orderDiscount');
-                m.setHeader({ orderDiscount: '0.00' });
-                setRoundOffExpanded(false);
-              }}
-            >
-              ×
-            </button>
+            <button type="button" className="sales-roundoff-close" aria-label="收起抹零" title="收起抹零" disabled={p.busy} onClick={() => { p.onClearFieldError('orderDiscount'); m.setHeader({ orderDiscount: '0.00' }); setRoundOffExpanded(false); }}>×</button>
           ) : null}
         </div>
         {p.fieldErrors.orderDiscount ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.orderDiscount}</span> : null}
@@ -815,55 +764,25 @@ export function SalesEditableHeaderMetaV2(p: {
                     const parseRowSignedMinor = (row: typeof payment): bigint | null => {
                       if (!row || !row.amount.trim()) return null;
                       const parsed = parseYuanToMinor(row.amount);
-                      if (parsed === null) return null;
-                      return row.direction === 'REFUND' ? -parsed : parsed;
+                      return parsed === null ? null : (row.direction === 'REFUND' ? -parsed : parsed);
                     };
                     const currentRowSignedMinor = parseRowSignedMinor(payment);
                     let otherRowsSignedMinor = 0n;
                     let otherRowsValid = true;
                     for (let j = 0; j < paymentRows.length; j++) {
-                      if (j === idx) continue;
-                      const other = paymentRows[j];
-                      if (!other || !other.amount.trim()) continue;
-                      const parsedOther = parseRowSignedMinor(other);
+                      if (j === idx || !paymentRows[j]?.amount.trim()) continue;
+                      const parsedOther = parseRowSignedMinor(paymentRows[j]);
                       if (parsedOther === null) { otherRowsValid = false; break; }
                       otherRowsSignedMinor += parsedOther;
                     }
-                    const targetRowSignedMinor = otherRowsValid
-                      ? p.money.netDueMinor - otherRowsSignedMinor
-                      : null;
-                    const showQuickFill = isLastRow
-                      && !p.busy
-                      && p.money.unpricedRowCount === 0
-                      && !p.money.discountInvalid
-                      && targetRowSignedMinor !== null
-                      && targetRowSignedMinor !== 0n
-                      && currentRowSignedMinor !== targetRowSignedMinor;
-                    const quickFillAbsLabel = targetRowSignedMinor !== null
-                      ? formatMinorToYuan(targetRowSignedMinor < 0n ? -targetRowSignedMinor : targetRowSignedMinor)
-                      : '';
+                    const targetRowSignedMinor = otherRowsValid ? p.money.netDueMinor - otherRowsSignedMinor : null;
+                    const showQuickFill = isLastRow && !p.busy && p.money.unpricedRowCount === 0 && !p.money.discountInvalid && targetRowSignedMinor !== null && targetRowSignedMinor !== 0n && currentRowSignedMinor !== targetRowSignedMinor;
+                    const quickFillAbsLabel = targetRowSignedMinor !== null ? formatMinorToYuan(targetRowSignedMinor < 0n ? -targetRowSignedMinor : targetRowSignedMinor) : '';
 
                     const amountInput = (
-                      <div
-                        className={salespersonFixedPayment
-                          ? `sales-pay-amt sales-pay-amt--standalone sales-pay-amt--highlight${p.busy ? ' is-disabled' : ''}`
-                          : 'sales-pay-amt sales-pay-amt--highlight'}
-                      >
+                      <div className={salespersonFixedPayment ? `sales-pay-amt sales-pay-amt--standalone sales-pay-amt--highlight${p.busy ? ' is-disabled' : ''}` : 'sales-pay-amt sales-pay-amt--highlight'}>
                         <span className="sales-pay-prefix" aria-hidden="true">{isReturn ? '实退 ¥' : '实收 ¥'}</span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`}
-                          className="sales-pay-amt-input sales-pay-amt-input--strong"
-                          placeholder={isReturn ? '请填实退' : '请填实收'}
-                          disabled={p.busy}
-                          value={amountDisplay}
-                          onFocus={e => e.currentTarget.select()}
-                          onChange={e => {
-                            p.onClearFieldError('settlement');
-                            m.updateSignedSettlement(payment?.key ?? null, e.target.value);
-                          }}
-                        />
+                        <input type="text" inputMode="decimal" aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`} className="sales-pay-amt-input sales-pay-amt-input--strong" placeholder={isReturn ? '请填实退' : '请填实收'} disabled={p.busy} value={amountDisplay} onFocus={e => e.currentTarget.select()} onChange={e => { p.onClearFieldError('settlement'); m.updateSignedSettlement(payment?.key ?? null, e.target.value); }} />
                       </div>
                     );
 
@@ -949,42 +868,13 @@ export function SalesEditableHeaderMetaV2(p: {
                         )}
                         <div className={`sales-pay-line-ops${isMultiPay ? ' is-multi' : ''}`}>
                           {showQuickFill ? (
-                            <button
-                              type="button"
-                              className="sales-pay-quick-btn"
-                              title={`一键填入${isReturn ? '应退' : '应收'}金额 ¥${quickFillAbsLabel}`}
-                              disabled={p.busy}
-                              onClick={() => {
-                                p.onClearFieldError('settlement');
-                                m.updateSignedSettlement(payment?.key ?? null, formatMinorToYuan(targetRowSignedMinor!));
-                              }}
-                            >
-                              填入 ¥{quickFillAbsLabel}
-                            </button>
+                            <button type="button" className="sales-pay-quick-btn" title={`一键填入${isReturn ? '应退' : '应收'}金额 ¥${quickFillAbsLabel}`} disabled={p.busy} onClick={() => { p.onClearFieldError('settlement'); m.updateSignedSettlement(payment?.key ?? null, formatMinorToYuan(targetRowSignedMinor!)); }}>填入 ¥{quickFillAbsLabel}</button>
                           ) : null}
                           {canAddMore ? (
-                            <button
-                              type="button"
-                              className="sales-pay-icon-btn"
-                              title="添加一笔收退款（最多 3 笔）"
-                              aria-label="添加一笔收退款"
-                              disabled={p.busy || !payment}
-                              onClick={() => m.addSettlement()}
-                            >
-                              {PAY_PLUS_ICON}
-                            </button>
+                            <button type="button" className="sales-pay-icon-btn" title="添加一笔收退款（最多 3 笔）" aria-label="添加一笔收退款" disabled={p.busy || !payment} onClick={() => m.addSettlement()}>{PAY_PLUS_ICON}</button>
                           ) : null}
                           {canRemoveRow ? (
-                            <button
-                              type="button"
-                              className="sales-pay-icon-btn is-danger"
-                              title="删除这笔收退款"
-                              aria-label="删除这笔收退款"
-                              disabled={p.busy}
-                              onClick={() => m.removeSettlement(payment!.key)}
-                            >
-                              {PAY_REMOVE_ICON}
-                            </button>
+                            <button type="button" className="sales-pay-icon-btn is-danger" title="删除这笔收退款" aria-label="删除这笔收退款" disabled={p.busy} onClick={() => m.removeSettlement(payment!.key)}>{PAY_REMOVE_ICON}</button>
                           ) : null}
                           {idx === 0 ? renderRoundOffControl() : null}
                         </div>
