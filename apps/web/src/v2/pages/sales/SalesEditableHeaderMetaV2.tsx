@@ -763,7 +763,7 @@ export function SalesEditableHeaderMetaV2(p: {
                     const quickFillAbsLabel = targetRowSignedMinor !== null ? formatMinorToYuan(targetRowSignedMinor < 0n ? -targetRowSignedMinor : targetRowSignedMinor) : '';
 
                     const amountInput = (
-                      <div className={`sales-pay-amt sales-pay-amt--standalone sales-pay-amt--highlight${!amountDisplay.trim() ? ' is-empty' : ''}${p.busy ? ' is-disabled' : ''}`}>
+                      <div className={`sales-pay-amt sales-pay-amt--standalone${!amountDisplay.trim() ? ' is-empty' : ''}${p.busy ? ' is-disabled' : ''}`}>
                         <span className="sales-pay-prefix" aria-hidden="true">{isReturn ? '实退 ¥' : '实收 ¥'}</span>
                         <input type="text" inputMode="decimal" aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`} className="sales-pay-amt-input sales-pay-amt-input--strong" placeholder={isReturn ? '请填实退' : '请填实收'} disabled={p.busy} value={amountDisplay} onFocus={e => e.currentTarget.select()} onChange={e => { p.onClearFieldError('settlement'); m.updateSignedSettlement(payment?.key ?? null, e.target.value); }} />
                       </div>
