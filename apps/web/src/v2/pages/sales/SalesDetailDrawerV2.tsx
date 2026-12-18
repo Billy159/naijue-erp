@@ -1143,7 +1143,7 @@ export function SalesDetailDrawerV2(p: {
     || (canApproveThisDoc && h?.status === 'DRAFT')
     || (caps.canUnapprove && !retiredExchange && h?.status === 'APPROVED');
   const outputDisabledTitle = existingDirty ? '请先保存当前修改后再输出' : undefined;
-  const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于最低售价，营业员无法审核，点击查看明细最低售价' : undefined;
+  const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于销售底价，营业员无法审核，请调高单价或先保存草稿联系主管审核' : undefined;
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
@@ -1356,8 +1356,12 @@ export function SalesDetailDrawerV2(p: {
                   </UiAlertBar>
                 ) : null}
                 {roBelowMin.length > 0 ? (
-                  <UiAlertBar tone={caps.blockBelowMinimumApprove ? 'danger' : 'warning'} label="最低售价">
-                    {roBelowMin.map(b => `${b.productLabel} ${b.afterOrderDiscount ? '抹零折算价' : '成交价'} ¥${b.dealPrice} 低于最低售价 ¥${b.minimumPrice}`).join('；')}。
+                  <UiAlertBar tone={caps.blockBelowMinimumApprove ? 'danger' : 'warning'} label={caps.hideMinimumPrice ? '价格提醒' : '最低售价'}>
+                    {roBelowMin.map(b => (
+                      caps.hideMinimumPrice
+                        ? `${b.productLabel} ${b.afterOrderDiscount ? '抹零折算价' : '成交价'} ¥${b.dealPrice} 低于销售底价`
+                        : `${b.productLabel} ${b.afterOrderDiscount ? '抹零折算价' : '成交价'} ¥${b.dealPrice} 低于最低售价 ¥${b.minimumPrice}`
+                    )).join('；')}。
                     {caps.blockBelowMinimumApprove ? '营业员无法审核，请联系仓库人员、财务或管理员核对审核。' : '请确认价格无误后再审核。'}
                   </UiAlertBar>
                 ) : null}
@@ -1485,6 +1489,7 @@ export function SalesDetailDrawerV2(p: {
             onNotice={setNotice}
             denied={denied}
             hideWholesalePrices={caps.hideWholesalePrices}
+            hideMinimumPrice={caps.hideMinimumPrice}
             blockBelowMinimumApprove={caps.blockBelowMinimumApprove}
             {...(stockCellsByLineId ? { stockCellsByLineId } : {})}
           />
@@ -1509,6 +1514,7 @@ export function SalesDetailDrawerV2(p: {
         onCheckReceipt={() => void recover(commands.checkReceipt())}
         onReplayOriginal={() => void recover(commands.replayOriginal())}
         belowMinModal={belowMinModal}
+        hideMinimumPrice={caps.hideMinimumPrice}
         onCloseBelowMinModal={() => setBelowMinModal(null)}
         specialBlockModal={specialBlockModal}
         onCloseSpecialBlockModal={() => setSpecialBlockModal(null)}
