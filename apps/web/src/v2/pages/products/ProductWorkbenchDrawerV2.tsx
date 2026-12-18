@@ -305,12 +305,18 @@ function RemoteCandidateSelect(p: {
         placeholder={p.placeholder}
         disabled={Boolean(p.disabled)}
         allowClear
-        showSearch={isMulti ? { retainInputValueWhileSelect: true } : true}
+        showSearch={isMulti ? { retainInputValueWhileSelect: false } : true}
         filterOption={false}
         animation={false}
         loading={loading}
         value={(isMulti ? (p.value as readonly string[]) : ((p.value as string) || undefined)) as any}
         onVisibleChange={setOpen}
+        onInputValueChange={(_val, reason) => {
+          if (reason === 'optionChecked' && queryRef.current) {
+            if (timerRef.current) clearTimeout(timerRef.current);
+            load('', 1, false);
+          }
+        }}
         onSearch={(q, reason) => {
           if (reason && reason !== 'manual') return;
           if (timerRef.current) clearTimeout(timerRef.current);

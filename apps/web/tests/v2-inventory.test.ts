@@ -513,3 +513,26 @@ test('color filter validation, product-linked color candidates, output scope, an
     filterColorsSignature(emptyInventoryFilter()),
   );
 });
+
+test('multi-select controls keep selected tags visible while typing and clear search term on selection', () => {
+  const root = process.cwd();
+  const pickerSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/ProductPicker.tsx'), 'utf8');
+  assert.ok(!pickerSrc.includes('{!isSingle && !term && first && <div className="nj-product-tags">'), 'UiProductPicker must keep selected tags visible while typing');
+  assert.ok(pickerSrc.includes('{!isSingle && first && <div className="nj-product-tags">'), 'UiProductPicker must render .nj-product-tags whenever items are selected');
+  assert.ok(pickerSrc.includes("&& term.trim()) reset('')"), 'UiProductPicker multi-select pick must clear search term after successful selection');
+
+  const filtersSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/filters.tsx'), 'utf8');
+  const filtersCss = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/filters.css'), 'utf8');
+  assert.ok(!filtersSrc.includes('retainInputValueWhileSelect: true'), 'UiFilterSelect must clear search input on select (retainInputValueWhileSelect: false)');
+  assert.ok(filtersSrc.includes('retainInputValueWhileSelect: false'), 'UiFilterSelect must explicitly set retainInputValueWhileSelect: false');
+  assert.ok(filtersSrc.includes('onInputValueChange='), 'UiFilterSelect with controlled inputValue must wire onInputValueChange so typing works');
+  assert.ok(!filtersCss.includes('.nj-filter-control.is-typing .arco-select-tag'), 'UiFilterSelect must not hide selected tags while typing');
+
+  const catSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/inventory/InventoryCategorySelectV2.tsx'), 'utf8');
+  assert.ok(!catSrc.includes('{!search && !isFull && shownLabels.length > 0'), 'InventoryCategorySelectV2 must keep selected tags visible while typing');
+  assert.ok(catSrc.includes('{!isFull && shownLabels.length > 0'), 'InventoryCategorySelectV2 must render .inv-cat-tags whenever categories are selected');
+
+  const prodDrawerSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx'), 'utf8');
+  assert.ok(!prodDrawerSrc.includes('retainInputValueWhileSelect: true'), 'ProductWorkbenchDrawerV2 multi-select must clear search input on select');
+  assert.ok(prodDrawerSrc.includes("onInputValueChange={(_val, reason) => {"), 'ProductWorkbenchDrawerV2 must reset remote options in onInputValueChange on optionChecked');
+});

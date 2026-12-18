@@ -3,6 +3,8 @@
 .nj-product-input:is(.open,:focus-within) { background:white;border-color:var(--nj-color-primary);box-shadow:var(--nj-focus-ring); }
 .nj-product-input input { width:0;flex:1;min-width:8px;font:inherit;color:var(--nj-color-text);border:none;outline:0;padding:0;background:none; }
 .nj-product-input input::placeholder { color:var(--nj-color-text-muted); }
+.nj-product-input.is-typing .nj-product-tags { max-width:calc(100% - 96px);flex:0 1 auto; }
+.nj-product-input.is-typing input { min-width:72px;flex:1 1 72px; }
 :where(.nj-product-input, .nj-products) button:not(.arco-btn) { cursor:pointer;border:none;background:none;color:inherit;padding:0;font:inherit;text-align:left; }
 .nj-products button:not(.arco-btn):disabled { color:var(--nj-color-text-muted);cursor:not-allowed; }
 .nj-product-tags { display:flex;gap:var(--nj-tag-gap);align-items:center;max-width:calc(100% - 28px);min-width:0;overflow:hidden;color:var(--nj-color-text); }
