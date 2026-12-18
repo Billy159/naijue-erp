@@ -129,7 +129,8 @@
 .sales-pay-sep { width: 1px; height: 18px; background: var(--nj-color-border); flex-shrink: 0; }
 .sales-pay-amt { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px; background: var(--nj-color-surface); min-width: 0; box-sizing: border-box; overflow: hidden; }
 .sales-pay-amt--highlight { background: var(--nj-color-primary-surface); box-shadow: inset 0 0 0 1.5px var(--nj-color-primary); }
-.sales-pay-amt--standalone { flex: 1 1 auto; min-width: 0; height: 32px; border: 1.5px solid var(--nj-color-primary); border-radius: var(--nj-radius-control); background: var(--nj-color-primary-surface); box-shadow: none; box-sizing: border-box; transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease; }
+.sales-pay-amt--standalone { flex: 1 1 auto; min-width: 0; height: 32px; border: 1.5px solid var(--nj-color-primary-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); box-shadow: none; box-sizing: border-box; transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease; }
+.sales-pay-amt--standalone.is-empty { border-color: var(--nj-color-primary); background: var(--nj-color-primary-surface); }
 .sales-pay-amt--standalone:hover:not(.is-disabled) { border-color: var(--nj-color-primary); background: var(--nj-color-surface); }
 .sales-pay-amt--standalone:focus-within:not(.is-disabled) { border-color: var(--nj-color-primary); background: var(--nj-color-surface); box-shadow: var(--nj-focus-ring); }
 .sales-pay-amt--standalone.is-disabled { opacity: 0.72; cursor: not-allowed; }
@@ -161,9 +162,9 @@
 /* 远程客户选择器底栏 */
 .sales-remote-select-foot { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--nj-color-border-row); font-size: var(--nj-font-size-small); }
 
-/* 行内规格多选拆行下拉（颜色 / 版型 / 尺码，方案二统一蓝色外框标识可填格） */
+/* 行内规格多选拆行下拉（未选深蓝、已选淡蓝、聚焦/展开深蓝） */
 .sales-spec-trigger { width: 100%; height: 28px; padding: 0 6px; border: 1.5px solid var(--nj-color-primary-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); color: var(--nj-color-text); font-size: var(--nj-font-size-body); font-family: inherit; display: flex; align-items: center; justify-content: space-between; gap: 4px; cursor: pointer; outline: none; text-align: left; box-sizing: border-box; transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease; }
-.sales-spec-trigger.is-placeholder { color: var(--nj-color-text-muted); }
+.sales-spec-trigger.is-placeholder { border-color: var(--nj-color-primary); background: var(--nj-color-primary-surface); color: var(--nj-color-primary); font-weight: var(--nj-font-weight-medium); }
 .sales-spec-trigger:hover:not(:disabled) { border-color: var(--nj-color-primary); background: var(--nj-color-primary-surface); }
 .sales-spec-trigger:focus-visible, .sales-spec-trigger.is-open { background: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); }
 .sales-spec-trigger:disabled { border-color: var(--nj-color-border); background: var(--nj-color-surface-header); color: var(--nj-color-text-muted); cursor: not-allowed; }
@@ -223,6 +224,7 @@
 .sales-price-caret { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); color: var(--nj-color-text-muted); pointer-events: none; }
 .sales-sku-static-pad { display: block; padding-right: 8px; }
 .sales-sku-input { display: block; width: 100%; min-width: 0; height: 28px; padding: 0 7px; border: 1.5px solid var(--nj-color-primary-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); color: var(--nj-color-text); font-size: var(--nj-font-size-body); font-weight: var(--nj-font-weight-semibold); font-family: inherit; font-variant-numeric: tabular-nums; text-align: right; outline: none; box-sizing: border-box; transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease; }
+.sales-sku-input.is-empty { border-color: var(--nj-color-primary); background: var(--nj-color-primary-surface); }
 .sales-sku-input::placeholder { color: var(--nj-color-text-muted); font-weight: var(--nj-font-weight-regular); }
 .sales-sku-input.has-computed-placeholder::placeholder { color: var(--nj-color-text-secondary); }
 .sales-sku-input:hover:not(:disabled) { border-color: var(--nj-color-primary); background: var(--nj-color-primary-surface); }
@@ -232,18 +234,20 @@
 .sales-sku-input.is-warn { background: var(--nj-color-warning-bg); color: var(--nj-color-warning-text); border-color: var(--nj-color-warning); box-shadow: none; }
 .sales-sku-input.is-danger { background: var(--nj-color-error-bg); color: var(--nj-color-error-text); border-color: var(--nj-color-error-text); box-shadow: none; }
 
-/* 原位置货号录入行（保留在表格末行，跨前 4 列，高对比蓝框直接作用于 UiProductPicker 使下拉框 0px 左右对齐） */
+/* 原位置货号录入行（静息淡蓝框，聚焦/输入时深蓝框，下拉框 0px 左右对齐） */
 .sales-sku-table .nj-mx-entry-tr td { height: 48px; background: var(--nj-color-primary-surface); border-top: 1px solid var(--nj-color-border); }
 .sales-sku-table .nj-mx-entry-tr:hover td { background: var(--nj-color-primary-surface); }
 .sales-sku-table .nj-mx-entry-tr td.sales-entry-cell { padding: 6px 8px; overflow: visible; }
 .sales-sku-table .nj-mx-entry-tr td.sales-entry-tail { padding: 6px 10px; }
-.sales-entry-cell .nj-product-input--inline { height: 34px; padding: 0 10px 0 32px; border: 1.5px solid var(--nj-color-primary); border-radius: var(--nj-radius-control); background: var(--nj-color-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%23165dff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E") no-repeat 10px center; box-shadow: 0 0 0 2px rgba(var(--nj-color-primary-rgb), 0.08); transition: border-color 120ms ease, box-shadow 120ms ease; }
+.sales-entry-cell .nj-product-input--inline { height: 34px; padding: 0 10px 0 32px; border: 1.5px solid var(--nj-color-primary-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%234080ff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E") no-repeat 10px center; box-shadow: none; transition: border-color 120ms ease, box-shadow 120ms ease; }
 .sales-entry-cell .nj-product-input--inline:hover:not(.open):not(.nj-product-input--disabled) { background-color: var(--nj-color-surface); border-color: var(--nj-color-primary); }
 .sales-entry-cell .nj-product-input--inline.open,
-.sales-entry-cell .nj-product-input--inline:focus-within { background-color: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: 0 0 0 3px rgba(var(--nj-color-primary-rgb), 0.16); }
+.sales-entry-cell .nj-product-input--inline:focus-within { background-color: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: 0 0 0 2px rgba(var(--nj-color-primary-rgb), 0.14); }
 .sales-entry-cell .nj-product-input--inline input { font-size: 13.5px; font-weight: var(--nj-font-weight-medium); color: var(--nj-color-text); }
-.sales-entry-cell .nj-product-input--inline input::placeholder { color: var(--nj-color-primary); font-weight: var(--nj-font-weight-medium); }
-.sales-entry-cell .nj-product-input--inline > svg { opacity: 1; color: var(--nj-color-primary); }
+.sales-entry-cell .nj-product-input--inline input::placeholder { color: var(--nj-color-primary-hover); font-weight: var(--nj-font-weight-medium); }
+.sales-entry-cell .nj-product-input--inline > svg { opacity: 0.85; color: var(--nj-color-primary-hover); }
+.sales-entry-cell .nj-product-input--inline.open > svg,
+.sales-entry-cell .nj-product-input--inline:focus-within > svg { opacity: 1; color: var(--nj-color-primary); }
 .sales-mx-ref-val, .sales-mx-stock-val { color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-body); font-variant-numeric: tabular-nums; }
 .sales-mx-min-val { color: var(--nj-color-text-muted); font-size: var(--nj-font-size-small); font-variant-numeric: tabular-nums; }
 .sales-sku-pill { display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; border-radius: var(--nj-radius-small); font-size: var(--nj-font-size-small); line-height: 18px; font-weight: var(--nj-font-weight-semibold); font-variant-numeric: tabular-nums; }

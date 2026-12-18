@@ -1675,14 +1675,15 @@ test('salesperson precheck blocks post-discount 0-yuan SKU lines and checks mini
   assert.equal(skuGranularHits[0]!.dealPrice, '99.99');
 });
 
-test('salesperson hides minimum price display while retaining approval restriction, stock column is neutral', () => {
+test('all roles hide minimum price display in sales orders while retaining salesperson approval restriction, stock column is neutral', () => {
   const salesCaps = getSalesRoleCapabilities({ role: 'SALESPERSON', roles: ['SALESPERSON'] });
   assert.equal(salesCaps.hideMinimumPrice, true);
   assert.equal(salesCaps.blockBelowMinimumApprove, true);
 
   for (const role of ['ADMIN', 'WAREHOUSE', 'FINANCE'] as const) {
     const caps = getSalesRoleCapabilities({ role, roles: [role] });
-    assert.equal(caps.hideMinimumPrice, false, `${role} should still see minimum price`);
+    assert.equal(caps.hideMinimumPrice, true, `${role} should also hide minimum price in sales orders`);
+    assert.equal(caps.blockBelowMinimumApprove, false, `${role} retains override approval capability`);
   }
 
   const salesDir = path.resolve(import.meta.dirname, '../src/v2/pages/sales');
