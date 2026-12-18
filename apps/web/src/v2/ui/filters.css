@@ -595,11 +595,7 @@ Arco's size rules otherwise add it again inside InputTag. */
 .nj-filter-control { position: relative; }
 .nj-filter-control.is-full .arco-select-tag,
 .nj-filter-control.is-full .arco-tag,
-.nj-filter-control.is-full .nj-select-more,
-.nj-filter-control.is-typing .arco-select-tag,
-.nj-filter-control.is-typing .arco-tag,
-.nj-filter-control.is-typing .nj-select-more { display: none !important; }
-.nj-filter-control.is-typing .arco-input-tag-input { width: 100% !important; }
+.nj-filter-control.is-full .nj-select-more { display: none !important; }
 .nj-filter-control.is-full input { caret-color: transparent; }
 .nj-all-summary {
   position: absolute; inset: 0 auto 0 10px; display: flex; align-items: center;

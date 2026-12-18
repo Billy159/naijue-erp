@@ -118,14 +118,17 @@ export function UiFilterSelect({ id: providedId, label, value, onChange, choices
       e.preventDefault();e.stopPropagation();
       const key=matching[0]!.value;
       if(!selected.has(key))onChange([...value,key]);
+      if(search)setSearch('');
     }}><Select
     {...(id ? { id } : {})}
     className="nj-multi"
     aria-label={label}
     mode="multiple"
     value={value}
-    onChange={onChange}
-    showSearch={{ retainInputValueWhileSelect: true }}
+    onChange={next => { onChange(next); if (search) setSearch(''); }}
+    showSearch={{ retainInputValueWhileSelect: false }}
+    inputValue={search}
+    onInputValueChange={next => setSearch(next)}
     defaultActiveFirstOption={!!quickValues && matching.length===1}
     suffixIcon={<UiCaret open={open} />}
     animation={false}
@@ -134,7 +137,6 @@ export function UiFilterSelect({ id: providedId, label, value, onChange, choices
     options={choices.map(choice => ({ value: choice.value, label: choice.meta ? <span className="nj-choice"><span title={choice.label}>{choice.label}</span>{choice.badge && <span className="nj-choice-badge">{choice.badge}</span>}<small className={metaTone === "warning" ? "nj-meta-warning" : undefined}>{choice.meta}</small></span> : choice.label, extra: { search: choice.search || choice.label } }))}
     filterOption={(input, option) => matchesOption(String((option.props as { value?: string }).value ?? ''), String((option.props as { extra?: { search?: string } }).extra?.search || ''), input)}
     renderFormat={(_, selectedValue) => displayLabels.get(String(selectedValue)) ?? String(selectedValue)}
-    onSearch={(next, reason) => { if (reason === 'manual') setSearch(next); }}
     onVisibleChange={visible => { setOpen(visible); if (!visible) setSearch(''); }}
     triggerProps={{ ...popupProps, position: 'bl', autoAlignPopupWidth: true }}
     dropdownMenuClassName="nj-select-menu"
@@ -146,6 +148,7 @@ export function UiFilterSelect({ id: providedId, label, value, onChange, choices
           const next = new Set(value);
           matching.forEach(choice => allSelected ? next.delete(choice.value) : next.add(choice.value));
           onChange([...next]);
+          if (search) setSearch('');
         }}>{allSelected ? '取消全选' : '全选'}</Button>}
       </div>
       {menu}

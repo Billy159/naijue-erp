@@ -175,11 +175,15 @@ export function InventoryCategorySelectV2({
         }
       }
       onChange(next);
+      setSearch('');
+      inputRef.current?.focus();
       return;
     }
     const merged = new Set(value);
     for (const targetId of matchingTargetIds) merged.add(targetId);
     onChange(normalizeCategoryTreeIds([...merged], tree, false));
+    setSearch('');
+    inputRef.current?.focus();
   };
 
   const selectedLabels = useMemo(() => value.map(idKey => labelMap.get(idKey) ?? idKey), [value, labelMap]);
@@ -243,7 +247,11 @@ export function InventoryCategorySelectV2({
                   <UiCheckbox
                     checked={rootChecked}
                     indeterminate={rootIndeterminate}
-                    onChange={() => onChange(toggleCategoryTreeParent(value, root.id, tree, false))}
+                    onChange={() => {
+                      onChange(toggleCategoryTreeParent(value, root.id, tree, false));
+                      if (search) setSearch('');
+                      inputRef.current?.focus();
+                    }}
                   >
                     <span className="nj-choice">
                       <span title={root.label}>{root.label}</span>
@@ -263,7 +271,11 @@ export function InventoryCategorySelectV2({
                         >
                           <UiCheckbox
                             checked={childChecked}
-                            onChange={() => onChange(toggleCategoryTreeChild(value, root.id, child.id, tree, false))}
+                            onChange={() => {
+                              onChange(toggleCategoryTreeChild(value, root.id, child.id, tree, false));
+                              if (search) setSearch('');
+                              inputRef.current?.focus();
+                            }}
                           >
                             <span className="nj-choice">
                               <span title={child.label}>{child.label}</span>
@@ -298,13 +310,13 @@ export function InventoryCategorySelectV2({
       popup={() => panel}
     >
       <div
-        className={`nj-theme nj-filter-control inv-cat-control${open ? ' is-open' : ''}${isFull && !search ? ' is-full' : ''}`}
+        className={`nj-theme nj-filter-control inv-cat-control${open ? ' is-open' : ''}${search ? ' is-typing' : ''}${isFull && !search ? ' is-full' : ''}`}
         onMouseDown={e => {
           if (e.target !== inputRef.current) e.preventDefault();
         }}
       >
         <div ref={triggerRef} className="inv-cat-trigger">
-          {!search && !isFull && shownLabels.length > 0 ? (
+          {!isFull && shownLabels.length > 0 ? (
             <div className="inv-cat-tags">
               {shownLabels.map((lbl, idx) => (
                 <span key={value[idx]} className="inv-cat-tag" title={lbl}>

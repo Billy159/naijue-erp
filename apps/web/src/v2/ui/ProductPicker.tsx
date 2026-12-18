@@ -376,13 +376,14 @@ export function UiProductPicker({
     if(!next){cancelPaste();reset('');setTab('history');setBatchReport(null);flashInlineHint('');}
     else {const ids=memory(historyKey);save(ids);requestAnimationFrame(()=>input.current?.focus());}
   }
-  function update(ids:string[]){
+  function update(ids:string[]):boolean{
     const next=[...new Set(ids)];
-    if(next.length>100){tell('最多选择 100 款，已保留原选择');return;}
+    if(next.length>100){tell('最多选择 100 款，已保留原选择');return false;}
     const added=next.filter(k=>!selected.has(k));
     if(added.length)recordSearch();
     onChange(next);tell('');
     input.current?.focus();
+    return true;
   }
   function pick(item:ProductChoice){
     if(!isSelectable(item))return;
@@ -393,8 +394,8 @@ export function UiProductPicker({
       visible(false);
       return;
     }
-    if(!selected.has(item.id) && selected.size>=100){tell('最多选择 100 款，已保留原选择');return;}
-    update(selected.has(item.id)?value.filter(k=>k!==item.id):[...value,item.id]);
+    if(update(selected.has(item.id)?value.filter(k=>k!==item.id):[...value,item.id]) && term.trim()) reset('');
+    input.current?.focus();
   }
   function navigate(i:number){
     const next=Math.max(0,Math.min(rowCount-1,i));
@@ -516,7 +517,7 @@ export function UiProductPicker({
           </div>
         )}
         {isSingle && showingHistory && !!history.length && <button type="button" onClick={()=>{remember([]);reset('');}}>清空记录</button>}
-        {!isSingle && !directBatchLoading && !!q && !!choices.length && <button type="button" onClick={()=>update(all?value.filter(k=>!choices.some(p=>p.id===k)):[...value,...choices.map(p=>p.id)])}>{all?'取消全选':'全选'}</button>}
+        {!isSingle && !directBatchLoading && !!q && !!choices.length && <button type="button" onClick={()=>{if(update(all?value.filter(k=>!choices.some(p=>p.id===k)):[...value,...choices.map(p=>p.id)]) && term.trim())reset('');input.current?.focus();}}>{all?'取消全选':'全选'}</button>}
       </header>
       {!!note && (
         <div className="nj-product-inline-alert" role="status">
@@ -610,8 +611,8 @@ export function UiProductPicker({
   </div>;
   return <Trigger trigger="click" position="bl" popupAlign={popupAlign} className="nj-popup" duration={0}
     disabled={disabled} popupVisible={open && !disabled} onVisibleChange={visible} popup={()=>menu}>
-    <div ref={boxRef} className={'nj-product-input nj-multi'+(isSingle?' nj-product-input--single':'')+(isInline?' nj-product-input--inline':'')+(disabled?' nj-product-input--disabled':'')+(open && !disabled?' open':'')} onMouseDown={e=>{if(disabled){e.preventDefault();return;}if(e.target!==input.current)e.preventDefault();}}>
-      {!isSingle && !term && first && <div className="nj-product-tags">
+    <div ref={boxRef} className={'nj-product-input nj-multi'+(isSingle?' nj-product-input--single':'')+(isInline?' nj-product-input--inline':'')+(disabled?' nj-product-input--disabled':'')+(Boolean(term)?' is-typing':'')+(open && !disabled?' open':'')} onMouseDown={e=>{if(disabled){e.preventDefault();return;}if(e.target!==input.current)e.preventDefault();}}>
+      {!isSingle && first && <div className="nj-product-tags">
         {full ? <span className="nj-product-all">全部商品</span> : <>
           {shownItems.map(item=>(
             <span key={item.id} className="nj-product-tag">
