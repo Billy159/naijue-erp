@@ -761,7 +761,7 @@ export function SalesEditableHeaderMetaV2(p: {
                     const canRemoveRow = Boolean(payment) && paymentRows.length > 1;
                     const isMultiPay = paymentRows.length > 1;
 
-                    const parseRowSignedMinor = (row: typeof payment): bigint | null => {
+                    const parseRowSignedMinor = (row: typeof payment | undefined): bigint | null => {
                       if (!row || !row.amount.trim()) return null;
                       const parsed = parseYuanToMinor(row.amount);
                       return parsed === null ? null : (row.direction === 'REFUND' ? -parsed : parsed);
