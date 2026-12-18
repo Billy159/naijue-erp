@@ -131,7 +131,7 @@ export function SalesDrawerModalsV2(p: {
 
       <UiModal
         visible={p.belowMinModal !== null}
-        title={p.belowMinModal?.intent === 'BLOCK_APPROVE' ? '成交单价低于销售底价，无法审核' : '成交单价低于最低售价，确认继续吗？'}
+        title={p.belowMinModal?.intent === 'BLOCK_APPROVE' ? '成交单价低于销售底价，无法审核' : '成交单价低于销售底价，确认继续吗？'}
         width={p.hideMinimumPrice || p.belowMinModal?.intent === 'BLOCK_APPROVE' ? 500 : 600}
         onCancel={p.onCloseBelowMinModal}
         footer={
@@ -187,7 +187,7 @@ export function SalesDrawerModalsV2(p: {
         <p className="td-confirm-lead">
           {p.belowMinModal?.intent === 'BLOCK_APPROVE'
             ? <>共 <strong>{p.belowMinModal.items.length}</strong> 款商品低于销售底价，营业员不可审核，可调整单价或先存草稿后联系仓库人员、财务或管理员：</>
-            : <>共 <strong>{p.belowMinModal?.items.length ?? 0}</strong> 款商品成交单价低于最低售价，请核对后再继续：</>}
+            : <>共 <strong>{p.belowMinModal?.items.length ?? 0}</strong> 款商品成交单价低于销售底价，请核对后再继续：</>}
         </p>
         <div className="td-confirm-table-wrap">
           <table className="td-confirm-table">

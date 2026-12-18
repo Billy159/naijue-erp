@@ -68,7 +68,7 @@ export function getSalesRoleCapabilities(principal: Pick<AuthenticationPrincipal
     canUnapprove: hasFullApproverRole,
     canPrintLabels: isAdminOrWarehouse,
     hideWholesalePrices: isSalesperson,
-    hideMinimumPrice: !hasFullApproverRole,
+    hideMinimumPrice: true,
     lockRetailCustomer: isSalesperson,
     disallowZeroCreditSale: isSalesperson,
     blockBelowMinimumApprove: !hasFullApproverRole,
