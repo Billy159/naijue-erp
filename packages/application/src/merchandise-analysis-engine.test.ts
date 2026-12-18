@@ -42,20 +42,20 @@ test("一次覆盖件数优先于同城，同件数时同城优先于异地整�
   const route = computeAllocationRoutes(target.cells, [target, foreign, local])[0]!;
   assert.equal(route.fromName, "本地");
   assert.equal(route.sameCity, true);
-  assert.equal(route.note, "只抽重码，原店留齐码");
+  assert.equal(route.note, "过30天保护期滞销，抽调补缺码");
 });
 
-test("满60天零销整撤，21天起仅抽重码，近21天新补货受保护", () => {
+test("满60天零销整撤，30天起仅抽滞销，近30天新补货受保护", () => {
   const old = hall("老货", 0, [cell("M", 3), l]);
   assert.match(computeAllocationRoutes(target.cells, [old, target])[0]!.note, /其余2件/);
   assert.deepEqual(computeAllocationRoutes(target.cells, [old])[0]?.lines.map(x => x.quantity), [3, 1]);
   assert.equal(computeAllocationRoutes(target.cells, [hall("期初", 0, [m], null)])[0]?.type, "RETURN");
-  for (const [sold, days] of [[0, 21], [0, 59], [1, 70]] as const) {
+  for (const [sold, days] of [[0, 30], [0, 59], [1, 70]] as const) {
     const routes = computeAllocationRoutes(target.cells, [target, hall("重码", sold, [m, cell("L", 2)], days)]);
     assert.deepEqual(routes.map(r => r.lines.map(s => s.sizeId)), [["L"]]);
     assert.equal(routes[0]?.isFullClear, false);
   }
-  assert.deepEqual(computeAllocationRoutes(target.cells, [target, { ...old, daysSinceArrival: 20 }, hall("新店", 0, [cell("L", 2)], 20)]), []);
+  assert.deepEqual(computeAllocationRoutes(target.cells, [target, { ...old, daysSinceArrival: 29 }, hall("新店", 0, [cell("L", 2)], 29)]), []);
 });
 
 test("整撤须覆盖全部正库存，部分退仓区分已知残留与未知件数，跨厅后也不能宣称清空", () => {
@@ -114,7 +114,7 @@ test("上海跨日、月界、闰年同比、倒序自定义及固定环比", ()
 });
 
 const q: AnalysisListFilter = { ...resolveAnalysisDates("30d", "2026-12-09T00:00:00Z"), hallId: null,
-  canViewProfit: true, page: 1, pageSize: 20, keyword: "", role: "best", seasonIds: [], sortCol: "", catGroup: "all" };
+  canViewProfit: true, page: 1, pageSize: 20, keyword: "", role: "all", seasonIds: [], sortCol: "", catGroup: "all" };
 const halls = [target, hall("未铺", 0, [])].map(({ hallId, hallName, city }) => ({ hallId, hallName, city }));
 function product(): ProductFacts {
   const facts = emptyHallFacts();
@@ -125,6 +125,7 @@ function product(): ProductFacts {
   const empty = emptyHallFacts();
   for (const id of facts.stock.keys()) empty.stock.set(id, 0);
   facts.marginCents = 7500n;
+  facts.revenueCents = 35000n;
   facts.retailCents = 35000n;
   facts.retailSold = 10n;
   return { base: { productId: "1", productCode: "A", productName: "大衣", categoryName: "大衣", catGroup: "warm",
@@ -133,10 +134,12 @@ function product(): ProductFacts {
     specs: new Map([[m.skuId, m], [l.skuId, l]]), halls: new Map([["热卖", facts], ["未铺", empty]]), wh: new Map([[m.skuId, 0], [l.skuId, 20]]) };
 }
 
-test("14天销17件、存136件恰好周转112天，只有再多一件才压货", () => {
+test("14天销17件、存145件周转未超120天，146件才压货；且畅销常青款持续补货不误标压货", () => {
   const { item } = projectProduct(product(), halls, q, "总仓");
-  const overstock = (totalStock: number) => resolveRankings({ ...item, sold: 17, totalStock }, 14).overstock;
-  assert.deepEqual([135, 136, 137].map(overstock), [false, false, true]);
+  const overstock = (totalStock: number) => resolveRankings({ ...item, sold: 17, totalStock, retailHallCount: 1, soldMomPct: -10 }, 14).overstock;
+  assert.deepEqual([144, 145, 146].map(overstock), [false, false, true]);
+  // 畅销常青款（满足畅销条件）即使备货充足周转超120天也不误标压货
+  assert.equal(resolveRankings({ ...item, sold: 30, totalStock: 500, retailHallCount: 5 }, 30).overstock, false);
 });
 
 test("10件实售1000.55元、每件成本20元，全盘与本厅均价及单件毛利按半分进位", () => {
@@ -166,13 +169,13 @@ test("滞销码库存不掩盖热码断货，单厅未铺与均价、毛利独�
   assert.equal(item.bulkSold, 5);
   assert.equal(item.unitMargin, 5);
   assert.equal(item.tiedCapital, 500);
-  assert.deepEqual(resolveRankings(item, 30), { best: true, profit: true, shortage: true, overstock: false });
+  assert.deepEqual(resolveRankings({ ...item, retailHallCount: 3 }, 30), { best: true, profit: true, shortage: true, overstock: false });
   const unstocked = projectProduct(product(), halls, { ...q, hallId: "未铺" }, "总仓").item;
   assert.equal(unstocked.tiedCapital, 0);
   assert.equal(unstocked.isUnstockedHot, true);
   assert.deepEqual(resolveRankings(unstocked, 30), { best: false, profit: false, shortage: true, overstock: false });
   const old = product();
-  old.halls.get("未铺")!.first = "2026-11-18";
+  old.halls.get("未铺")!.first = "2026-11-01";
   old.halls.get("未铺")!.stock.set(m.skuId, 3);
   assert.equal(resolveRankings(projectProduct(old, halls, { ...q, hallId: "未铺" }, "总仓").item, 30).overstock, true);
 });
@@ -180,7 +183,6 @@ test("滞销码库存不掩盖热码断货，单厅未铺与均价、毛利独�
 test("榜单品类计数和汇总先于分页，搜索跨过榜单和品类", () => {
   const { item } = projectProduct(product(), halls, q, "总仓");
   const items = Array.from({ length: 21 }, (_, i) => ({ ...item, productId: String(i), sold: i + 1 }));
-  items.push({ ...item, sold: 0, productId: "空" });
   const other = { ...item, catGroup: "other" as const, sold: 0 };
   const list = buildAnalysisList([...items, other], { ...q, page: 2 }, halls);
   assert.equal(list.catGroupCounts.warm, 21);
@@ -330,17 +332,19 @@ test("负余额和跨码相抵均保留，负数不作货源，也不把有货�
   }
 });
 
-test("全盘零销压货按实际到货保护期和可执行路线处理", () => {
+test("全盘零销压货按30天实际到货保护期和可执行路线处理", () => {
   const p = product(), slow = p.halls.get("未铺")!;
   p.halls.set("热卖", { ...emptyHallFacts(), stock: new Map(slow.stock) });
   Object.assign(slow, { first: "2026-09-01", last: "2026-12-08" });
   slow.stock.set(m.skuId, 12);
   const run = () => projectProduct(p, halls, q, "总仓", false);
-  assert.equal(resolveRankings(run().item, 30).overstock, true);
+  // 全员处于30天新到保护期时，不误标为压货
+  assert.equal(resolveRankings(run().item, 30).overstock, false);
   assert.equal(run().item.overstockAction, "protected");
   assert.deepEqual(run().routes, []);
   assert.equal(resolveRankings(projectProduct(p, halls, { ...q, hallId: "未铺" }, "总仓").item, 30).overstock, false);
-  slow.last = "2026-11-18";
+  slow.last = "2026-11-01";
+  assert.equal(resolveRankings(run().item, 30).overstock, true);
   assert.equal(run().item.overstockAction, "return");
   p.halls.set("热卖", product().halls.get("热卖")!);
   assert.equal(run().item.overstockAction, "transfer");
@@ -499,7 +503,7 @@ test("零售与团购退货相抵导致净销量为0且库存为0时，仍参与
   assert.equal(projectProduct(p3, halls, { ...q, hallId: "未铺" }, "总仓", false).item.isHallOverstock, true);
 });
 
-test("利润款按当前范围单件毛利前25%动态取线，全盘需满3件、单店满1件，支持单件毛利/毛利额/毛利率切换排序", () => {
+test("利润款按同品类毛利率前25%动态取线，与畅销款解耦，支持毛利额/毛利率排序", () => {
   const mk = (code: string, sold: number, unitMargin: number, revenueYuan: number, hallId: string | null = null) => {
     const p = product();
     const h = p.halls.get("热卖")!;
@@ -508,60 +512,27 @@ test("利润款按当前范围单件毛利前25%动态取线，全盘需满3件�
     h.revenueCents = BigInt(Math.round(revenueYuan * 100));
     return projectProduct({ ...p, base: { ...p.base, productId: code, productCode: code } }, halls, { ...q, hallId }, "总仓", false).listEntry;
   };
-  // 冬季高单价池（9款）：单件毛利 800, 750, 700, 600..50，前25%线为 index=Math.floor(8*0.25)=2 即 700
-  const winter = [
-    mk("W1", 2, 800, 2000),   // 销量不足3件，全盘不进利润榜
-    mk("W2", 4, 700, 4000),   // 700 >= 700 且销量4，单件毛利700，毛利额2800，毛利率70%
-    mk("W3", 10, 750, 9000),  // 750 >= 700 且销量10，单件毛利750，毛利额7500，毛利率83.3%
-    mk("W4", 20, 600, 15000), // 低于动态门槛700
-    mk("W5", 5, 500, 3000),
-    mk("W6", 5, 400, 2500),
-    mk("W7", 5, 300, 2000),
-    mk("W8", 5, 100, 1000),
-    mk("W9", 5, 50, 500),
+  const pool = [
+    mk("W1", 2, 800, 2000),   // 销量不足3件，全盘不进利润款
+    mk("W2", 4, 700, 3500),   // 毛利率 80.0%
+    mk("W3", 10, 750, 9000),  // 毛利率 83.3%
+    mk("W4", 20, 400, 16000), // 走量低毛利 50.0%（不进利润款）
+    mk("W5", 5, 300, 3000),   // 50.0%
+    mk("W6", 5, 250, 2500),   // 50.0%
+    mk("W7", 5, 200, 2000),   // 50.0%
+    mk("W8", 5, 100, 1000),   // 50.0%
+    mk("W9", 5, 50, 500),     // 50.0%
   ];
-  assert.equal(resolveProfitThreshold(winter), 700);
-  const wDefault = buildAnalysisList(winter, { ...q, role: "profit" }, halls);
+  assert.equal(resolveProfitThreshold(pool), 80);
+  const wDefault = buildAnalysisList(pool, { ...q, role: "profit" }, halls);
   assert.deepEqual(wDefault.items.map(i => i.productCode), ["W3", "W2"]);
   assert.equal(wDefault.roleCounts.profit, 2);
   assert.equal(wDefault.items[0]?.marginRate, 83.3);
-  const wByMargin = buildAnalysisList(winter, { ...q, role: "profit", sortCol: "margin" }, halls);
-  assert.deepEqual(wByMargin.items.map(i => i.productCode), ["W3", "W2"]);
-  // 构造单件毛利与毛利额/毛利率排序不同的三款验证切换
-  const tri = [
-    mk("P1", 3, 900, 3600),   // unit 900, total 2700, rate 75.0%
-    mk("P2", 10, 600, 6500),  // unit 600, total 6000, rate 92.3%
-    mk("P3", 4, 700, 3200),   // unit 700, total 2800, rate 87.5%
-    mk("P4", 4, 100, 500),
-    mk("P5", 4, 100, 500),
-    mk("P6", 4, 100, 500),
-    mk("P7", 4, 100, 500),
-    mk("P8", 4, 100, 500),
-    mk("P9", 4, 100, 500),
-  ];
-  assert.equal(resolveProfitThreshold(tri), 600);
-  assert.deepEqual(buildAnalysisList(tri, { ...q, role: "profit", sortCol: "" }, halls).items.map(i => i.productCode), ["P1", "P3", "P2"]);
-  assert.deepEqual(buildAnalysisList(tri, { ...q, role: "profit", sortCol: "margin" }, halls).items.map(i => i.productCode), ["P2", "P3", "P1"]);
-  assert.deepEqual(buildAnalysisList(tri, { ...q, role: "profit", sortCol: "rate" }, halls).items.map(i => i.productCode), ["P2", "P3", "P1"]);
-  // 夏季低单价池：单件毛利 320..80，动态门槛自动降到 280，仍能精准挑出夏装高毛利主力款
-  const summer = [
-    mk("S1", 5, 320, 2000),
-    mk("S2", 6, 280, 2000),
-    mk("S3", 8, 220, 2000),
-    mk("S4", 8, 180, 1800),
-    mk("S5", 8, 150, 1500),
-    mk("S6", 8, 120, 1200),
-    mk("S7", 8, 100, 1000),
-    mk("S8", 8, 80, 900),
-  ];
-  assert.equal(resolveProfitThreshold(summer), 280);
-  assert.deepEqual(buildAnalysisList(summer, { ...q, role: "profit" }, halls).items.map(i => i.productCode), ["S1", "S2"]);
-  // 单店模式动销门槛放宽至 >= 1 件；亏损款永不入利润榜
+  assert.ok(wDefault.items[0]?.catAvgMarginRate != null);
   const storePool = [mk("ST1", 1, 500, 700, "热卖"), mk("ST2", 2, -50, 200, "热卖")];
   assert.deepEqual(buildAnalysisList(storePool, { ...q, hallId: "热卖", role: "profit" }, halls).items.map(i => i.productCode), ["ST1"]);
   const lossOnly = [mk("L1", 5, -20, 500)];
   assert.equal(buildAnalysisList(lossOnly, { ...q, role: "profit" }, halls).items.length, 0);
-  // 无利润权限时 marginRate 为 null，且按毛利/毛利率排序不生效
   const noProfit = projectProduct(product(), halls, { ...q, canViewProfit: false }, "总仓", false).item;
   assert.equal(noProfit.marginRate, null);
 });

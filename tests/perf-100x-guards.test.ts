@@ -523,7 +523,7 @@ test("perf-100x guard: MerchandiseIncrementalReadModel MVCC xid8 delta sync relo
   const filter: AnalysisListFilter = {
     period: "30d", startDate: "2026-11-13", endDate: "2026-12-12", today: "2026-12-12", periodDays: 30,
     lyStart: "2025-11-13", lyEnd: "2025-12-12", hallId: null, canViewProfit: true,
-    keyword: "", seasonIds: [], catGroup: "all", role: "best", sortCol: "", page: 1, pageSize: 50,
+    keyword: "", seasonIds: [], catGroup: "all", role: "all", sortCol: "", page: 1, pageSize: 50,
   };
 
   const r1 = await model.tryReadList(fakeQuery, src, filter);

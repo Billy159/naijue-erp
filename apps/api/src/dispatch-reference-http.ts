@@ -9,7 +9,8 @@ import {
   type DispatchStoreTab,
 } from "../../../packages/application/src/dispatch-reference-contracts.ts";
 import {
-  analysisRoles, categoryGroups, periods, sortColumns, type AnalysisQuery,
+  analysisRoles, categoryGroups, periods, productTags, sortColumns, warehouseActionCodes,
+  type AnalysisQuery, type ProductTag, type WarehouseActionCode,
 } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import { resolveAnalysisDates } from "../../../packages/application/src/merchandise-analysis-engine.ts";
 import type { TransferActor, TransferCommand, TransferResult } from "../../../packages/application/src/transfer-ports.ts";
@@ -150,13 +151,28 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const canViewProfit = canProfit(auth.subject);
       return { ...await store.getAnalysisMeta(canViewProfit), canViewProfit };
     });
+    const multiChoice = <T extends string>(raw: unknown, field: string, allowed: readonly T[]): T[] => {
+      const vals = (Array.isArray(raw) ? raw : [raw])
+        .flatMap(v => singleQueryStr(v, field).split(",")).map(v => v.trim()).filter(Boolean);
+      const out: T[] = [];
+      for (const v of vals) {
+        const hit = allowed.find(a => a === v);
+        if (!hit) invalid(field);
+        if (!out.includes(hit!)) out.push(hit!);
+      }
+      return out;
+    };
     app.get("/dispatch-reference/analysis/list", async (req, reply) => {
       const auth = await requireReadPrincipal(req, reply);
       if (!auth) return;
       const canViewProfit = canProfit(auth.subject);
       const q = req.query as Record<string, unknown>;
-      const role = choice(q, "role", analysisRoles, "best");
-      if (role === "profit" && !canViewProfit) throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
+      const role = choice(q, "role", ["all", ...analysisRoles] as const, "all");
+      const tags = multiChoice<ProductTag>(q.tags, "tags", productTags);
+      const actions = multiChoice<WarehouseActionCode>(q.actions, "actions", warehouseActionCodes);
+      if ((role === "profit" || tags.includes("profit")) && !canViewProfit) {
+        throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
+      }
       const rawPage = singleQueryStr(q.page, "page") || "1";
       const page = Number(rawPage);
       if (!/^[1-9]\d*$/.test(rawPage) || !Number.isSafeInteger(page)) invalid("page");
@@ -168,14 +184,20 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         throw new DispatchReferenceError("FORBIDDEN", "无权按毛利排序", 403);
       }
       const result = await store.queryAnalysisList({
-        ...analysisQuery(q, canViewProfit), role, page, pageSize, seasonIds,
+        ...analysisQuery(q, canViewProfit), role, tags, actions, page, pageSize, seasonIds,
         keyword: singleQueryStr(q.keyword, "keyword"), sortCol,
         catGroup: choice(q, "catGroup", categoryGroups.map(g => g.key), "all"),
       });
       if (canViewProfit) return result;
       return { ...result, canViewProfit, roleCounts: { ...result.roleCounts, profit: null },
         summary: { ...result.summary, totalMargin: null, totalTiedCapital: null },
-        items: result.items.map(item => ({ ...item, cost: null, tiedCapital: null, totalMargin: null, unitMargin: null, marginRate: null })) };
+        items: result.items.map(item => {
+          const { profit: _p, ...safeReasons } = item.tagReasons;
+          return {
+            ...item, cost: null, tiedCapital: null, totalMargin: null, unitMargin: null, marginRate: null, catAvgMarginRate: null,
+            productTags: item.productTags.filter(t => t !== "profit"), tagReasons: safeReasons,
+          };
+        }) };
     });
     app.get("/dispatch-reference/analysis/product/:productId", async (req, reply) => {
       const auth = await requireReadPrincipal(req, reply);
@@ -184,7 +206,12 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const productId = uuid((req.params as { productId: string }).productId, "productId");
       const data = await store.getAnalysisProduct(productId, analysisQuery(req.query as Record<string, unknown>, canViewProfit));
       if (!data) throw new DispatchReferenceError("NOT_FOUND", "商品不存在", 404);
-      return canViewProfit ? data : { ...data, canViewProfit, cost: null, tiedCapital: null, totalMargin: null, unitMargin: null, marginRate: null };
+      if (canViewProfit) return data;
+      const { profit: _p, ...safeReasons } = data.tagReasons;
+      return {
+        ...data, canViewProfit, cost: null, tiedCapital: null, totalMargin: null, unitMargin: null, marginRate: null, catAvgMarginRate: null,
+        productTags: data.productTags.filter(t => t !== "profit"), tagReasons: safeReasons,
+      };
     });
     app.get("/dispatch-reference/list", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;

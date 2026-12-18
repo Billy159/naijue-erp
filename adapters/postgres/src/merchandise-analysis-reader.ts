@@ -3,7 +3,8 @@ import {
   categoryGroups, type AnalysisListFilter, type AnalysisMeta, type AnalysisProduct, type AnalysisQuery, type Option,
 } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import {
-  amount, analysisContext, assessCapacity, buildAnalysisList, moneyCents, resolveCategoryGroup, resolveHallCity, safeSales, sumStock,
+  amount, analysisContext, assessCapacity, buildAnalysisList, computeCategoryBenchmarks, decorateItemWithBenchmark,
+  moneyCents, resolveCategoryGroup, resolveHallCity, safeSales, sumStock,
 } from "../../../packages/application/src/merchandise-analysis-engine.ts";
 import {
   colorFitKey, emptyHallFacts, projectProduct, type ProductFacts,
@@ -104,7 +105,7 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
            (SUM(quantity) FILTER (WHERE outlet))::text AS outlet_sold,
            (SUM(quantity) FILTER (WHERE NOT outlet AND retail))::text AS retail_sold,
            (SUM(net_line_amt * 100) FILTER (WHERE NOT outlet AND retail))::text AS retail_cents,
-           (CASE WHEN $5 THEN SUM(net_line_amt * 100) FILTER (WHERE NOT outlet) END)::text AS revenue_cents,
+           (SUM(net_line_amt * 100) FILTER (WHERE NOT outlet))::text AS revenue_cents,
            (CASE WHEN $5 THEN SUM((net_line_amt - COALESCE(snapshot_cost,0)) * 100) FILTER (WHERE NOT outlet) END)::text AS before_fallback,
            BOOL_OR(needs_fallback) FILTER (WHERE NOT outlet) AS needs_fallback,
            (CASE WHEN $5 THEN SUM(fallback_qty) FILTER (WHERE NOT outlet) END)::text AS fallback_qty
@@ -163,20 +164,23 @@ function spec(r: Row) {
 }
 
 async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, products: Map<string, ProductFacts>, skuSql: string,
-  labels?: { colors: Map<string, string>; fits: Map<string, string> }) {
+  labels?: { productId?: string; colors: Map<string, string>; fits: Map<string, string> }) {
   if (!products.size) return;
   const halls = meta.halls.map(h => h.hallId);
   const ids = [...products.keys()];
   const rows = await q(skuSql, [query.startDate, query.endDate, halls, ids, query.canViewProfit, meta.sourceWarehouseId]);
   const outletValues = new Map<ReturnType<typeof emptyHallFacts>, (number | null)[]>();
   for (const r of rows.rows) {
-    const p = products.get(String(r.product_id))!;
+    const pid = String(r.product_id);
+    const p = products.get(pid)!;
     const id = String(r.sku_id);
     const s = spec(r);
     if (r.enabled || r.in_stock_scope) {
       p.specs.set(id, s);
-      labels?.colors.set(s.colorId, String(r.color_name));
-      labels?.fits.set(s.fitId, String(r.fit_name));
+      if (labels && (!labels.productId || labels.productId === pid)) {
+        labels.colors.set(s.colorId, String(r.color_name));
+        labels.fits.set(s.fitId, String(r.fit_name));
+      }
     }
     const whQty = stockQuantity(r.wh_qty);
     if (whQty !== null) p.wh.set(id, whQty);
@@ -208,7 +212,7 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
       h.outletSold += saleInteger(sale.outlet_sold);
       h.retailSold += saleInteger(sale.retail_sold);
       h.retailCents += saleInteger(sale.retail_cents);
-      if (query.canViewProfit) h.revenueCents += saleInteger(sale.revenue_cents);
+      h.revenueCents += saleInteger(sale.revenue_cents);
       const fallback = saleInteger(sale.fallback_qty);
       if (!query.canViewProfit || (sale.needs_fallback && p.fallbackCostCents == null)) h.marginCents = null;
       else if (h.marginCents !== null) h.marginCents += saleInteger(sale.before_fallback) - fallback * (p.fallbackCostCents ?? 0n);
@@ -217,26 +221,46 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
   for (const [h, list] of outletValues) h.outletStock = sumStock(list);
 
   const trends = await q(`/* analysis:trends */
-    SELECT s.product_id, sh.hall_id,
-      SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $1::date - 59 AND $1) AS sold60d,
-      SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $6::date - 59 AND $6) AS live_sold60d,
-      SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $1::date - 13 AND $1) AS recent,
-      SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $1::date - 27 AND $1::date - 14) AS previous,
-      SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $2::date AND $3::date) AS ly
-    FROM naijue_erp.sales_header sh
-    JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current AND NOT COALESCE(sl.is_gift, false)
-    JOIN naijue_erp.sku s ON s.id = sl.sku_id
-    JOIN naijue_erp.warehouse w ON w.id = sh.warehouse_id AND w.name NOT LIKE '%特卖%'
-    WHERE sh.status = 'APPROVED' AND sh.hall_id = ANY($4::uuid[]) AND s.product_id = ANY($5::uuid[])
-      AND (sh.business_date BETWEEN $1::date - 59 AND $1 OR sh.business_date BETWEEN $2 AND $3 OR sh.business_date BETWEEN $6::date - 59 AND $6)
-    GROUP BY s.product_id, sh.hall_id`, [query.endDate, query.lyStart, query.lyEnd, halls, ids, query.today]);
+    WITH trend_orders AS (
+      SELECT sh.id AS sales_id, sh.hall_id, sh.business_date, GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0))) AS unalloc_discount,
+             SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) AS unalloc_pos_sum,
+             SUM(CASE WHEN sl.allocated_discount IS NULL THEN ABS(sl.line_amount) ELSE 0 END) AS unalloc_abs_sum, COUNT(*) FILTER (WHERE sl.allocated_discount IS NULL) AS unalloc_line_count
+      FROM naijue_erp.sales_header sh JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true JOIN naijue_erp.warehouse w ON w.id = sh.warehouse_id AND w.name NOT LIKE '%特卖%'
+      WHERE sh.status = 'APPROVED' AND sh.hall_id = ANY($4::uuid[]) AND (sh.business_date BETWEEN $1::date - 59 AND $1 OR sh.business_date BETWEEN $2::date AND $3::date OR sh.business_date BETWEEN $6::date - 59 AND $6)
+        AND EXISTS (SELECT 1 FROM naijue_erp.sales_line hit JOIN naijue_erp.sku k ON k.id = hit.sku_id WHERE hit.sales_id = sh.id AND hit.is_current AND k.product_id = ANY($5::uuid[]))
+      GROUP BY sh.id, sh.hall_id, sh.business_date, sh.order_discount
+    ), trend_raw AS (
+      SELECT ot.sales_id, ot.hall_id, ot.business_date, s.product_id, SUM(CASE WHEN COALESCE(sl.is_gift, false) THEN 0 ELSE sl.quantity END)::numeric AS quantity,
+             COUNT(*) FILTER (WHERE NOT COALESCE(sl.is_gift, false)) > 0 AS has_non_gift,
+             SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS base_net_amt, ot.unalloc_discount,
+             CASE WHEN ot.unalloc_discount > 0 AND ot.unalloc_pos_sum > 0 THEN SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END)
+                  WHEN ot.unalloc_discount > 0 AND ot.unalloc_abs_sum > 0 THEN SUM(CASE WHEN sl.allocated_discount IS NULL THEN ABS(sl.line_amount) ELSE 0 END)
+                  WHEN ot.unalloc_discount > 0 AND ot.unalloc_line_count > 0 THEN (COUNT(*) FILTER (WHERE sl.allocated_discount IS NULL))::numeric ELSE 0::numeric END AS alloc_weight,
+             CASE WHEN ot.unalloc_discount > 0 AND ot.unalloc_pos_sum > 0 THEN ot.unalloc_pos_sum WHEN ot.unalloc_discount > 0 AND ot.unalloc_abs_sum > 0 THEN ot.unalloc_abs_sum
+                  WHEN ot.unalloc_discount > 0 AND ot.unalloc_line_count > 0 THEN ot.unalloc_line_count::numeric ELSE 0::numeric END AS alloc_total
+      FROM trend_orders ot JOIN naijue_erp.sales_line sl ON sl.sales_id = ot.sales_id AND sl.is_current = true JOIN naijue_erp.sku s ON s.id = sl.sku_id
+      GROUP BY ot.sales_id, ot.hall_id, ot.business_date, ot.unalloc_discount, ot.unalloc_pos_sum, ot.unalloc_abs_sum, ot.unalloc_line_count, s.product_id
+    ), trend_net AS (
+      SELECT hall_id, business_date, product_id, quantity, has_non_gift, base_net_amt - CASE WHEN unalloc_discount > 0 AND alloc_total > 0
+             THEN div(SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) * 0.01::numeric
+                - div((SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) - alloc_weight) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) * 0.01::numeric ELSE 0 END AS net_amt
+      FROM trend_raw
+    )
+    SELECT product_id, hall_id,
+      SUM(quantity) FILTER (WHERE business_date BETWEEN $1::date - 59 AND $1) AS sold60d, SUM(quantity) FILTER (WHERE business_date BETWEEN $6::date - 59 AND $6) AS live_sold60d,
+      SUM(quantity) FILTER (WHERE business_date BETWEEN $1::date - 29 AND $1) AS sold30d, SUM(quantity) FILTER (WHERE business_date BETWEEN $1::date - 59 AND $1::date - 30) AS prev_sold30d,
+      (SUM(net_amt * 100) FILTER (WHERE business_date BETWEEN $1::date - 29 AND $1))::text AS rev30d_cents, (SUM(net_amt * 100) FILTER (WHERE business_date BETWEEN $1::date - 59 AND $1::date - 30))::text AS prev_rev30d_cents,
+      SUM(quantity) FILTER (WHERE business_date BETWEEN $1::date - 13 AND $1) AS recent, SUM(quantity) FILTER (WHERE business_date BETWEEN $1::date - 27 AND $1::date - 14) AS previous,
+      SUM(quantity) FILTER (WHERE has_non_gift AND business_date BETWEEN $2::date AND $3::date) AS ly, (SUM(net_amt * 100) FILTER (WHERE has_non_gift AND business_date BETWEEN $2::date AND $3::date))::text AS ly_rev_cents
+    FROM trend_net WHERE product_id = ANY($5::uuid[]) GROUP BY product_id, hall_id`, [query.endDate, query.lyStart, query.lyEnd, halls, ids, query.today]);
   for (const r of trends.rows) {
     const h = hallFacts(products.get(String(r.product_id))!, String(r.hall_id));
     h.sold60d = safeSales(saleInteger(r.sold60d));
     if (r.live_sold60d !== undefined) h.liveSold60d = safeSales(saleInteger(r.live_sold60d));
-    h.sold14d = saleInteger(r.recent);
-    h.prev14d = saleInteger(r.previous);
-    h.lySold = r.ly == null ? null : saleInteger(r.ly);
+    h.sold30d = saleInteger(r.sold30d); h.prevSold30d = saleInteger(r.prev_sold30d);
+    h.rev30dCents = saleInteger(r.rev30d_cents); h.prevRev30dCents = saleInteger(r.prev_rev30d_cents);
+    h.sold14d = saleInteger(r.recent); h.prev14d = saleInteger(r.previous);
+    h.lySold = r.ly == null ? null : saleInteger(r.ly); h.lyRevCents = r.ly == null ? null : saleInteger(r.ly_rev_cents);
   }
   const arrivals = await q(`/* analysis:arrivals */
     WITH arrivals AS (
@@ -338,15 +362,21 @@ export async function readAnalysisProduct(
 ): Promise<AnalysisProduct | null> {
   const meta = await readAnalysisMeta(q, src, query.canViewProfit);
   const context = analysisContext(query, meta.halls);
-  const products = await catalog(q, meta, productId);
-  const product = products.get(productId);
+  const allCatalog = await catalog(q, meta, null);
+  const product = allCatalog.get(productId) ?? (await catalog(q, meta, productId)).get(productId);
   if (!product) return null;
+  const peers = new Map<string, ProductFacts>([[productId, product]]);
+  for (const [pid, pf] of allCatalog) if (pf.base.catGroup === product.base.catGroup) peers.set(pid, pf);
   const sizes = await q(`SELECT m.size_id, sz.name, m.display_order FROM naijue_erp.size_group_member m
     JOIN naijue_erp.size sz ON sz.id = m.size_id WHERE m.size_group_id = $1::uuid
     ORDER BY m.display_order, m.size_id`, [product.base.sizeGroupId]);
   const colors = new Map<string, string>(), fits = new Map<string, string>();
-  await loadFacts(q, meta, query, products, skuSql, { colors, fits });
-  const { item, routes, matrix, stocked, unstocked } = projectProduct(product, meta.halls, query, src.warehouseName, true, src.warehouseId !== null);
+  await loadFacts(q, meta, query, peers, skuSql, { productId, colors, fits });
+  const allowReturn = src.warehouseId !== null;
+  const peerEntries = [...peers.values()].map(pf => projectProduct(pf, meta.halls, query, src.warehouseName, false, allowReturn).listEntry);
+  const bench = computeCategoryBenchmarks(peerEntries, product.base.catGroup === "other", query.canViewProfit, Boolean(query.hallId)).get(product.base.catGroup) ?? null;
+  const { item: rawItem, routes, matrix, stocked, unstocked } = projectProduct(product, meta.halls, query, src.warehouseName, true, allowReturn);
+  const { item } = decorateItemWithBenchmark(rawItem, query.periodDays, bench, query.canViewProfit);
   const capacity = unstocked.length
     ? await readCapacity(q, product, unstocked.map(h => h.hallId), query.today, capacitySql) : null;
   const options = (values: Map<string, string>) => [...values].map(([id, name]) => ({ id, name }));

@@ -211,7 +211,7 @@ test("货品分析参数校验、倒序日期、重复季节和未找到商品",
   t.after(() => app.close());
   const get = (path: string) => app.inject({ method: "GET", headers, url: root + path });
   for (const query of ["role=bad", "role=best&role=profit", "period=custom", "period=8d", "page=0", "page=1.5",
-    "pageSize=21", "hallId=no", "sortCol=sold", "catGroup=other", "startDate=2026-02-29", "endDate=2026-2-1"]) {
+    "pageSize=21", "hallId=no", "sortCol=bad", "catGroup=other", "startDate=2026-02-29", "endDate=2026-2-1"]) {
     assert.equal((await get("/list?" + query)).statusCode, 400, query);
   }
   assert.equal((await get("/product/bad")).statusCode, 400);

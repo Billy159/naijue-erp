@@ -1,12 +1,11 @@
-import type { AllocationRoute, AnalysisItem, AnalysisProduct, AnalysisRole, GroupFilter, Hall, HallAnalysis, Option, Spec, StockCell } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
+import type {
+  AllocationRoute, AnalysisItem, AnalysisProduct, AnalysisRole, GroupFilter, Hall, HallAnalysis, Option,
+  ProductTag, Spec, StockCell, WarehouseActionCode,
+} from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { donorPolicy, routeQuantity } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
 import { hasAnyStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import type { Filters } from '../../../dispatch/api.ts';
-import {
-  formatDispatchRouteHash,
-  parseDispatchRouteHash,
-  type DispatchRouteState,
-} from '../../app/route-specs.ts';
+import { formatDispatchRouteHash, parseDispatchRouteHash, type DispatchRouteState } from '../../app/route-specs.ts';
 import type { UiSelectChoice } from '../../ui/controls.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
@@ -14,64 +13,86 @@ import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferW
 export { formatDispatchRouteHash, parseDispatchRouteHash, type DispatchRouteState };
 export type DispatchFilters = Filters;
 export type DispatchSortCol = DispatchFilters['sortCol'];
-export type DispatchHallSortOrder = 'sold' | 'stock' | 'avgPrice';
+export type DispatchHallSortOrder = 'action' | 'sold' | 'stock' | 'avgPrice';
+export type DispatchDeltaMetric = 'revenue' | 'sold';
+export type DispatchDrawerScope = 'all' | 'stocked' | 'unstocked';
+export type DrawerActionKey = WarehouseActionCode | 'can_stock';
 
 export const ALL_HALLS_SENTINEL = '__ALL_HALLS__';
+export const ALL_CATS_SENTINEL = '__ALL_CATS__';
 export const TREND_MIN_BASE = 5;
 
 export const DEFAULT_DISPATCH_FILTERS: DispatchFilters = {
-  hallId: null, seasonIds: [], period: '90d', startDate: '', endDate: '', keyword: '',
-  role: 'best', catGroup: 'all', sortCol: '', page: 1, pageSize: 50,
+  hallId: null, seasonIds: [], period: '30d', startDate: '', endDate: '', keyword: '',
+  role: 'all', tags: [], actions: [], catGroup: 'all', sortCol: 'sold', page: 1, pageSize: 50,
 };
+
+export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly label: string; readonly tone: 'info' | 'success' | 'danger' | 'warning' }[] = [
+  { key: 'best', label: '畅销款', tone: 'info' },
+  { key: 'profit', label: '利润款', tone: 'success' },
+  { key: 'shortage', label: '缺货款', tone: 'danger' },
+  { key: 'overstock', label: '压货款', tone: 'warning' },
+];
+
+export const ACTION_META: readonly { readonly key: WarehouseActionCode; readonly label: string; readonly short: string; readonly tone: 'info' | 'success' | 'danger' | 'warning' }[] = [
+  { key: 'reorder', label: '总仓告急', short: '总仓告急', tone: 'danger' },
+  { key: 'missing', label: '缺码待补', short: '缺码', tone: 'danger' },
+  { key: 'push', label: '畅销加推', short: '加推', tone: 'info' },
+  { key: 'slow', label: '滞销待清', short: '滞销', tone: 'warning' },
+  { key: 'return', label: '60天退仓', short: '退仓', tone: 'warning' },
+  { key: 'price', label: '低价预警', short: '低价', tone: 'danger' },
+];
+
+export const DRAWER_ACTION_META: readonly { readonly key: DrawerActionKey; readonly label: string; readonly tone: 'info' | 'success' | 'danger' | 'warning' }[] = [
+  { key: 'missing', label: '缺码待补', tone: 'danger' },
+  { key: 'push', label: '畅销加推', tone: 'info' },
+  { key: 'slow', label: '滞销待清', tone: 'warning' },
+  { key: 'return', label: '60天退仓', tone: 'warning' },
+  { key: 'price', label: '低价预警', tone: 'danger' },
+  { key: 'can_stock', label: '可直接铺货', tone: 'success' },
+];
+
 export const ROLE_TABS: readonly { readonly key: AnalysisRole; readonly label: string }[] = [
   { key: 'best', label: '畅销款' }, { key: 'profit', label: '利润款' },
   { key: 'shortage', label: '缺货款' }, { key: 'overstock', label: '压货款' },
-];
-export const PROFIT_SORT_OPTIONS: readonly { readonly key: DispatchSortCol; readonly label: string; readonly storeLabel?: string }[] = [
-  { key: '', label: '单件毛利' }, { key: 'margin', label: '毛利额', storeLabel: '本店毛利' }, { key: 'rate', label: '毛利率' },
-];
-export const HALL_DETAIL_TABS = ['已铺', '缺码', '可调', '未铺'] as const;
-export const HALL_SORT_OPTIONS: readonly { readonly key: DispatchHallSortOrder; readonly label: string }[] = [
-  { key: 'sold', label: '销量' }, { key: 'stock', label: '现货' }, { key: 'avgPrice', label: '均价' },
 ];
 
 export const canAccessDispatchAnalysis = (subject: RoleSubject): boolean => hasAnyStaffRole(subject, 'ADMIN', 'WAREHOUSE', 'FINANCE');
 
 export function sanitizeFiltersForProfit(filters: DispatchFilters, canViewProfit: boolean): DispatchFilters {
   if (canViewProfit) return filters;
-  const role: AnalysisRole = filters.role === 'profit' ? 'best' : filters.role;
-  const sortCol: DispatchSortCol = filters.sortCol === 'margin' || filters.sortCol === 'rate' ? '' : filters.sortCol;
-  return role === filters.role && sortCol === filters.sortCol ? filters : { ...filters, role, sortCol };
+  const role: AnalysisRole | 'all' = filters.role === 'profit' ? 'all' : filters.role;
+  const tags = (filters.tags ?? []).filter(t => t !== 'profit');
+  const sortCol: DispatchSortCol = filters.sortCol === 'margin' || filters.sortCol === 'rate' ? 'sold' : filters.sortCol;
+  const tagsChanged = tags.length !== (filters.tags ?? []).length;
+  return role === filters.role && sortCol === filters.sortCol && !tagsChanged ? filters : { ...filters, role, tags, sortCol };
 }
+
 export const applyHallFilter = (filters: DispatchFilters, hallId: string | null): DispatchFilters =>
-  ({ ...filters, hallId: hallId === ALL_HALLS_SENTINEL ? null : hallId, keyword: '', sortCol: '', page: 1 });
-export const applyRoleFilter = (filters: DispatchFilters, role: AnalysisRole, canViewProfit: boolean): DispatchFilters =>
-  ({ ...filters, role: role === 'profit' && !canViewProfit ? 'best' : role, keyword: '', catGroup: 'all', sortCol: '', page: 1 });
+  ({ ...filters, hallId: hallId === ALL_HALLS_SENTINEL ? null : hallId, keyword: '', page: 1 });
+export const applyTagsFilter = (filters: DispatchFilters, tags: readonly ProductTag[], canViewProfit: boolean): DispatchFilters => {
+  const safe = canViewProfit ? [...tags] : tags.filter(t => t !== 'profit');
+  return { ...filters, role: 'all', tags: safe, keyword: '', page: 1 };
+};
+export const applyActionsFilter = (filters: DispatchFilters, actions: readonly WarehouseActionCode[]): DispatchFilters =>
+  ({ ...filters, actions: [...actions], keyword: '', page: 1 });
 export const applyCategoryFilter = (filters: DispatchFilters, catGroup: GroupFilter): DispatchFilters =>
   ({ ...filters, catGroup, page: 1 });
 export const applyKeywordSearch = (filters: DispatchFilters, rawKeyword: string): DispatchFilters =>
-  ({ ...filters, keyword: rawKeyword.trim(), sortCol: '', page: 1 });
+  ({ ...filters, keyword: rawKeyword.trim(), page: 1 });
 export const exitKeywordSearch = (filters: DispatchFilters): DispatchFilters =>
-  ({ ...filters, keyword: '', sortCol: '', page: 1 });
+  ({ ...filters, keyword: '', page: 1 });
 
 export const shouldShowTrendPct = (sold14d: number | null, prev14d: number | null, pct: number | null): boolean =>
   pct !== null && pct !== 0 && ((sold14d ?? 0) >= TREND_MIN_BASE || (prev14d ?? 0) >= TREND_MIN_BASE);
 
 export function buildHallSelectChoices(
-  halls: readonly Hall[],
-  currentHallId?: string | null,
-  mainWarehouseId?: string | null,
+  halls: readonly Hall[], currentHallId?: string | null, mainWarehouseId?: string | null,
 ): readonly UiSelectChoice[] {
   const warehouseInputs = halls.map(h => {
     const province = inferWarehouseProvince(h.hallName, h.city);
     const city = h.city || inferWarehouseCity(h.hallName);
-    return {
-      id: h.hallId,
-      name: h.hallName,
-      ...(province ? { province } : {}),
-      city,
-      initials: inferWarehouseInitials(h.hallName, city),
-    };
+    return { id: h.hallId, name: h.hallName, ...(province ? { province } : {}), city, initials: inferWarehouseInitials(h.hallName, city) };
   });
   const resolvedMainId = mainWarehouseId || findMainWarehouseId(warehouseInputs);
   const ordered = orderedWarehouses({
@@ -90,6 +111,8 @@ export function buildHallSelectChoices(
 }
 
 export const formatMoney = (value: number | null | undefined): string =>
+  value == null ? '—' : `¥${Math.round(value).toLocaleString('zh-CN')}`;
+export const formatMoneyExact = (value: number | null | undefined): string =>
   value == null ? '—' : `¥${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
 export const formatTableMoney = (value: number | null | undefined): string =>
   value == null ? '—' : value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -118,39 +141,65 @@ export function filterVisibleRoutes(routes: readonly AllocationRoute[], match: S
     const qty = routeQuantity(lines);
     if (r.type === 'WH' && qty === routeQuantity(r.lines)) return [{ ...r, lines }];
     const action = r.type === 'RETURN' ? '可退' : r.type === 'WH' ? '可补' : '可调';
-    return [{ ...r, lines, isFullClear: false, note: `当前筛选${action} ${qty} 件（整款请切回全部）` }];
+    return [{ ...r, lines, isFullClear: false, note: `当前筛选${action} ${qty} 件` }];
   });
 }
 
+export function pickDefaultColorId(product: AnalysisProduct): string {
+  if (product.colors.length <= 1) return '';
+  let bestId = product.colors[0]!.id;
+  let bestScore = -1;
+  for (const color of product.colors) {
+    const cells = product.matrix.filter(c => c.colorId === color.id);
+    const missing = cells.filter(c => c.isMissing).length;
+    const sold = cells.reduce((acc, c) => acc + c.sold, 0);
+    const score = missing * 1000 + sold;
+    if (score > bestScore) { bestScore = score; bestId = color.id; }
+  }
+  return bestId;
+}
+
 export interface ComputedHallRow {
-  readonly hall: HallAnalysis; readonly cells: readonly StockCell[]; readonly stock: bigint | null;
-  readonly sold: number; readonly avgPrice: number | null; readonly full: boolean;
-  readonly broken: boolean; readonly donor: boolean; readonly clearing: boolean;
-  readonly isExcess: (cell: StockCell) => boolean;
+  readonly kind: 'stocked'; readonly hall: HallAnalysis; readonly cells: readonly StockCell[]; readonly stock: bigint | null;
+  readonly sold: number; readonly avgPrice: number | null; readonly broken: boolean; readonly actions: readonly DrawerActionKey[];
+  readonly incomingRoutes: readonly AllocationRoute[]; readonly outgoingRoutes: readonly AllocationRoute[];
 }
-export function computeProductHallRows(product: AnalysisProduct, match: SpecMatcher, order: DispatchHallSortOrder): readonly ComputedHallRow[] {
-  const known = new Set(product.matrix.filter(c => c.transferable && c.stock !== null).map(c => c.skuId));
-  const clearingSet = new Set(product.routes.filter(r => r.isFullClear).map(r => r.fromHallId));
-  const rows: ComputedHallRow[] = product.halls.map(hall => {
+export interface ComputedUnstockedRow { readonly kind: 'unstocked'; readonly hall: AnalysisProduct['unstockedHalls'][number]; readonly actions: readonly DrawerActionKey[] }
+export type UnifiedHallRow = ComputedHallRow | ComputedUnstockedRow;
+
+function rowActionPriority(row: UnifiedHallRow): number {
+  if (row.kind === 'unstocked') return row.hall.isCrowded ? 0 : 1;
+  if (row.actions.includes('missing')) return 6;
+  if (row.actions.includes('push')) return 5;
+  if (row.actions.includes('return')) return 4;
+  if (row.actions.includes('slow')) return 3;
+  return row.actions.includes('price') ? 2 : 1;
+}
+
+export function computeUnifiedHallRows(product: AnalysisProduct, match: SpecMatcher, visibleRoutes: readonly AllocationRoute[], order: DispatchHallSortOrder): readonly UnifiedHallRow[] {
+  const stockedRows: ComputedHallRow[] = product.halls.map(hall => {
     const cells = hall.cells.filter(match);
-    const policy = donorPolicy(hall);
-    const full = policy === 'full';
-    const available = (c: StockCell) => (known.has(c.skuId) && c.stock !== null ? c.stock : 0);
-    const isExcess = (c: StockCell) => policy !== 'protected' && available(c) > 1;
-    return {
-      hall, cells, stock: sumCellsStock(cells), sold: hall.sold, avgPrice: hall.avgPrice, full,
-      broken: hall.isBroken && cells.some(c => c.isMissing),
-      donor: full ? cells.some(c => available(c) > 0) : cells.some(isExcess),
-      clearing: clearingSet.has(hall.hallId), isExcess,
-    };
+    const incomingRoutes = visibleRoutes.filter(r => r.toHallId === hall.hallId), outgoingRoutes = visibleRoutes.filter(r => r.fromHallId === hall.hallId);
+    const broken = hall.isBroken && cells.some(c => c.isMissing), policy = donorPolicy(hall);
+    const actions: DrawerActionKey[] = [...hall.actions];
+    if (broken && !actions.includes('missing')) actions.unshift('missing');
+    if (!broken && policy === 'full' && !actions.includes('return') && (sumCellsStock(cells) ?? 0n) > 0n) actions.push('return');
+    return { kind: 'stocked', hall, cells, stock: sumCellsStock(cells), sold: hall.sold, avgPrice: hall.avgPrice, broken, actions, incomingRoutes, outgoingRoutes };
   });
-  rows.sort((a, b) => {
-    if (order === 'stock') return a.stock === b.stock ? 0 : a.stock === null ? 1 : b.stock === null ? -1 : a.stock < b.stock ? 1 : -1;
-    const left = a[order] ?? -Infinity, right = b[order] ?? -Infinity;
-    return left < right ? 1 : left > right ? -1 : 0;
+  const unstockedRows: ComputedUnstockedRow[] = product.unstockedHalls.map(hall => ({ kind: 'unstocked', hall, actions: hall.isCrowded ? [] : ['can_stock'] }));
+  const all: UnifiedHallRow[] = [...stockedRows, ...unstockedRows];
+  all.sort((a, b) => {
+    if (order === 'action') return (rowActionPriority(b) - rowActionPriority(a)) || ((b.kind === 'stocked' ? b.sold : -1) - (a.kind === 'stocked' ? a.sold : -1));
+    if (order === 'stock') {
+      const la = a.kind === 'stocked' ? a.stock : -1n, lb = b.kind === 'stocked' ? b.stock : -1n;
+      return la === lb ? 0 : la === null ? 1 : lb === null ? -1 : la < lb ? 1 : -1;
+    }
+    if (order === 'avgPrice') return (b.kind === 'stocked' ? (b.avgPrice ?? -Infinity) : -Infinity) - (a.kind === 'stocked' ? (a.avgPrice ?? -Infinity) : -Infinity);
+    return (b.kind === 'stocked' ? b.sold : -1) - (a.kind === 'stocked' ? a.sold : -1);
   });
-  return rows;
+  return all;
 }
+
 export function buildInventoryProductHash(item: Pick<AnalysisItem, 'productId' | 'productCode'>): string {
   const params = new URLSearchParams({ productId: item.productId });
   if (item.productCode && item.productCode !== item.productId) params.set('productLabel', item.productCode);

@@ -1,8 +1,10 @@
 import './dispatch.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Radio, Tabs } from '@arco-design/web-react';
+import { Modal, Radio } from '@arco-design/web-react';
 import dayjs from 'dayjs';
-import type { AnalysisItem, AnalysisList, AnalysisMeta, AnalysisRole } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
+import type {
+  AnalysisItem, AnalysisList, AnalysisMeta, GroupFilter, ProductTag, WarehouseActionCode,
+} from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { createDispatchReferenceHttpClient } from '../../../dispatch/api.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
@@ -10,15 +12,16 @@ import { createProductHttpReader } from '../../../transport/product-http-reader.
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import {
   UiAlertBar, UiButton, UiCellLink, UiDateRange, UiFilterActions, UiFilterField, UiFilterGrid, UiFilterRegion,
-  UiFilterSelect, UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiSelect, type UiFilterChoice,
+  UiFilterSelect, UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiSelect, type UiFilterChoice, type UiSelectChoice,
 } from '../../ui/index.ts';
 import { useInventoryProductPicker } from '../inventory/adapters.ts';
 import { DispatchProductDrawerV2 } from './DispatchProductDrawerV2.tsx';
 import { DispatchRankingTableV2 } from './DispatchRankingTableV2.tsx';
 import {
-  ALL_HALLS_SENTINEL, applyCategoryFilter, applyHallFilter, applyKeywordSearch, applyRoleFilter, buildHallSelectChoices,
-  canAccessDispatchAnalysis, DEFAULT_DISPATCH_FILTERS, exitKeywordSearch, formatInt, formatMoney, PROFIT_SORT_OPTIONS,
-  ROLE_TABS, sanitizeFiltersForProfit, type DispatchFilters, type DispatchRouteState, type DispatchSortCol,
+  ACTION_META, ALL_CATS_SENTINEL, ALL_HALLS_SENTINEL, applyActionsFilter, applyCategoryFilter, applyHallFilter,
+  applyKeywordSearch, applyTagsFilter, buildHallSelectChoices, canAccessDispatchAnalysis, DEFAULT_DISPATCH_FILTERS,
+  exitKeywordSearch, formatInt, formatMoney, PRODUCT_TAG_META, sanitizeFiltersForProfit,
+  type DispatchDeltaMetric, type DispatchFilters, type DispatchRouteState,
 } from './model.ts';
 
 export type { DispatchRouteState };
@@ -32,6 +35,8 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const inventoryReader = useMemo(() => createInventoryHttpReader(p.session.http), [p.session.http]);
   const productReader = useMemo(() => createProductHttpReader(p.session.http), [p.session.http]);
   const [filters, setFilters] = useState<DispatchFilters>(DEFAULT_DISPATCH_FILTERS);
+  const [deltaMetric, setDeltaMetric] = useState<DispatchDeltaMetric>('revenue');
+  const [helpOpen, setHelpOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<{ readonly id: string; readonly code: string; readonly label: string } | null>(null);
   const [activeProduct, setActiveProduct] = useState<{ readonly id: string; readonly code: string } | null>(null);
   const [metaAttempt, setMetaAttempt] = useState(0);
@@ -92,51 +97,58 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const activeHall = useMemo(() => (meta && effectiveFilters.hallId ? meta.halls.find(h => h.hallId === effectiveFilters.hallId) ?? null : null), [meta, effectiveFilters.hallId]);
   const hallChoices = useMemo(() => (meta ? buildHallSelectChoices(meta.halls, p.principal.hallId, meta.sourceWarehouseId) : []), [meta, p.principal.hallId]);
   const seasonChoices = useMemo<readonly UiFilterChoice[]>(() => (meta ? meta.seasons.map(s => ({ value: s.id, label: s.name })) : []), [meta]);
+
+  const tagChoices = useMemo<readonly UiFilterChoice[]>(() => PRODUCT_TAG_META
+    .filter(t => t.key !== 'profit' || canViewProfit)
+    .map(t => {
+      const cnt = listData?.roleCounts[t.key];
+      return { value: t.key, label: t.label, ...(cnt != null ? { meta: `${formatInt(cnt)}款` } : {}) };
+    }), [canViewProfit, listData?.roleCounts]);
+
+  const actionChoices = useMemo<readonly UiFilterChoice[]>(() => ACTION_META.map(a => {
+    const cnt = listData?.actionCounts?.[a.key];
+    return { value: a.key, label: a.label, ...(cnt != null ? { meta: `${formatInt(cnt)}款` } : {}) };
+  }), [listData?.actionCounts]);
+
+  const catChoices = useMemo<readonly UiSelectChoice[]>(() => [
+    { value: ALL_CATS_SENTINEL, label: '全部品类', search: '全部品类 all' },
+    ...(meta?.categoryGroups ?? []).filter(g => g.key !== 'all').map(g => {
+      const cnt = listData?.catGroupCounts[g.key];
+      return { value: g.key, label: g.name, ...(cnt != null ? { meta: `${formatInt(cnt)}` } : {}) };
+    }),
+  ], [meta?.categoryGroups, listData?.catGroupCounts]);
+
   const selectedPickerItems = useMemo(() => (selectedProduct ? [{ id: selectedProduct.id, label: selectedProduct.label }] : []), [selectedProduct]);
   const productPicker = useInventoryProductPicker({
     inventoryReader, productReader, scope, selected: selectedPickerItems, categoryIds: [], denied: handleDenied,
   });
+
   const lastDefaultRangeRef = useRef<{ readonly start: string; readonly end: string } | null>(null);
   if (listData && effectiveFilters.period !== 'custom') {
     lastDefaultRangeRef.current = { start: listData.startDate, end: listData.endDate };
   }
   const fallbackEnd = dayjs().format('YYYY-MM-DD');
-  const fallbackStart = dayjs().subtract(89, 'day').format('YYYY-MM-DD');
+  const fallbackStart = dayjs().subtract(29, 'day').format('YYYY-MM-DD');
   const dateStart = effectiveFilters.period === 'custom' ? effectiveFilters.startDate : (listData?.startDate ?? lastDefaultRangeRef.current?.start ?? fallbackStart);
   const dateEnd = effectiveFilters.period === 'custom' ? effectiveFilters.endDate : (listData?.endDate ?? lastDefaultRangeRef.current?.end ?? fallbackEnd);
 
   const scrollTop = () => tableScrollRef.current?.scrollTo({ top: 0 });
-  const handleHallChange = (nextHallId: string) => {
-    setSelectedProduct(null);
-    const target = !nextHallId || nextHallId === ALL_HALLS_SENTINEL ? null : nextHallId;
-    setFilters(prev => applyHallFilter(prev, target));
-    scrollTop();
-  };
+  const handleHallChange = (nextHallId: string) => { setSelectedProduct(null); setFilters(prev => applyHallFilter(prev, !nextHallId || nextHallId === ALL_HALLS_SENTINEL ? null : nextHallId)); scrollTop(); };
+  const handleCatChange = (nextCat: string) => { setFilters(prev => applyCategoryFilter(prev, (!nextCat || nextCat === ALL_CATS_SENTINEL ? 'all' : nextCat) as GroupFilter)); scrollTop(); };
   const handleProductChange = (ids: string[]) => {
     const prodId = ids[0];
-    if (!prodId) {
-      setSelectedProduct(null);
-      setFilters(prev => exitKeywordSearch(prev));
-      scrollTop();
-      return;
-    }
-    const hit = productPicker.cacheRef.current.get(prodId);
-    const code = hit?.styleCode || prodId;
-    const label = hit ? `${hit.styleCode} ${hit.name}`.trim() : prodId;
-    setSelectedProduct({ id: prodId, code, label });
-    setFilters(prev => applyKeywordSearch(prev, code));
-    scrollTop();
+    if (!prodId) { setSelectedProduct(null); setFilters(prev => exitKeywordSearch(prev)); scrollTop(); return; }
+    const hit = productPicker.cacheRef.current.get(prodId), code = hit?.styleCode || prodId;
+    setSelectedProduct({ id: prodId, code, label: hit ? `${hit.styleCode} ${hit.name}`.trim() : prodId });
+    setFilters(prev => applyKeywordSearch(prev, code)); scrollTop();
   };
   const handleDateRangeChange = (startDate: string, endDate: string) => {
-    if (startDate && endDate) setFilters(prev => ({ ...prev, period: 'custom', startDate, endDate, page: 1 }));
-    else setFilters(prev => ({ ...prev, period: '90d', startDate: '', endDate: '', page: 1 }));
+    setFilters(prev => startDate && endDate ? { ...prev, period: 'custom', startDate, endDate, page: 1 } : { ...prev, period: '30d', startDate: '', endDate: '', page: 1 });
     scrollTop();
   };
   const handleQuerySubmit = () => { setListAttempt(n => n + 1); scrollTop(); };
   const handleReset = () => { setSelectedProduct(null); setFilters(DEFAULT_DISPATCH_FILTERS); scrollTop(); };
   const handleExitSearch = () => { setSelectedProduct(null); setFilters(prev => exitKeywordSearch(prev)); scrollTop(); };
-  const handleSelectRole = (role: AnalysisRole) => { setSelectedProduct(null); setFilters(prev => applyRoleFilter(prev, role, canViewProfit)); scrollTop(); };
-
   const handleOpenProduct = (item: AnalysisItem) => {
     const vp = tableScrollRef.current;
     overlayReturnRef.current = { trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null, scrollTop: vp?.scrollTop ?? 0, scrollLeft: vp?.scrollLeft ?? 0 };
@@ -144,40 +156,17 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   };
   const handleCloseProduct = () => {
     setActiveProduct(null);
-    const saved = overlayReturnRef.current;
-    overlayReturnRef.current = null;
+    const saved = overlayReturnRef.current; overlayReturnRef.current = null;
     if (!saved) return;
-    requestAnimationFrame(() => {
-      tableScrollRef.current?.scrollTo({ top: saved.scrollTop, left: saved.scrollLeft });
-      if (saved.trigger?.isConnected) saved.trigger.focus({ preventScroll: true });
-    });
+    requestAnimationFrame(() => { tableScrollRef.current?.scrollTo({ top: saved.scrollTop, left: saved.scrollLeft }); if (saved.trigger?.isConnected) saved.trigger.focus({ preventScroll: true }); });
   };
 
   if (!allowed) {
     return <UiListPage><div className="dp-v2-forbidden"><UiAlertBar tone="warning" label="无权访问">当前账号无权查看货品分析。</UiAlertBar></div></UiListPage>;
   }
 
-  const visibleRoleTabs = ROLE_TABS.filter(t => t.key !== 'profit' || canViewProfit);
   const summary = listData?.summary;
   const isStoreMode = Boolean(activeHall && !isSearching);
-  const isOverstock = !isSearching && effectiveFilters.role === 'overstock';
-  const isProfitRole = !isSearching && effectiveFilters.role === 'profit' && canViewProfit;
-
-  const tabExtra = !isSearching && summary ? (
-    <div className="dp-v2-tab-summary nj-tabular">
-      {isOverstock ? (
-        <>
-          {canViewProfit ? <span>占压 <strong>{formatMoney(summary.totalTiedCapital)}</strong></span> : null}
-          <span>积压 <strong>{formatInt(summary.totalOverstockQty)}件</strong></span>
-        </>
-      ) : (
-        <>
-          <span>销量 <strong>{formatInt(summary.totalSold)}件</strong></span>
-          {canViewProfit ? <span>毛利 <strong>{formatMoney(summary.totalMargin)}</strong></span> : null}
-        </>
-      )}
-    </div>
-  ) : null;
 
   const footerStockSummary = summary ? (
     <span className="dp-v2-foot-stock">
@@ -186,50 +175,36 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
     </span>
   ) : undefined;
 
-  const headerActions = (isStoreMode && activeHall) || listData ? (
-    <>
+  const headerActions = (
+    <div className="dp-v2-header-right">
       {isStoreMode && activeHall ? (
         <UiButton onClick={() => handleHallChange('')}>返回全盘（{activeHall.hallName}）</UiButton>
       ) : null}
+      {summary ? (
+        <span className="dp-v2-header-summary nj-tabular">
+          <span>销量 <strong>{formatInt(summary.totalSold)}</strong> 件</span>
+          <span>销售额 <strong>{formatMoney(summary.totalRevenue)}</strong></span>
+        </span>
+      ) : null}
       {listData ? <span className="dp-v2-header-dates nj-tabular">{listData.startDate} 至 {listData.endDate}</span> : null}
-    </>
-  ) : null;
+      <Radio.Group
+        type="button" size="small" className="dp-v2-radio-group" aria-label="对比口径"
+        value={deltaMetric} onChange={v => setDeltaMetric(v as DispatchDeltaMetric)}
+      >
+        <Radio value="revenue">按销售额对比</Radio>
+        <Radio value="sold">按销量对比</Radio>
+      </Radio.Group>
+      <UiButton onClick={() => setHelpOpen(true)}>口径说明</UiButton>
+    </div>
+  );
 
   return (
     <UiListPage className="dp-v2-page">
-      <UiPageHeader className="dp-v2-header-tabbed" title="货品分析" actions={headerActions} />
-
-      <Tabs
-        className="nj-theme dp-v2-arco-tabs"
-        type="line"
-        headerPadding={false}
-        activeTab={isSearching ? '__search__' : effectiveFilters.role}
-        extra={tabExtra}
-        onChange={key => handleSelectRole(key as AnalysisRole)}
-      >
-        {visibleRoleTabs.map(tab => {
-          const count = listData?.roleCounts[tab.key];
-          return (
-            <Tabs.TabPane
-              key={tab.key}
-              title={
-                <span className="dp-v2-tab-label">
-                  <span>{tab.label}</span>
-                  <small className="nj-tabular">{count != null ? formatInt(count) : '—'}</small>
-                </span>
-              }
-            />
-          );
-        })}
-      </Tabs>
+      <UiPageHeader title="货品分析" actions={headerActions} />
 
       <UiFilterRegion aria-label="货品分析筛选">
         <UiFilterGrid gridClassName="dp-v2-filter-grid">
           <div className="dp-v2-filter-line">
-            <UiFilterField label="营业厅" htmlFor="dp-v2-hall">
-              <UiSelect id="dp-v2-hall" ariaLabel="营业厅" value={isSearching ? '' : (effectiveFilters.hallId ?? '')}
-                choices={hallChoices} placeholder="全部营业厅" allowClear showSearch disabled={!meta} onChange={handleHallChange} />
-            </UiFilterField>
             <UiFilterField label="商品" htmlFor="dp-v2-product">
               <UiProductPicker
                 id="dp-v2-product" mode="single" products={productPicker.products}
@@ -240,19 +215,33 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
                 onChange={handleProductChange}
               />
             </UiFilterField>
+            <UiFilterField label="营业厅" htmlFor="dp-v2-hall">
+              <UiSelect id="dp-v2-hall" ariaLabel="营业厅" value={isSearching ? '' : (effectiveFilters.hallId ?? '')}
+                choices={hallChoices} placeholder="全部营业厅" allowClear showSearch disabled={!meta} onChange={handleHallChange} />
+            </UiFilterField>
+            <UiFilterField label="货品标签" htmlFor="dp-v2-tags">
+              <UiFilterSelect
+                id="dp-v2-tags" label="货品标签" value={[...(effectiveFilters.tags ?? [])]} choices={tagChoices}
+                placeholder={listData ? `全部货品标签 (${formatInt(listData.total)})` : '全部货品标签'}
+                allLabel="全部货品标签" searchPlaceholder="搜标签"
+                onChange={next => { setFilters(prev => applyTagsFilter(prev, next as ProductTag[], canViewProfit)); scrollTop(); }}
+              />
+            </UiFilterField>
+            <UiFilterField label="待办动作" htmlFor="dp-v2-actions">
+              <UiFilterSelect
+                id="dp-v2-actions" label="待办动作" value={[...(effectiveFilters.actions ?? [])]} choices={actionChoices}
+                placeholder="全部待办动作" allLabel="全部待办动作" searchPlaceholder="搜动作"
+                onChange={next => { setFilters(prev => applyActionsFilter(prev, next as WarehouseActionCode[])); scrollTop(); }}
+              />
+            </UiFilterField>
+            <UiFilterField label="品类" htmlFor="dp-v2-cat">
+              <UiSelect id="dp-v2-cat" ariaLabel="品类" value={effectiveFilters.catGroup === 'all' ? '' : effectiveFilters.catGroup}
+                choices={catChoices} placeholder="全部品类" allowClear disabled={!meta || isSearching} onChange={handleCatChange} />
+            </UiFilterField>
             <UiFilterField label="季节" htmlFor="dp-v2-season">
-              {isSearching ? (
-                <div className="dp-v2-disabled-select" aria-disabled="true">
-                  <span>{effectiveFilters.seasonIds.length ? `已选 ${effectiveFilters.seasonIds.length} 季` : '全部季节'}</span>
-                  <svg className="nj-original-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
-                </div>
-              ) : (
-                <UiFilterSelect id="dp-v2-season" label="季节" value={[...effectiveFilters.seasonIds]} choices={seasonChoices}
-                  placeholder="全部季节" allLabel="全部季节" searchPlaceholder="搜季节"
-                  onChange={seasonIds => { setFilters(prev => ({ ...prev, seasonIds, page: 1 })); scrollTop(); }} />
-              )}
+              <UiFilterSelect id="dp-v2-season" label="季节" value={[...effectiveFilters.seasonIds]} choices={seasonChoices}
+                placeholder="全部季节" allLabel="全部季节" searchPlaceholder="搜季节"
+                onChange={seasonIds => { setFilters(prev => ({ ...prev, seasonIds, page: 1 })); scrollTop(); }} />
             </UiFilterField>
             <UiFilterField label="统计日期" htmlFor="dp-v2-date">
               <UiDateRange id="dp-v2-date" label="统计日期" start={dateStart} end={dateEnd} onChange={handleDateRangeChange} />
@@ -264,6 +253,13 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
           </UiFilterActions>
         </UiFilterGrid>
 
+        {isSearching ? (
+          <div className="dp-v2-search-banner">
+            <span>搜「<strong>{effectiveFilters.keyword}</strong>」共 <strong>{listData?.total ?? '—'}</strong> 款（全盘）</span>
+            <UiCellLink onClick={handleExitSearch}>退出搜索（恢复原筛选）</UiCellLink>
+          </div>
+        ) : null}
+
         {metaState.status === 'error' ? (
           <div className="dp-v2-banner-wrap">
             <UiAlertBar tone="danger" label="加载失败" actions={<UiCellLink onClick={() => setMetaAttempt(n => n + 1)}>重试</UiCellLink>}>{metaState.error}</UiAlertBar>
@@ -271,55 +267,14 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
         ) : null}
         {listError ? (
           <div className="dp-v2-banner-wrap">
-            <UiAlertBar tone="danger" label="查询失败" actions={<UiCellLink onClick={() => setListAttempt(n => n + 1)}>重试</UiCellLink>}>
-              {listError}
-            </UiAlertBar>
+            <UiAlertBar tone="danger" label="查询失败" actions={<UiCellLink onClick={() => setListAttempt(n => n + 1)}>重试</UiCellLink>}>{listError}</UiAlertBar>
           </div>
         ) : null}
       </UiFilterRegion>
 
-      <div className="dp-v2-subbar">
-        {isSearching ? (
-          <div className="dp-v2-search-status">
-            <span>搜「<strong>{effectiveFilters.keyword}</strong>」共 <strong>{listData?.total ?? '—'}</strong> 款（全盘）</span>
-            <UiCellLink onClick={handleExitSearch}>退出搜索</UiCellLink>
-          </div>
-        ) : (
-          <div className="dp-v2-cat-scroll">
-            <Radio.Group
-              type="button" size="small" className="dp-v2-radio-group dp-v2-cat-radio" aria-label="品类"
-              value={effectiveFilters.catGroup}
-              onChange={v => { setFilters(prev => applyCategoryFilter(prev, v as DispatchFilters['catGroup'])); scrollTop(); }}
-            >
-              {(meta?.categoryGroups ?? []).map(group => {
-                const count = listData?.catGroupCounts[group.key];
-                return (
-                  <Radio key={group.key} value={group.key}>
-                    <span className="dp-v2-cat-option">
-                      <span>{group.name}</span>
-                      <small className="nj-tabular">{count !== undefined ? formatInt(count) : '—'}</small>
-                    </span>
-                  </Radio>
-                );
-              })}
-            </Radio.Group>
-          </div>
-        )}
-
-        {isProfitRole ? (
-          <Radio.Group type="button" size="small" className="dp-v2-radio-group dp-v2-profit-sort" aria-label="利润排序"
-            value={effectiveFilters.sortCol}
-            onChange={v => { setFilters(prev => ({ ...prev, sortCol: v as DispatchSortCol, page: 1 })); scrollTop(); }}>
-            {PROFIT_SORT_OPTIONS.map(opt => (
-              <Radio key={opt.key || '__unit__'} value={opt.key}>{isStoreMode && opt.storeLabel ? opt.storeLabel : opt.label}</Radio>
-            ))}
-          </Radio.Group>
-        ) : null}
-      </div>
-
       <DispatchRankingTableV2
         filters={effectiveFilters} data={listData} loading={metaState.status === 'loading' || listLoading}
-        canViewProfit={canViewProfit} activeProductId={activeProduct?.id ?? null} scrollRef={tableScrollRef}
+        deltaMetric={deltaMetric} activeProductId={activeProduct?.id ?? null} scrollRef={tableScrollRef}
         onSort={sortCol => { setFilters(prev => ({ ...prev, sortCol, page: 1 })); scrollTop(); }}
         onSelectProduct={handleOpenProduct} onResetFilters={handleReset} onExitSearch={handleExitSearch}
       />
@@ -339,6 +294,27 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
           canViewProfit={canViewProfit} client={client} scope={scope} denied={handleDenied} onClose={handleCloseProduct}
         />
       ) : null}
+
+      <Modal title="货品分析 · 标签与周期口径说明" visible={helpOpen} footer={null} onCancel={() => setHelpOpen(false)} style={{ width: 680 }}>
+        <div className="dp-v2-help-body">
+          <h4>一、货品标签（同品类内横向评定，畅销与利润完全解耦）</h4>
+          <ul>
+            <li><strong>畅销款</strong>：只看销量。同品类内周期销量排前 20%，且达到品类最低动销底线（毛衫/卫衣T恤衬衫 ≥ 15 件、裤装 ≥ 12 件、羽绒大衣/夹克/西服 ≥ 8 件）且全盘 ≥ 3 个营业厅有零售动销。</li>
+            <li><strong>利润款</strong>：只看毛利率。同品类内毛利率排前 25% 且高于同品类均值，同时单件毛利为正、有基础动销验证（全盘 ≥ 3 件，单厅 ≥ 1 件）。</li>
+            <li><strong>缺货款</strong>：动销良好但总仓热销码现货 ≤ 5 件或无货，或全盘 ≥ 2 个畅销营业厅热销码缺码。</li>
+            <li><strong>压货款</strong>：持续补货的畅销常青款不标压货。须同时满足非畅销款、已过 30 天新到保护期、全盘现货 ≥ 10 件且近 30 天动销停滞或周转超 120 天。</li>
+          </ul>
+          <h4>二、仓库业务动作与周期规则</h4>
+          <ul>
+            <li><strong>30 天新到保护期</strong>：首次到店或最近补货距今不足 30 天，不打滞销、不抽调。</li>
+            <li><strong>缺码待补</strong>：营业厅动销良好但热销核心码库存为 0，优先从总仓补，总仓无货则跨厅同城优先调。</li>
+            <li><strong>畅销加推</strong>：营业厅近 30 天卖出 ≥ 8 件且现货仅剩 1～5 件，提前从总仓加推。</li>
+            <li><strong>滞销待清</strong>：已过 30 天保护期、近 60 天动销 ≤ 1 件且现货 ≥ 3 件，优先抽调支援缺码畅销厅。</li>
+            <li><strong>60 天退仓</strong>：到店 ≥ 60 天且近 60 天 0 销，余货整款退回总仓腾衣架。</li>
+            <li><strong>低价预警</strong>：该营业厅零售均价低于全盘均价 ≥ 15% 或低 ≥ 150 元。</li>
+          </ul>
+        </div>
+      </Modal>
     </UiListPage>
   );
 }
