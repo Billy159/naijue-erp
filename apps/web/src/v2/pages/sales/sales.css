@@ -128,7 +128,6 @@
 .sales-pay-seg .nj-select--inline.arco-select.arco-select-focused .arco-select-view, .sales-pay-seg .nj-select--inline.arco-select.arco-select-open .arco-select-view { background: var(--nj-color-surface); border-color: transparent; box-shadow: none; }
 .sales-pay-sep { width: 1px; height: 18px; background: var(--nj-color-border); flex-shrink: 0; }
 .sales-pay-amt { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px; background: var(--nj-color-surface); min-width: 0; box-sizing: border-box; overflow: hidden; }
-.sales-pay-amt--highlight { background: var(--nj-color-primary-surface); box-shadow: inset 0 0 0 1.5px var(--nj-color-primary); }
 .sales-pay-amt--standalone { flex: 1 1 auto; min-width: 0; height: 32px; border: 1.5px solid var(--nj-color-primary-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); box-shadow: none; box-sizing: border-box; transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease; }
 .sales-pay-amt--standalone.is-empty { border-color: var(--nj-color-primary); background: var(--nj-color-primary-surface); }
 .sales-pay-amt--standalone:hover:not(.is-disabled) { border-color: var(--nj-color-primary); background: var(--nj-color-surface); }
