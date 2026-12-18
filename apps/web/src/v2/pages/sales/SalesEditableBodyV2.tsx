@@ -505,8 +505,12 @@ export function SalesEditableBodyV2(p: {
         extraAlerts={
           <>
             {showBelowMinWarning ? (
-              <UiAlertBar tone={p.caps.blockBelowMinimumApprove ? 'danger' : 'warning'} label="最低售价">
-                {belowMinRows.map(b => `${b.productLabel} ${b.afterOrderDiscount ? '抹零折算价' : '成交价'} ¥${b.dealPrice} 低于最低售价 ¥${b.minimumPrice}`).join('；')}。
+              <UiAlertBar tone={p.caps.blockBelowMinimumApprove ? 'danger' : 'warning'} label={p.caps.hideMinimumPrice ? '价格提醒' : '最低售价'}>
+                {belowMinRows.map(b => (
+                  p.caps.hideMinimumPrice
+                    ? `${b.productLabel} ${b.afterOrderDiscount ? '抹零折算价' : '成交价'} ¥${b.dealPrice} 低于销售底价`
+                    : `${b.productLabel} ${b.afterOrderDiscount ? '抹零折算价' : '成交价'} ¥${b.dealPrice} 低于最低售价 ¥${b.minimumPrice}`
+                )).join('；')}。
                 {p.caps.blockBelowMinimumApprove
                   ? '营业员无法审核，可调整价格或先点击「保存」存为草稿，再联系仓库人员、财务或管理员审核。'
                   : '请确认价格无误后再保存或审核。'}
@@ -576,7 +580,7 @@ export function SalesEditableBodyV2(p: {
 
           <div className="nj-matrix is-editable sales-sku-wrap">
             <div className="nj-matrix__scroll">
-              <table className="sales-sku-table is-editable">
+              <table className={`sales-sku-table is-editable${p.caps.hideMinimumPrice ? ' is-no-min-price' : ''}`}>
                 <colgroup>
                   <col className="sales-sku-col-product" />
                   <col className="sales-sku-col-color" />
@@ -585,7 +589,7 @@ export function SalesEditableBodyV2(p: {
                   <col className="sales-sku-col-stock" />
                   <col className="sales-sku-col-qty" />
                   <col className="sales-sku-col-ref" />
-                  <col className="sales-sku-col-min" />
+                  {!p.caps.hideMinimumPrice ? <col className="sales-sku-col-min" /> : null}
                   <col className="sales-sku-col-discount" />
                   <col className="sales-sku-col-price" />
                   <col className="sales-sku-col-amount" />
@@ -597,10 +601,10 @@ export function SalesEditableBodyV2(p: {
                     <th>颜色 <em className="td-req">*</em></th>
                     <th>版型 <em className="td-req">*</em></th>
                     <th>尺码 <em className="td-req">*</em></th>
-                    <th className="is-right sales-sku-grid-cell sales-sku-ref-head">可用库存</th>
+                    <th className="is-right sales-sku-grid-cell">可用库存</th>
                     <th className="is-right sales-sku-grid-cell">数量 <em className="td-req">*</em></th>
                     <th className="is-right sales-sku-grid-cell">零售价</th>
-                    <th className="is-right sales-sku-grid-cell sales-sku-ref-head">最低售价</th>
+                    {!p.caps.hideMinimumPrice ? <th className="is-right sales-sku-grid-cell sales-sku-ref-head">最低售价</th> : null}
                     <th className="is-right sales-sku-grid-cell">折扣</th>
                     <th className="is-right sales-sku-grid-cell">成交单价 <em className="td-req">*</em></th>
                     <th className="is-right sales-sku-grid-cell">金额</th>
@@ -650,7 +654,7 @@ export function SalesEditableBodyV2(p: {
                     const isBelowMin = showBelowMinWarning && belowMinKeySet.has(dr.id);
                     const needsZero = salesRowNeedsZeroConfirmation(dr);
                     const priceTitleParts: string[] = [];
-                    if (isBelowMin) priceTitleParts.push(`低于最低售价 ¥${dr.product.minimumPrice}`);
+                    if (isBelowMin) priceTitleParts.push(p.caps.hideMinimumPrice ? '低于销售底价' : `低于最低售价 ¥${dr.product.minimumPrice}`);
                     if (isHistoryMatch && dr.product.lastDealDate) priceTitleParts.push(`客户历史价（${dr.product.lastDealDate}）`);
                     if (refPrice) priceTitleParts.push(`零售价 ¥${refPrice}${disp.discount ? `（${disp.discount}折）` : impliedDiscount ? `（约${impliedDiscount}）` : ''}`);
 
@@ -806,7 +810,9 @@ export function SalesEditableBodyV2(p: {
                           </span>
                         </td>
 
-                        <SalesMinPriceTd isGift={dr.isGift === true} rawMinPrice={dr.product.minimumPrice ?? null} isBelowMin={isBelowMin} danger={p.caps.blockBelowMinimumApprove} />
+                        {!p.caps.hideMinimumPrice ? (
+                          <SalesMinPriceTd isGift={dr.isGift === true} rawMinPrice={dr.product.minimumPrice ?? null} isBelowMin={isBelowMin} danger={p.caps.blockBelowMinimumApprove} />
+                        ) : null}
 
                         <td className="sales-sku-input-td is-right sales-sku-grid-cell">
                           {dr.isGift === true ? (
@@ -958,7 +964,8 @@ export function SalesEditableBodyV2(p: {
 
                   <tr className="nj-mx-entry-tr">
                     <td
-                      className="nj-mx-entry-cell"
+                      colSpan={4}
+                      className="nj-mx-entry-cell sales-entry-cell"
                       onInputCapture={() => { if (inlineScanError) setInlineScanError(''); }}
                       onKeyDownCapture={e => {
                         if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229 || tableDisabled) return;
@@ -1013,33 +1020,41 @@ export function SalesEditableBodyV2(p: {
                         });
                       }}
                     >
-                      <UiProductPicker
-                        key={entryPickerResetKey}
-                        mode="single"
-                        variant="inline"
-                        allowDisabledSelection={false}
-                        placeholder="搜索款号 / 名称 / 扫码回车添加商品"
-                        disabled={tableDisabled}
-                        inputRef={entryInputRef}
-                        products={entryProductChoices}
-                        searchPage={searchEntryProductsPage}
-                        readDetail={readEntryProductDetail}
-                        historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
-                        value={[]}
-                        onChange={ids => {
-                          setInlineScanError('');
-                          const pickedId = ids[0];
-                          if (!pickedId) return;
-                          const found = entryProductMap.get(pickedId);
-                          if (found) {
-                            void m.addProductRow(found).then(res => {
-                              if (res.ok && res.rowId) setAutoFocusRowId(res.rowId);
-                            });
-                          }
-                        }}
-                      />
+                      <div className="sales-entry-box">
+                        <svg className="sales-entry-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <circle cx="11" cy="11" r="8" />
+                          <path d="m21 21-4.3-4.3" />
+                        </svg>
+                        <div className="sales-entry-picker-wrap">
+                          <UiProductPicker
+                            key={entryPickerResetKey}
+                            mode="single"
+                            variant="inline"
+                            allowDisabledSelection={false}
+                            placeholder="搜索款号 / 名称 / 扫码回车添加商品"
+                            disabled={tableDisabled}
+                            inputRef={entryInputRef}
+                            products={entryProductChoices}
+                            searchPage={searchEntryProductsPage}
+                            readDetail={readEntryProductDetail}
+                            historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
+                            value={[]}
+                            onChange={ids => {
+                              setInlineScanError('');
+                              const pickedId = ids[0];
+                              if (!pickedId) return;
+                              const found = entryProductMap.get(pickedId);
+                              if (found) {
+                                void m.addProductRow(found).then(res => {
+                                  if (res.ok && res.rowId) setAutoFocusRowId(res.rowId);
+                                });
+                              }
+                            }}
+                          />
+                        </div>
+                      </div>
                     </td>
-                    <td colSpan={11}>
+                    <td colSpan={p.caps.hideMinimumPrice ? 7 : 8} className="sales-entry-tail">
                       {inlineScanError ? <span className="sales-inline-scan-err" role="alert">{inlineScanError}</span> : null}
                     </td>
                   </tr>

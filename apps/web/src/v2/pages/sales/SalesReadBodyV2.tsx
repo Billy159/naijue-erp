@@ -49,6 +49,7 @@ export function SalesReadBodyV2(p: {
   };
   stockCellsByLineId?: Readonly<Record<string, SalesStockCellInfo>>;
   hideWholesalePrices?: boolean;
+  hideMinimumPrice?: boolean;
   blockBelowMinimumApprove?: boolean;
   onViewProduct: (target: SalesViewedProductTarget) => void;
   onOpenRowLabel: (req: SalesLabelModalRequest) => void;
@@ -349,7 +350,7 @@ export function SalesReadBodyV2(p: {
                     {showStockCol ? <col className="sales-sku-col-stock" /> : null}
                     <col className="sales-sku-col-qty" />
                     <col className="sales-sku-col-ref" />
-                    <col className="sales-sku-col-min" />
+                    {!p.hideMinimumPrice ? <col className="sales-sku-col-min" /> : null}
                     <col className="sales-sku-col-discount" />
                     <col className="sales-sku-col-price" />
                     <col className="sales-sku-col-amount" />
@@ -361,10 +362,10 @@ export function SalesReadBodyV2(p: {
                       <th>颜色</th>
                       <th>版型</th>
                       <th>尺码</th>
-                      {showStockCol ? <th className="is-right sales-sku-grid-cell sales-sku-ref-head">可用库存</th> : null}
+                      {showStockCol ? <th className="is-right sales-sku-grid-cell">可用库存</th> : null}
                       <th className="is-right sales-sku-grid-cell">数量</th>
                       <th className="is-right sales-sku-grid-cell">零售价</th>
-                      <th className="is-right sales-sku-grid-cell sales-sku-ref-head">最低售价</th>
+                      {!p.hideMinimumPrice ? <th className="is-right sales-sku-grid-cell sales-sku-ref-head">最低售价</th> : null}
                       <th className="is-right sales-sku-grid-cell">折扣</th>
                       <th className="is-right sales-sku-grid-cell">成交单价</th>
                       <th className="is-right sales-sku-grid-cell">金额</th>
@@ -418,13 +419,15 @@ export function SalesReadBodyV2(p: {
                               {line.referencePrice != null ? formatSalesTableMoney(line.referencePrice) : '—'}
                             </span>
                           </td>
-                          <SalesMinPriceTd isGift={line.isGift === true} rawMinPrice={minRaw} isBelowMin={isBelowMin} danger={minDanger} />
+                          {!p.hideMinimumPrice ? (
+                            <SalesMinPriceTd isGift={line.isGift === true} rawMinPrice={minRaw} isBelowMin={isBelowMin} danger={minDanger} />
+                          ) : null}
                           <td className="is-right nj-tabular sales-sku-grid-cell">
                             <span className="sales-mx-ref-val">{line.isGift === true ? '—' : (discountText ?? '—')}</span>
                           </td>
                           <td
                             className="is-right nj-tabular sales-sku-grid-cell"
-                            title={isBelowMin && minRaw ? `低于最低售价 ¥${minRaw}` : undefined}
+                            title={isBelowMin ? (p.hideMinimumPrice ? '低于销售底价' : minRaw ? `低于最低售价 ¥${minRaw}` : undefined) : undefined}
                           >
                             <span className={line.isGift === true ? 'sales-mx-ref-val' : minDanger ? 'sales-neg-num sales-sku-qty-ro' : isBelowMin ? 'sales-warn-num sales-sku-qty-ro' : undefined}>
                               {formatSalesTableMoney(line.dealPrice)}

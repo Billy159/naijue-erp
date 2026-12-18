@@ -46,6 +46,7 @@ export interface SalesRoleCapabilities {
   readonly canUnapprove: boolean;
   readonly canPrintLabels: boolean;
   readonly hideWholesalePrices: boolean;
+  readonly hideMinimumPrice: boolean;
   readonly lockRetailCustomer: boolean;
   readonly disallowZeroCreditSale: boolean;
   readonly blockBelowMinimumApprove: boolean;
@@ -67,6 +68,7 @@ export function getSalesRoleCapabilities(principal: Pick<AuthenticationPrincipal
     canUnapprove: hasFullApproverRole,
     canPrintLabels: isAdminOrWarehouse,
     hideWholesalePrices: isSalesperson,
+    hideMinimumPrice: !hasFullApproverRole,
     lockRetailCustomer: isSalesperson,
     disallowZeroCreditSale: isSalesperson,
     blockBelowMinimumApprove: !hasFullApproverRole,

@@ -37,6 +37,7 @@ export function SalesDrawerModalsV2(p: {
   onCheckReceipt: () => void;
   onReplayOriginal: () => void;
   belowMinModal: SalesBelowMinModalState | null;
+  hideMinimumPrice?: boolean;
   onCloseBelowMinModal: () => void;
   specialBlockModal: SalespersonSpecialBlockInfo | null;
   onCloseSpecialBlockModal: () => void;
@@ -130,8 +131,8 @@ export function SalesDrawerModalsV2(p: {
 
       <UiModal
         visible={p.belowMinModal !== null}
-        title={p.belowMinModal?.intent === 'BLOCK_APPROVE' ? '成交单价低于最低售价，无法审核' : '成交单价低于最低售价，确认继续吗？'}
-        width={600}
+        title={p.belowMinModal?.intent === 'BLOCK_APPROVE' ? '成交单价低于销售底价，无法审核' : '成交单价低于最低售价，确认继续吗？'}
+        width={p.hideMinimumPrice || p.belowMinModal?.intent === 'BLOCK_APPROVE' ? 500 : 600}
         onCancel={p.onCloseBelowMinModal}
         footer={
           p.belowMinModal?.intent === 'BLOCK_APPROVE' ? (
@@ -185,7 +186,7 @@ export function SalesDrawerModalsV2(p: {
       >
         <p className="td-confirm-lead">
           {p.belowMinModal?.intent === 'BLOCK_APPROVE'
-            ? <>共 <strong>{p.belowMinModal.items.length}</strong> 款商品低于最低售价，营业员不可审核，可调整单价或先存草稿后联系仓库人员、财务或管理员：</>
+            ? <>共 <strong>{p.belowMinModal.items.length}</strong> 款商品低于销售底价，营业员不可审核，可调整单价或先存草稿后联系仓库人员、财务或管理员：</>
             : <>共 <strong>{p.belowMinModal?.items.length ?? 0}</strong> 款商品成交单价低于最低售价，请核对后再继续：</>}
         </p>
         <div className="td-confirm-table-wrap">
@@ -194,8 +195,14 @@ export function SalesDrawerModalsV2(p: {
               <tr>
                 <th>商品 / 规格</th>
                 <th className="is-num">成交单价</th>
-                <th className="is-num">最低售价</th>
-                <th className="is-num">低于底价</th>
+                {!(p.hideMinimumPrice || p.belowMinModal?.intent === 'BLOCK_APPROVE') ? (
+                  <>
+                    <th className="is-num">最低售价</th>
+                    <th className="is-num">低于底价</th>
+                  </>
+                ) : (
+                  <th className="is-num">校验状态</th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -215,14 +222,22 @@ export function SalesDrawerModalsV2(p: {
                       ¥{item.dealPrice}{item.afterOrderDiscount ? '（含抹零）' : ''}
                     </span>
                   </td>
-                  <td className="is-num">
-                    <span className="td-confirm-num-strong">¥{item.minimumPrice}</span>
-                  </td>
-                  <td className="is-num">
-                    <span className="td-confirm-pill-danger">
-                      {item.diffAmount ? `-¥${item.diffAmount}` : '—'}
-                    </span>
-                  </td>
+                  {!(p.hideMinimumPrice || p.belowMinModal?.intent === 'BLOCK_APPROVE') ? (
+                    <>
+                      <td className="is-num">
+                        <span className="td-confirm-num-strong">¥{item.minimumPrice}</span>
+                      </td>
+                      <td className="is-num">
+                        <span className="td-confirm-pill-danger">
+                          {item.diffAmount ? `-¥${item.diffAmount}` : '—'}
+                        </span>
+                      </td>
+                    </>
+                  ) : (
+                    <td className="is-num">
+                      <span className="td-confirm-pill-danger">低于销售底价</span>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

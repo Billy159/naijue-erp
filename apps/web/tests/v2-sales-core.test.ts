@@ -1674,3 +1674,31 @@ test('salesperson precheck blocks post-discount 0-yuan SKU lines and checks mini
   assert.equal(skuGranularHits[0]!.afterOrderDiscount, true);
   assert.equal(skuGranularHits[0]!.dealPrice, '99.99');
 });
+
+test('salesperson hides minimum price display while retaining approval restriction, stock column is neutral', () => {
+  const salesCaps = getSalesRoleCapabilities({ role: 'SALESPERSON', roles: ['SALESPERSON'] });
+  assert.equal(salesCaps.hideMinimumPrice, true);
+  assert.equal(salesCaps.blockBelowMinimumApprove, true);
+
+  for (const role of ['ADMIN', 'WAREHOUSE', 'FINANCE'] as const) {
+    const caps = getSalesRoleCapabilities({ role, roles: [role] });
+    assert.equal(caps.hideMinimumPrice, false, `${role} should still see minimum price`);
+  }
+
+  const salesDir = path.resolve(import.meta.dirname, '../src/v2/pages/sales');
+  const editableSrc = fs.readFileSync(path.join(salesDir, 'SalesEditableBodyV2.tsx'), 'utf8');
+  const readSrc = fs.readFileSync(path.join(salesDir, 'SalesReadBodyV2.tsx'), 'utf8');
+  const priceSrc = fs.readFileSync(path.join(salesDir, 'SalesPriceInputV2.tsx'), 'utf8');
+  const modalSrc = fs.readFileSync(path.join(salesDir, 'SalesDrawerModalsV2.tsx'), 'utf8');
+  const headerSrc = fs.readFileSync(path.join(salesDir, 'SalesEditableHeaderMetaV2.tsx'), 'utf8');
+
+  assert.doesNotMatch(editableSrc, /sales-sku-ref-head">可用库存/, '可用库存表头不应再标蓝色');
+  assert.doesNotMatch(readSrc, /sales-sku-ref-head">可用库存/, '只读可用库存表头不应再标蓝色');
+  const stockTdBlock = priceSrc.slice(priceSrc.indexOf('export function SalesStockTd'), priceSrc.indexOf('export function SalesMinPriceTd'));
+  assert.doesNotMatch(stockTdBlock, /sales-sku-ref-cell/, '可用库存单元格不应再标蓝色底');
+  assert.match(editableSrc, /!p\.caps\.hideMinimumPrice[\s\S]*?最低售价/, '编辑态按 hideMinimumPrice 隐藏最低售价列');
+  assert.match(readSrc, /!p\.hideMinimumPrice[\s\S]*?最低售价/, '只读态按 hideMinimumPrice 隐藏最低售价列');
+  assert.match(modalSrc, /低于销售底价/, '阻断弹窗应对营业员隐藏具体底价数值');
+  assert.match(headerSrc, /sales-roundoff-toggle/, '抹零应收纳为折叠入口，避免抢占收款前位置');
+  assert.match(headerSrc, /sales-pay-quick-btn/, '收款行应提供一键填入应收金额按钮');
+});

@@ -7,7 +7,7 @@ import { formatSalesTableMoney, parseYuanToMinor, productReferencePrice } from '
 export function SalesStockTd(p: { cell?: SalesStockCellInfo; title?: string }) {
   const { cell } = p;
   return (
-    <td className="is-right nj-tabular sales-sku-grid-cell sales-sku-ref-cell" title={p.title}>
+    <td className="is-right nj-tabular sales-sku-grid-cell" title={p.title}>
       {!cell ? <span className="nj-muted">—</span>
         : cell.isShortage ? <span className={`sales-sku-pill ${cell.blocking ? 'is-danger' : 'is-warn'}`}>{cell.currentStock}</span>
         : cell.isZeroOrNegative ? <span className="sales-sku-pill is-zero">{cell.currentStock}</span>
