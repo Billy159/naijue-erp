@@ -361,17 +361,74 @@
 .nj-mx-inline-spec-td {
   padding: 0 2px !important;
 }
-/* 空白录入行：纯白底色衬托浅灰搜索框，与上方明细行浑然一体 */
+/* 空白录入行（调拨/进货/补货共用，与销货单保持一致：静息淡蓝框 + 内联搜索图标，聚焦深蓝框） */
 .nj-mx-entry-tr td {
-  background: var(--nj-color-surface);
-  border-top: 1px solid var(--nj-color-border-row);
-  height: 40px;
+  background: var(--nj-color-primary-surface);
+  border-top: 1px solid var(--nj-color-border);
+  height: 46px;
 }
 .nj-mx-entry-tr:hover td {
-  background: var(--nj-color-row-hover);
+  background: var(--nj-color-primary-surface);
 }
 .nj-mx-entry-cell {
-  padding: 4px 6px !important;
+  padding: 6px 8px !important;
+  overflow: visible;
+}
+.nj-mx-entry-anchor {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.nj-mx-entry-search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--nj-color-primary-hover);
+  pointer-events: none;
+  z-index: 1;
+  transition: color 120ms ease;
+}
+.nj-mx-entry-anchor:hover .nj-mx-entry-search-icon,
+.nj-mx-entry-anchor:focus-within .nj-mx-entry-search-icon {
+  color: var(--nj-color-primary);
+}
+.nj-mx-entry-cell .nj-product-input--inline {
+  height: 34px;
+  padding: 0 10px 0 32px;
+  border: 1.5px solid var(--nj-color-primary-border);
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface);
+  box-shadow: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.nj-mx-entry-cell .nj-product-input--inline:hover:not(.open):not(.nj-product-input--disabled) {
+  background: var(--nj-color-surface);
+  border-color: var(--nj-color-primary);
+}
+.nj-mx-entry-cell .nj-product-input--inline.open,
+.nj-mx-entry-cell .nj-product-input--inline:focus-within {
+  background: var(--nj-color-surface);
+  border-color: var(--nj-color-primary);
+  box-shadow: 0 0 0 2px rgba(var(--nj-color-primary-rgb), 0.14);
+}
+.nj-mx-entry-cell .nj-product-input--inline input {
+  font-size: 13.5px;
+  font-weight: var(--nj-font-weight-medium);
+  color: var(--nj-color-text);
+}
+.nj-mx-entry-cell .nj-product-input--inline input::placeholder {
+  color: var(--nj-color-primary-hover);
+  font-weight: var(--nj-font-weight-medium);
+}
+.nj-mx-entry-cell .nj-product-input--inline > svg {
+  opacity: 0.85;
+  color: var(--nj-color-primary-hover);
+}
+.nj-mx-entry-cell .nj-product-input--inline.open > svg,
+.nj-mx-entry-cell .nj-product-input--inline:focus-within > svg {
+  opacity: 1;
+  color: var(--nj-color-primary);
 }
 .nj-mx-entry-hint {
   font-size: var(--nj-font-size-micro);

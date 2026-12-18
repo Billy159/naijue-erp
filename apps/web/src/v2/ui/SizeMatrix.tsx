@@ -253,14 +253,13 @@ export function UiSizeMatrix({
     if (!editable || !entryRow) return null;
     return (
       <tr key="__entry__" className="nj-mx-entry-tr">
-        <td className={`nj-mx-sticky-left-1 nj-mx-entry-cell${entryError ? ' nj-mx-cell-err' : ''}`}>
-          <div className={`nj-field-err-wrap${entryError ? ' is-field-error' : ''}`}>
+        <td colSpan={3} className={`nj-mx-sticky-left-1 nj-mx-entry-cell${entryError ? ' nj-mx-cell-err' : ''}`}>
+          <div className={`nj-field-err-wrap nj-mx-entry-anchor${entryError ? ' is-field-error' : ''}`}>
+            <svg className="nj-mx-entry-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
             {entryRow.productNode}
             {entryError ? <span className="nj-err-bubble nj-err-bubble--top" role="alert">{entryError}</span> : null}
           </div>
         </td>
-        <td className="nj-mx-sticky-left-2 nj-mx-entry-blank" aria-hidden="true" />
-        <td className="nj-mx-sticky-left-3 nj-mx-entry-blank" aria-hidden="true" />
         {sizes.map(sz => (
           <td key={sz.id} className="nj-mx-size-td nj-mx-grid-cell nj-mx-entry-blank" aria-hidden="true" />
         ))}
