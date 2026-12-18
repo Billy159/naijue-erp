@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Tabs } from '@arco-design/web-react';
 import type { SalesPerformanceHallDetail, SalesPerformanceLineItem, SalesPerformanceStyleItem } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDrawer, UiEmpty, UiFilterInput, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { buildV2SalesViewHash, filterDetailLines, filterDetailStyles, formatMoneyDisplay, formatPlainMoney, parseMinorCents } from './core.ts';
+import { buildV2SalesViewHash, filterDetailLines, filterDetailStyles, formatMoneyDisplay, formatPlainMoney, parseMinorCents, renderHallChips, type HallDrawerMonthlyMetrics } from './core.ts';
 
-export interface HallDetailDrawerV2Props { readonly visible: boolean; readonly hallKey: string | null; readonly hallNameFallback: string; readonly periodLabelFallback: string; readonly detail: SalesPerformanceHallDetail | null; readonly loading: boolean; readonly error: string | null; readonly exporting: boolean; readonly onClose: () => void; readonly onAfterClose?: () => void; readonly onRetry: () => void; readonly onExport: (view: 'style' | 'doc', filteredStyles: readonly SalesPerformanceStyleItem[], filteredLines: readonly SalesPerformanceLineItem[]) => Promise<void>; readonly onNavigateSalesView: (salesViewHash: string) => void; }
+export interface HallDetailDrawerV2Props { readonly visible: boolean; readonly hallKey: string | null; readonly hallNameFallback: string; readonly periodLabelFallback: string; readonly hallMetrics?: HallDrawerMonthlyMetrics | null; readonly detail: SalesPerformanceHallDetail | null; readonly loading: boolean; readonly error: string | null; readonly exporting: boolean; readonly onClose: () => void; readonly onAfterClose?: () => void; readonly onRetry: () => void; readonly onExport: (view: 'style' | 'doc', filteredStyles: readonly SalesPerformanceStyleItem[], filteredLines: readonly SalesPerformanceLineItem[]) => Promise<void>; readonly onNavigateSalesView: (salesViewHash: string) => void; }
 
 export function HallDetailDrawerV2(p: HallDetailDrawerV2Props) {
   const [view, setView] = useState<'style' | 'doc'>('style'), [lineKind, setLineKind] = useState<'all' | 'SALE' | 'RETURN'>('all'), [search, setSearch] = useState('');
@@ -39,11 +39,16 @@ export function HallDetailDrawerV2(p: HallDetailDrawerV2Props) {
       extra={<div className="td-head-actions"><UiButton disabled={p.loading || !p.detail || p.exporting} loading={p.exporting} onClick={() => void p.onExport(view, filteredStyles, filteredLines)}>导出明细</UiButton></div>}
       footer={<div className="sp-drawer-foot"><span className="nj-muted">{p.detail ? (view === 'style' ? `款式汇总：共 ${filteredStyles.length} 项${search.trim() ? `（总 ${p.detail.byStyle.length} 项）` : ''}` : `单据明细：共 ${filteredLines.length} 条${p.detail.truncated ? `（全期 ${p.detail.totalLines} 条，仅展示最近 1000 条）` : ''}`) : ' '}</span>{view === 'doc' ? <span className="nj-muted">点击销货单号可查看原单详情</span> : null}</div>}>
       {p.detail ? (
-        <div className="sp-kpi-grid sp-kpi-grid--3" aria-label="营业厅业绩汇总">
-          <div className="sp-kpi-card"><span className="sp-kpi-label">净销售额</span><div className={`sp-kpi-val ${parseMinorCents(p.detail.summary.netSalesAmount) < 0n ? 'sp-num-neg' : ''}`}>{formatMoneyDisplay(p.detail.summary.netSalesAmount)}</div><span className="sp-kpi-sub">净 {p.detail.summary.netQty} 件</span></div>
-          <div className="sp-kpi-card"><span className="sp-kpi-label">销售额</span><div className="sp-kpi-val">{formatMoneyDisplay(p.detail.summary.salesAmount)}</div><span className="sp-kpi-sub">售 {p.detail.summary.salesQty} 件</span></div>
-          <div className="sp-kpi-card"><span className="sp-kpi-label">退货金额</span><div className={`sp-kpi-val ${hasReturn ? 'sp-num-neg' : 'sp-num-muted'}`}>{formatMoneyDisplay(p.detail.summary.returnAmount)}</div><span className={`sp-kpi-sub ${BigInt(p.detail.summary.returnQty) > 0n ? 'sp-num-neg' : ''}`}>退 {p.detail.summary.returnQty} 件</span></div>
-        </div>
+        <>
+          <div className="sp-kpi-grid sp-kpi-grid--3" aria-label="营业厅业绩汇总">
+            <div className="sp-kpi-card"><span className="sp-kpi-label">净销售额</span><div className={`sp-kpi-val ${parseMinorCents(p.detail.summary.netSalesAmount) < 0n ? 'sp-num-neg' : ''}`}>{formatMoneyDisplay(p.detail.summary.netSalesAmount)}</div><span className="sp-kpi-sub">净 {p.detail.summary.netQty} 件</span></div>
+            <div className="sp-kpi-card"><span className="sp-kpi-label">销售额</span><div className="sp-kpi-val">{formatMoneyDisplay(p.detail.summary.salesAmount)}</div><span className="sp-kpi-sub">售 {p.detail.summary.salesQty} 件</span></div>
+            <div className="sp-kpi-card"><span className="sp-kpi-label">退货金额</span><div className={`sp-kpi-val ${hasReturn ? 'sp-num-neg' : 'sp-num-muted'}`}>{formatMoneyDisplay(p.detail.summary.returnAmount)}</div><span className={`sp-kpi-sub ${BigInt(p.detail.summary.returnQty) > 0n ? 'sp-num-neg' : ''}`}>退 {p.detail.summary.returnQty} 件</span></div>
+          </div>
+          {p.hallMetrics && !p.hallMetrics.isHq && (p.hallMetrics.mtdRank !== null || p.hallMetrics.momPct || p.hallMetrics.yoyPct || p.hallMetrics.zeroDays !== null) ? (
+            <div className="sp-v5-chips sp-drawer-metrics-strip">{renderHallChips({ mtdRank: p.hallMetrics.mtdRank, mtdRankDelta: p.hallMetrics.mtdRankDelta, mtdIsNew: p.hallMetrics.mtdIsNew, momPct: p.hallMetrics.momPct, yoyPct: p.hallMetrics.yoyPct, zeroDays: p.hallMetrics.zeroDays, showMonthly: p.hallMetrics.momPct !== null || p.hallMetrics.yoyPct !== null }).map((c, i) => <span key={i} className={c.cls}>{c.text}</span>)}</div>
+          ) : null}
+        </>
       ) : p.loading ? (
         <div className="sp-kpi-grid sp-kpi-grid--3" aria-hidden="true">{[0, 1, 2].map(idx => <div key={idx} className="sp-kpi-card"><span className="nj-skel-bar sp-skel-label" /><span className="nj-skel-bar sp-skel-value" /><span className="nj-skel-bar sp-skel-sub" /></div>)}</div>
       ) : null}

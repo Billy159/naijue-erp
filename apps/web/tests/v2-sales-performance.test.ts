@@ -21,6 +21,7 @@ import {
   evaluateManualPushGuard,
   filterDetailLines,
   filterDetailStyles,
+  findPosterHallMetrics,
   formatMinorCents,
   formatPeriodTriggerLabel,
   formatPlainMoney,
@@ -29,6 +30,7 @@ import {
   isSamePeriod,
   parseMinorCents,
   parseSalesPerformanceRouteHash,
+  projectPosterView,
   resolveModeSwitchAnchor,
   shiftPeriodAnchor,
   summarizePerformanceRows,
@@ -501,4 +503,90 @@ test('registry.ts registers sales-performance without touching V2App or shared U
   const registrySrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/app/registry.ts'), 'utf8');
   assert.ok(registrySrc.includes("key: 'sales-performance'"), 'registry.ts must register sales-performance');
   assert.ok(registrySrc.includes('SalesPerformancePageV2'), 'registry.ts must wire SalesPerformancePageV2');
+});
+
+test('projectPosterView reconciles company totals, isolates subset metrics cleanly, and supports fallback without poster', () => {
+  const rows: SalesPerformanceHallRow[] = [
+    makeRow({ hallKey: 'hq-1', hallId: 'hq-1', hallName: '杭州多立方', enabled: true, salesAmount: '500.00', salesQty: '2', returnQty: '1', returnAmount: '100.00', netSalesAmount: '400.00', netQty: '1' }),
+    makeRow({ hallKey: 'r-1', hallId: 'r-1', hallName: '舟山银泰ST', enabled: true, salesAmount: '1000.00', salesQty: '5', returnQty: '0', returnAmount: '0.00', netSalesAmount: '1000.00', netQty: '5' }),
+    makeRow({ hallKey: 'r-closed', hallId: 'r-closed', hallName: '老银泰撤柜店', enabled: false, salesAmount: '200.00', salesQty: '1', returnQty: '0', returnAmount: '0.00', netSalesAmount: '200.00', netQty: '1' }),
+    makeRow({ hallKey: 'r-zero', hallId: 'r-zero', hallName: '临平银泰ST', enabled: true, salesAmount: '0.00', salesQty: '0', returnQty: '0', returnAmount: '0.00', netSalesAmount: '0.00', netQty: '0' }),
+  ];
+  const fullReport: SalesPerformanceReport = {
+    ...makeReport(rows),
+    poster: {
+      mode: 'DAY',
+      displayLabel: '2026-12-15',
+      dateBadge: '12月15日 周一',
+      cutoffLabel: '截至 22:00',
+      netSalesAmount: '1600.00',
+      salesAmount: '1700.00',
+      salesQty: '8',
+      returnAmount: '100.00',
+      returnQty: '1',
+      returnRatePct: '5.9%',
+      periodDeltaLabel: '比前日',
+      periodDeltaPct: '-10.0%',
+      retailNetSalesAmount: '1200.00',
+      hqSummary: { hallName: '杭州多立方', halls: [{ hallKey: 'hq-1', hallName: '杭州多立方' }], salesAmount: '500.00', returnAmount: '100.00', netSalesAmount: '400.00', netQty: '1' },
+      mainNetQty: '7',
+      mainUnitAvgPrice: '229',
+      socksNetQty: '0',
+      retailActiveCount: 1,
+      retailTotalCount: 2,
+      mtdCompact: '35.7万',
+      mtdMomPct: '-25%',
+      mtdYoyPct: '-37%',
+      highReturnAlerts: [{ hallKey: 'hq-1', hallName: '杭州多立方', isHq: true, returnAmount: '100.00', returnQty: '1', returnRatePct: '20.0%', shareOfTotalReturnPct: '100.0%' }],
+      zeroStreakAlerts: [{ hallKey: 'r-zero', hallName: '临平银泰ST', lastSaleDate: '2026-12-12', zeroDays: 3 }],
+      stores: [{ hallKey: 'r-1', hallName: '舟山银泰ST', netSalesAmount: '1000.00', netFormatted: '1,000.00', netQty: '5', returnAmount: '0.00', highReturn: false, sharePct: 100, mtdRank: 2, mtdRankDelta: 1, mtdIsNew: false, momPct: '+12%', yoyPct: '-5%' }],
+      zeroHalls: [{ hallKey: 'r-zero', hallName: '临平银泰ST', zeroDays: 3 }],
+    },
+  };
+
+  // Full view: reconciles historical closed store with sales into stores[] and supports hiding zero halls
+  const fullView = projectPosterView(fullReport, [], true)!;
+  assert.equal(fullView.isHallSubset, false);
+  assert.equal(fullView.periodDeltaPct, '-10.0%');
+  assert.equal(fullView.mtdCompact, '35.7万');
+  assert.equal(fullView.stores.length, 2);
+  assert.equal(fullView.stores[1]?.hallKey, 'r-closed');
+  assert.equal(fullView.stores[1]?.closed, true);
+  assert.equal(fullView.hiddenZeroCount, 1);
+  assert.equal(fullView.zeroHalls.length, 0);
+  assert.equal(fullView.hqHalls.length, 1);
+  assert.equal(fullView.hqHalls[0]?.hallKey, 'hq-1');
+
+  // Subset view: clears company-only delta/MTD/main-unit-avg, filters alerts & HQ by hallKey, keeps store chips
+  const subsetView = projectPosterView(fullReport, ['r-1', 'r-zero'], false)!;
+  assert.equal(subsetView.isHallSubset, true);
+  assert.equal(subsetView.netSalesAmount, '1000.00');
+  assert.equal(subsetView.periodDeltaPct, null);
+  assert.equal(subsetView.mtdCompact, null);
+  assert.equal(subsetView.mtdMomPct, null);
+  assert.equal(subsetView.mtdYoyPct, null);
+  assert.equal(subsetView.highReturnAlerts.length, 0);
+  assert.equal(subsetView.zeroStreakAlerts.length, 1);
+  assert.equal(subsetView.hqHalls.length, 0);
+  assert.equal(subsetView.stores[0]?.mtdRank, 2);
+  assert.equal(subsetView.stores[0]?.momPct, '+12%');
+  assert.equal(subsetView.canHideZero, true);
+
+  // Zero-only subset guard: cannot hide the sole selected zero hall into empty void
+  const zeroOnly = projectPosterView(fullReport, ['r-zero'], true)!;
+  assert.equal(zeroOnly.canHideZero, false);
+  assert.equal(zeroOnly.hiddenZeroCount, 0);
+  assert.equal(zeroOnly.zeroHalls.length, 1);
+
+  // Drawer monthly metrics lookup
+  assert.equal(findPosterHallMetrics(fullReport, 'r-1')?.mtdRank, 2);
+  assert.equal(findPosterHallMetrics(fullReport, 'r-zero')?.zeroDays, 3);
+  assert.equal(findPosterHallMetrics(fullReport, 'hq-1')?.isHq, true);
+
+  // Fallback when report.poster is omitted (unit test stubs)
+  const fallbackView = projectPosterView(makeReport(rows), [], false)!;
+  assert.equal(fallbackView.netSalesAmount, '1600.00');
+  assert.equal(fallbackView.stores.length, 2);
+  assert.equal(fallbackView.hqHalls[0]?.hallKey, 'hq-1');
+  assert.equal(fallbackView.zeroHalls.length, 1);
 });
