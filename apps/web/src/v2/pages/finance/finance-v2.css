@@ -192,7 +192,7 @@
 .fin-v2-grid-party { display: grid; grid-template-columns: minmax(0, 1fr) 156px; gap: var(--nj-space-12); align-items: start; }
 .fin-v2-grid-even { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--nj-space-12); align-items: start; }
 .fin-v2-pair-row { display: grid; grid-template-columns: minmax(112px, 0.72fr) minmax(0, 1.55fr); gap: var(--nj-space-8); align-items: center; min-width: 0; }
-.fin-v2-pair-row--3 { grid-template-columns: minmax(100px, 0.68fr) minmax(0, 1.38fr) minmax(118px, 0.82fr); }
+.fin-v2-pair-row--3 { grid-template-columns: minmax(100px, 0.72fr) minmax(0, 1.55fr) 143px; column-gap: var(--nj-space-12); }
 .fin-v2-drawer-section { display: flex; flex-direction: column; gap: var(--nj-space-10); padding-top: var(--nj-space-12); border-top: 1px solid var(--nj-color-border-row); }
 .fin-v2-drawer-section--first { padding-top: 0; border-top: 0; }
 .fin-v2-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--nj-space-8); min-height: 22px; }
