@@ -204,7 +204,11 @@ test("PostgresSalesPerformanceStore honors multi-role staff (FINANCE+SALESPERSON
   await assert.rejects(() => finSalesStore.saveWecomSettings({ accountId, hallId: null }, { dailyEnabled: false, weeklyEnabled: false, monthlyEnabled: false, pushTime: "22:00" }), { code: "FORBIDDEN" });
   await assert.rejects(() => finSalesStore.queryWecomPreview({ accountId, hallId: null }, { mode: "DAY", date: "2026-12-08" }), { code: "FORBIDDEN" });
 
-  // Ongoing week/month preview must clamp zero-streak cutoff to snapshot Beijing date, never future period.dateTo,
+  assert.equal(finSalesStore.queryReport !== undefined, true);
+  assert.equal(Boolean(report.poster), true);
+  assert.equal(report.cutoffNote, "截至 22:00");
+
+  // Ongoing week/month preview & queryReport must clamp zero-streak cutoff to snapshot Beijing date (using DB snapshotAt)
   // and must never issue concurrent queries on a single BoundedPgPool snapshot client (PG_QUERY_IN_PROGRESS guard).
   const streakParams: unknown[][] = [];
   const adminStore = new PostgresSalesPerformanceStore({
@@ -227,9 +231,13 @@ test("PostgresSalesPerformanceStore honors multi-role staff (FINANCE+SALESPERSON
         release: () => {},
       };
     },
-  } as never, { now: () => new Date("2026-12-15T14:00:00.000Z") });
+  } as never, { now: () => new Date("2026-12-10T01:00:00.000Z") });
   await adminStore.queryWecomPreview({ accountId, hallId: null }, { mode: "MONTH", date: "2026-12" });
+  const adminReport = await adminStore.queryReport({ accountId, hallId: null }, { mode: "MONTH", date: "2026-12" });
   assert.deepEqual(streakParams[0], ["2026-12-15"]);
+  assert.deepEqual(streakParams[1], ["2026-12-15"]);
+  assert.equal(adminReport.cutoffNote, "截至 22:00");
+  assert.equal(adminReport.poster?.mode, "MONTH");
 
   // When posterRenderer is configured (production), pushManual sends ONLY 1 image message (no template_card)
   const sentPayloads: unknown[] = [];
