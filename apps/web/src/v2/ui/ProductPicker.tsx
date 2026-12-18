@@ -252,7 +252,7 @@ export function UiProductPicker({
   const [boxWidth,setBoxWidth]=useState(360);
   const scroll=useRef<HTMLDivElement>(null);
   useEffect(()=>{
-    if(isSingle)return;
+    if(isSingle && !isInline)return;
     const el=boxRef.current;
     if(!el)return;
     const measure=()=>{const w=el.getBoundingClientRect().width;if(w>0)setBoxWidth(w);};
@@ -494,7 +494,7 @@ export function UiProductPicker({
   }
   const menu=<div className={`nj-products${isSingle ? ' nj-products--single' : ''}`} onMouseDown={e=>{if(!(e.target as HTMLElement).closest('.nj-photo,textarea,.arco-textarea-wrapper'))e.preventDefault();}}
     onKeyDown={e=>{if(e.key==='Escape'){visible(false);input.current?.focus();}}}>
-    <div className="nj-product-left">
+    <div className="nj-product-left" style={isSingle && isInline && boxWidth > 0 ? { width: showingHistory ? boxWidth : Math.max(boxWidth, 420) } : undefined}>
       <header>
         <div className="nj-product-head-title">
           <b>{directBatchLoading ? '已选商品' : q ? `搜索结果 · ${answer?.q===q && answer.total!==undefined ? `${items.length}/${answer.total}` : items.length}` : showingBatch ? '批量粘贴款号' : !isSingle && tab==='selected' ? '已选商品 · '+value.length : '最近搜索'}</b>

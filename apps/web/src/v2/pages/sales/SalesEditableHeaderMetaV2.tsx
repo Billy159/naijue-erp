@@ -423,25 +423,33 @@ export function SalesEditableHeaderMetaV2(p: {
   const hasNonZeroRoundOff = p.money.orderDiscountMinor > 0n;
   const showRoundOffInline = showRoundOffTop && !roundOffBlocked && (roundOffExpanded || hasNonZeroRoundOff || p.money.discountInvalid || Boolean(p.fieldErrors.orderDiscount));
 
-  const renderRoundOffControl = () => {
-    if (!showRoundOffTop || roundOffBlocked) return null;
-    if (!showRoundOffInline) {
-      return (
-        <button type="button" className="sales-roundoff-toggle" disabled={p.busy} title="如有零头优惠，点此填写整单抹零" onClick={() => { setRoundOffExpanded(true); requestAnimationFrame(() => { roundOffInputRef.current?.focus(); roundOffInputRef.current?.select(); }); }}>
-          + 抹零
-        </button>
-      );
-    }
+  const renderRoundOffToggle = () => {
+    if (!showRoundOffTop || roundOffBlocked || showRoundOffInline) return null;
     return (
-      <div className={`nj-field-err-wrap sales-roundoff-inline-wrap${p.fieldErrors.orderDiscount ? ' is-field-error' : ''}`}>
-        <div className={`sales-roundoff-box sales-roundoff-box--inline${p.money.discountInvalid ? ' is-invalid' : ''}${p.busy ? ' is-disabled' : ''}`}>
-          <span className="sales-roundoff-prefix" aria-hidden="true">抹零 ¥</span>
-          <input ref={roundOffInputRef} type="text" inputMode="decimal" aria-label="抹零" className="sales-pay-amt-input" placeholder="0.00" disabled={p.busy} value={draft.orderDiscount} onFocus={e => e.currentTarget.select()} onChange={e => { p.onClearFieldError('orderDiscount'); m.setHeader({ orderDiscount: e.target.value }); }} onBlur={() => { const cur = m.getSnapshot().draft.orderDiscount; const raw = cur.trim(); if (!raw) return; const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw); if (parsed !== null) { const fmt = formatMinorToYuan(parsed); if (fmt !== cur) m.setHeader({ orderDiscount: fmt }); } }} />
-          {!hasNonZeroRoundOff && !p.money.discountInvalid && !p.fieldErrors.orderDiscount ? (
-            <button type="button" className="sales-roundoff-close" aria-label="收起抹零" title="收起抹零" disabled={p.busy} onClick={() => { p.onClearFieldError('orderDiscount'); m.setHeader({ orderDiscount: '0.00' }); setRoundOffExpanded(false); }}>×</button>
-          ) : null}
+      <button type="button" className="sales-roundoff-toggle" disabled={p.busy} title="如有零头优惠，点此填写整单抹零" onClick={() => { setRoundOffExpanded(true); requestAnimationFrame(() => { roundOffInputRef.current?.focus(); roundOffInputRef.current?.select(); }); }}>
+        + 抹零
+      </button>
+    );
+  };
+
+  const renderRoundOffRow = () => {
+    if (!showRoundOffInline) return null;
+    return (
+      <div className="sales-pay-split-row sales-roundoff-subrow">
+        <div className="sales-pay-split-spacer" aria-hidden="true" />
+        <div className={`nj-field-err-wrap sales-roundoff-row-wrap${p.fieldErrors.orderDiscount ? ' is-field-error' : ''}`}>
+          <div className={`sales-roundoff-box sales-roundoff-box--bar${p.money.discountInvalid ? ' is-invalid' : ''}${p.busy ? ' is-disabled' : ''}`}>
+            <span className="sales-roundoff-prefix" aria-hidden="true">抹零 ¥</span>
+            <input ref={roundOffInputRef} type="text" inputMode="decimal" aria-label="抹零" className="sales-pay-amt-input" placeholder="0.00" disabled={p.busy} value={draft.orderDiscount} onFocus={e => e.currentTarget.select()} onChange={e => { p.onClearFieldError('orderDiscount'); m.setHeader({ orderDiscount: e.target.value }); }} onBlur={() => { const cur = m.getSnapshot().draft.orderDiscount; const raw = cur.trim(); if (!raw) return; const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw); if (parsed !== null) { const fmt = formatMinorToYuan(parsed); if (fmt !== cur) m.setHeader({ orderDiscount: fmt }); } }} />
+            {canQuickRoundOff ? (
+              <button type="button" className="sales-roundoff-quick" disabled={p.busy} title={`将未收尾数 ¥${formatMinorToYuan(p.money.differenceMinor!)} 记入抹零并结清`} onClick={() => { p.onClearFieldError('orderDiscount'); m.applyRoundOffDifference(p.money.differenceMinor!); }}>一键抹零</button>
+            ) : null}
+            {!hasNonZeroRoundOff && !p.money.discountInvalid && !p.fieldErrors.orderDiscount ? (
+              <button type="button" className="sales-roundoff-close" aria-label="收起抹零" title="收起抹零" disabled={p.busy} onClick={() => { p.onClearFieldError('orderDiscount'); m.setHeader({ orderDiscount: '0.00' }); setRoundOffExpanded(false); }}>×</button>
+            ) : null}
+          </div>
+          {p.fieldErrors.orderDiscount ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.orderDiscount}</span> : null}
         </div>
-        {p.fieldErrors.orderDiscount ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.orderDiscount}</span> : null}
       </div>
     );
   };
@@ -674,60 +682,35 @@ export function SalesEditableHeaderMetaV2(p: {
           </div>
 
           <div className="td-meta-field sales-span-12">
-            <div className="sales-field-head">
-              <span className="td-meta-label">
-                {isReturn ? '退款' : '收款'} <em className="td-req">*</em>
-              </span>
-              <div className="sales-payment-status-wrap">
-                {paymentStatusText ? (
-                  <span className={`sales-payment-status ${paymentStatusTone}`}>
-                    {paymentStatusText}
-                  </span>
-                ) : null}
-                {canQuickRoundOff ? (
-                  <UiCellLink
-                    title={`将未收尾数 ¥${formatMinorToYuan(p.money.differenceMinor!)} 记入抹零并结清`}
-                    onClick={() => {
-                      p.onClearFieldError('orderDiscount');
-                      setRoundOffExpanded(true);
-                      m.applyRoundOffDifference(p.money.differenceMinor!);
-                    }}
-                  >
-                    一键抹零
-                  </UiCellLink>
-                ) : null}
-                {canToggleCreditSale && !isCreditSale ? (
-                  <UiCellLink
-                    disabled={p.busy}
-                    onClick={() => {
-                      p.onClearFieldError('settlement');
-                      m.setExplicitCreditSale(true);
-                    }}
-                  >
-                    {isReturn ? '不退款（冲抵余额）' : '本单挂账'}
-                  </UiCellLink>
-                ) : null}
+            <div className="sales-pay-split-head">
+              <div className="sales-field-head">
+                <span className="td-meta-label">{isReturn ? '退款账户' : '收款'} <em className="td-req">*</em></span>
+              </div>
+              <div className="sales-field-head">
+                <span className="td-meta-label">{isReturn ? '实退' : '实收'} <em className="td-req">*</em></span>
+                <div className="sales-payment-status-wrap">
+                  {paymentStatusText ? <span className={`sales-payment-status ${paymentStatusTone}`}>{paymentStatusText}</span> : null}
+                  {canQuickRoundOff && !showRoundOffInline ? (
+                    <UiCellLink title={`将未收尾数 ¥${formatMinorToYuan(p.money.differenceMinor!)} 记入抹零并结清`} onClick={() => { p.onClearFieldError('orderDiscount'); setRoundOffExpanded(true); m.applyRoundOffDifference(p.money.differenceMinor!); }}>一键抹零</UiCellLink>
+                  ) : null}
+                  {canToggleCreditSale && !isCreditSale ? (
+                    <UiCellLink disabled={p.busy} onClick={() => { p.onClearFieldError('settlement'); m.setExplicitCreditSale(true); }}>{isReturn ? '不退款（冲抵余额）' : '本单挂账'}</UiCellLink>
+                  ) : null}
+                </div>
               </div>
             </div>
 
             <div className={`nj-field-err-wrap${p.fieldErrors.settlement ? ' is-field-error' : ''}`}>
               {isCreditSale ? (
-                <div className="sales-pay-line">
-                  <div className="sales-pay-credit-bar">
-                    <span className="sales-pay-credit-text">
-                      {isReturn ? '不退款 · 实退 ¥0.00（冲抵客户往来余额）' : '本单挂账 · 实收 ¥0.00（计入客户应收账款）'}
-                    </span>
-                    <UiCellLink
-                      disabled={p.busy}
-                      onClick={() => {
-                        p.onClearFieldError('settlement');
-                        m.setExplicitCreditSale(false);
-                      }}
-                    >
-                      {isReturn ? '取消不退款' : '取消挂账'}
-                    </UiCellLink>
+                <div className="sales-payment-rows">
+                  <div className="sales-pay-line">
+                    <div className="sales-pay-credit-bar">
+                      <span className="sales-pay-credit-text">{isReturn ? '不退款 · 实退 ¥0.00（冲抵客户往来余额）' : '本单挂账 · 实收 ¥0.00（计入客户应收账款）'}</span>
+                      <UiCellLink disabled={p.busy} onClick={() => { p.onClearFieldError('settlement'); m.setExplicitCreditSale(false); }}>{isReturn ? '取消不退款' : '取消挂账'}</UiCellLink>
+                    </div>
+                    {renderRoundOffToggle()}
                   </div>
-                  {renderRoundOffControl()}
+                  {renderRoundOffRow()}
                 </div>
               ) : (
                 <div className="sales-payment-rows">
@@ -780,107 +763,58 @@ export function SalesEditableHeaderMetaV2(p: {
                     const quickFillAbsLabel = targetRowSignedMinor !== null ? formatMinorToYuan(targetRowSignedMinor < 0n ? -targetRowSignedMinor : targetRowSignedMinor) : '';
 
                     const amountInput = (
-                      <div className={salespersonFixedPayment ? `sales-pay-amt sales-pay-amt--standalone sales-pay-amt--highlight${p.busy ? ' is-disabled' : ''}` : 'sales-pay-amt sales-pay-amt--highlight'}>
+                      <div className={`sales-pay-amt sales-pay-amt--standalone sales-pay-amt--highlight${p.busy ? ' is-disabled' : ''}`}>
                         <span className="sales-pay-prefix" aria-hidden="true">{isReturn ? '实退 ¥' : '实收 ¥'}</span>
                         <input type="text" inputMode="decimal" aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`} className="sales-pay-amt-input sales-pay-amt-input--strong" placeholder={isReturn ? '请填实退' : '请填实收'} disabled={p.busy} value={amountDisplay} onFocus={e => e.currentTarget.select()} onChange={e => { p.onClearFieldError('settlement'); m.updateSignedSettlement(payment?.key ?? null, e.target.value); }} />
                       </div>
                     );
 
                     return (
-                      <div key={idx} className="sales-pay-line">
-                        {salespersonFixedPayment ? (
-                          <div className="sales-pay-fixed-row">
-                            <div
-                              className="sales-pay-fixed-info"
-                              title={`${payment!.method!.name} · ${payment!.account!.name}`}
-                            >
+                      <div key={idx} className="sales-pay-split-row">
+                        <div className="sales-pay-left-col">
+                          {salespersonFixedPayment ? (
+                            <div className="sales-pay-fixed-info" title={`${payment!.method!.name} · ${payment!.account!.name}`}>
                               {payment!.method!.name} <span className="sales-pay-fixed-dot" aria-hidden="true">·</span> {payment!.account!.name}
                             </div>
-                            {amountInput}
-                          </div>
-                        ) : (
-                          <div className={`sales-pay-group${p.busy ? ' is-disabled' : ''}`}>
-                            <div className="sales-pay-seg sales-pay-seg--method">
-                              {salespersonFixedMethod ? (
-                                <span className="sales-pay-readonly-seg" title={payment!.method!.name}>
-                                  {payment!.method!.name}
-                                </span>
-                              ) : (
-                                <UiSelect
-                                  variant="inline"
-                                  ariaLabel={`第${idx + 1}笔支付方式`}
-                                  placeholder="支付方式"
-                                  value={payment?.method?.id ?? ''}
-                                  disabled={p.busy}
-                                  allowClear={!p.caps.lockRetailCustomer}
-                                  showSearch={!p.caps.lockRetailCustomer}
-                                  choices={methodListWithRetained}
-                                  onChange={mid => {
-                                    p.onClearFieldError('settlement');
-                                    const hit = paymentMethods.find(pm => pm.id === mid) ?? null;
-                                    m.setSettlementMethod(payment?.key ?? null, hit);
-                                    if (hit) {
-                                      const nextSettlements = m.getSnapshot().draft.settlements;
-                                      const targetRow = payment
-                                        ? nextSettlements.find(s => s.key === payment.key)
-                                        : nextSettlements[nextSettlements.length - 1];
-                                      const cached = accountsByMethod.get(`${hallIdValue ?? ''}:${hit.id}`);
-                                      if (targetRow && !targetRow.account && cached?.length) {
-                                        const rec = cached.filter(a => a.isRecommended);
-                                        const picked = rec.length === 1 ? rec[0] : (cached.length === 1 || p.caps.lockRetailCustomer ? cached[0] : null);
-                                        if (picked) m.setSettlementAccount(targetRow.key, picked);
-                                      } else {
-                                        autoFillAccountForMethodRef.current.add(`${targetRow?.key ?? '*'}:${hit.id}`);
-                                      }
-                                    }
-                                  }}
-                                />
-                              )}
+                          ) : (
+                            <div className={`sales-pay-group sales-pay-group--method${p.busy ? ' is-disabled' : ''}`}>
+                              <div className="sales-pay-seg sales-pay-seg--method">
+                                {salespersonFixedMethod ? (
+                                  <span className="sales-pay-readonly-seg" title={payment!.method!.name}>{payment!.method!.name}</span>
+                                ) : (
+                                  <UiSelect variant="inline" ariaLabel={`第${idx + 1}笔支付方式`} placeholder="支付方式" value={payment?.method?.id ?? ''} disabled={p.busy} allowClear={!p.caps.lockRetailCustomer} showSearch={!p.caps.lockRetailCustomer} choices={methodListWithRetained} onChange={mid => { p.onClearFieldError('settlement'); const hit = paymentMethods.find(pm => pm.id === mid) ?? null; m.setSettlementMethod(payment?.key ?? null, hit); if (hit) { const nextSettlements = m.getSnapshot().draft.settlements; const targetRow = payment ? nextSettlements.find(s => s.key === payment.key) : nextSettlements[nextSettlements.length - 1]; const cached = accountsByMethod.get(`${hallIdValue ?? ''}:${hit.id}`); if (targetRow && !targetRow.account && cached?.length) { const rec = cached.filter(a => a.isRecommended); const picked = rec.length === 1 ? rec[0] : (cached.length === 1 || p.caps.lockRetailCustomer ? cached[0] : null); if (picked) m.setSettlementAccount(targetRow.key, picked); } else { autoFillAccountForMethodRef.current.add(`${targetRow?.key ?? '*'}:${hit.id}`); } } }} />
+                                )}
+                              </div>
+                              <span className="sales-pay-sep" aria-hidden="true" />
+                              <div className="sales-pay-seg sales-pay-seg--account">
+                                {salespersonFixedAccount ? (
+                                  <span className="sales-pay-readonly-seg" title={payment!.account!.name}>{payment!.account!.name}</span>
+                                ) : (
+                                  <UiSelect variant="inline" ariaLabel={`第${idx + 1}笔资金账户`} placeholder="资金账户" value={payment?.account?.id ?? ''} disabled={p.busy || !payment?.method} allowClear={!p.caps.lockRetailCustomer} showSearch={!p.caps.lockRetailCustomer} choices={acctChoices} onChange={aid => { p.onClearFieldError('settlement'); if (!payment) return; const hit = acctList.find(a => a.id === aid) ?? null; m.setSettlementAccount(payment.key, hit); }} />
+                                )}
+                              </div>
                             </div>
-                            <span className="sales-pay-sep" aria-hidden="true" />
-                            <div className="sales-pay-seg sales-pay-seg--account">
-                              {salespersonFixedAccount ? (
-                                <span className="sales-pay-readonly-seg" title={payment!.account!.name}>
-                                  {payment!.account!.name}
-                                </span>
-                              ) : (
-                                <UiSelect
-                                  variant="inline"
-                                  ariaLabel={`第${idx + 1}笔资金账户`}
-                                  placeholder="资金账户"
-                                  value={payment?.account?.id ?? ''}
-                                  disabled={p.busy || !payment?.method}
-                                  allowClear={!p.caps.lockRetailCustomer}
-                                  showSearch={!p.caps.lockRetailCustomer}
-                                  choices={acctChoices}
-                                  onChange={aid => {
-                                    p.onClearFieldError('settlement');
-                                    if (!payment) return;
-                                    const hit = acctList.find(a => a.id === aid) ?? null;
-                                    m.setSettlementAccount(payment.key, hit);
-                                  }}
-                                />
-                              )}
-                            </div>
-                            <span className="sales-pay-sep" aria-hidden="true" />
-                            {amountInput}
+                          )}
+                        </div>
+                        <div className="sales-pay-right-col">
+                          {amountInput}
+                          <div className={`sales-pay-line-ops${isMultiPay ? ' is-multi' : ''}`}>
+                            {showQuickFill ? (
+                              <button type="button" className="sales-pay-quick-btn" title={`一键填入${isReturn ? '应退' : '应收'}金额 ¥${quickFillAbsLabel}`} disabled={p.busy} onClick={() => { p.onClearFieldError('settlement'); m.updateSignedSettlement(payment?.key ?? null, formatMinorToYuan(targetRowSignedMinor!)); }}>填入 ¥{quickFillAbsLabel}</button>
+                            ) : null}
+                            {canAddMore ? (
+                              <button type="button" className="sales-pay-icon-btn" title="添加一笔收退款（最多 3 笔）" aria-label="添加一笔收退款" disabled={p.busy || !payment} onClick={() => m.addSettlement()}>{PAY_PLUS_ICON}</button>
+                            ) : null}
+                            {canRemoveRow ? (
+                              <button type="button" className="sales-pay-icon-btn is-danger" title="删除这笔收退款" aria-label="删除这笔收退款" disabled={p.busy} onClick={() => m.removeSettlement(payment!.key)}>{PAY_REMOVE_ICON}</button>
+                            ) : null}
+                            {idx === 0 ? renderRoundOffToggle() : null}
                           </div>
-                        )}
-                        <div className={`sales-pay-line-ops${isMultiPay ? ' is-multi' : ''}`}>
-                          {showQuickFill ? (
-                            <button type="button" className="sales-pay-quick-btn" title={`一键填入${isReturn ? '应退' : '应收'}金额 ¥${quickFillAbsLabel}`} disabled={p.busy} onClick={() => { p.onClearFieldError('settlement'); m.updateSignedSettlement(payment?.key ?? null, formatMinorToYuan(targetRowSignedMinor!)); }}>填入 ¥{quickFillAbsLabel}</button>
-                          ) : null}
-                          {canAddMore ? (
-                            <button type="button" className="sales-pay-icon-btn" title="添加一笔收退款（最多 3 笔）" aria-label="添加一笔收退款" disabled={p.busy || !payment} onClick={() => m.addSettlement()}>{PAY_PLUS_ICON}</button>
-                          ) : null}
-                          {canRemoveRow ? (
-                            <button type="button" className="sales-pay-icon-btn is-danger" title="删除这笔收退款" aria-label="删除这笔收退款" disabled={p.busy} onClick={() => m.removeSettlement(payment!.key)}>{PAY_REMOVE_ICON}</button>
-                          ) : null}
-                          {idx === 0 ? renderRoundOffControl() : null}
                         </div>
                       </div>
                     );
                   })}
+                  {renderRoundOffRow()}
                 </div>
               )}
               {p.fieldErrors.settlement ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.settlement}</span> : null}
