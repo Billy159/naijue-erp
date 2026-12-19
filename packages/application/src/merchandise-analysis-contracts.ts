@@ -8,9 +8,9 @@ export const periods = ["7d", "14d", "30d", "90d", "this_month", "last_month", "
 export type Period = typeof periods[number];
 export const analysisRoles = ["best", "profit", "shortage", "overstock"] as const;
 export type AnalysisRole = typeof analysisRoles[number];
-export const productTags = analysisRoles;
-export type ProductTag = AnalysisRole;
-export const warehouseActionCodes = ["reorder", "missing", "push", "slow", "return", "price"] as const;
+export const productTags = ["new_arrival", "best", "profit", "shortage", "overstock"] as const;
+export type ProductTag = typeof productTags[number];
+export const warehouseActionCodes = ["reorder", "missing", "slow", "return", "price"] as const;
 export type WarehouseActionCode = typeof warehouseActionCodes[number];
 export const sortColumns = ["", "sold", "gmv", "mom", "yoy", "14d", "ly", "wh", "store", "margin", "rate"] as const;
 
@@ -52,7 +52,7 @@ export interface HallAnalysis extends Hall, Trend {
 export interface Capacity { readonly onShelfCount: number; readonly sold30d: number; readonly isCrowded: boolean; readonly suggestion: string }
 export interface ProductBase {
   readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string;
-  readonly catGroup: CategoryGroup; readonly seasons: readonly Option[]; readonly sizeGroupId: string;
+  readonly catGroup: CategoryGroup; readonly year?: number | null; readonly seasons: readonly Option[]; readonly sizeGroupId: string;
   readonly isDualFit: boolean; readonly cost: number | null; readonly retailPrice: number | null;
 }
 export type PriceHall = Hall & { readonly avgPrice: number };
@@ -80,7 +80,7 @@ export interface AnalysisContext extends Pick<AnalysisQuery, "period" | "startDa
   readonly mode: "ALL" | "STORE"; readonly hallName: string | null;
 }
 export interface AnalysisList extends AnalysisContext {
-  readonly isSearching: boolean; readonly roleCounts: { best: number; profit: number | null; shortage: number; overstock: number };
+  readonly isSearching: boolean; readonly roleCounts: { new_arrival?: number; best: number; profit: number | null; shortage: number; overstock: number };
   readonly actionCounts: Record<WarehouseActionCode, number>; readonly catGroupCounts: Record<GroupFilter | "other", number>;
   readonly summary: {
     readonly totalSold: number; readonly totalRevenue: number; readonly totalMargin: number | null;

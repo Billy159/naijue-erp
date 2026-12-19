@@ -51,7 +51,7 @@ async function catalog(q: PgQuery, meta: AnalysisMeta, productId: string | null,
   const keyword = filter?.keyword ?? "";
   const seasons = keyword ? [] : resolveSeasons(filter?.seasonIds ?? [], meta.seasons);
   const products = await q(`/* analysis:catalog */
-    SELECT p.id, p.product_code, p.name, p.size_group_id, p.season_ids, p.retail_price,
+    SELECT p.id, p.product_code, p.name, p.year, p.size_group_id, p.season_ids, p.retail_price,
            COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0),
                     NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0)) AS fallback_cost,
            COALESCE(NULLIF(p.purchase_price, 0), NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0)) AS cost, pc.name AS category_name, parent.name AS parent_name,
@@ -72,7 +72,7 @@ async function catalog(q: PgQuery, meta: AnalysisMeta, productId: string | null,
     const ids = new Set(r.season_ids as string[] | null);
     const costCents = moneyCents(r.cost);
     result.set(id, { base: { productId: id, productCode: String(r.product_code), productName: String(r.name),
-      categoryName: String(r.category_name), catGroup, sizeGroupId: String(r.size_group_id), isDualFit: Boolean(r.dual),
+      categoryName: String(r.category_name), catGroup, year: r.year == null ? null : Number(r.year), sizeGroupId: String(r.size_group_id), isDualFit: Boolean(r.dual),
       seasons: meta.seasons.filter(s => ids.has(s.id)), cost: amount(costCents), retailPrice: amount(moneyCents(r.retail_price)) },
       costCents, fallbackCostCents: moneyCents(r.fallback_cost),
       wh: new Map(), halls: new Map(), specs: new Map(), soldByColorFit: new Map() });
@@ -376,7 +376,7 @@ export async function readAnalysisProduct(
   const peerEntries = [...peers.values()].map(pf => projectProduct(pf, meta.halls, query, src.warehouseName, false, allowReturn).listEntry);
   const bench = computeCategoryBenchmarks(peerEntries, product.base.catGroup === "other", query.canViewProfit, Boolean(query.hallId)).get(product.base.catGroup) ?? null;
   const { item: rawItem, routes, matrix, stocked, unstocked } = projectProduct(product, meta.halls, query, src.warehouseName, true, allowReturn);
-  const { item } = decorateItemWithBenchmark(rawItem, query.periodDays, bench, query.canViewProfit);
+  const { item } = decorateItemWithBenchmark(rawItem, query.periodDays, bench, query.canViewProfit, query.today);
   const capacity = unstocked.length
     ? await readCapacity(q, product, unstocked.map(h => h.hallId), query.today, capacitySql) : null;
   const options = (values: Map<string, string>) => [...values].map(([id, name]) => ({ id, name }));

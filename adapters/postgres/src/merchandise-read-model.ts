@@ -303,7 +303,7 @@ async function loadProductsSlice(q: PgQuery, topo: Topology, filterIds: readonly
   if (filterIds && filterIds.length === 0) return new Map();
   const scoped = filterIds !== null;
   const prodRes = await q(`/* analysis:v2-products */
-    SELECT p.id, p.product_code, p.name, p.enabled, p.category_id, p.size_group_id, p.season_ids, p.retail_price,
+    SELECT p.id, p.product_code, p.name, p.year, p.enabled, p.category_id, p.size_group_id, p.season_ids, p.retail_price,
            COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0)) AS fallback_cost,
            COALESCE(NULLIF(p.purchase_price, 0), NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0)) AS cost
     FROM naijue_erp.product p LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id
@@ -450,7 +450,7 @@ async function loadProductsSlice(q: PgQuery, topo: Topology, filterIds: readonly
     const productCode = String(r.product_code), productName = String(r.name);
     out.set(pid, {
       base: {
-        productId: pid, productCode, productName, categoryName: cat.name, catGroup: cat.group,
+        productId: pid, productCode, productName, categoryName: cat.name, catGroup: cat.group, year: r.year == null ? null : Number(r.year),
         sizeGroupId, isDualFit: enabledFits.size >= 2, seasons: topo.seasons.filter(s => seasonSet.has(s.id)),
         cost: amount(costCents), retailPrice: amount(moneyCents(r.retail_price)),
       },
@@ -607,7 +607,7 @@ export class MerchandiseIncrementalReadModel {
       peerEntries.push(entry);
     }
     const bench = computeCategoryBenchmarks(peerEntries, cp.base.catGroup === "other", query.canViewProfit, Boolean(query.hallId)).get(cp.base.catGroup) ?? null;
-    const { item } = decorateItemWithBenchmark(rawItem, query.periodDays, bench, query.canViewProfit);
+    const { item } = decorateItemWithBenchmark(rawItem, query.periodDays, bench, query.canViewProfit, query.today);
 
     const unstockedSet = new Set(unstocked.map(h => h.hallId));
     const capacity = new Map<string, ReturnType<typeof assessCapacity>>();

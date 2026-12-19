@@ -2,9 +2,7 @@ import './dispatch.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Radio } from '@arco-design/web-react';
 import dayjs from 'dayjs';
-import type {
-  AnalysisItem, AnalysisList, AnalysisMeta, GroupFilter, ProductTag, WarehouseActionCode,
-} from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
+import type { AnalysisItem, AnalysisList, AnalysisMeta, GroupFilter, ProductTag, WarehouseActionCode } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { createDispatchReferenceHttpClient } from '../../../dispatch/api.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
@@ -42,13 +40,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const [metaAttempt, setMetaAttempt] = useState(0);
   const [metaState, setMetaState] = useState<{ readonly status: 'loading' | 'ready' | 'error'; readonly data: AnalysisMeta | null; readonly error: string }>({ status: 'loading', data: null, error: '' });
   const [listAttempt, setListAttempt] = useState(0);
-  const [listState, setListState] = useState<{
-    readonly status: 'idle' | 'loading' | 'ready' | 'error';
-    readonly requestKey: string;
-    readonly data: AnalysisList | null;
-    readonly error: string;
-  }>({ status: 'idle', requestKey: '', data: null, error: '' });
-
+  const [listState, setListState] = useState<{ readonly status: 'idle' | 'loading' | 'ready' | 'error'; readonly requestKey: string; readonly data: AnalysisList | null; readonly error: string }>({ status: 'idle', requestKey: '', data: null, error: '' });
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const overlayReturnRef = useRef<{ trigger: HTMLElement | null; scrollTop: number; scrollLeft: number } | null>(null);
   const handleDenied = useCallback((err: HttpQueryError) => { p.session.onAccessFailure(err); scope.dispose(); }, [p.session, scope]);
@@ -98,24 +90,17 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const hallChoices = useMemo(() => (meta ? buildHallSelectChoices(meta.halls, p.principal.hallId, meta.sourceWarehouseId) : []), [meta, p.principal.hallId]);
   const seasonChoices = useMemo<readonly UiFilterChoice[]>(() => (meta ? meta.seasons.map(s => ({ value: s.id, label: s.name })) : []), [meta]);
 
-  const tagChoices = useMemo<readonly UiFilterChoice[]>(() => PRODUCT_TAG_META
-    .filter(t => t.key !== 'profit' || canViewProfit)
-    .map(t => {
-      const cnt = listData?.roleCounts[t.key];
-      return { value: t.key, label: t.label, ...(cnt != null ? { meta: `${formatInt(cnt)}款` } : {}) };
-    }), [canViewProfit, listData?.roleCounts]);
-
+  const tagChoices = useMemo<readonly UiFilterChoice[]>(() => PRODUCT_TAG_META.filter(t => t.key !== 'profit' || canViewProfit).map(t => {
+    const cnt = listData?.roleCounts[t.key];
+    return { value: t.key, label: t.label, ...(cnt != null ? { meta: `${formatInt(cnt)}款` } : {}) };
+  }), [canViewProfit, listData?.roleCounts]);
   const actionChoices = useMemo<readonly UiFilterChoice[]>(() => ACTION_META.map(a => {
     const cnt = listData?.actionCounts?.[a.key];
     return { value: a.key, label: a.label, ...(cnt != null ? { meta: `${formatInt(cnt)}款` } : {}) };
   }), [listData?.actionCounts]);
-
   const catChoices = useMemo<readonly UiSelectChoice[]>(() => [
     { value: ALL_CATS_SENTINEL, label: '全部品类', search: '全部品类 all' },
-    ...(meta?.categoryGroups ?? []).filter(g => g.key !== 'all').map(g => {
-      const cnt = listData?.catGroupCounts[g.key];
-      return { value: g.key, label: g.name, ...(cnt != null ? { meta: `${formatInt(cnt)}` } : {}) };
-    }),
+    ...(meta?.categoryGroups ?? []).filter(g => g.key !== 'all').map(g => ({ value: g.key, label: g.name, ...(listData?.catGroupCounts[g.key] != null ? { meta: `${formatInt(listData.catGroupCounts[g.key]!)}` } : {}) })),
   ], [meta?.categoryGroups, listData?.catGroupCounts]);
 
   const selectedPickerItems = useMemo(() => (selectedProduct ? [{ id: selectedProduct.id, label: selectedProduct.label }] : []), [selectedProduct]);
@@ -260,16 +245,8 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
           </div>
         ) : null}
 
-        {metaState.status === 'error' ? (
-          <div className="dp-v2-banner-wrap">
-            <UiAlertBar tone="danger" label="加载失败" actions={<UiCellLink onClick={() => setMetaAttempt(n => n + 1)}>重试</UiCellLink>}>{metaState.error}</UiAlertBar>
-          </div>
-        ) : null}
-        {listError ? (
-          <div className="dp-v2-banner-wrap">
-            <UiAlertBar tone="danger" label="查询失败" actions={<UiCellLink onClick={() => setListAttempt(n => n + 1)}>重试</UiCellLink>}>{listError}</UiAlertBar>
-          </div>
-        ) : null}
+        {metaState.status === 'error' ? <div className="dp-v2-banner-wrap"><UiAlertBar tone="danger" label="加载失败" actions={<UiCellLink onClick={() => setMetaAttempt(n => n + 1)}>重试</UiCellLink>}>{metaState.error}</UiAlertBar></div> : null}
+        {listError ? <div className="dp-v2-banner-wrap"><UiAlertBar tone="danger" label="查询失败" actions={<UiCellLink onClick={() => setListAttempt(n => n + 1)}>重试</UiCellLink>}>{listError}</UiAlertBar></div> : null}
       </UiFilterRegion>
 
       <DispatchRankingTableV2
@@ -297,21 +274,21 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
 
       <Modal title="货品分析 · 标签与周期口径说明" visible={helpOpen} footer={null} onCancel={() => setHelpOpen(false)} style={{ width: 680 }}>
         <div className="dp-v2-help-body">
-          <h4>一、货品标签（同品类内横向评定，畅销与利润完全解耦）</h4>
+          <h4>一、货品标签（同品类内横向评定，畅销与利润解耦）</h4>
           <ul>
-            <li><strong>畅销款</strong>：只看销量。同品类内周期销量排前 20%，且达到品类最低动销底线（毛衫/卫衣T恤衬衫 ≥ 15 件、裤装 ≥ 12 件、羽绒大衣/夹克/西服 ≥ 8 件）且全盘 ≥ 3 个营业厅有零售动销。</li>
-            <li><strong>利润款</strong>：只看毛利率。同品类内毛利率排前 25% 且高于同品类均值，同时单件毛利为正、有基础动销验证（全盘 ≥ 3 件，单厅 ≥ 1 件）。</li>
+            <li><strong>新货</strong>：货品年份 ≥ 当前年份（如 2026 年及以后）。</li>
+            <li><strong>畅销款</strong>：同品类内周期销量排前 20%，达品类真实动销底线（保暖/长裤/毛衫 ≥ 5 件，衬衫/夹克/西服等 ≥ 4 件）且全盘 ≥ 2 个营业厅有零售动销。</li>
+            <li><strong>利润款</strong>：同品类内单件毛利排前 25% 且毛利率 ≥ 55%，并有基础动销验证（全盘 ≥ 3 件，单厅 ≥ 1 件），防止低价老货靠虚高毛利率霸榜。</li>
             <li><strong>缺货款</strong>：动销良好但总仓热销码现货 ≤ 5 件或无货，或全盘 ≥ 2 个畅销营业厅热销码缺码。</li>
-            <li><strong>压货款</strong>：持续补货的畅销常青款不标压货。须同时满足非畅销款、已过 30 天新到保护期、全盘现货 ≥ 10 件且近 30 天动销停滞或周转超 120 天。</li>
+            <li><strong>压货款</strong>：持续补货的畅销常青款与纯反季款不标压货。须满足非畅销、已过 30 天保护期、全盘现货 ≥ 10 件且近 30 天动销停滞或周转超 120 天。</li>
           </ul>
           <h4>二、仓库业务动作与周期规则</h4>
           <ul>
-            <li><strong>30 天新到保护期</strong>：首次到店或最近补货距今不足 30 天，不打滞销、不抽调。</li>
-            <li><strong>缺码待补</strong>：营业厅动销良好但热销核心码库存为 0，优先从总仓补，总仓无货则跨厅同城优先调。</li>
-            <li><strong>畅销加推</strong>：营业厅近 30 天卖出 ≥ 8 件且现货仅剩 1～5 件，提前从总仓加推。</li>
-            <li><strong>滞销待清</strong>：已过 30 天保护期、近 60 天动销 ≤ 1 件且现货 ≥ 3 件，优先抽调支援缺码畅销厅。</li>
-            <li><strong>60 天退仓</strong>：到店 ≥ 60 天且近 60 天 0 销，余货整款退回总仓腾衣架。</li>
-            <li><strong>低价预警</strong>：该营业厅零售均价低于全盘均价 ≥ 15% 或低 ≥ 150 元。</li>
+            <li><strong>需要补单</strong>：总仓热销码现货 ≤ 5 件或无货，且近期走势未下滑，建议评估追单。</li>
+            <li><strong>缺码待补</strong>：营业厅动销良好但热销核心码库存为 0，优先总仓补，总仓无货则跨厅同城优先调。</li>
+            <li><strong>滞销待清</strong>：已过 30 天新到保护期、非反季、近 60 天动销 ≤ 1 件且现货 ≥ 5 件（约 1 手）。</li>
+            <li><strong>60 天退仓</strong>：到店 ≥ 60 天、非反季、近 60 天 0 销且现货 ≥ 3 件，建议整款退回总仓腾衣架。</li>
+            <li><strong>低价预警</strong>：该营业厅零售均价低于全盘均价 ≥ 20% 且差价 ≥ 100 元。</li>
           </ul>
         </div>
       </Modal>

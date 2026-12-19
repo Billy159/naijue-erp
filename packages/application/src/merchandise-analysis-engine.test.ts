@@ -125,7 +125,7 @@ function product(): ProductFacts {
   const empty = emptyHallFacts();
   for (const id of facts.stock.keys()) empty.stock.set(id, 0);
   facts.marginCents = 7500n;
-  facts.revenueCents = 35000n;
+  facts.revenueCents = 12500n;
   facts.retailCents = 35000n;
   facts.retailSold = 10n;
   return { base: { productId: "1", productCode: "A", productName: "大衣", categoryName: "大衣", catGroup: "warm",
@@ -514,21 +514,26 @@ test("利润款按同品类毛利率前25%动态取线，与畅销款解耦，�
   };
   const pool = [
     mk("W1", 2, 800, 2000),   // 销量不足3件，全盘不进利润款
-    mk("W2", 4, 700, 3500),   // 毛利率 80.0%
-    mk("W3", 10, 750, 9000),  // 毛利率 83.3%
-    mk("W4", 20, 400, 16000), // 走量低毛利 50.0%（不进利润款）
-    mk("W5", 5, 300, 3000),   // 50.0%
-    mk("W6", 5, 250, 2500),   // 50.0%
-    mk("W7", 5, 200, 2000),   // 50.0%
-    mk("W8", 5, 100, 1000),   // 50.0%
-    mk("W9", 5, 50, 500),     // 50.0%
+    mk("W2", 4, 700, 3500),   // 毛利率 80.0%，单件毛利 700
+    mk("W3", 10, 750, 9000),  // 毛利率 83.3%，单件毛利 750
+    mk("W4", 20, 400, 16000), // 走量低毛利 50.0%（低于55%底线，不进利润款）
+    mk("W5", 5, 300, 2650),   // 56.6%
+    mk("W6", 5, 250, 2200),   // 56.8%
+    mk("W7", 5, 200, 1750),   // 57.1%
+    mk("W8", 5, 100, 880),    // 56.8%
+    mk("W9", 5, 50, 440),     // 56.8%
   ];
-  assert.equal(resolveProfitThreshold(pool), 80);
+  assert.equal(resolveProfitThreshold(pool), 750);
   const wDefault = buildAnalysisList(pool, { ...q, role: "profit" }, halls);
   assert.deepEqual(wDefault.items.map(i => i.productCode), ["W3", "W2"]);
   assert.equal(wDefault.roleCounts.profit, 2);
   assert.equal(wDefault.items[0]?.marginRate, 83.3);
   assert.ok(wDefault.items[0]?.catAvgMarginRate != null);
+  // 新货标签（year >= 当年）与反季过滤验证
+  const newProd = { ...pool[1]!.item, year: 2026 };
+  const newList = buildAnalysisList([newProd], { ...q, tags: ["new_arrival"] }, halls);
+  assert.equal(newList.total, 1);
+  assert.ok(newList.items[0]?.productTags.includes("new_arrival"));
   const storePool = [mk("ST1", 1, 500, 700, "热卖"), mk("ST2", 2, -50, 200, "热卖")];
   assert.deepEqual(buildAnalysisList(storePool, { ...q, hallId: "热卖", role: "profit" }, halls).items.map(i => i.productCode), ["ST1"]);
   const lossOnly = [mk("L1", 5, -20, 500)];

@@ -28,6 +28,7 @@ export const DEFAULT_DISPATCH_FILTERS: DispatchFilters = {
 };
 
 export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly label: string; readonly tone: 'info' | 'success' | 'danger' | 'warning' }[] = [
+  { key: 'new_arrival', label: '新货', tone: 'info' },
   { key: 'best', label: '畅销款', tone: 'info' },
   { key: 'profit', label: '利润款', tone: 'success' },
   { key: 'shortage', label: '缺货款', tone: 'danger' },
@@ -35,9 +36,8 @@ export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly lab
 ];
 
 export const ACTION_META: readonly { readonly key: WarehouseActionCode; readonly label: string; readonly short: string; readonly tone: 'info' | 'success' | 'danger' | 'warning' }[] = [
-  { key: 'reorder', label: '总仓告急', short: '总仓告急', tone: 'danger' },
+  { key: 'reorder', label: '需要补单', short: '需补单', tone: 'danger' },
   { key: 'missing', label: '缺码待补', short: '缺码', tone: 'danger' },
-  { key: 'push', label: '畅销加推', short: '加推', tone: 'info' },
   { key: 'slow', label: '滞销待清', short: '滞销', tone: 'warning' },
   { key: 'return', label: '60天退仓', short: '退仓', tone: 'warning' },
   { key: 'price', label: '低价预警', short: '低价', tone: 'danger' },
@@ -45,7 +45,6 @@ export const ACTION_META: readonly { readonly key: WarehouseActionCode; readonly
 
 export const DRAWER_ACTION_META: readonly { readonly key: DrawerActionKey; readonly label: string; readonly tone: 'info' | 'success' | 'danger' | 'warning' }[] = [
   { key: 'missing', label: '缺码待补', tone: 'danger' },
-  { key: 'push', label: '畅销加推', tone: 'info' },
   { key: 'slow', label: '滞销待清', tone: 'warning' },
   { key: 'return', label: '60天退仓', tone: 'warning' },
   { key: 'price', label: '低价预警', tone: 'danger' },
@@ -145,18 +144,26 @@ export function filterVisibleRoutes(routes: readonly AllocationRoute[], match: S
   });
 }
 
-export function pickDefaultColorId(product: AnalysisProduct): string {
-  if (product.colors.length <= 1) return '';
-  let bestId = product.colors[0]!.id;
-  let bestScore = -1;
-  for (const color of product.colors) {
-    const cells = product.matrix.filter(c => c.colorId === color.id);
-    const missing = cells.filter(c => c.isMissing).length;
-    const sold = cells.reduce((acc, c) => acc + c.sold, 0);
-    const score = missing * 1000 + sold;
-    if (score > bestScore) { bestScore = score; bestId = color.id; }
+function colorActivityScore(product: AnalysisProduct, colorId: string): number {
+  const whCells = product.matrix.filter(c => c.colorId === colorId);
+  const whStock = whCells.reduce((acc, c) => acc + Math.max(0, c.stock ?? 0), 0);
+  const sold = whCells.reduce((acc, c) => acc + c.sold, 0);
+  let storeStock = 0;
+  for (const h of product.halls) {
+    for (const c of h.cells) if (c.colorId === colorId) storeStock += Math.max(0, c.stock ?? 0);
   }
-  return bestId;
+  const hasStock = whStock + storeStock > 0 ? 1 : 0;
+  return hasStock * 10_000_000 + sold * 10_000 + whStock + storeStock;
+}
+
+export function sortColorsByActivity(product: AnalysisProduct): readonly Option[] {
+  if (product.colors.length <= 1) return product.colors;
+  return [...product.colors].sort((a, b) => colorActivityScore(product, b.id) - colorActivityScore(product, a.id));
+}
+
+export function pickDefaultColorId(product: AnalysisProduct): string {
+  const ordered = sortColorsByActivity(product);
+  return ordered.length > 1 ? ordered[0]!.id : '';
 }
 
 export interface ComputedHallRow {
@@ -169,8 +176,7 @@ export type UnifiedHallRow = ComputedHallRow | ComputedUnstockedRow;
 
 function rowActionPriority(row: UnifiedHallRow): number {
   if (row.kind === 'unstocked') return row.hall.isCrowded ? 0 : 1;
-  if (row.actions.includes('missing')) return 6;
-  if (row.actions.includes('push')) return 5;
+  if (row.actions.includes('missing')) return 5;
   if (row.actions.includes('return')) return 4;
   if (row.actions.includes('slow')) return 3;
   return row.actions.includes('price') ? 2 : 1;

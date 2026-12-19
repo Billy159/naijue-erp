@@ -13,7 +13,7 @@ import { DispatchDelta, DispatchTag } from './DispatchRankingTableV2.tsx';
 import {
   ACTION_META, buildInventoryProductHash, computeUnifiedHallRows, DRAWER_ACTION_META, filterVisibleRoutes,
   formatCellsStock, formatInt, formatMoney, formatMoneyExact, formatPct, formatTableMoney, optionName,
-  pickDefaultColorId, PRODUCT_TAG_META, sumCellsSold, sumCellsStock,
+  pickDefaultColorId, PRODUCT_TAG_META, sortColorsByActivity, sumCellsSold, sumCellsStock,
   type DispatchDrawerScope, type DispatchFilters, type DispatchHallSortOrder, type DrawerActionKey, type SpecMatcher,
 } from './model.ts';
 
@@ -120,7 +120,7 @@ function HallSizeCell({ product, part, sizeId, onHoverSize }: { readonly product
 function formatRouteLinePills(product: AnalysisProduct, route: AllocationRoute, showColor: boolean) {
   return route.lines.map(l => `${showColor && product.colors.length > 1 ? `${optionName(product.colors, l.colorId)} ` : ''}${product.isDualFit ? `${optionName(product.fits, l.fitId)} ` : ''}${product.sizeColumns.find(s => s.sizeId === l.sizeId)?.sizeName ?? '—'}×${l.quantity}`);
 }
-function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { readonly product: AnalysisProduct; readonly match: SpecMatcher; readonly visibleRoutes: readonly AllocationRoute[]; readonly filtered: boolean }) {
+function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered, activeColorName }: { readonly product: AnalysisProduct; readonly match: SpecMatcher; readonly visibleRoutes: readonly AllocationRoute[]; readonly filtered: boolean; readonly activeColorName: string }) {
   const [drawerScope, setDrawerScope] = useState<DispatchDrawerScope>('all');
   const [selectedActions, setSelectedActions] = useState<DrawerActionKey[]>([]);
   const [order, setOrder] = useState<DispatchHallSortOrder>('action');
@@ -131,6 +131,14 @@ function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { re
   const stockedCount = product.halls.length, unstockedCount = product.unstockedHalls.length;
   const scopeRows = useMemo(() => allRows.filter(r => drawerScope === 'all' ? true : r.kind === drawerScope), [allRows, drawerScope]);
   const filteredRows = useMemo(() => (selectedActions.length === 0 ? scopeRows : scopeRows.filter(r => r.actions.some(a => selectedActions.includes(a)))), [scopeRows, selectedActions]);
+  // 自动隐藏全表无库存且无销量且无缺码的空尺码列，让最右侧调配方案一屏完整可见
+  const visibleSizeColumns = useMemo(() => {
+    const active = product.sizeColumns.filter(s => {
+      if (whCells.some(c => c.sizeId === s.sizeId && ((c.stock ?? 0) !== 0 || c.sold > 0 || c.isMissing))) return true;
+      return allRows.some(r => r.kind === 'stocked' && r.cells.some(c => c.sizeId === s.sizeId && ((c.stock ?? 0) !== 0 || c.isMissing)));
+    });
+    return active.length > 0 ? active : product.sizeColumns;
+  }, [product.sizeColumns, whCells, allRows]);
   const whPlannedBySize = useMemo(() => {
     const map = new Map<string, number>(); let total = 0;
     for (const r of visibleRoutes) if (r.type === 'WH') for (const l of r.lines) { map.set(l.sizeId, (map.get(l.sizeId) ?? 0) + l.quantity); total += l.quantity; }
@@ -174,7 +182,7 @@ function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { re
               <th className="dp-v2-hall-col-num">销量</th>
               <th className="dp-v2-hall-col-price">均价</th>
               <th className="dp-v2-hall-col-num">现货</th>
-              {product.sizeColumns.map(s => (
+              {visibleSizeColumns.map(s => (
                 <th key={s.sizeId} className={`dp-v2-mx-col-size${hoverSizeId === s.sizeId ? ' is-sz-hl' : ''}`}>{s.sizeName}</th>
               ))}
               <th className="dp-v2-plan-col">调配 / 铺货方案（悬停高亮关联仓库）</th>
@@ -183,9 +191,9 @@ function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { re
             <tr className={`dp-v2-wh-row${hoverPeerId === 'wh' ? ' is-peer-hl' : ''}`}>
               <td className="dp-v2-hall-col-name">
                 <div className="dp-v2-hall-inline">
-                  <strong>{product.sourceWarehouseName || '总仓'}</strong>
+                  <strong>{product.sourceWarehouseName || '总仓'}{activeColorName ? `（${activeColorName}）` : ''}</strong>
                   {product.actionCounts.reorder
-                    ? <UiStatusTag tone="danger" label="总仓告急 · 建议追单" />
+                    ? <UiStatusTag tone="danger" label="需要补单" />
                     : <UiStatusTag tone="neutral" label="总仓充足" />}
                   <span className="dp-v2-muted">吸顶对照</span>
                 </div>
@@ -195,7 +203,7 @@ function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { re
               <td className="dp-v2-hall-col-num nj-tabular">
                 <strong className={product.actionCounts.reorder ? 'dp-v2-status-text is-danger' : ''}>{formatCellsStock(whCells)}</strong>
               </td>
-              {product.sizeColumns.map(s => {
+              {visibleSizeColumns.map(s => {
                 const part = whCells.filter(c => c.sizeId === s.sizeId);
                 const qty = sumCellsStock(part);
                 const isMiss = part.some(c => c.isMissing);
@@ -210,13 +218,13 @@ function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { re
               <td className="dp-v2-plan-col dp-v2-wh-plan-txt">
                 {whPlannedBySize.total > 0
                   ? <>计划补出 <strong className="dp-v2-dir-in">{whPlannedBySize.total}</strong> 件 · 补后余 <strong>{whAfterTotal?.toString() ?? '—'}</strong> 件</>
-                  : (product.actionCounts.reorder ? '热销码总仓已空，需跨厅调配并评估追单' : '可作为营业厅缺码优先补货来源')}
+                  : (product.actionCounts.reorder ? '热销码总仓已空，需跨厅调配并评估补单' : '可作为营业厅缺码优先补货来源')}
               </td>
             </tr>
             <tr className="dp-v2-wh-sub-row">
               <td colSpan={3} className="dp-v2-wh-sub-label">按方案补后余量</td>
               <td className="dp-v2-hall-col-num nj-tabular"><strong>{whAfterTotal?.toString() ?? '—'}</strong></td>
-              {product.sizeColumns.map(s => {
+              {visibleSizeColumns.map(s => {
                 const part = whCells.filter(c => c.sizeId === s.sizeId);
                 const qty = sumCellsStock(part);
                 const out = whPlannedBySize.map.get(s.sizeId) ?? 0;
@@ -233,7 +241,7 @@ function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { re
             <tr className="dp-v2-wh-sold-row">
               <td colSpan={3} className="dp-v2-wh-sub-label">全盘各码已售</td>
               <td className="dp-v2-hall-col-num nj-tabular">{sumCellsSold(whCells).toString()}</td>
-              {product.sizeColumns.map(s => (
+              {visibleSizeColumns.map(s => (
                 <td key={s.sizeId} className="dp-v2-mx-col-size nj-tabular">{sumCellsSold(whCells.filter(c => c.sizeId === s.sizeId)).toString()}</td>
               ))}
               <td className="dp-v2-plan-col" />
@@ -242,7 +250,7 @@ function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { re
 
           <tbody>
             {!filteredRows.length ? (
-              <tr><td colSpan={5 + product.sizeColumns.length} className="dp-v2-sec-empty">当前筛选下暂无营业厅</td></tr>
+              <tr><td colSpan={5 + visibleSizeColumns.length} className="dp-v2-sec-empty">当前筛选下暂无营业厅</td></tr>
             ) : filteredRows.map(row => {
               if (row.kind === 'unstocked') {
                 const h = row.hall;
@@ -258,7 +266,7 @@ function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { re
                     <td className="dp-v2-hall-col-num dp-v2-muted">—</td>
                     <td className="dp-v2-hall-col-price dp-v2-muted">—</td>
                     <td className="dp-v2-hall-col-num nj-tabular dp-v2-muted">0</td>
-                    {product.sizeColumns.map(s => <td key={s.sizeId} className="dp-v2-mx-col-size is-zero">·</td>)}
+                    {visibleSizeColumns.map(s => <td key={s.sizeId} className="dp-v2-mx-col-size is-zero">·</td>)}
                     <td className="dp-v2-plan-col">
                       <UiStatusTag tone={h.isCrowded ? 'warning' : h.suggestion.includes('待核') ? 'neutral' : 'success'} label={h.suggestion} />
                     </td>
@@ -293,7 +301,7 @@ function UnifiedWarehouseTable({ product, match, visibleRoutes, filtered }: { re
                     {formatTableMoney(hall.avgPrice)}
                   </td>
                   <td className="dp-v2-hall-col-num nj-tabular"><strong>{formatCellsStock(cells)}</strong></td>
-                  {product.sizeColumns.map(s => (
+                  {visibleSizeColumns.map(s => (
                     <HallSizeCell
                       key={s.sizeId} product={product} part={cells.filter(c => c.sizeId === s.sizeId)}
                       sizeId={s.sizeId} onHoverSize={setHoverSizeId}
@@ -371,6 +379,8 @@ export function DispatchProductDrawerV2({ productId, productCodeHint, filters, c
   const filtered = Boolean(colorId || fitId);
   const match: SpecMatcher = useMemo(() => spec => (!colorId || colorId === spec.colorId) && (!fitId || fitId === spec.fitId), [colorId, fitId]);
   const visibleRoutes = useMemo(() => (product ? filterVisibleRoutes(product.routes, match, filtered) : []), [product, match, filtered]);
+  const sortedColors = useMemo(() => (product ? sortColorsByActivity(product) : []), [product]);
+  const activeColorName = colorId && product ? optionName(product.colors, colorId) : '';
   const hasSpecBar = Boolean(product && (product.colors.length >= 2 || product.fits.length >= 2));
 
   const titleNode = product ? (
@@ -406,7 +416,7 @@ export function DispatchProductDrawerV2({ productId, productCodeHint, filters, c
       {hasSpecBar && product ? (
         <div className={`dp-v2-spec-bar${filtered ? ' is-filtered' : ''}`}>
           <div className="dp-v2-spec-controls">
-            <SpecPills label="颜色" options={product.colors} value={colorId} onSelect={setColorId} />
+            <SpecPills label="颜色" options={sortedColors} value={colorId} onSelect={setColorId} />
             <SpecPills label="版型" options={product.fits} value={fitId} onSelect={setFitId} />
           </div>
           {filtered ? (
@@ -420,7 +430,7 @@ export function DispatchProductDrawerV2({ productId, productCodeHint, filters, c
       <div className="dp-v2-drawer-scroll">
         {state.status === 'loading' ? <DrawerSkeleton />
           : state.status === 'error' ? <UiAlertBar tone="danger" label="加载失败" actions={<UiButton type="text" onClick={() => setAttempt(n => n + 1)}>重试</UiButton>}>{state.error}</UiAlertBar>
-          : product ? <><ProductKpis product={product} canViewProfit={effectiveProfit} /><UnifiedWarehouseTable product={product} match={match} visibleRoutes={visibleRoutes} filtered={filtered} /></> : null}
+          : product ? <><ProductKpis product={product} canViewProfit={effectiveProfit} /><UnifiedWarehouseTable product={product} match={match} visibleRoutes={visibleRoutes} filtered={filtered} activeColorName={activeColorName} /></> : null}
       </div>
     </UiDrawer>
   );

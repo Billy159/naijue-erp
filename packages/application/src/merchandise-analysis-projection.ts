@@ -3,7 +3,7 @@ import type {
   ProductBase, RouteSummary, Spec, StockCell, Trend, WarehouseActionCode,
 } from "./merchandise-analysis-contracts.ts";
 import {
-  addStock, amount, canReplenish, changePct, computeAllocationRoutes, daysBetween, donorPolicy, isSpecHotSize,
+  addStock, amount, canReplenish, changePct, computeAllocationRoutes, daysBetween, donorPolicy, isOffSeasonProduct, isSpecHotSize,
   isStoreProvenSize, momentumPct, moneyCents, newArrival, routeQuantity, safeSales, sumStock,
 } from "./merchandise-analysis-engine.ts";
 
@@ -118,7 +118,7 @@ function buildMatrix(facts: ProductFacts, all: HallFacts): StockCell[] {
 }
 
 function hallAnalysis(
-  h: Hall, f: HallFacts, matrix: readonly StockCell[], today: string, globalAvgPrice: number | null,
+  h: Hall, f: HallFacts, matrix: readonly StockCell[], today: string, globalAvgPrice: number | null, offSeason: boolean,
 ): HallAnalysis & { readonly liveSold60d?: number } {
   const sales = trend(f);
   const daysInHall = f.first ? Math.max(0, daysBetween(f.first, today)) : null;
@@ -135,11 +135,10 @@ function hallAnalysis(
   const policy = donorPolicy({ sold60d: f.sold60d, ...(f.liveSold60d !== undefined ? { liveSold60d: f.liveSold60d } : {}), daysInHall, daysSinceArrival });
   const actions: WarehouseActionCode[] = [];
   if (isBroken) actions.push("missing");
-  if (!isBroken && sales.sold30d >= 8 && stock !== null && stock > 0 && stock <= 5) actions.push("push");
-  if (policy === "full" && (stock ?? 0) > 0) actions.push("return");
-  else if (policy === "surplus" && (stock ?? 0) >= 3) actions.push("slow");
+  if (!offSeason && policy === "full" && (stock ?? 0) >= 3) actions.push("return");
+  else if (!offSeason && policy === "surplus" && (stock ?? 0) >= 5) actions.push("slow");
   if (sales.avgPrice !== null && globalAvgPrice !== null && globalAvgPrice > 0 &&
-      (globalAvgPrice - sales.avgPrice >= 150 || (globalAvgPrice - sales.avgPrice) / globalAvgPrice >= 0.15)) {
+      globalAvgPrice - sales.avgPrice >= 100 && (globalAvgPrice - sales.avgPrice) / globalAvgPrice >= 0.20) {
     actions.push("price");
   }
   return {
@@ -171,6 +170,7 @@ export function projectProduct(
   const storeStocks: (number | null)[] = [];
   const canTransfer = matrix.some(c => c.transferable);
   let selected: HallAnalysis | undefined, unstockedHallCount = 0, retailHallCount = 0;
+  const offSeason = isOffSeasonProduct(facts.base.seasons, q.today);
   for (const h of halls) {
     const f = facts.halls.get(h.hallId);
     if (f && f.retailSold > 0n) retailHallCount++;
@@ -181,7 +181,7 @@ export function projectProduct(
       else if (canTransfer) unstockedHallCount++;
       continue;
     }
-    const row = hallAnalysis(h, f ?? emptyHallFacts(), matrix, q.today, global.avgPrice);
+    const row = hallAnalysis(h, f ?? emptyHallFacts(), matrix, q.today, global.avgPrice, offSeason);
     storeStocks.push(row.stock);
     if (row.avgPrice !== null) pricedHalls.push(row);
     if (h.hallId === q.hallId) selected = row;
