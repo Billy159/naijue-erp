@@ -137,6 +137,8 @@
   border-color: var(--nj-color-error-border);
 }
 .nj-status-danger i { background: var(--nj-color-error-text); }
+.nj-status-accent { background: var(--nj-color-accent-bg); color: var(--nj-color-accent); border-color: var(--nj-color-accent-border); }
+.nj-status-accent i { background: var(--nj-color-accent); }
 
 .nj-categories { display: flex; align-items: center; }
 .nj-category-pill,

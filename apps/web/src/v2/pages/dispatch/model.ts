@@ -27,8 +27,8 @@ export const DEFAULT_DISPATCH_FILTERS: DispatchFilters = {
   role: 'all', tags: [], actions: [], catGroup: 'all', sortCol: 'sold', page: 1, pageSize: 50,
 };
 
-export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly label: string; readonly tone: 'neutral' | 'info' | 'success' | 'danger' | 'warning' }[] = [
-  { key: 'new_arrival', label: '新货', tone: 'neutral' },
+export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly label: string; readonly tone: 'accent' | 'info' | 'success' | 'danger' | 'warning' }[] = [
+  { key: 'new_arrival', label: '新货', tone: 'accent' },
   { key: 'best', label: '畅销款', tone: 'info' },
   { key: 'profit', label: '利润款', tone: 'success' },
   { key: 'shortage', label: '缺货款', tone: 'danger' },
@@ -161,7 +161,10 @@ export function sortColorsByActivity(product: AnalysisProduct): readonly Option[
 
 export function pickDefaultColorId(product: AnalysisProduct): string {
   const ordered = sortColorsByActivity(product);
-  return ordered.length > 1 ? ordered[0]!.id : '';
+  if (ordered.length <= 1) return '';
+  const cur = product.hallId ? product.halls.find(h => h.hallId === product.hallId) : undefined;
+  const hit = cur ? (ordered.find(c => cur.cells.some(x => x.colorId === c.id && x.isMissing)) ?? ordered.find(c => cur.cells.some(x => x.colorId === c.id && (x.stock ?? 0) > 0))) : undefined;
+  return (hit ?? ordered[0]!).id;
 }
 
 export interface ComputedHallRow {
@@ -195,13 +198,10 @@ export function computeUnifiedHallRows(product: AnalysisProduct, match: SpecMatc
   const unstockedRows: ComputedUnstockedRow[] = product.unstockedHalls.map(hall => ({ kind: 'unstocked', hall, actions: hall.isCrowded ? [] : ['can_stock'] }));
   const all: UnifiedHallRow[] = [...stockedRows, ...unstockedRows];
   all.sort((a, b) => {
+    if (product.hallId && (a.hall.hallId === product.hallId) !== (b.hall.hallId === product.hallId)) return a.hall.hallId === product.hallId ? -1 : 1;
     const kindDiff = (a.kind === 'unstocked' ? 1 : 0) - (b.kind === 'unstocked' ? 1 : 0);
     if (kindDiff !== 0) return kindDiff;
-    if (a.kind === 'stocked' && b.kind === 'stocked') {
-      const aEmpty = a.stock === 0n && a.actions.length === 0 ? 1 : 0;
-      const bEmpty = b.stock === 0n && b.actions.length === 0 ? 1 : 0;
-      if (aEmpty !== bEmpty) return aEmpty - bEmpty;
-    }
+    if (a.kind === 'stocked' && b.kind === 'stocked' && (a.stock === 0n && !a.actions.length) !== (b.stock === 0n && !b.actions.length)) return a.stock === 0n && !a.actions.length ? 1 : -1;
     if (order === 'action') return (rowActionPriority(b) - rowActionPriority(a)) || ((b.kind === 'stocked' ? b.sold : -1) - (a.kind === 'stocked' ? a.sold : -1));
     if (order === 'stock') {
       const la = a.kind === 'stocked' ? a.stock : -1n, lb = b.kind === 'stocked' ? b.stock : -1n;

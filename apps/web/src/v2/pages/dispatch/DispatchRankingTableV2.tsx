@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { Popover } from '@arco-design/web-react';
 import type { AnalysisItem, AnalysisList } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { UiButton, UiCellLink, UiDataTable, UiEmpty, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
 import {
@@ -137,29 +136,16 @@ export function DispatchRankingTableV2({
         const list = ACTION_META.filter(a => (r.actionCounts[a.key] ?? 0) > 0).map(a => {
           const cnt = r.actionCounts[a.key]!;
           const label = a.key === 'reorder' ? a.short : (local ? a.label : `${cnt}厅${a.short}`);
-          const fullLabel = a.key === 'reorder' ? a.label : (local ? a.label : `${cnt}厅 · ${a.label}`);
-          return { key: a.key, label, fullLabel, tone: a.tone };
+          return { key: a.key, label, tone: a.tone };
         });
         if (!list.length) return <span className="dp-v2-muted">—</span>;
-        const shown = list.slice(0, 2);
-        const hidden = list.slice(2);
-        const rowNode = (
-          <div className="dp-v2-tag-row">
-            {shown.map(item => <UiStatusTag key={item.key} tone={item.tone} label={item.label} />)}
-            {hidden.length > 0 ? <UiStatusTag tone="neutral" label={`+${hidden.length}`} className="dp-v2-more-tag" /> : null}
-          </div>
-        );
-        if (!hidden.length) return rowNode;
-        const pop = (
-          <div className="dp-v2-action-pop">
-            <div className="dp-v2-action-pop-title">全部待办动作（{list.length}项）</div>
-            <div className="dp-v2-action-pop-list">
-              {list.map(item => <UiStatusTag key={item.key} tone={item.tone} label={item.fullLabel} />)}
-            </div>
-          </div>
-        );
-        return <Popover trigger="hover" position="lt" content={pop}>{rowNode}</Popover>;
+        return <div className="dp-v2-tag-row">{list.map(item => <UiStatusTag key={item.key} tone={item.tone} label={item.label} />)}</div>;
       },
+    },
+    {
+      key: 'supplierName', header: '厂家', className: 'nj-muted-cell dp-v2-sup-cell',
+      cellTitle: r => r.supplierName || undefined,
+      render: r => <span className="dp-v2-sup-txt">{r.supplierName || '—'}</span>,
     },
     {
       key: 'action', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td',

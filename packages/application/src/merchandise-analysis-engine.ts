@@ -300,14 +300,14 @@ export function resolveRankings(item: AnalysisItem, periodDays: number, benchmar
   const profitUnitThreshold = bench ? bench.profitUnitThreshold : (typeof benchmarkOrThreshold === "number" ? benchmarkOrThreshold : null);
   const profit = canViewProfit && scopedSold >= (isStore ? 1 : 3) && (item.totalMargin ?? 0) > 0 && (item.unitMargin ?? 0) > 0
     && item.marginRate !== null && item.marginRate >= 55 && (profitUnitThreshold === null || item.unitMargin! >= profitUnitThreshold);
-  const shortage = isStore ? item.isHallBroken || item.isUnstockedHot
-    : item.canTransfer && item.whStock !== null && whPositiveStock !== null && (sold >= 5 || sold30d >= 3 || sold14d >= 2)
-      && (whPositiveStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5) || item.brokenHallCount >= 2);
   const offSeason = !skipOffSeason && today ? isOffSeasonProduct(item.seasons, today) : false;
   const momPct = isStore ? item.hallSoldMomPct : item.soldMomPct;
   const overstock = offSeason ? false : isStore ? item.isHallOverstock
     : !best && !item.protectedOnly && totalStock !== null && totalStock >= 10
       && (sold <= 3 || (BigInt(totalStock) * BigInt(periodDays) > BigInt(sold) * OVERSTOCK_TURNOVER_DAYS && (momPct === null || momPct <= 0)));
+  const shortage = overstock ? false : (isStore ? item.isHallBroken || item.isUnstockedHot
+    : item.canTransfer && item.whStock !== null && whPositiveStock !== null && (sold >= 5 || sold30d >= 3 || sold14d >= 2)
+      && (whPositiveStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5) || item.brokenHallCount >= 2));
   return { best, profit, shortage, overstock };
 }
 export function decorateItemWithBenchmark(item: AnalysisItem, periodDays: number, bench: CategoryBenchmark | null, canViewProfit: boolean, today = "", skipOffSeason = false): { item: AnalysisItem; ranks: Record<AnalysisRole, boolean>; isNew: boolean } {
@@ -323,7 +323,9 @@ export function decorateItemWithBenchmark(item: AnalysisItem, periodDays: number
       : (item.whPositiveStock === 0 ? "总仓无可用现货" : item.brokenHallCount >= 2 ? `${item.brokenHallCount} 厅热销码缺码` : "总仓热销尺码现货紧缺");
   }
   if (ranks.overstock) { tags.push("overstock"); reasons.overstock = isStore ? "过 30 天保护期且近 60 天动销停滞" : "过 30 天保护期、非畅销且周转超 120 天或动销停滞"; }
-  return { ranks, isNew, item: { ...item, catAvgMarginRate: canViewProfit ? (bench?.catAvgMarginRate ?? null) : null, productTags: tags, tagReasons: reasons } };
+  const actionCounts = ranks.overstock && item.actionCounts.reorder ? { ...item.actionCounts, reorder: 0 } : item.actionCounts;
+  const needReorder = ranks.overstock ? false : item.needReorder;
+  return { ranks, isNew, item: { ...item, actionCounts, needReorder, catAvgMarginRate: canViewProfit ? (bench?.catAvgMarginRate ?? null) : null, productTags: tags, tagReasons: reasons } };
 }
 
 const desc = (a: number | null, b: number | null) =>

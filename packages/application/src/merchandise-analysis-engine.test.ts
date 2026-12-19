@@ -140,6 +140,9 @@ test("14天销17件、存145件周转未超120天，146件才压货；且畅销�
   assert.deepEqual([144, 145, 146].map(overstock), [false, false, true]);
   // 畅销常青款（满足畅销条件）即使备货充足周转超120天也不误标压货
   assert.equal(resolveRankings({ ...item, sold: 30, totalStock: 500, retailHallCount: 5 }, 30).overstock, false);
+  // 压货款与缺货款/需要补单互斥，已压货绝不标缺货款也不触发补单
+  const overstockAndShort = resolveRankings({ ...item, sold: 6, totalStock: 37, whPositiveStock: 0, whHotStock: 0, retailHallCount: 1, soldMomPct: -10 }, 30);
+  assert.deepEqual([overstockAndShort.overstock, overstockAndShort.shortage], [true, false]);
 });
 
 test("10件实售1000.55元、每件成本20元，全盘与本厅均价及单件毛利按半分进位", () => {
@@ -379,7 +382,7 @@ test("缺货按可调正库存判定，热码有货不被负码抵消，任一�
   p.halls.get("热卖")!.sold.clear();
   p.halls.get("热卖")!.sold14d = 2n;
   p.specs.set(l.skuId, { ...l, transferable: false });
-  p.wh.set(l.skuId, 20);
+  p.wh.set(l.skuId, 5);
   p.wh.set(m.skuId, -1);
   assert.equal(read().whPositiveStock, 0);
   assert.equal(resolveRankings(read(), 30).shortage, true);

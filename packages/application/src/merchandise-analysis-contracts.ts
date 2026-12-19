@@ -52,7 +52,7 @@ export interface HallAnalysis extends Hall, Trend {
 export interface Capacity { readonly onShelfCount: number; readonly sold30d: number; readonly isCrowded: boolean; readonly suggestion: string }
 export interface ProductBase {
   readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string;
-  readonly catGroup: CategoryGroup; readonly year?: number | null; readonly seasons: readonly Option[]; readonly sizeGroupId: string;
+  readonly catGroup: CategoryGroup; readonly year?: number | null; readonly supplierName?: string | null; readonly seasons: readonly Option[]; readonly sizeGroupId: string;
   readonly isDualFit: boolean; readonly cost: number | null; readonly retailPrice: number | null;
 }
 export type PriceHall = Hall & { readonly avgPrice: number };

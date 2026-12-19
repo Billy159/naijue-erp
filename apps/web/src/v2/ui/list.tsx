@@ -63,7 +63,7 @@ export function UiCellLink({ className, variant = 'action', ...props }: UiCellLi
 }
 
 export interface UiStatusTagProps {
-  tone: 'success' | 'warning' | 'neutral' | 'info' | 'danger';
+  tone: 'success' | 'warning' | 'neutral' | 'info' | 'danger' | 'accent';
   label: React.ReactNode;
   className?: string;
 }

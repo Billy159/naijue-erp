@@ -303,10 +303,10 @@ async function loadProductsSlice(q: PgQuery, topo: Topology, filterIds: readonly
   if (filterIds && filterIds.length === 0) return new Map();
   const scoped = filterIds !== null;
   const prodRes = await q(`/* analysis:v2-products */
-    SELECT p.id, p.product_code, p.name, p.year, p.enabled, p.category_id, p.size_group_id, p.season_ids, p.retail_price,
+    SELECT p.id, p.product_code, p.name, p.year, sup.name AS supplier_name, p.enabled, p.category_id, p.size_group_id, p.season_ids, p.retail_price,
            COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0)) AS fallback_cost,
            COALESCE(NULLIF(p.purchase_price, 0), NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0)) AS cost
-    FROM naijue_erp.product p LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id
+    FROM naijue_erp.product p LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id LEFT JOIN naijue_erp.supplier sup ON sup.id = p.supplier_id
     WHERE p.deleted_at IS NULL ${scoped ? "AND p.id = ANY($1::uuid[])" : ""}`, scoped ? [filterIds] : []);
   if (prodRes.rows.length === 0) return new Map();
 
@@ -450,7 +450,7 @@ async function loadProductsSlice(q: PgQuery, topo: Topology, filterIds: readonly
     const productCode = String(r.product_code), productName = String(r.name);
     out.set(pid, {
       base: {
-        productId: pid, productCode, productName, categoryName: cat.name, catGroup: cat.group, year: r.year == null ? null : Number(r.year),
+        productId: pid, productCode, productName, categoryName: cat.name, catGroup: cat.group, year: r.year == null ? null : Number(r.year), supplierName: r.supplier_name ? String(r.supplier_name) : null,
         sizeGroupId, isDualFit: enabledFits.size >= 2, seasons: topo.seasons.filter(s => seasonSet.has(s.id)),
         cost: amount(costCents), retailPrice: amount(moneyCents(r.retail_price)),
       },
