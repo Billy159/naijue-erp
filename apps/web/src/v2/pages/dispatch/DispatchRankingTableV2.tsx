@@ -21,22 +21,10 @@ export function DispatchDelta({ pct, title }: { readonly pct: number | null; rea
 }
 
 function SortArrow({ dir = 'desc', active = true }: { readonly dir?: 'asc' | 'desc'; readonly active?: boolean }) {
-  return (
-    <span className="nj-sort-arrows" aria-hidden="true">
-      <svg width="7" height="4.5" viewBox="0 0 8 5">
-        <path d={dir === 'asc' ? 'M4 0 8 5H0Z' : 'M0 0H8L4 5Z'} fill={active ? 'currentColor' : 'var(--nj-color-text-disabled)'} />
-      </svg>
-    </span>
-  );
+  return <span className="nj-sort-arrows" aria-hidden="true"><svg width="7" height="4.5" viewBox="0 0 8 5"><path d={dir === 'asc' ? 'M4 0 8 5H0Z' : 'M0 0H8L4 5Z'} fill={active ? 'currentColor' : 'var(--nj-color-text-disabled)'} /></svg></span>;
 }
-
 function DescSortHeader({ label, active, onClick }: { readonly label: string; readonly active: boolean; readonly onClick: () => void }) {
-  return (
-    <button type="button" className={`nj-theme nj-sort-heading${active ? ' is-sorted' : ''}`} aria-label={`按${label}降序`} onClick={onClick}>
-      <span>{label}</span>
-      <SortArrow dir="desc" active={active} />
-    </button>
-  );
+  return <button type="button" className={`nj-theme nj-sort-heading${active ? ' is-sorted' : ''}`} aria-label={`按${label}降序`} onClick={onClick}><span>{label}</span><SortArrow dir="desc" active={active} /></button>;
 }
 
 export interface DispatchRankingTableV2Props {
@@ -98,22 +86,22 @@ export function DispatchRankingTableV2({
     { key: 'categoryName', header: '品类', className: 'nj-muted-cell', render: r => r.categoryName || '—' },
     numCol('sold', '销量', r => <strong className="dp-v2-num-strong">{formatInt(local ? r.hallSold : r.sold)}</strong>, 'sold'),
     numCol('gmv', '销售额', r => <strong className="dp-v2-num-strong">{formatTableMoney(local ? r.hallRevenue : r.revenue)}</strong>, 'gmv'),
-    numCol('mom', deltaMetric === 'revenue' ? '比前30天(额)' : '比前30天(量)', r => {
+    numCol('mom', '比前30天', r => {
       const revPct = local ? r.hallRevenueMomPct : r.revenueMomPct;
       const soldPct = local ? r.hallSoldMomPct : r.soldMomPct;
       const shown = deltaMetric === 'revenue' ? revPct : soldPct;
       const otherTxt = deltaMetric === 'revenue'
-        ? `销量比前30天：${soldPct === null ? '暂无' : `${soldPct > 0 ? '+' : ''}${soldPct}%`}`
-        : `销售额比前30天：${revPct === null ? '暂无' : `${revPct > 0 ? '+' : ''}${revPct}%`}`;
+        ? `当前按销售额；销量比前30天：${soldPct === null ? '暂无' : `${soldPct > 0 ? '+' : ''}${soldPct}%`}`
+        : `当前按销量；销售额比前30天：${revPct === null ? '暂无' : `${revPct > 0 ? '+' : ''}${revPct}%`}`;
       return <DispatchDelta pct={shown} title={otherTxt} />;
     }, 'mom'),
-    numCol('yoy', deltaMetric === 'revenue' ? '比去年(额)' : '比去年(量)', r => {
+    numCol('yoy', '比去年', r => {
       const revPct = local ? r.hallRevenueYoyPct : r.revenueYoyPct;
       const soldPct = local ? r.hallSoldYoyPct : r.soldYoyPct;
       const shown = deltaMetric === 'revenue' ? revPct : soldPct;
       const otherTxt = deltaMetric === 'revenue'
-        ? `销量比去年：${soldPct === null ? '暂无' : `${soldPct > 0 ? '+' : ''}${soldPct}%`}`
-        : `销售额比去年：${revPct === null ? '暂无' : `${revPct > 0 ? '+' : ''}${revPct}%`}`;
+        ? `当前按销售额；销量比去年：${soldPct === null ? '暂无' : `${soldPct > 0 ? '+' : ''}${soldPct}%`}`
+        : `当前按销量；销售额比去年：${revPct === null ? '暂无' : `${revPct > 0 ? '+' : ''}${revPct}%`}`;
       return <DispatchDelta pct={shown} title={otherTxt} />;
     }, 'yoy'),
     numCol('wh', '总仓', r => (

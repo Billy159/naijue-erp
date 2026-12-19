@@ -22,14 +22,16 @@
 .dp-v2-status-text.is-danger { color: var(--nj-color-error-text); }
 .dp-v2-status-text.is-muted { color: var(--nj-color-text-muted); font-weight: var(--nj-font-weight-regular); }
 
-.dp-v2-table th, .dp-v2-table td { padding-left: 6px; padding-right: 6px; }
-.dp-v2-table .dp-v2-col-rank { width: 36px; text-align: center; }
-.dp-v2-code-cell { display: inline-flex; align-items: center; gap: var(--nj-space-5); max-width: 205px; min-width: 0; }
+.dp-v2-table th, .dp-v2-table td { padding-left: 5px; padding-right: 5px; }
+.dp-v2-table .dp-v2-col-rank { width: 28px; text-align: center; }
+.dp-v2-table .nj-sticky-action-th, .dp-v2-table .nj-sticky-action-td { width: 48px; min-width: 48px; text-align: center; }
+.dp-v2-code-cell { display: inline-flex; align-items: center; gap: 4px; max-width: 175px; min-width: 0; }
 .dp-v2-code-cell .nj-category-pill { flex-shrink: 0; margin-right: 0; }
 .dp-v2-code-link.nj-cell-link { flex-shrink: 0; font-weight: var(--nj-font-weight-semibold); font-variant-numeric: tabular-nums; }
 .dp-v2-prod-name { color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dp-v2-tag-row { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.dp-v2-tag-row .nj-status-tag { padding: 1px 6px; gap: 4px; }
+.dp-v2-tag-row { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.dp-v2-table .dp-v2-tag-row .nj-status-tag { padding: 1px 5px; gap: 0; font-size: var(--nj-font-size-tag); line-height: 17px; }
+.dp-v2-table .dp-v2-tag-row .nj-status-tag i { display: none; }
 .dp-v2-tag-new { background: #f5e8ff; color: #722ed1; border-color: #d3adf7; }
 .dp-v2-tag-new i { background: #722ed1; }
 .dp-v2-more-tag { cursor: pointer; border-style: dashed; }

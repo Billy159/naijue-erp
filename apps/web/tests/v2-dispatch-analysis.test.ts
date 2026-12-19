@@ -247,8 +247,8 @@ test('v2 DispatchPageV2 DOM integration: V3 single-row table, profit isolation, 
     try {
       await wait(() => doc.querySelector('button[aria-label="查看 XY33001"]'));
       assert.equal(calls.at(-1)?.searchParams.get('period'), '30d');
-      assert.match(doc.body.textContent!, /比前30天\(额\)/);
-      assert.match(doc.body.textContent!, /比去年\(额\)/);
+      assert.match(doc.body.textContent!, /比前30天/);
+      assert.match(doc.body.textContent!, /比去年/);
 
       doc.querySelector<HTMLButtonElement>('button[aria-label="查看 XY33001"]')!.click();
       await wait(() => doc.querySelector('.dp-v2-unified-table'));
