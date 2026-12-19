@@ -133,16 +133,17 @@ function line({ skuId, colorId, fitId, sizeId }: Spec, quantity: number): RouteL
 
 // 30天新到保护期：调出资格与滞销标记共用同一保护期规则。
 export const NEW_ARRIVAL_PROTECTION_DAYS = 30;
+export const RETURN_WAREHOUSE_DAYS = 90;
 export const OVERSTOCK_TURNOVER_DAYS = 120n;
 
 export function newArrival(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival">) {
-  return (h.daysInHall ?? 60) < NEW_ARRIVAL_PROTECTION_DAYS || (h.daysSinceArrival ?? 60) < NEW_ARRIVAL_PROTECTION_DAYS;
+  return (h.daysInHall ?? RETURN_WAREHOUSE_DAYS) < NEW_ARRIVAL_PROTECTION_DAYS || (h.daysSinceArrival ?? RETURN_WAREHOUSE_DAYS) < NEW_ARRIVAL_PROTECTION_DAYS;
 }
 export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival" | "sold60d" | "liveSold60d">) {
-  const days = h.daysInHall ?? 60;
+  const days = h.daysInHall ?? RETURN_WAREHOUSE_DAYS;
   const recentSold = Math.max(h.sold60d, h.liveSold60d ?? h.sold60d);
   if (newArrival(h) || recentSold > 1) return "protected";
-  return days >= 60 && recentSold === 0 ? "full" : "surplus";
+  return days >= RETURN_WAREHOUSE_DAYS && recentSold === 0 ? "full" : "surplus";
 }
 
 export function canReplenish(h: Pick<AllocationHall, "sold" | "sold60d" | "liveSold60d" | "daysInHall" | "daysSinceArrival">) {
@@ -339,6 +340,7 @@ function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): 
     case "ly": return isStore ? desc(a.hallLySold, b.hallLySold) : desc(a.lySold, b.lySold);
     case "wh": return desc(a.whStock, b.whStock);
     case "store": return isStore ? desc(a.hallStock, b.hallStock) : desc(a.storeStock, b.storeStock);
+    case "stock": return desc(isStore ? a.hallStock : a.totalStock, isStore ? b.hallStock : b.totalStock);
     case "margin": if (q.canViewProfit) return desc(a.totalMargin, b.totalMargin) || desc(a.unitMargin, b.unitMargin); break;
     case "rate": if (q.canViewProfit) return desc(a.marginRate, b.marginRate) || desc(a.unitMargin, b.unitMargin); break;
   }
@@ -376,7 +378,7 @@ export function buildAnalysisList(
   const isStoreMode = Boolean(q.hallId);
   const benchmarks = computeCategoryBenchmarks(items, isSearching, canViewProfit, isStoreMode);
   const roleCounts = { new_arrival: 0, best: 0, profit: canViewProfit ? 0 : null, shortage: 0, overstock: 0 };
-  const actionCounts: Record<WarehouseActionCode, number> = { reorder: 0, missing: 0, slow: 0, return: 0, price: 0 };
+  const actionCounts: Record<WarehouseActionCode, number> = { reorder: 0, missing: 0, slow: 0, price: 0 };
   const catGroupCounts = { all: 0, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
   const selected: AnalysisItem[] = [];
   const whStocks: (number | null)[] = [], storeStocks: (number | null)[] = [], overstockQtys: (number | null)[] = [];

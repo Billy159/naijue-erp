@@ -1,6 +1,6 @@
 import './dispatch.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Radio } from '@arco-design/web-react';
+import { Modal } from '@arco-design/web-react';
 import dayjs from 'dayjs';
 import type { AnalysisItem, AnalysisList, AnalysisMeta, GroupFilter, ProductTag, WarehouseActionCode } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { createDispatchReferenceHttpClient } from '../../../dispatch/api.ts';
@@ -172,13 +172,6 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
         </span>
       ) : null}
       {listData ? <span className="dp-v2-header-dates nj-tabular">{listData.startDate} 至 {listData.endDate}</span> : null}
-      <Radio.Group
-        type="button" size="small" className="dp-v2-radio-group" aria-label="对比口径"
-        value={deltaMetric} onChange={v => setDeltaMetric(v as DispatchDeltaMetric)}
-      >
-        <Radio value="revenue">按销售额对比</Radio>
-        <Radio value="sold">按销量对比</Radio>
-      </Radio.Group>
       <UiButton onClick={() => setHelpOpen(true)}>口径说明</UiButton>
     </div>
   );
@@ -251,7 +244,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
 
       <DispatchRankingTableV2
         filters={effectiveFilters} data={listData} loading={metaState.status === 'loading' || listLoading}
-        deltaMetric={deltaMetric} activeProductId={activeProduct?.id ?? null} scrollRef={tableScrollRef}
+        deltaMetric={deltaMetric} onDeltaMetricChange={setDeltaMetric} activeProductId={activeProduct?.id ?? null} scrollRef={tableScrollRef}
         onSort={sortCol => { setFilters(prev => ({ ...prev, sortCol, page: 1 })); scrollTop(); }}
         onSelectProduct={handleOpenProduct} onResetFilters={handleReset} onExitSearch={handleExitSearch}
       />
@@ -286,8 +279,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
           <ul>
             <li><strong>需要补单</strong>：总仓热销码现货 ≤ 5 件或无货，且近期走势未下滑，建议评估追单。</li>
             <li><strong>缺码待补</strong>：营业厅动销良好但热销核心码库存为 0，优先总仓补，总仓无货则跨厅同城优先调。</li>
-            <li><strong>滞销待清</strong>：已过 30 天新到保护期、非反季、近 60 天动销 ≤ 1 件且现货 ≥ 5 件（约 1 手）。</li>
-            <li><strong>60 天退仓</strong>：到店 ≥ 60 天、非反季、近 60 天 0 销且现货 ≥ 3 件，建议整款退回总仓腾衣架。</li>
+            <li><strong>滞销可调</strong>：已过 30 天新到保护期、非反季、近 60 天动销 ≤ 1 件且现货 ≥ 5 件（约 1 手），可优先跨厅调给缺码厅；到店满 90 天仍 0 销才在调配建议中提示退回总仓。</li>
             <li><strong>低价预警</strong>：该营业厅零售均价低于全盘均价 ≥ 20% 且差价 ≥ 100 元。</li>
           </ul>
         </div>

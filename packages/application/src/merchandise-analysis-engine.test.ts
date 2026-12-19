@@ -9,7 +9,7 @@ import type { AnalysisListFilter, StockCell } from "./merchandise-analysis-contr
 
 const cell = (sizeId: string, stock: number, fitId = "A", colorId = "blue"): StockCell =>
   ({ transferable: true, sizeId, stock, fitId, colorId, skuId: [colorId, fitId, sizeId].join("-"), sold: 0, isHot: true, isMissing: stock === 0 });
-const hall = (id: string, sold: number, cells: StockCell[], days: number | null = 60, city = "杭州") =>
+const hall = (id: string, sold: number, cells: StockCell[], days: number | null = 90, city = "杭州") =>
   ({ hallId: id, hallName: id, city, sold, sold60d: sold, cells, daysInHall: days, daysSinceArrival: days });
 const target = hall("热卖", 4, [cell("M", 0), cell("L", 0)]);
 const m = cell("M", 1), l = cell("L", 1);
@@ -36,7 +36,7 @@ test("严格按色、版、码隔离，先总仓，再跨厅，不能重复分�
 });
 
 test("一次覆盖件数优先于同城，同件数时同城优先于异地整撤", () => {
-  const foreign = hall("外地", 0, [m, l], 60, "温州");
+  const foreign = hall("外地", 0, [m, l], 90, "温州");
   assert.equal(computeAllocationRoutes(target.cells, [target, hall("本地", 0, [m]), foreign])[0]?.fromName, "外地");
   const local = hall("本地", 1, [cell("M", 2), cell("L", 2)]);
   const route = computeAllocationRoutes(target.cells, [target, foreign, local])[0]!;
@@ -45,12 +45,12 @@ test("一次覆盖件数优先于同城，同件数时同城优先于异地整�
   assert.equal(route.note, "过30天保护期滞销，抽调补缺码");
 });
 
-test("满60天零销整撤，30天起仅抽滞销，近30天新补货受保护", () => {
+test("满90天零销整撤，30天起仅抽滞销，近30天新补货受保护", () => {
   const old = hall("老货", 0, [cell("M", 3), l]);
   assert.match(computeAllocationRoutes(target.cells, [old, target])[0]!.note, /其余2件/);
   assert.deepEqual(computeAllocationRoutes(target.cells, [old])[0]?.lines.map(x => x.quantity), [3, 1]);
   assert.equal(computeAllocationRoutes(target.cells, [hall("期初", 0, [m], null)])[0]?.type, "RETURN");
-  for (const [sold, days] of [[0, 30], [0, 59], [1, 70]] as const) {
+  for (const [sold, days] of [[0, 30], [0, 89], [1, 100]] as const) {
     const routes = computeAllocationRoutes(target.cells, [target, hall("重码", sold, [m, cell("L", 2)], days)]);
     assert.deepEqual(routes.map(r => r.lines.map(s => s.sizeId)), [["L"]]);
     assert.equal(routes[0]?.isFullClear, false);

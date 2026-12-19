@@ -38,15 +38,13 @@ export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly lab
 export const ACTION_META: readonly { readonly key: WarehouseActionCode; readonly label: string; readonly short: string; readonly tone: 'info' | 'success' | 'danger' | 'warning' }[] = [
   { key: 'reorder', label: '需要补单', short: '需补单', tone: 'danger' },
   { key: 'missing', label: '缺码待补', short: '缺码', tone: 'danger' },
-  { key: 'slow', label: '滞销待清', short: '滞销', tone: 'warning' },
-  { key: 'return', label: '60天退仓', short: '退仓', tone: 'warning' },
+  { key: 'slow', label: '滞销可调', short: '滞销', tone: 'warning' },
   { key: 'price', label: '低价预警', short: '低价', tone: 'danger' },
 ];
 
 export const DRAWER_ACTION_META: readonly { readonly key: DrawerActionKey; readonly label: string; readonly tone: 'info' | 'success' | 'danger' | 'warning' }[] = [
   { key: 'missing', label: '缺码待补', tone: 'danger' },
-  { key: 'slow', label: '滞销待清', tone: 'warning' },
-  { key: 'return', label: '60天退仓', tone: 'warning' },
+  { key: 'slow', label: '滞销可调', tone: 'warning' },
   { key: 'price', label: '低价预警', tone: 'danger' },
   { key: 'can_stock', label: '可直接铺货', tone: 'success' },
 ];
@@ -177,7 +175,6 @@ export type UnifiedHallRow = ComputedHallRow | ComputedUnstockedRow;
 function rowActionPriority(row: UnifiedHallRow): number {
   if (row.kind === 'unstocked') return row.hall.isCrowded ? 0 : 1;
   if (row.actions.includes('missing')) return 5;
-  if (row.actions.includes('return')) return 4;
   if (row.actions.includes('slow')) return 3;
   return row.actions.includes('price') ? 2 : 1;
 }
@@ -186,10 +183,9 @@ export function computeUnifiedHallRows(product: AnalysisProduct, match: SpecMatc
   const stockedRows: ComputedHallRow[] = product.halls.map(hall => {
     const cells = hall.cells.filter(match);
     const incomingRoutes = visibleRoutes.filter(r => r.toHallId === hall.hallId), outgoingRoutes = visibleRoutes.filter(r => r.fromHallId === hall.hallId);
-    const broken = hall.isBroken && cells.some(c => c.isMissing), policy = donorPolicy(hall);
+    const broken = hall.isBroken && cells.some(c => c.isMissing);
     const actions: DrawerActionKey[] = hall.actions.filter(a => a !== 'missing' || broken);
     if (broken && !actions.includes('missing')) actions.unshift('missing');
-    if (!broken && policy === 'full' && !actions.includes('return') && (sumCellsStock(cells) ?? 0n) > 0n) actions.push('return');
     return { kind: 'stocked', hall, cells, stock: sumCellsStock(cells), sold: hall.sold, avgPrice: hall.avgPrice, broken, actions, incomingRoutes, outgoingRoutes };
   });
   const unstockedRows: ComputedUnstockedRow[] = product.unstockedHalls.map(hall => ({ kind: 'unstocked', hall, actions: hall.isCrowded ? [] : ['can_stock'] }));

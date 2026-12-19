@@ -141,8 +141,7 @@ function hallAnalysis(
   const policy = donorPolicy({ sold60d: f.sold60d, ...(f.liveSold60d !== undefined ? { liveSold60d: f.liveSold60d } : {}), daysInHall, daysSinceArrival });
   const actions: WarehouseActionCode[] = [];
   if (isBroken) actions.push("missing");
-  if (!offSeason && policy === "full" && (stock ?? 0) >= 3) actions.push("return");
-  else if (!offSeason && policy === "surplus" && (stock ?? 0) >= 5) actions.push("slow");
+  if (!offSeason && (policy === "full" || policy === "surplus") && (stock ?? 0) >= 5) actions.push("slow");
   if (sales.avgPrice !== null && globalAvgPrice !== null && globalAvgPrice > 0 &&
       globalAvgPrice - sales.avgPrice >= 100 && (globalAvgPrice - sales.avgPrice) / globalAvgPrice >= 0.20) {
     actions.push("price");

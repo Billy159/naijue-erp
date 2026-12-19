@@ -10,9 +10,9 @@ export const analysisRoles = ["best", "profit", "shortage", "overstock"] as cons
 export type AnalysisRole = typeof analysisRoles[number];
 export const productTags = ["new_arrival", "best", "profit", "shortage", "overstock"] as const;
 export type ProductTag = typeof productTags[number];
-export const warehouseActionCodes = ["reorder", "missing", "slow", "return", "price"] as const;
+export const warehouseActionCodes = ["reorder", "missing", "slow", "price"] as const;
 export type WarehouseActionCode = typeof warehouseActionCodes[number];
-export const sortColumns = ["", "sold", "gmv", "mom", "yoy", "14d", "ly", "wh", "store", "margin", "rate"] as const;
+export const sortColumns = ["", "sold", "gmv", "mom", "yoy", "14d", "ly", "wh", "store", "stock", "margin", "rate"] as const;
 
 export interface AnalysisDates { readonly period: Period; readonly startDate: string; readonly endDate: string; readonly today: string; readonly periodDays: number; readonly lyStart: string; readonly lyEnd: string }
 export interface AnalysisQuery extends AnalysisDates { readonly hallId: string | null; readonly canViewProfit: boolean }
