@@ -51,7 +51,7 @@ test("frontend document filter drafts include products and serialize to productI
 test("stocktake navigation and route access are hidden for all roles", () => {
   const nav = readFileSync(new URL("../apps/web/src/v2/app/navigation-config.tsx", import.meta.url), "utf8");
   const core = readFileSync(new URL("../apps/web/src/v2/app/route-registry-core.ts", import.meta.url), "utf8");
-  assert.ok(nav.includes("key: 'stocktake'"));
+  assert.ok(!nav.includes("key: 'stocktake'"));
   assert.match(core, /if\s*\(base === 'stocktake' \|\| base\.startsWith\('stocktake\/'\)\)\s*return false;/);
 });
 

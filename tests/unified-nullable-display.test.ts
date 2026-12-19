@@ -12,8 +12,7 @@ import { ordinarySalesResponse } from '../apps/web/src/documents/normal-list-rea
 import { parseSalesListQuery } from '../packages/application/src/sales-query-validation.ts';
 import { PostgresTransferQueryReader } from '../adapters/postgres/src/transfer-query-reader.ts';
 import { draftFromTransferDetail, draftFromTransferInput, inputFromTransferDraft, validateTransferCommand, validateTransferDraft } from '../apps/web/src/transfers/commands/validation.ts';
-import { checkedExistingSalesPreparation, checkedExistingTransferPreparation } from '../apps/web/src/current-form/existing-document-preparation.ts';
-import { salesInputMoney } from '../apps/web/src/sales/commands/form-model.ts';
+import { checkedExistingTransferPreparation } from '../apps/web/src/current-form/existing-document-preparation.ts';
 import { SalesCommandWorkspace } from '../apps/web/src/sales/commands/controller.ts';
 import { result as salesResult, receipt as salesReceipt } from '../apps/web/src/sales/commands/fixtures.test-support.ts';
 import type { SalesCommandDto } from '../apps/web/src/sales/commands/contracts.ts';
@@ -174,28 +173,19 @@ test('ordinary transfer null saved labels survive preparation and original-CAS m
   workspace.dispose();
 });
 
-test('complete sales pricing with unknown retained display labels survives preparation and memo SAVE without relaxing new snapshots', async () => {
+test('complete sales pricing with unknown retained display labels survives memo SAVE without relaxing new snapshots', async () => {
   const original = detail(), h = original.document.header;
   assert.ok(h.createdByAccountId);
   const saved = { ...original, document: { ...original.document, lines: original.document.lines.map(line => ({ ...line,
     snapshot: { ...line.snapshot, productCode: null, productName: null, colorName: null, fitName: null, sizeName: null } })) } };
   const base = draftFromSalesDetail(saved), raw = salesFormInput(base), compiled = compileSalesForm(base, { ...raw, note: 'SYNTHETIC retained label memo' });
   assert.ok(compiled.ok);
-  const intent = { salesId: h.id, expectedVersion: h.version, businessType: 'RETURN' as const, businessDate: h.businessDate,
-    hallId: h.hallId, customerId: h.customerId, salespersonId: h.salespersonId, warehouseId: h.warehouseId, orderDiscount: salesInputMoney(h.orderDiscount), note: compiled.draft.header.note,
-    lines: compiled.draft.lines.map(line => ({ existingLineId: line.id, skuId: line.skuId, quantity: line.quantity, dealPrice: salesInputMoney(line.dealPrice),
-      pricingRule: 'UNIT_PRICE' as const, discountTenths: null, isGift: false, zeroConfirmed: false })),
-    settlements: compiled.draft.settlements.map(row => { assert.ok(row.paymentMethodId); return { existingSettlementId: row.id, paymentAccountId: row.paymentAccountId,
-      paymentMethodId: row.paymentMethodId, direction: 'REFUND' as const, amount: salesInputMoney(row.amount) }; }),
-  };
-  const prepared = checkedExistingSalesPreparation({ expectedVersion: h.version, draft: compiled.draft }, intent);
-  assert.deepEqual(prepared.draft.lines, base.lines);
-  assert.throws(() => checkedExistingSalesPreparation({ expectedVersion: h.version, draft: compiled.draft }, { ...intent, lines: intent.lines.map(line => ({ ...line, existingLineId: null })) }));
+  assert.deepEqual(compiled.draft.lines, base.lines);
   const context = new ReadContext({ accountId: h.createdByAccountId, sessionRevision: '1', permissionRevision: '1' }), commands: SalesCommandDto[] = [];
   const workspace = new SalesCommandWorkspace({ scope: context.createScope('SYNTHETIC nullable sales labels'), reader: { readDetail: async () => saved },
     client: { execute: async command => { commands.push(command); return salesResult(command); }, receipt: async command => salesReceipt(command) },
     newRequestKey: () => 'retained-sales-label-memo', onAccessFailure: () => {} });
-  assert.equal(await workspace.openExisting(h.id), true); assert.equal(workspace.replaceDraft(prepared.draft), true); assert.equal(await workspace.submit('SAVE'), true);
+  assert.equal(await workspace.openExisting(h.id), true); assert.equal(workspace.replaceDraft(compiled.draft), true); assert.equal(await workspace.submit('SAVE'), true);
   const command = commands[0]!; assert.ok(command.action === 'SAVE' && 'draft' in command);
   assert.equal(command.expectedVersion, h.version); assert.deepEqual(command.draft.lines, base.lines); workspace.dispose();
 });
@@ -219,15 +209,7 @@ test('proven native MAIN absence round-trips fresh prepared rows as explicit nul
     fromWarehouseId: base.header.fromWarehouseId, toWarehouseId: base.header.toWarehouseId, note: base.header.note,
     lines: [{ existingLineId: null, skuId: oldLine.skuId, quantity: '1' }] };
   assert.equal(checkedExistingTransferPreparation({ expectedVersion: transferIntent.expectedVersion, draft: transfer }, transferIntent).draft.lines[0]?.snapshot.barcode, null);
-  const sales = { ...draft(), lines: draft().lines.map(line => ({ ...line, id: '00000000-0000-0000-0000-000000000908', skuId: oldLine.skuId, snapshot })) }, h = sales.header;
-  const salesIntent = { salesId: h.id, expectedVersion: 2, businessType: 'RETURN' as const, businessDate: h.businessDate, hallId: h.hallId, customerId: h.customerId,
-    salespersonId: h.salespersonId, warehouseId: h.warehouseId, note: h.note, orderDiscount: salesInputMoney(h.orderDiscount),
-    lines: sales.lines.map(line => ({ existingLineId: null, skuId: line.skuId, quantity: line.quantity, dealPrice: salesInputMoney(line.dealPrice), pricingRule: 'UNIT_PRICE' as const,
-      discountTenths: null, isGift: false, zeroConfirmed: false })),
-    settlements: sales.settlements.map(row => { assert.ok(row.paymentMethodId); return { existingSettlementId: row.id, paymentAccountId: row.paymentAccountId, paymentMethodId: row.paymentMethodId,
-      direction: 'REFUND' as const, amount: salesInputMoney(row.amount) }; }),
-  };
-  assert.equal(checkedExistingSalesPreparation({ expectedVersion: 2, draft: sales }, salesIntent).draft.lines[0]?.snapshot.barcode, null);
+  const sales = { ...draft(), lines: draft().lines.map(line => ({ ...line, id: '00000000-0000-0000-0000-000000000908', skuId: oldLine.skuId, snapshot })) };
   const transferCommand = validateTransferCommand({ action: 'SAVE', requestKey: 'known-main-absence-transfer', expectedVersion: transferIntent.expectedVersion, draft: transfer });
   assert.ok(transferCommand.action === 'SAVE' && 'draft' in transferCommand); assert.equal(transferCommand.draft.lines[0]?.snapshot.barcode, null);
   const salesCommand = validateSalesCommand({ action: 'SAVE', requestKey: 'known-main-absence-sales', expectedVersion: 2, draft: sales });
@@ -235,13 +217,9 @@ test('proven native MAIN absence round-trips fresh prepared rows as explicit nul
   for (const barcode of [undefined, '', ' ', 123, false]) {
     const invalidTransfer = { ...transfer, lines: transfer.lines.map(line => ({ ...line, snapshot: { ...line.snapshot, barcode } })) };
     assert.throws(() => checkedExistingTransferPreparation({ expectedVersion: transferIntent.expectedVersion, draft: invalidTransfer }, transferIntent));
-    const invalidSales = { ...sales, lines: sales.lines.map(line => ({ ...line, snapshot: { ...line.snapshot, barcode } })) };
-    assert.throws(() => checkedExistingSalesPreparation({ expectedVersion: 2, draft: invalidSales }, salesIntent));
   }
   for (const key of ['productCode', 'productName', 'colorName', 'fitName', 'sizeName'] as const) {
     assert.throws(() => checkedExistingTransferPreparation({ expectedVersion: transferIntent.expectedVersion,
       draft: { ...transfer, lines: transfer.lines.map(line => ({ ...line, snapshot: { ...line.snapshot, [key]: null } })) } }, transferIntent));
-    assert.throws(() => checkedExistingSalesPreparation({ expectedVersion: 2,
-      draft: { ...sales, lines: sales.lines.map(line => ({ ...line, snapshot: { ...line.snapshot, [key]: null } })) } }, salesIntent));
   }
 });

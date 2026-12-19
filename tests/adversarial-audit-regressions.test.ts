@@ -657,23 +657,15 @@ test("P1-06, P1-07, P2-01, P2-02, P2-04: stocktake HTTP/navigation/routes, OOXML
     assert.equal(res.statusCode, 200);
   }
 
-  // Inventory ledger -> Stocktake source navigation (DRAFT -> edit/, APPROVED -> view/)
-  for (const [stStatus, expectedPrefix] of [["DRAFT", "stocktake/edit/"], ["APPROVED", "stocktake/view/"]] as const) {
+  // Inventory ledger -> Stocktake source navigation returns null while stocktake UI is retired
+  {
     const scope = new ReadContext({ accountId: uid(1), sessionRevision: "1", permissionRevision: "1", role: "WAREHOUSE", roles: ["WAREHOUSE"] }).createScope("inv-ledger");
     const route = await resolveInventorySourceRoute({
       scope,
       http: {
         origin: "https://erp.example.test",
         basePath: "/api",
-        fetch: async () => new Response(JSON.stringify({
-          header: {
-            id: stId, number: "PD-202612-0001", businessDate: "2026-12-08", warehouseId: entityId("warehouse", uid(3)),
-            warehouseName: "多立方总仓", responsibleStaffId: null, responsibleStaffName: null, status: stStatus,
-            totalBookQuantity: "10", totalCountedQuantity: "12", totalVarianceQuantity: "2", lineCount: 1, notes: "", version: 1,
-            createdAt: "2026-12-08T00:00:00Z", updatedAt: "2026-12-08T00:00:00Z",
-          },
-          lines: [],
-        }), { status: 200, headers: { "Content-Type": "application/json" } }),
+        fetch: async () => { throw new Error("STOCKTAKE source navigation must not issue HTTP requests while UI is hidden"); },
       },
       entry: {
         id: entityId("ledger", uid(702)),
@@ -687,13 +679,13 @@ test("P1-06, P1-07, P2-01, P2-02, P2-04: stocktake HTTP/navigation/routes, OOXML
         postedAt: "2026-12-08T01:00:00.000000Z",
       },
     });
-    assert.equal(route, `${expectedPrefix}${stId}`);
+    assert.equal(route, null);
     scope.dispose();
   }
 
   // Shell & frontend source verification for P1-06, P1-07, P2-02, P2-04
   const navSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/app/navigation-config.tsx"), "utf8");
-  assert.ok(navSrc.includes("key: 'stocktake'"), "navigation-config.tsx must retain stocktake nav entry (hidden by role policy)");
+  assert.ok(!navSrc.includes("key: 'stocktake'"), "navigation-config.tsx must not retain retired stocktake nav entry");
 
   const docPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/pages/finance/FinanceBookkeepingPageV2.tsx"), "utf8");
   assert.ok(docPageSrc.includes("pageSize: 0") && docPageSrc.includes("状态"), "Finance exportList must fetch all matching items in a single snapshot and include 状态 column");
