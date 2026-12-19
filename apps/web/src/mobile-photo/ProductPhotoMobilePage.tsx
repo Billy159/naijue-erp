@@ -128,22 +128,27 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('canvas unavailable');
       let w = 0, h = 0;
-      if (typeof createImageBitmap === 'function') {
-        const bm = await createImageBitmap(file);
-        try {
-          const scale = Math.min(1, 1400 / Math.max(bm.width, bm.height));
-          w = Math.max(1, Math.round(bm.width * scale)); h = Math.max(1, Math.round(bm.height * scale));
-          canvas.width = w; canvas.height = h; ctx.drawImage(bm, 0, 0, w, h);
-        } finally { bm.close(); }
-      } else {
+      let drawn = false;
+      if (typeof Image === 'function' && typeof URL?.createObjectURL === 'function') {
         const url = URL.createObjectURL(file);
         try {
           const img = await new Promise<HTMLImageElement>((res, rej) => { const el = new Image(); el.onload = () => res(el); el.onerror = rej; el.src = url; });
           const scale = Math.min(1, 1400 / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
           w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale)); h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
           canvas.width = w; canvas.height = h; ctx.drawImage(img, 0, 0, w, h);
-        } finally { URL.revokeObjectURL(url); }
+          drawn = true;
+        } catch { /* fallback to createImageBitmap */ } finally { URL.revokeObjectURL(url); }
       }
+      if (!drawn && typeof createImageBitmap === 'function') {
+        const bm = await createImageBitmap(file);
+        try {
+          const scale = Math.min(1, 1400 / Math.max(bm.width, bm.height));
+          w = Math.max(1, Math.round(bm.width * scale)); h = Math.max(1, Math.round(bm.height * scale));
+          canvas.width = w; canvas.height = h; ctx.drawImage(bm, 0, 0, w, h);
+          drawn = true;
+        } finally { bm.close(); }
+      }
+      if (!drawn) throw new Error('image decode unavailable');
       const hit = decodeBarcodeFromRgba(ctx.getImageData(0, 0, w, h).data, w, h, true);
       if (hit) await handleDecodedBarcode(hit);
       else showToast('未能识别出条码，请凑近拍清楚吊牌条码或直接输货号');
