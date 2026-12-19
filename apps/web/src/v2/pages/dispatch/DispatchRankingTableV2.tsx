@@ -28,18 +28,11 @@ function DescSortHeader({ label, active, onClick }: { readonly label: string; re
 }
 
 export interface DispatchRankingTableV2Props {
-  readonly filters: DispatchFilters;
-  readonly data: AnalysisList | null;
-  readonly loading: boolean;
-  readonly canViewProfit: boolean;
-  readonly deltaMetric: DispatchDeltaMetric;
-  readonly onDeltaMetricChange: (metric: DispatchDeltaMetric) => void;
-  readonly activeProductId: string | null;
-  readonly scrollRef: React.RefObject<HTMLDivElement | null>;
-  readonly onSort: (sortCol: DispatchSortCol) => void;
-  readonly onSelectProduct: (item: AnalysisItem) => void;
-  readonly onResetFilters: () => void;
-  readonly onExitSearch: () => void;
+  readonly filters: DispatchFilters; readonly data: AnalysisList | null; readonly loading: boolean;
+  readonly canViewProfit: boolean; readonly deltaMetric: DispatchDeltaMetric; readonly onDeltaMetricChange: (metric: DispatchDeltaMetric) => void;
+  readonly activeProductId: string | null; readonly scrollRef: React.RefObject<HTMLDivElement | null>;
+  readonly onSort: (sortCol: DispatchSortCol) => void; readonly onSelectProduct: (item: AnalysisItem) => void;
+  readonly onResetFilters: () => void; readonly onExitSearch: () => void;
 }
 
 export function DispatchRankingTableV2({
@@ -53,12 +46,9 @@ export function DispatchRankingTableV2({
   const showCapitalCol = canViewProfit && !filters.keyword && (activeTags.includes('overstock') || filters.role === 'overstock');
 
   const numCol = (key: string, label: string, render: (row: AnalysisItem) => ReactNode, sortKey?: DispatchSortCol): UiDataColumn<AnalysisItem> => ({
-    key,
+    key, headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render,
     header: sortKey !== undefined ? <DescSortHeader label={label} active={filters.sortCol === sortKey} onClick={() => onSort(sortKey)} /> : label,
-    headerClassName: 'nj-align-right',
-    className: 'nj-align-right nj-tabular',
     ...(sortKey !== undefined && filters.sortCol === sortKey ? { headerAriaSort: 'descending' as const } : {}),
-    render,
   });
 
   const columns: UiDataColumn<AnalysisItem>[] = [

@@ -4,10 +4,6 @@
 .dp-v2-header-summary { display: inline-flex; align-items: center; gap: var(--nj-space-12); font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); white-space: nowrap; }
 .dp-v2-header-summary strong { color: var(--nj-color-text); font-weight: var(--nj-font-weight-semibold); }
 .dp-v2-header-dates { font-size: var(--nj-font-size-small); color: var(--nj-color-text-muted); white-space: nowrap; }
-.dp-v2-radio-group.arco-radio-group-type-button { height: var(--nj-control-height); padding: 2px; border-radius: var(--nj-radius-control); background: var(--nj-color-fill); display: inline-flex; align-items: center; box-sizing: border-box; flex-shrink: 0; }
-.dp-v2-radio-group.arco-radio-group-type-button .arco-radio-button { height: 26px; line-height: 26px; font-size: var(--nj-font-size-small); border-radius: var(--nj-radius-small); color: var(--nj-color-text-secondary); }
-.dp-v2-radio-group.arco-radio-group-type-button .arco-radio-button-inner { padding: 0 var(--nj-space-8); line-height: 26px; }
-.dp-v2-radio-group.arco-radio-group-type-button .arco-radio-checked { background: var(--nj-color-surface); color: var(--nj-color-primary); font-weight: var(--nj-font-weight-medium); }
 .dp-v2-filter-grid { grid-template-columns: minmax(0, 1fr); grid-auto-columns: max-content; }
 .dp-v2-filter-line { grid-column: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); align-items: end; column-gap: var(--nj-filter-column-gap); row-gap: var(--nj-filter-row-gap); }
 .dp-v2-filter-grid > .nj-filter-actions { order: 1; justify-content: flex-end; flex-wrap: wrap; }
@@ -53,13 +49,6 @@
 .dp-v2-drawer-name { font-size: 14px; font-weight: var(--nj-font-weight-medium); color: var(--nj-color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
 .dp-v2-drawer-meta { font-size: var(--nj-font-size-small); color: var(--nj-color-text-muted); white-space: nowrap; flex-shrink: 0; }
 .dp-v2-drawer-body { display: flex; flex-direction: column; overflow: hidden; background: var(--nj-color-surface); }
-.dp-v2-spec-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--nj-space-12); padding: var(--nj-space-8) var(--nj-page-inset); border-bottom: 1px solid var(--nj-color-border); background: var(--nj-color-surface); flex-wrap: wrap; }
-.dp-v2-spec-bar.is-filtered { background: var(--nj-color-primary-tint); border-bottom-color: var(--nj-color-primary-border-soft); }
-.dp-v2-spec-controls { display: flex; align-items: center; gap: var(--nj-space-16); min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.dp-v2-spec-controls::-webkit-scrollbar { display: none; }
-.dp-v2-spec-group { display: inline-flex; align-items: center; gap: var(--nj-space-8); flex-shrink: 0; }
-.dp-v2-spec-label { font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); white-space: nowrap; }
-.dp-v2-spec-notice { display: inline-flex; align-items: center; gap: var(--nj-space-4); font-size: var(--nj-font-size-small); color: var(--nj-color-primary); margin-left: auto; }
 .dp-v2-delta-th { display: inline-flex; align-items: center; gap: 4px; }
 .dp-v2-metric-switch { display: inline-flex; align-items: center; padding: 1px; border: 1px solid var(--nj-color-border-control); border-radius: var(--nj-radius-small); background: var(--nj-color-fill); cursor: pointer; font-size: 11px; line-height: 15px; }
 .dp-v2-metric-switch span { padding: 0 4px; border-radius: 2px; color: var(--nj-color-text-muted); font-weight: var(--nj-font-weight-regular); }
@@ -80,9 +69,7 @@
 .dp-v2-sec-head strong { font-size: var(--nj-font-size-body); font-weight: var(--nj-font-weight-semibold); color: var(--nj-color-text); }
 .dp-v2-sec-left { display: inline-flex; align-items: center; gap: var(--nj-space-10); flex-wrap: wrap; }
 .dp-v2-halls-tools { display: inline-flex; align-items: center; gap: var(--nj-space-8); }
-.dp-v2-drawer-color-select { width: 160px; }
 .dp-v2-drawer-fit-select { width: 120px; }
-.dp-v2-drawer-action-select { width: 156px; }
 .dp-v2-drawer-sort-select { width: 132px; }
 .dp-v2-sec-empty { padding: 24px; text-align: center; color: var(--nj-color-text-muted); font-size: var(--nj-font-size-small); }
 .dp-v2-unified-wrap { flex: 1 1 0%; min-height: 0; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); overflow: auto; background: var(--nj-color-surface); }
