@@ -3,7 +3,7 @@ import { Popover } from '@arco-design/web-react';
 import type { AnalysisItem, AnalysisList } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { UiButton, UiCellLink, UiDataTable, UiEmpty, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
 import {
-  ACTION_META, formatInt, formatTableMoney, PRODUCT_TAG_META,
+  ACTION_META, formatInt, formatPct, formatTableMoney, PRODUCT_TAG_META,
   type DispatchDeltaMetric, type DispatchFilters, type DispatchSortCol,
 } from './model.ts';
 
@@ -31,6 +31,7 @@ export interface DispatchRankingTableV2Props {
   readonly filters: DispatchFilters;
   readonly data: AnalysisList | null;
   readonly loading: boolean;
+  readonly canViewProfit: boolean;
   readonly deltaMetric: DispatchDeltaMetric;
   readonly onDeltaMetricChange: (metric: DispatchDeltaMetric) => void;
   readonly activeProductId: string | null;
@@ -42,11 +43,14 @@ export interface DispatchRankingTableV2Props {
 }
 
 export function DispatchRankingTableV2({
-  filters, data, loading, deltaMetric, onDeltaMetricChange, activeProductId, scrollRef, onSort, onSelectProduct, onResetFilters, onExitSearch,
+  filters, data, loading, canViewProfit, deltaMetric, onDeltaMetricChange, activeProductId, scrollRef, onSort, onSelectProduct, onResetFilters, onExitSearch,
 }: DispatchRankingTableV2Props) {
   const local = data ? data.mode === 'STORE' && !data.isSearching : Boolean(filters.hallId && !filters.keyword);
   const rows = data?.items ?? [];
   const pageBase = data ? (data.page - 1) * data.pageSize : 0;
+  const activeTags = filters.tags ?? [];
+  const showProfitCols = canViewProfit && !filters.keyword && (activeTags.includes('profit') || filters.role === 'profit');
+  const showCapitalCol = canViewProfit && !filters.keyword && (activeTags.includes('overstock') || filters.role === 'overstock');
 
   const numCol = (key: string, label: string, render: (row: AnalysisItem) => ReactNode, sortKey?: DispatchSortCol): UiDataColumn<AnalysisItem> => ({
     key,
@@ -79,7 +83,7 @@ export function DispatchRankingTableV2({
           {r.productTags.map(k => {
             const meta = PRODUCT_TAG_META.find(x => x.key === k);
             if (!meta) return null;
-            return <span key={k} title={r.tagReasons[k]}><UiStatusTag tone={meta.tone} label={meta.label} {...(meta.className ? { className: meta.className } : {})} /></span>;
+            return <span key={k} title={r.tagReasons[k]}><UiStatusTag tone={meta.tone} label={meta.label} /></span>;
           })}
         </div>
       ) : <span className="dp-v2-muted">—</span>,
@@ -87,42 +91,47 @@ export function DispatchRankingTableV2({
     { key: 'categoryName', header: '品类', className: 'nj-muted-cell', render: r => r.categoryName || '—' },
     numCol('sold', '销量', r => <strong className="dp-v2-num-strong">{formatInt(local ? r.hallSold : r.sold)}</strong>, 'sold'),
     numCol('gmv', '销售额', r => <strong className="dp-v2-num-strong">{formatTableMoney(local ? r.hallRevenue : r.revenue)}</strong>, 'gmv'),
-    {
-      key: 'mom',
-      header: (
-        <span className="dp-v2-delta-th">
-          <DescSortHeader label="比前30天" active={filters.sortCol === 'mom'} onClick={() => onSort('mom')} />
-          <button
-            type="button" className="dp-v2-metric-switch" aria-label="切换销售额或销量对比"
-            title={`当前按${deltaMetric === 'revenue' ? '销售额' : '销量'}对比，点击切换`}
-            onClick={e => { e.stopPropagation(); onDeltaMetricChange(deltaMetric === 'revenue' ? 'sold' : 'revenue'); }}
-          >
-            <span className={deltaMetric === 'revenue' ? 'is-on' : ''}>额</span>
-            <span className={deltaMetric === 'sold' ? 'is-on' : ''}>量</span>
-          </button>
-        </span>
-      ),
-      headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular',
-      ...(filters.sortCol === 'mom' ? { headerAriaSort: 'descending' as const } : {}),
-      render: r => {
-        const revPct = local ? r.hallRevenueMomPct : r.revenueMomPct;
-        const soldPct = local ? r.hallSoldMomPct : r.soldMomPct;
+    ...(showProfitCols ? [
+      numCol('rate', '毛利率', r => <strong className="dp-v2-num-strong">{formatPct(r.marginRate)}</strong>, 'rate'),
+      numCol('margin', local ? '本店毛利' : '毛利额', r => formatTableMoney(r.totalMargin), 'margin'),
+    ] : [
+      {
+        key: 'mom',
+        header: (
+          <span className="dp-v2-delta-th">
+            <DescSortHeader label="比前30天" active={filters.sortCol === 'mom'} onClick={() => onSort('mom')} />
+            <button
+              type="button" className="dp-v2-metric-switch" aria-label="切换销售额或销量对比"
+              title={`当前按${deltaMetric === 'revenue' ? '销售额' : '销量'}对比，点击切换`}
+              onClick={e => { e.stopPropagation(); onDeltaMetricChange(deltaMetric === 'revenue' ? 'sold' : 'revenue'); }}
+            >
+              <span className={deltaMetric === 'revenue' ? 'is-on' : ''}>额</span>
+              <span className={deltaMetric === 'sold' ? 'is-on' : ''}>量</span>
+            </button>
+          </span>
+        ),
+        headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular',
+        ...(filters.sortCol === 'mom' ? { headerAriaSort: 'descending' as const } : {}),
+        render: (r: AnalysisItem) => {
+          const revPct = local ? r.hallRevenueMomPct : r.revenueMomPct;
+          const soldPct = local ? r.hallSoldMomPct : r.soldMomPct;
+          const shown = deltaMetric === 'revenue' ? revPct : soldPct;
+          const otherTxt = deltaMetric === 'revenue'
+            ? `当前按销售额；销量比前30天：${soldPct === null ? '暂无' : `${soldPct > 0 ? '+' : ''}${soldPct}%`}`
+            : `当前按销量；销售额比前30天：${revPct === null ? '暂无' : `${revPct > 0 ? '+' : ''}${revPct}%`}`;
+          return <DispatchDelta pct={shown} title={otherTxt} />;
+        },
+      },
+      numCol('yoy', deltaMetric === 'revenue' ? '比去年(额)' : '比去年(量)', r => {
+        const revPct = local ? r.hallRevenueYoyPct : r.revenueYoyPct;
+        const soldPct = local ? r.hallSoldYoyPct : r.soldYoyPct;
         const shown = deltaMetric === 'revenue' ? revPct : soldPct;
         const otherTxt = deltaMetric === 'revenue'
-          ? `当前按销售额；销量比前30天：${soldPct === null ? '暂无' : `${soldPct > 0 ? '+' : ''}${soldPct}%`}`
-          : `当前按销量；销售额比前30天：${revPct === null ? '暂无' : `${revPct > 0 ? '+' : ''}${revPct}%`}`;
+          ? `当前按销售额；销量比去年：${soldPct === null ? '暂无' : `${soldPct > 0 ? '+' : ''}${soldPct}%`}`
+          : `当前按销量；销售额比去年：${revPct === null ? '暂无' : `${revPct > 0 ? '+' : ''}${revPct}%`}`;
         return <DispatchDelta pct={shown} title={otherTxt} />;
-      },
-    },
-    numCol('yoy', deltaMetric === 'revenue' ? '比去年(额)' : '比去年(量)', r => {
-      const revPct = local ? r.hallRevenueYoyPct : r.revenueYoyPct;
-      const soldPct = local ? r.hallSoldYoyPct : r.soldYoyPct;
-      const shown = deltaMetric === 'revenue' ? revPct : soldPct;
-      const otherTxt = deltaMetric === 'revenue'
-        ? `当前按销售额；销量比去年：${soldPct === null ? '暂无' : `${soldPct > 0 ? '+' : ''}${soldPct}%`}`
-        : `当前按销量；销售额比去年：${revPct === null ? '暂无' : `${revPct > 0 ? '+' : ''}${revPct}%`}`;
-      return <DispatchDelta pct={shown} title={otherTxt} />;
-    }, 'yoy'),
+      }, 'yoy'),
+    ]),
     numCol('stock', local ? '本店库存' : '总库存', r => (
       <span
         className={r.actionCounts.reorder ? 'dp-v2-status-text is-danger' : 'dp-v2-num'}
@@ -131,6 +140,7 @@ export function DispatchRankingTableV2({
         {formatInt(local ? r.hallStock : r.totalStock)}
       </span>
     ), 'stock'),
+    ...(showCapitalCol ? [numCol('capital', '占压成本', r => <strong className="dp-v2-num-strong">{formatTableMoney(r.tiedCapital)}</strong>, 'capital')] : []),
     {
       key: 'actions', header: '待办动作',
       render: r => {

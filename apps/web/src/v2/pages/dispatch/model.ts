@@ -27,8 +27,8 @@ export const DEFAULT_DISPATCH_FILTERS: DispatchFilters = {
   role: 'all', tags: [], actions: [], catGroup: 'all', sortCol: 'sold', page: 1, pageSize: 50,
 };
 
-export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly label: string; readonly tone: 'info' | 'success' | 'danger' | 'warning'; readonly className?: string }[] = [
-  { key: 'new_arrival', label: '新货', tone: 'info', className: 'dp-v2-tag-new' },
+export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly label: string; readonly tone: 'neutral' | 'info' | 'success' | 'danger' | 'warning' }[] = [
+  { key: 'new_arrival', label: '新货', tone: 'neutral' },
   { key: 'best', label: '畅销款', tone: 'info' },
   { key: 'profit', label: '利润款', tone: 'success' },
   { key: 'shortage', label: '缺货款', tone: 'danger' },
@@ -60,7 +60,7 @@ export function sanitizeFiltersForProfit(filters: DispatchFilters, canViewProfit
   if (canViewProfit) return filters;
   const role: AnalysisRole | 'all' = filters.role === 'profit' ? 'all' : filters.role;
   const tags = (filters.tags ?? []).filter(t => t !== 'profit');
-  const sortCol: DispatchSortCol = filters.sortCol === 'margin' || filters.sortCol === 'rate' ? 'sold' : filters.sortCol;
+  const sortCol: DispatchSortCol = filters.sortCol === 'margin' || filters.sortCol === 'rate' || filters.sortCol === 'capital' ? 'sold' : filters.sortCol;
   const tagsChanged = tags.length !== (filters.tags ?? []).length;
   return role === filters.role && sortCol === filters.sortCol && !tagsChanged ? filters : { ...filters, role, tags, sortCol };
 }
@@ -182,11 +182,15 @@ function rowActionPriority(row: UnifiedHallRow): number {
 export function computeUnifiedHallRows(product: AnalysisProduct, match: SpecMatcher, visibleRoutes: readonly AllocationRoute[], order: DispatchHallSortOrder): readonly UnifiedHallRow[] {
   const stockedRows: ComputedHallRow[] = product.halls.map(hall => {
     const cells = hall.cells.filter(match);
-    const incomingRoutes = visibleRoutes.filter(r => r.toHallId === hall.hallId), outgoingRoutes = visibleRoutes.filter(r => r.fromHallId === hall.hallId);
+    const cellStock = sumCellsStock(cells);
+    const isSpecFiltered = cells.length < hall.cells.length;
+    const incomingRoutes = visibleRoutes.filter(r => r.toHallId === hall.hallId);
     const broken = hall.isBroken && cells.some(c => c.isMissing);
-    const actions: DrawerActionKey[] = hall.actions.filter(a => a !== 'missing' || broken);
+    const allowSlow = !isSpecFiltered || cellStock === null || cellStock >= 5n;
+    const actions: DrawerActionKey[] = hall.actions.filter(a => (a !== 'missing' || broken) && (a !== 'slow' || allowSlow));
     if (broken && !actions.includes('missing')) actions.unshift('missing');
-    return { kind: 'stocked', hall, cells, stock: sumCellsStock(cells), sold: hall.sold, avgPrice: hall.avgPrice, broken, actions, incomingRoutes, outgoingRoutes };
+    const outgoingRoutes = visibleRoutes.filter(r => r.fromHallId === hall.hallId && (r.type !== 'RETURN' || allowSlow));
+    return { kind: 'stocked', hall, cells, stock: cellStock, sold: hall.sold, avgPrice: hall.avgPrice, broken, actions, incomingRoutes, outgoingRoutes };
   });
   const unstockedRows: ComputedUnstockedRow[] = product.unstockedHalls.map(hall => ({ kind: 'unstocked', hall, actions: hall.isCrowded ? [] : ['can_stock'] }));
   const all: UnifiedHallRow[] = [...stockedRows, ...unstockedRows];

@@ -343,6 +343,7 @@ function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): 
     case "stock": return desc(isStore ? a.hallStock : a.totalStock, isStore ? b.hallStock : b.totalStock);
     case "margin": if (q.canViewProfit) return desc(a.totalMargin, b.totalMargin) || desc(a.unitMargin, b.unitMargin); break;
     case "rate": if (q.canViewProfit) return desc(a.marginRate, b.marginRate) || desc(a.unitMargin, b.unitMargin); break;
+    case "capital": if (q.canViewProfit) return desc(a.tiedCapital, b.tiedCapital) || desc(a.totalStock, b.totalStock); break;
   }
   const activeRole = q.tags?.length === 1 ? q.tags[0]! : q.role;
   switch (activeRole) {

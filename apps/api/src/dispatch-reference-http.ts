@@ -180,7 +180,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const seasonIds = (Array.isArray(q.seasonIds) ? q.seasonIds : [q.seasonIds])
         .flatMap(v => singleQueryStr(v, "seasonIds").split(",")).map(v => v.trim()).filter(Boolean);
       const sortCol = choice(q, "sortCol", sortColumns, "");
-      if (!canViewProfit && (sortCol === "margin" || sortCol === "rate")) {
+      if (!canViewProfit && (sortCol === "margin" || sortCol === "rate" || sortCol === "capital")) {
         throw new DispatchReferenceError("FORBIDDEN", "无权按毛利排序", 403);
       }
       const result = await store.queryAnalysisList({

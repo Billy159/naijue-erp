@@ -244,7 +244,8 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
 
       <DispatchRankingTableV2
         filters={effectiveFilters} data={listData} loading={metaState.status === 'loading' || listLoading}
-        deltaMetric={deltaMetric} onDeltaMetricChange={setDeltaMetric} activeProductId={activeProduct?.id ?? null} scrollRef={tableScrollRef}
+        canViewProfit={canViewProfit} deltaMetric={deltaMetric} onDeltaMetricChange={setDeltaMetric}
+        activeProductId={activeProduct?.id ?? null} scrollRef={tableScrollRef}
         onSort={sortCol => { setFilters(prev => ({ ...prev, sortCol, page: 1 })); scrollTop(); }}
         onSelectProduct={handleOpenProduct} onResetFilters={handleReset} onExitSearch={handleExitSearch}
       />

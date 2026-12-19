@@ -12,7 +12,7 @@ export const productTags = ["new_arrival", "best", "profit", "shortage", "overst
 export type ProductTag = typeof productTags[number];
 export const warehouseActionCodes = ["reorder", "missing", "slow", "price"] as const;
 export type WarehouseActionCode = typeof warehouseActionCodes[number];
-export const sortColumns = ["", "sold", "gmv", "mom", "yoy", "14d", "ly", "wh", "store", "stock", "margin", "rate"] as const;
+export const sortColumns = ["", "sold", "gmv", "mom", "yoy", "14d", "ly", "wh", "store", "stock", "margin", "rate", "capital"] as const;
 
 export interface AnalysisDates { readonly period: Period; readonly startDate: string; readonly endDate: string; readonly today: string; readonly periodDays: number; readonly lyStart: string; readonly lyEnd: string }
 export interface AnalysisQuery extends AnalysisDates { readonly hallId: string | null; readonly canViewProfit: boolean }

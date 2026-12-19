@@ -132,18 +132,29 @@ function UnifiedWarehouseTable({
   ], [product.fits]);
   const actionChoices = useMemo<readonly UiFilterChoice[]>(() => DRAWER_ACTION_META.map(a => ({ value: a.key, label: a.label, meta: `${allRows.filter(r => r.actions.includes(a.key)).length}` })), [allRows]);
   const sortChoices: readonly UiSelectChoice[] = [{ value: 'action', label: '按待办优先' }, { value: 'sold', label: '按销量' }, { value: 'stock', label: '按现货' }, { value: 'avgPrice', label: '按均价' }];
-  const colorLabel = activeColorName || (product.colors.length === 1 ? product.colors[0]!.name : '全部');
 
   return (
     <section className="dp-v2-sec" aria-label="各仓库存与调配建议">
       <div className="dp-v2-sec-head dp-v2-halls-head">
         <div className="dp-v2-sec-left">
-          <span className="dp-v2-muted">共 {allRows.length} 家营业厅</span>
+          {sortedColors.length >= 2 ? (
+            <div className="dp-v2-drawer-color-select">
+              <UiSelect ariaLabel="颜色筛选" value={colorId || ALL_SPEC_SENTINEL} choices={colorChoices} onChange={v => onColorChange(v === ALL_SPEC_SENTINEL ? '' : v)} />
+            </div>
+          ) : null}
           {product.fits.length >= 2 ? (
             <div className="dp-v2-drawer-fit-select">
               <UiSelect ariaLabel="版型筛选" value={fitId || ALL_SPEC_SENTINEL} choices={fitChoices} onChange={v => onFitChange(v === ALL_SPEC_SENTINEL ? '' : v)} />
             </div>
           ) : null}
+          <div className="dp-v2-drawer-action-select">
+            <UiFilterSelect
+              label="业务动作" value={selectedActions} choices={actionChoices}
+              placeholder="全部业务动作" allLabel="全部业务动作" searchPlaceholder="搜动作"
+              onChange={vals => setSelectedActions(vals as DrawerActionKey[])}
+            />
+          </div>
+          <span className="dp-v2-muted">共 {filteredRows.length} 家营业厅</span>
         </div>
         <div className="dp-v2-halls-tools">
           <div className="dp-v2-drawer-sort-select">
@@ -157,29 +168,17 @@ function UnifiedWarehouseTable({
           <thead>
             <tr>
               <th className="dp-v2-hall-col-name">仓库 / 营业厅</th>
-              <th className="dp-v2-color-col dp-v2-th-control">
-                {sortedColors.length >= 2 ? (
-                  <UiSelect ariaLabel="颜色筛选" value={colorId || ALL_SPEC_SENTINEL} choices={colorChoices} onChange={v => onColorChange(v === ALL_SPEC_SENTINEL ? '' : v)} />
-                ) : '颜色'}
-              </th>
               <th className="dp-v2-hall-col-num">现货</th>
               {visibleSizeColumns.map(s => (
                 <th key={s.sizeId} className={`dp-v2-mx-col-size${hoverSizeId === s.sizeId ? ' is-sz-hl' : ''}`}>{s.sizeName}</th>
               ))}
-              <th className="dp-v2-action-col dp-v2-th-control">
-                <UiFilterSelect
-                  label="业务动作" value={selectedActions} choices={actionChoices}
-                  placeholder="业务动作" allLabel="全部动作" searchPlaceholder="搜动作"
-                  onChange={vals => setSelectedActions(vals as DrawerActionKey[])}
-                />
-              </th>
+              <th className="dp-v2-action-col">业务动作</th>
               <th className="dp-v2-hall-col-num">销量</th>
               <th className="dp-v2-hall-col-price">均价</th>
               <th className="dp-v2-plan-col">调配建议</th>
             </tr>
             <tr className={`dp-v2-wh-row${hoverPeerId === 'wh' ? ' is-peer-hl' : ''}`}>
-              <td className="dp-v2-hall-col-name"><strong>{product.sourceWarehouseName || '总仓'}</strong></td>
-              <td className="dp-v2-color-col dp-v2-muted">{colorLabel}</td>
+              <td className="dp-v2-hall-col-name"><strong>{product.sourceWarehouseName || '总仓'}{activeColorName ? `（${activeColorName}）` : ''}</strong></td>
               <td className="dp-v2-hall-col-num nj-tabular">
                 <strong className={product.actionCounts.reorder ? 'dp-v2-status-text is-danger' : ''}>{formatCellsStock(whCells)}</strong>
               </td>
@@ -210,26 +209,23 @@ function UnifiedWarehouseTable({
 
           <tbody>
             {!filteredRows.length ? (
-              <tr><td colSpan={7 + visibleSizeColumns.length} className="dp-v2-sec-empty">当前筛选下暂无营业厅</td></tr>
+              <tr><td colSpan={6 + visibleSizeColumns.length} className="dp-v2-sec-empty">当前筛选下暂无营业厅</td></tr>
             ) : filteredRows.map(row => {
               if (row.kind === 'unstocked') {
                 const h = row.hall;
                 return (
                   <tr key={h.hallId} className={`dp-v2-unstocked-row${h.hallId === product.hallId ? ' is-selected-hall' : ''}`}>
-                    <td className="dp-v2-hall-col-name">
-                      <div className="dp-v2-hall-inline">
-                        <span className="dp-v2-unstocked-name">{h.hallName}</span>
-                        <span className="dp-v2-muted">在架{h.onShelfCount}款 · 30天售{h.sold30d}件</span>
-                      </div>
-                    </td>
-                    <td className="dp-v2-color-col dp-v2-muted">{colorLabel}</td>
+                    <td className="dp-v2-hall-col-name"><span className="dp-v2-unstocked-name">{h.hallName}</span></td>
                     <td className="dp-v2-hall-col-num nj-tabular dp-v2-muted">0</td>
                     {visibleSizeColumns.map(s => <td key={s.sizeId} className="dp-v2-mx-col-size is-zero">·</td>)}
                     <td className="dp-v2-action-col"><UiStatusTag tone="neutral" label="未铺" /></td>
                     <td className="dp-v2-hall-col-num dp-v2-muted">—</td>
                     <td className="dp-v2-hall-col-price dp-v2-muted">—</td>
                     <td className="dp-v2-plan-col">
-                      <UiStatusTag tone={h.isCrowded ? 'warning' : h.suggestion.includes('待核') ? 'neutral' : 'success'} label={h.suggestion} />
+                      <div className="dp-v2-hall-inline">
+                        <UiStatusTag tone={h.isCrowded ? 'warning' : h.suggestion.includes('待核') ? 'neutral' : 'success'} label={h.suggestion} />
+                        <span className="dp-v2-muted">同类在架{h.onShelfCount}款 · 30天售{h.sold30d}件</span>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -253,7 +249,6 @@ function UnifiedWarehouseTable({
                       {metas.length ? <span className="dp-v2-muted">{metas.join(' · ')}</span> : null}
                     </div>
                   </td>
-                  <td className="dp-v2-color-col dp-v2-muted">{colorLabel}</td>
                   <td className="dp-v2-hall-col-num nj-tabular"><strong>{formatCellsStock(cells)}</strong></td>
                   {visibleSizeColumns.map(s => (
                     <HallSizeCell
@@ -357,7 +352,7 @@ export function DispatchProductDrawerV2({ productId, productCodeHint, filters, c
       {product.isDualFit ? <span className="nj-category-pill">AB双版</span> : null}
       {product.productTags.map(k => {
         const meta = PRODUCT_TAG_META.find(x => x.key === k);
-        return meta ? <span key={k} title={product.tagReasons[k]}><UiStatusTag tone={meta.tone} label={meta.label} {...(meta.className ? { className: meta.className } : {})} /></span> : null;
+        return meta ? <span key={k} title={product.tagReasons[k]}><UiStatusTag tone={meta.tone} label={meta.label} /></span> : null;
       })}
       <span className="dp-v2-drawer-meta">{product.categoryName || '—'} · {product.seasons.map(s => s.name).join('/') || '—'}</span>
       {product.mode === 'STORE' && product.hallName ? <DispatchTag tone="primary">{product.hallName}</DispatchTag> : null}

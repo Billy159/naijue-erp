@@ -183,7 +183,10 @@ test('v2 dispatch unified hall rows, default color picker, and route filtering a
   if (rows[0]?.kind === 'stocked') assert.equal(rows[0].broken, true);
   assert.ok(rows.some(r => r.kind === 'unstocked'));
   const whiteRows = computeUnifiedHallRows(product, s => s.colorId === '白', [], 'action');
-  for (const r of whiteRows) if (r.kind === 'stocked') assert.equal(r.actions.includes('missing'), false);
+  for (const r of whiteRows) if (r.kind === 'stocked') {
+    assert.equal(r.actions.includes('missing'), false);
+    if (r.stock !== null && r.stock < 5n) assert.equal(r.actions.includes('slow'), false);
+  }
 });
 
 test('v2 DispatchPageV2 DOM integration: V3 single-row table, profit isolation, sticky warehouse unified drawer', async () => {
