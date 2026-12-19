@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Popover } from '@arco-design/web-react';
 import type { AnalysisItem, AnalysisList } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { UiButton, UiCellLink, UiDataTable, UiEmpty, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
 import {
@@ -89,7 +90,7 @@ export function DispatchRankingTableV2({
           {r.productTags.map(k => {
             const meta = PRODUCT_TAG_META.find(x => x.key === k);
             if (!meta) return null;
-            return <span key={k} title={r.tagReasons[k]}><UiStatusTag tone={meta.tone} label={meta.label} /></span>;
+            return <span key={k} title={r.tagReasons[k]}><UiStatusTag tone={meta.tone} label={meta.label} {...(meta.className ? { className: meta.className } : {})} /></span>;
           })}
         </div>
       ) : <span className="dp-v2-muted">—</span>,
@@ -127,21 +128,28 @@ export function DispatchRankingTableV2({
         const list = ACTION_META.filter(a => (r.actionCounts[a.key] ?? 0) > 0).map(a => {
           const cnt = r.actionCounts[a.key]!;
           const label = a.key === 'reorder' ? a.short : (local ? a.label : `${cnt}厅${a.short}`);
-          return { key: a.key, label, tone: a.tone };
+          const fullLabel = a.key === 'reorder' ? a.label : (local ? a.label : `${cnt}厅 · ${a.label}`);
+          return { key: a.key, label, fullLabel, tone: a.tone };
         });
         if (!list.length) return <span className="dp-v2-muted">—</span>;
         const shown = list.slice(0, 2);
         const hidden = list.slice(2);
-        return (
+        const rowNode = (
           <div className="dp-v2-tag-row">
             {shown.map(item => <UiStatusTag key={item.key} tone={item.tone} label={item.label} />)}
-            {hidden.length > 0 ? (
-              <span title={hidden.map(h => h.label).join('、')}>
-                <UiStatusTag tone="neutral" label={`+${hidden.length}`} />
-              </span>
-            ) : null}
+            {hidden.length > 0 ? <UiStatusTag tone="neutral" label={`+${hidden.length}`} className="dp-v2-more-tag" /> : null}
           </div>
         );
+        if (!hidden.length) return rowNode;
+        const pop = (
+          <div className="dp-v2-action-pop">
+            <div className="dp-v2-action-pop-title">全部待办动作（{list.length}项）</div>
+            <div className="dp-v2-action-pop-list">
+              {list.map(item => <UiStatusTag key={item.key} tone={item.tone} label={item.fullLabel} />)}
+            </div>
+          </div>
+        );
+        return <Popover trigger="hover" position="lt" content={pop}>{rowNode}</Popover>;
       },
     },
     {

@@ -390,7 +390,7 @@ export function DispatchProductDrawerV2({ productId, productCodeHint, filters, c
       {product.isDualFit ? <span className="nj-category-pill">AB双版</span> : null}
       {product.productTags.map(k => {
         const meta = PRODUCT_TAG_META.find(x => x.key === k);
-        return meta ? <span key={k} title={product.tagReasons[k]}><UiStatusTag tone={meta.tone} label={meta.label} /></span> : null;
+        return meta ? <span key={k} title={product.tagReasons[k]}><UiStatusTag tone={meta.tone} label={meta.label} {...(meta.className ? { className: meta.className } : {})} /></span> : null;
       })}
       <span className="dp-v2-drawer-meta">{product.categoryName || '—'} · {product.seasons.map(s => s.name).join('/') || '—'}</span>
       {product.mode === 'STORE' && product.hallName ? <DispatchTag tone="primary">{product.hallName}</DispatchTag> : null}

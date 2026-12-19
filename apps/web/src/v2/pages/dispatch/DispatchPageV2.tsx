@@ -153,7 +153,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const summary = listData?.summary;
   const isStoreMode = Boolean(activeHall && !isSearching);
 
-  const footerStockSummary = summary ? (
+  const footerStockSummary = summary && (summary.totalWhStock != null || summary.totalStoreStock != null) ? (
     <span className="dp-v2-foot-stock">
       <span>总仓 <strong>{formatInt(summary.totalWhStock)}</strong>件</span>
       <span>{listData?.mode === 'STORE' ? '本店' : '营业厅'} <strong>{formatInt(summary.totalStoreStock)}</strong>件</span>

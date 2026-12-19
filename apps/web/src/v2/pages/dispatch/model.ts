@@ -27,8 +27,8 @@ export const DEFAULT_DISPATCH_FILTERS: DispatchFilters = {
   role: 'all', tags: [], actions: [], catGroup: 'all', sortCol: 'sold', page: 1, pageSize: 50,
 };
 
-export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly label: string; readonly tone: 'info' | 'success' | 'danger' | 'warning' }[] = [
-  { key: 'new_arrival', label: '新货', tone: 'info' },
+export const PRODUCT_TAG_META: readonly { readonly key: ProductTag; readonly label: string; readonly tone: 'info' | 'success' | 'danger' | 'warning'; readonly className?: string }[] = [
+  { key: 'new_arrival', label: '新货', tone: 'info', className: 'dp-v2-tag-new' },
   { key: 'best', label: '畅销款', tone: 'info' },
   { key: 'profit', label: '利润款', tone: 'success' },
   { key: 'shortage', label: '缺货款', tone: 'danger' },
