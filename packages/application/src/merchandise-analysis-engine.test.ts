@@ -140,9 +140,9 @@ test("14天销17件、存145件周转未超120天，146件才压货；且畅销�
   assert.deepEqual([144, 145, 146].map(overstock), [false, false, true]);
   // 畅销常青款（满足畅销条件）即使备货充足周转超120天也不误标压货
   assert.equal(resolveRankings({ ...item, sold: 30, totalStock: 500, retailHallCount: 5 }, 30).overstock, false);
-  // 压货款与缺货款/需要补单互斥，已压货绝不标缺货款也不触发补单
+  // 压货款与缺货款/利润款/需要补单互斥，已压货绝不标缺货款或利润款
   const overstockAndShort = resolveRankings({ ...item, sold: 6, totalStock: 37, whPositiveStock: 0, whHotStock: 0, retailHallCount: 1, soldMomPct: -10 }, 30);
-  assert.deepEqual([overstockAndShort.overstock, overstockAndShort.shortage], [true, false]);
+  assert.deepEqual([overstockAndShort.overstock, overstockAndShort.shortage, overstockAndShort.profit], [true, false, false]);
 });
 
 test("10件实售1000.55元、每件成本20元，全盘与本厅均价及单件毛利按半分进位", () => {
@@ -517,7 +517,7 @@ test("利润款按同品类毛利率前25%动态取线，与畅销款解耦，�
   };
   const pool = [
     mk("W1", 2, 800, 2000),   // 销量不足3件，全盘不进利润款
-    mk("W2", 4, 700, 3500),   // 毛利率 80.0%，单件毛利 700
+    mk("W2", 6, 700, 5250),   // 毛利率 80.0%，单件毛利 700（健康周转，不压货）
     mk("W3", 10, 750, 9000),  // 毛利率 83.3%，单件毛利 750
     mk("W4", 20, 400, 16000), // 走量低毛利 50.0%（低于55%底线，不进利润款）
     mk("W5", 5, 300, 2650),   // 56.6%

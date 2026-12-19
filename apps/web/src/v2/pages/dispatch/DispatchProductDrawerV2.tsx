@@ -136,22 +136,6 @@ function UnifiedWarehouseTable({
 
   return (
     <section className="dp-v2-sec" aria-label="各仓库存与调配建议">
-      <div className="dp-v2-sec-head dp-v2-halls-head">
-        <div className="dp-v2-sec-left">
-          <span className="dp-v2-muted">共 {filteredRows.length} 家营业厅</span>
-          {product.fits.length >= 2 ? (
-            <div className="dp-v2-drawer-fit-select">
-              <UiSelect ariaLabel="版型筛选" value={fitId || ALL_SPEC_SENTINEL} choices={fitChoices} onChange={v => onFitChange(v === ALL_SPEC_SENTINEL ? '' : v)} />
-            </div>
-          ) : null}
-        </div>
-        <div className="dp-v2-halls-tools">
-          <div className="dp-v2-drawer-sort-select">
-            <UiSelect ariaLabel="营业厅排序" value={order} choices={sortChoices} onChange={v => setOrder((v || 'action') as DispatchHallSortOrder)} />
-          </div>
-        </div>
-      </div>
-
       <div className="dp-v2-unified-wrap">
         <table className="dp-v2-subtable dp-v2-unified-table">
           <thead>
@@ -175,7 +159,21 @@ function UnifiedWarehouseTable({
               </th>
               <th className="dp-v2-hall-col-num">销量</th>
               <th className="dp-v2-hall-col-price">均价</th>
-              <th className="dp-v2-plan-col">调配建议</th>
+              <th className="dp-v2-plan-col dp-v2-th-control">
+                <div className="dp-v2-plan-th">
+                  <span>调配建议</span>
+                  <div className="dp-v2-plan-th-tools">
+                    {product.fits.length >= 2 ? (
+                      <div className="dp-v2-drawer-fit-select">
+                        <UiSelect ariaLabel="版型筛选" value={fitId || ALL_SPEC_SENTINEL} choices={fitChoices} onChange={v => onFitChange(v === ALL_SPEC_SENTINEL ? '' : v)} />
+                      </div>
+                    ) : null}
+                    <div className="dp-v2-drawer-sort-select">
+                      <UiSelect ariaLabel="营业厅排序" value={order} choices={sortChoices} onChange={v => setOrder((v || 'action') as DispatchHallSortOrder)} />
+                    </div>
+                  </div>
+                </div>
+              </th>
             </tr>
             <tr className={`dp-v2-wh-row${hoverPeerId === 'wh' ? ' is-peer-hl' : ''}`}>
               <td className="dp-v2-hall-col-name"><strong>{product.sourceWarehouseName || '总仓'}</strong></td>

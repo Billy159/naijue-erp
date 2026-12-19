@@ -298,13 +298,13 @@ export function resolveRankings(item: AnalysisItem, periodDays: number, benchmar
   const bestThreshold = bench ? bench.bestSoldThreshold : (isStore ? 3 : categoryBestFloor[item.catGroup]);
   const best = isStore ? scopedSold >= bestThreshold : scopedSold >= bestThreshold && item.retailHallCount >= 2;
   const profitUnitThreshold = bench ? bench.profitUnitThreshold : (typeof benchmarkOrThreshold === "number" ? benchmarkOrThreshold : null);
-  const profit = canViewProfit && scopedSold >= (isStore ? 1 : 3) && (item.totalMargin ?? 0) > 0 && (item.unitMargin ?? 0) > 0
-    && item.marginRate !== null && item.marginRate >= 55 && (profitUnitThreshold === null || item.unitMargin! >= profitUnitThreshold);
   const offSeason = !skipOffSeason && today ? isOffSeasonProduct(item.seasons, today) : false;
   const momPct = isStore ? item.hallSoldMomPct : item.soldMomPct;
   const overstock = offSeason ? false : isStore ? item.isHallOverstock
     : !best && !item.protectedOnly && totalStock !== null && totalStock >= 10
       && (sold <= 3 || (BigInt(totalStock) * BigInt(periodDays) > BigInt(sold) * OVERSTOCK_TURNOVER_DAYS && (momPct === null || momPct <= 0)));
+  const profit = overstock ? false : canViewProfit && scopedSold >= (isStore ? 1 : 3) && (item.totalMargin ?? 0) > 0 && (item.unitMargin ?? 0) > 0
+    && item.marginRate !== null && item.marginRate >= 55 && (profitUnitThreshold === null || item.unitMargin! >= profitUnitThreshold);
   const shortage = overstock ? false : (isStore ? item.isHallBroken || item.isUnstockedHot
     : item.canTransfer && item.whStock !== null && whPositiveStock !== null && (sold >= 5 || sold30d >= 3 || sold14d >= 2)
       && (whPositiveStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5) || item.brokenHallCount >= 2));
