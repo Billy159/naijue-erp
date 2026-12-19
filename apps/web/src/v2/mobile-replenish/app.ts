@@ -622,17 +622,19 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
         canvas.width = w; canvas.height = h2; ctx.drawImage(src, 0, 0, w, h2);
         return { w, h: h2 };
       };
-      let dims: { w: number; h: number };
-      if (typeof createImageBitmap === 'function') {
-        const bm = await createImageBitmap(file);
-        try { dims = drawScaled(bm, bm.width, bm.height); } finally { bm.close(); }
-      } else {
+      let dims: { w: number; h: number } | null = null;
+      if (typeof Image === 'function' && typeof URL?.createObjectURL === 'function') {
         const url = URL.createObjectURL(file);
         try {
           const img = await new Promise<HTMLImageElement>((res, rej) => { const el = new Image(); el.onload = () => res(el); el.onerror = rej; el.src = url; });
           dims = drawScaled(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
-        } finally { URL.revokeObjectURL(url); }
+        } catch { /* fallback to createImageBitmap */ } finally { URL.revokeObjectURL(url); }
       }
+      if (!dims && typeof createImageBitmap === 'function') {
+        const bm = await createImageBitmap(file);
+        try { dims = drawScaled(bm, bm.width, bm.height); } finally { bm.close(); }
+      }
+      if (!dims) throw new Error('image-decode-unavailable');
       const hit = decodeBarcodeFromRgba(ctx.getImageData(0, 0, dims.w, dims.h).data, dims.w, dims.h, true);
       if (hit) await handleDecodedBarcode(hit);
       else showToast('未识别出条码，请凑近拍清吊牌条码或直接输货号', 'warning');

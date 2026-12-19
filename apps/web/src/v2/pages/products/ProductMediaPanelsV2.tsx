@@ -36,27 +36,43 @@ const FIXED_MOBILE_SLOTS: readonly {
 ];
 
 async function compressImageIfNeeded(file: File): Promise<File> {
-  if (file.size <= 8 * 1024 * 1024 || typeof createImageBitmap !== 'function') return file;
-  try {
-    const bitmap = await createImageBitmap(file);
+  if (file.size <= 8 * 1024 * 1024) return file;
+  const encodeFromSource = async (source: CanvasImageSource, sw: number, sh: number): Promise<File | null> => {
     const maxEdge = 2400;
-    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const scale = Math.min(1, maxEdge / Math.max(sw, sh));
+    const width = Math.max(1, Math.round(sw * scale));
+    const height = Math.max(1, Math.round(sh * scale));
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) { bitmap.close(); return file; }
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
+    if (!ctx) return null;
+    ctx.drawImage(source, 0, 0, width, height);
     for (const quality of [0.85, 0.72]) {
       const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
       if (blob && blob.size <= 8 * 1024 * 1024) {
         return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
       }
     }
-  } catch { /* fall through */ }
+    return null;
+  };
+  if (typeof window !== 'undefined' && typeof window.Image === 'function' && typeof URL?.createObjectURL === 'function') {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((res, rej) => { const el = new window.Image(); el.onload = () => res(el); el.onerror = rej; el.src = url; });
+      const out = await encodeFromSource(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+      if (out) return out;
+    } catch { /* fallback */ } finally { URL.revokeObjectURL(url); }
+  }
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      try {
+        const out = await encodeFromSource(bitmap, bitmap.width, bitmap.height);
+        if (out) return out;
+      } finally { bitmap.close(); }
+    } catch { /* fall through */ }
+  }
   return file;
 }
 
