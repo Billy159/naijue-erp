@@ -197,6 +197,11 @@ export function computeUnifiedHallRows(product: AnalysisProduct, match: SpecMatc
   all.sort((a, b) => {
     const kindDiff = (a.kind === 'unstocked' ? 1 : 0) - (b.kind === 'unstocked' ? 1 : 0);
     if (kindDiff !== 0) return kindDiff;
+    if (a.kind === 'stocked' && b.kind === 'stocked') {
+      const aEmpty = a.stock === 0n && a.actions.length === 0 ? 1 : 0;
+      const bEmpty = b.stock === 0n && b.actions.length === 0 ? 1 : 0;
+      if (aEmpty !== bEmpty) return aEmpty - bEmpty;
+    }
     if (order === 'action') return (rowActionPriority(b) - rowActionPriority(a)) || ((b.kind === 'stocked' ? b.sold : -1) - (a.kind === 'stocked' ? a.sold : -1));
     if (order === 'stock') {
       const la = a.kind === 'stocked' ? a.stock : -1n, lb = b.kind === 'stocked' ? b.stock : -1n;
