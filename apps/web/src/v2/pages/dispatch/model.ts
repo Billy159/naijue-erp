@@ -195,6 +195,8 @@ export function computeUnifiedHallRows(product: AnalysisProduct, match: SpecMatc
   const unstockedRows: ComputedUnstockedRow[] = product.unstockedHalls.map(hall => ({ kind: 'unstocked', hall, actions: hall.isCrowded ? [] : ['can_stock'] }));
   const all: UnifiedHallRow[] = [...stockedRows, ...unstockedRows];
   all.sort((a, b) => {
+    const kindDiff = (a.kind === 'unstocked' ? 1 : 0) - (b.kind === 'unstocked' ? 1 : 0);
+    if (kindDiff !== 0) return kindDiff;
     if (order === 'action') return (rowActionPriority(b) - rowActionPriority(a)) || ((b.kind === 'stocked' ? b.sold : -1) - (a.kind === 'stocked' ? a.sold : -1));
     if (order === 'stock') {
       const la = a.kind === 'stocked' ? a.stock : -1n, lb = b.kind === 'stocked' ? b.stock : -1n;

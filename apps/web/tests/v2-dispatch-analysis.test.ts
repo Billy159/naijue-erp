@@ -255,8 +255,7 @@ test('v2 DispatchPageV2 DOM integration: V3 single-row table, profit isolation, 
       doc.querySelector<HTMLButtonElement>('button[aria-label="查看 XY33001"]')!.click();
       await wait(() => doc.querySelector('.dp-v2-unified-table'));
       assert.match(doc.body.textContent!, /多立方总仓/);
-      assert.match(doc.body.textContent!, /按方案补后余量/);
-      assert.match(doc.body.textContent!, /全盘各码已售/);
+      assert.match(doc.body.textContent!, /调配建议/);
       assert.match(doc.body.textContent!, /特卖3/);
       if (!canViewProfit) {
         assert.ok(doc.querySelector('.dp-v2-kpi-strip--3'));
