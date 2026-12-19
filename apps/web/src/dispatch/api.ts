@@ -58,10 +58,14 @@ export function createDispatchReferenceHttpClient(options: HttpQueryOptions) {
     getAnalysisMeta: (signal: AbortSignal) => get<AnalysisMeta>('/dispatch-reference/analysis/meta', signal),
     queryAnalysisList: (f: Filters, signal: AbortSignal) => {
       const qs = contextParams(f);
-      qs.set('role', f.keyword ? 'best' : f.role);
+      qs.set('role', f.keyword ? 'all' : f.role);
       qs.set('catGroup', f.keyword ? 'all' : f.catGroup);
       if (f.keyword) qs.set('keyword', f.keyword);
-      else for (const id of f.seasonIds) qs.append('seasonIds', id);
+      else {
+        for (const id of f.seasonIds) qs.append('seasonIds', id);
+        for (const t of f.tags ?? []) qs.append('tags', t);
+        for (const a of f.actions ?? []) qs.append('actions', a);
+      }
       if (f.sortCol) qs.set('sortCol', f.sortCol);
       qs.set('page', String(f.page));
       qs.set('pageSize', String(f.pageSize));

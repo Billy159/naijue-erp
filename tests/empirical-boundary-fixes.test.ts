@@ -567,7 +567,7 @@ test("Bug 9, Bug 10 & Bug 11: merchandise analysis protects live recent donors o
 
   const filterAdmin: AnalysisListFilter = {
     ...queryAdmin,
-    role: "best",
+    role: "all",
     seasonIds: [],
     catGroup: "all",
     keyword: "",

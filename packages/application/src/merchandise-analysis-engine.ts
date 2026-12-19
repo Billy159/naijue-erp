@@ -1,7 +1,9 @@
 import { DispatchReferenceError } from "./dispatch-reference-contracts.ts";
-import type {
-  AllocationRoute, AnalysisContext, AnalysisDates, AnalysisItem, AnalysisList, AnalysisListFilter,
-  AnalysisQuery, AnalysisRole, Capacity, CategoryGroup, Hall, HallAnalysis, Period, RouteLine, Spec, StockCell,
+import {
+  warehouseActionCodes, type AllocationRoute, type AnalysisContext, type AnalysisDates, type AnalysisItem,
+  type AnalysisList, type AnalysisListFilter, type AnalysisQuery, type AnalysisRole, type Capacity,
+  type CategoryGroup, type Hall, type HallAnalysis, type Period, type ProductTag, type RouteLine, type Spec,
+  type StockCell, type WarehouseActionCode,
 } from "./merchandise-analysis-contracts.ts";
 
 const cities: readonly [RegExp, string][] = [
@@ -65,6 +67,15 @@ export function momentumPct(sold14d: number, prev14d: number): number {
   return safeSales(diff < 0n ? -pct : pct);
 }
 
+export function changePct(curr: bigint, prev: bigint | null, minBase = 0n): number | null {
+  if (prev === null || prev <= 0n) return null;
+  if (minBase > 0n && curr < minBase && prev < minBase) return null;
+  const diff = curr - prev;
+  const abs = diff < 0n ? -diff : diff;
+  const pct = (abs * 200n + prev) / (2n * prev);
+  return safeSales(diff < 0n ? -pct : pct);
+}
+
 const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
 export function safeSales(value: bigint): number {
   if (value < -maxSafe || value > maxSafe)
@@ -120,22 +131,26 @@ function line({ skuId, colorId, fitId, sizeId }: Spec, quantity: number): RouteL
   return { skuId, colorId, fitId, sizeId, quantity };
 }
 
-// 调出资格与抽屉的滞销标记使用同一保护期和留码规则。
+// 30天新到保护期：调出资格与滞销标记共用同一保护期规则。
+export const NEW_ARRIVAL_PROTECTION_DAYS = 30;
+export const RETURN_WAREHOUSE_DAYS = 90;
+export const OVERSTOCK_TURNOVER_DAYS = 120n;
+
 export function newArrival(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival">) {
-  return (h.daysInHall ?? 60) < 21 || (h.daysSinceArrival ?? 60) < 21;
+  return (h.daysInHall ?? RETURN_WAREHOUSE_DAYS) < NEW_ARRIVAL_PROTECTION_DAYS || (h.daysSinceArrival ?? RETURN_WAREHOUSE_DAYS) < NEW_ARRIVAL_PROTECTION_DAYS;
 }
 export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival" | "sold60d" | "liveSold60d">) {
-  const days = h.daysInHall ?? 60;
+  const days = h.daysInHall ?? RETURN_WAREHOUSE_DAYS;
   const recentSold = Math.max(h.sold60d, h.liveSold60d ?? h.sold60d);
   if (newArrival(h) || recentSold > 1) return "protected";
-  return days >= 60 && recentSold === 0 ? "full" : "surplus";
+  return days >= RETURN_WAREHOUSE_DAYS && recentSold === 0 ? "full" : "surplus";
 }
 
 export function canReplenish(h: Pick<AllocationHall, "sold" | "sold60d" | "liveSold60d" | "daysInHall" | "daysSinceArrival">) {
   return h.sold >= 3 && Math.max(h.sold60d, h.liveSold60d ?? h.sold60d) > 0 && donorPolicy(h) === "protected";
 }
 
-// 每个真缺码先补一件。所有目标厅共享本次可用量，优先照顾销量高的店。
+// 每个真缺码先补一件。所有目标厅共享本次可用量，优先照顾销量高的营业厅。
 export function computeAllocationRoutes(
   warehouse: readonly StockCell[], halls: readonly AllocationHall[], sourceName = "总仓", allowReturn = true,
 ): AllocationRoute[] {
@@ -198,7 +213,7 @@ export function computeAllocationRoutes(
       donor.lastRoute = routes.length;
       routes.push({ type: "CROSS", fromHallId: donor.h.hallId, fromName: donor.h.hallName,
         toHallId: target.hallId, toName: target.hallName, lines: picked, sameCity, isFullClear: donor.canClearAll,
-        note: !donor.full ? "只抽重码，原店留齐码" : donor.canClearAll ? "60天0销，可整款调出"
+        note: !donor.full ? "过30天保护期滞销，抽调补缺码" : donor.canClearAll ? "60天0销，可整款调出"
           : `仅调出可调拨规格（${donor.remaining}，需另行处理）` });
     }
   }
@@ -211,7 +226,7 @@ export function computeAllocationRoutes(
       routes.push({ type: "RETURN", fromHallId: h.hallId, fromName: h.hallName, toHallId: null, toName: sourceName,
         lines, sameCity: false, isFullClear: canClearAll, note: canClearAll ? `60天0销，整款 ${left} 件全撤，腾出衣架` : partial });
     } else {
-      routes[lastRoute] = { ...routes[lastRoute]!, note: canClearAll ? `该店60天0销，其余${left}件建议一并退仓腾衣架` : partial };
+      routes[lastRoute] = { ...routes[lastRoute]!, note: canClearAll ? `该厅60天0销，其余${left}件建议一并退仓腾衣架` : partial };
     }
   }
   return routes;
@@ -224,95 +239,192 @@ export function analysisContext(q: AnalysisQuery, halls: readonly Hall[]): Analy
   return { mode: hall ? "STORE" : "ALL", hallName: hall?.hallName ?? null, hallId, period, startDate, endDate, canViewProfit };
 }
 
-export function resolveProfitThreshold(items: readonly (AnalysisItem | AnalysisListEntry)[], isSearching = false): number | null {
-  const margins: number[] = [];
+export interface CategoryBenchmark { readonly bestSoldThreshold: number; readonly catAvgMarginRate: number | null; readonly profitUnitThreshold: number | null }
+const categoryBestFloor: Record<CategoryGroup, number> = { warm: 5, pants: 5, knit: 5, inner: 4, jacket: 4, suit: 4, other: 4 };
+export function isNewArrivalProduct(year: number | null | undefined, today: string): boolean {
+  const currYear = Number(today.slice(0, 4));
+  return year != null && Number.isFinite(currYear) && year >= currYear;
+}
+export function isOffSeasonProduct(seasons: readonly { readonly name: string }[], today: string): boolean {
+  if (!seasons.length) return false;
+  const month = Number(today.slice(5, 7));
+  const names = seasons.map(s => s.name);
+  if (month === 11 || month === 12 || month === 1 || month === 2) return names.every(n => n === "夏");
+  if (month >= 5 && month <= 8) return names.every(n => n === "冬");
+  return false;
+}
+export function computeCategoryBenchmarks(items: readonly (AnalysisItem | AnalysisListEntry)[], isSearching = false, canViewProfit = true, isStoreMode = false): Map<CategoryGroup, CategoryBenchmark> {
+  const byCat = new Map<CategoryGroup, { solds: number[]; marginRates: number[]; unitMargins: number[] }>();
   for (const row of items) {
     const item = "item" in row ? row.item : row;
-    if ((isSearching || item.catGroup !== "other") && (item.hallSold ?? item.sold) > 0 && item.totalMargin !== null && item.unitMargin !== null) {
-      margins.push(item.unitMargin);
+    if (!isSearching && item.catGroup === "other") continue;
+    let bucket = byCat.get(item.catGroup);
+    if (!bucket) { bucket = { solds: [], marginRates: [], unitMargins: [] }; byCat.set(item.catGroup, bucket); }
+    const scopedSold = item.hallSold ?? item.sold;
+    if (scopedSold > 0 && (isStoreMode || item.retailHallCount >= 2)) bucket.solds.push(scopedSold);
+    if (canViewProfit && scopedSold > 0 && item.marginRate !== null) {
+      bucket.marginRates.push(item.marginRate);
+      if (scopedSold >= (isStoreMode ? 1 : 3) && (item.unitMargin ?? 0) > 0 && (item.totalMargin ?? 0) > 0 && item.marginRate >= 55) bucket.unitMargins.push(item.unitMargin!);
     }
   }
-  if (!margins.length) return null;
-  margins.sort((a, b) => b - a);
-  return margins[Math.floor((margins.length - 1) * 0.25)]!;
+  const result = new Map<CategoryGroup, CategoryBenchmark>();
+  for (const [cat, b] of byCat) {
+    b.solds.sort((a, c) => c - a);
+    const floor = isStoreMode ? 3 : categoryBestFloor[cat];
+    const bestSoldThreshold = Math.max(floor, b.solds.length ? b.solds[Math.floor((b.solds.length - 1) * 0.2)]! : floor);
+    let catAvgMarginRate: number | null = null, profitUnitThreshold: number | null = null;
+    if (canViewProfit && b.marginRates.length > 0) {
+      catAvgMarginRate = Math.round((b.marginRates.reduce((s, v) => s + v, 0) / b.marginRates.length) * 10) / 10;
+      if (b.unitMargins.length > 0) { b.unitMargins.sort((a, c) => c - a); profitUnitThreshold = b.unitMargins[Math.floor((b.unitMargins.length - 1) * 0.25)]!; }
+    }
+    result.set(cat, { bestSoldThreshold, catAvgMarginRate, profitUnitThreshold });
+  }
+  return result;
 }
-
-export function resolveRankings(item: AnalysisItem, periodDays: number, profitThreshold: number | null = null): Record<AnalysisRole, boolean> {
-  const { sold, sold14d, totalStock, whPositiveStock, whHotStock, hasAnyHotSpec, hallSold } = item;
-  const scopedSold = hallSold ?? sold;
-  const best = scopedSold > 0;
-  return {
-    best,
-    profit: best && scopedSold >= (hallSold !== null ? 1 : 3) && (item.totalMargin ?? 0) > 0 && (item.unitMargin ?? 0) > 0
-      && (profitThreshold === null || item.unitMargin! >= profitThreshold),
-    shortage: hallSold !== null ? item.isHallBroken || item.isUnstockedHot :
-      item.canTransfer && item.whStock !== null && whPositiveStock !== null && (sold >= 5 || sold14d >= 2) &&
-      (whPositiveStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5)),
-    overstock: hallSold !== null ? item.isHallOverstock :
-      totalStock !== null && totalStock >= 10 && (sold <= 3 || BigInt(totalStock) * BigInt(periodDays) > BigInt(sold) * 112n),
-  };
+export function resolveProfitThreshold(items: readonly (AnalysisItem | AnalysisListEntry)[], isSearching = false): number | null {
+  const units: number[] = [];
+  for (const row of items) {
+    const item = "item" in row ? row.item : row;
+    if ((isSearching || item.catGroup !== "other") && (item.hallSold ?? item.sold) > 0 && item.totalMargin !== null && item.unitMargin !== null && (item.marginRate ?? 0) >= 55) units.push(item.unitMargin);
+  }
+  if (!units.length) return null;
+  units.sort((a, b) => b - a);
+  return units[Math.floor((units.length - 1) * 0.25)]!;
+}
+export function resolveRankings(item: AnalysisItem, periodDays: number, benchmarkOrThreshold: CategoryBenchmark | number | null = null, canViewProfit = true, today = "", skipOffSeason = false): Record<AnalysisRole, boolean> {
+  const { sold, sold30d, sold14d, totalStock, whPositiveStock, whHotStock, hasAnyHotSpec, hallSold } = item;
+  const isStore = hallSold !== null, scopedSold = hallSold ?? sold;
+  const bench: CategoryBenchmark | null = typeof benchmarkOrThreshold === "object" ? benchmarkOrThreshold : null;
+  const bestThreshold = bench ? bench.bestSoldThreshold : (isStore ? 3 : categoryBestFloor[item.catGroup]);
+  const best = isStore ? scopedSold >= bestThreshold : scopedSold >= bestThreshold && item.retailHallCount >= 2;
+  const profitUnitThreshold = bench ? bench.profitUnitThreshold : (typeof benchmarkOrThreshold === "number" ? benchmarkOrThreshold : null);
+  const offSeason = !skipOffSeason && today ? isOffSeasonProduct(item.seasons, today) : false;
+  const momPct = isStore ? item.hallSoldMomPct : item.soldMomPct;
+  const overstock = offSeason ? false : isStore ? item.isHallOverstock
+    : !best && !item.protectedOnly && totalStock !== null && totalStock >= 10
+      && (sold <= 3 || (BigInt(totalStock) * BigInt(periodDays) > BigInt(sold) * OVERSTOCK_TURNOVER_DAYS && (momPct === null || momPct <= 0)));
+  const profit = overstock ? false : canViewProfit && scopedSold >= (isStore ? 1 : 3) && (item.totalMargin ?? 0) > 0 && (item.unitMargin ?? 0) > 0
+    && item.marginRate !== null && item.marginRate >= 55 && (profitUnitThreshold === null || item.unitMargin! >= profitUnitThreshold);
+  const shortage = overstock ? false : (isStore ? item.isHallBroken || item.isUnstockedHot
+    : item.canTransfer && item.whStock !== null && whPositiveStock !== null && (sold >= 5 || sold30d >= 3 || sold14d >= 2)
+      && (whPositiveStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5) || item.brokenHallCount >= 2));
+  return { best, profit, shortage, overstock };
+}
+export function decorateItemWithBenchmark(item: AnalysisItem, periodDays: number, bench: CategoryBenchmark | null, canViewProfit: boolean, today = "", skipOffSeason = false): { item: AnalysisItem; ranks: Record<AnalysisRole, boolean>; isNew: boolean } {
+  const ranks = resolveRankings(item, periodDays, bench, canViewProfit, today, skipOffSeason);
+  const isNew = today ? isNewArrivalProduct(item.year, today) : false;
+  const tags: ProductTag[] = [], reasons: Partial<Record<ProductTag, string>> = {}, isStore = item.hallSold !== null;
+  if (isNew) { tags.push("new_arrival"); reasons.new_arrival = `${item.year} 年新款货品`; }
+  if (ranks.best) { tags.push("best"); reasons.best = isStore ? `本店销量 ${item.hallSold} 件，居同品类前 20%` : `同品类销量前 20%，${item.retailHallCount} 厅有零售动销`; }
+  if (ranks.profit && canViewProfit) { tags.push("profit"); reasons.profit = `单件毛利 ¥${Math.round(item.unitMargin ?? 0)}（同品类前 25%），毛利率 ${item.marginRate!.toFixed(1)}%`; }
+  if (ranks.shortage) {
+    tags.push("shortage");
+    reasons.shortage = isStore ? (item.isUnstockedHot ? "全盘热销，本店尚未铺货" : "本店热销尺码缺码")
+      : (item.whPositiveStock === 0 ? "总仓无可用现货" : item.brokenHallCount >= 2 ? `${item.brokenHallCount} 厅热销码缺码` : "总仓热销尺码现货紧缺");
+  }
+  if (ranks.overstock) { tags.push("overstock"); reasons.overstock = isStore ? "过 30 天保护期且近 60 天动销停滞" : "过 30 天保护期、非畅销且周转超 120 天或动销停滞"; }
+  const actionCounts = ranks.overstock && item.actionCounts.reorder ? { ...item.actionCounts, reorder: 0 } : item.actionCounts;
+  const needReorder = ranks.overstock ? false : item.needReorder;
+  return { ranks, isNew, item: { ...item, actionCounts, needReorder, catAvgMarginRate: canViewProfit ? (bench?.catAvgMarginRate ?? null) : null, productTags: tags, tagReasons: reasons } };
 }
 
 const desc = (a: number | null, b: number | null) =>
   a === b ? 0 : a === null ? 1 : b === null ? -1 : b - a;
 
 function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): number {
+  const isStore = Boolean(q.hallId);
   switch (q.sortCol) {
+    case "sold": return desc(isStore ? a.hallSold : a.sold, isStore ? b.hallSold : b.sold);
+    case "gmv": return desc(isStore ? a.hallRevenue : a.revenue, isStore ? b.hallRevenue : b.revenue);
+    case "mom": return desc(isStore ? a.hallRevenueMomPct : a.revenueMomPct, isStore ? b.hallRevenueMomPct : b.revenueMomPct);
+    case "yoy": return desc(isStore ? a.hallRevenueYoyPct : a.revenueYoyPct, isStore ? b.hallRevenueYoyPct : b.revenueYoyPct);
     case "14d": return desc(a.hallSold14d ?? a.sold14d, b.hallSold14d ?? b.sold14d);
-    case "ly": return q.hallId ? desc(a.hallLySold, b.hallLySold) : desc(a.lySold, b.lySold);
+    case "ly": return isStore ? desc(a.hallLySold, b.hallLySold) : desc(a.lySold, b.lySold);
     case "wh": return desc(a.whStock, b.whStock);
-    case "store": return q.hallId ? desc(a.hallStock, b.hallStock) : desc(a.storeStock, b.storeStock);
-    case "margin": if (q.canViewProfit && q.role === "profit") return desc(a.totalMargin, b.totalMargin) || desc(a.unitMargin, b.unitMargin); break;
-    case "rate": if (q.canViewProfit && q.role === "profit") return desc(a.marginRate, b.marginRate) || desc(a.unitMargin, b.unitMargin); break;
+    case "store": return isStore ? desc(a.hallStock, b.hallStock) : desc(a.storeStock, b.storeStock);
+    case "stock": return desc(isStore ? a.hallStock : a.totalStock, isStore ? b.hallStock : b.totalStock);
+    case "margin": if (q.canViewProfit) return desc(a.totalMargin, b.totalMargin) || desc(a.unitMargin, b.unitMargin); break;
+    case "rate": if (q.canViewProfit) return desc(a.marginRate, b.marginRate) || desc(a.unitMargin, b.unitMargin); break;
+    case "capital": if (q.canViewProfit) return desc(a.tiedCapital, b.tiedCapital) || desc(a.totalStock, b.totalStock); break;
   }
-  switch (q.role) {
-    case "best": return desc(a.hallSold ?? a.sold, b.hallSold ?? b.sold);
-    case "profit": return desc(a.unitMargin, b.unitMargin) || desc(a.totalMargin, b.totalMargin);
-    case "shortage": return (q.hallId ? Number(b.isHallBroken) - Number(a.isHallBroken) : (a.whHotStock ?? 0) - (b.whHotStock ?? 0)) || b.sold - a.sold;
-    case "overstock": return desc(a.tiedCapital, b.tiedCapital);
+  const activeRole = q.tags?.length === 1 ? q.tags[0]! : q.role;
+  switch (activeRole) {
+    case "profit": return desc(a.marginRate, b.marginRate) || desc(a.unitMargin, b.unitMargin);
+    case "shortage": return (isStore ? Number(b.isHallBroken) - Number(a.isHallBroken) : (a.whHotStock ?? 0) - (b.whHotStock ?? 0)) || b.sold - a.sold;
+    case "overstock": return desc(a.tiedCapital, b.tiedCapital) || desc(a.totalStock, b.totalStock);
+    case "best":
+    case "all":
+    default: return desc(isStore ? a.hallSold : a.sold, isStore ? b.hallSold : b.sold);
   }
 }
 
 export interface AnalysisListEntry {
   readonly item: AnalysisItem;
+  readonly revenueCents: bigint;
   readonly capitalCents: bigint | null;
   readonly marginCents: bigint | null;
 }
-// 输入已按季节或模糊关键词查出。统计先于分页，品类数量只取当前榜单。
+
+// 输入已按季节或模糊关键词查出。统计先于分页。
 export function buildAnalysisList(
   items: readonly (AnalysisItem | AnalysisListEntry)[], q: AnalysisListFilter, halls: readonly Hall[],
 ): AnalysisList {
   const { page, pageSize, canViewProfit } = q;
-  if (!canViewProfit && q.role === "profit") throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
+  const reqTags: readonly ProductTag[] = q.tags && q.tags.length > 0
+    ? q.tags
+    : (q.role !== "all" ? [q.role] : []);
+  if (!canViewProfit && (q.role === "profit" || reqTags.includes("profit"))) {
+    throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
+  }
+  const reqActions = q.actions ?? [];
   const isSearching = !!q.keyword;
-  const profitThreshold = canViewProfit ? resolveProfitThreshold(items, isSearching) : null;
-  const roleCounts = { best: 0, profit: canViewProfit ? 0 : null, shortage: 0, overstock: 0 };
+  const isStoreMode = Boolean(q.hallId);
+  const benchmarks = computeCategoryBenchmarks(items, isSearching, canViewProfit, isStoreMode);
+  const roleCounts = { new_arrival: 0, best: 0, profit: canViewProfit ? 0 : null, shortage: 0, overstock: 0 };
+  const actionCounts: Record<WarehouseActionCode, number> = { reorder: 0, missing: 0, slow: 0, price: 0 };
   const catGroupCounts = { all: 0, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
   const selected: AnalysisItem[] = [];
   const whStocks: (number | null)[] = [], storeStocks: (number | null)[] = [], overstockQtys: (number | null)[] = [];
   let totalSold = 0n;
+  let totalRevCents = 0n;
   let margin: bigint | null = null;
   let capital: bigint | null = null;
   let capitalPoisoned = !canViewProfit;
+
   for (const row of items) {
     const rawItem = "item" in row ? row.item : row;
-    const item = canViewProfit
+    const baseItem = canViewProfit
       ? rawItem
-      : { ...rawItem, cost: null, totalMargin: null, unitMargin: null, marginRate: null, tiedCapital: null };
+      : { ...rawItem, cost: null, totalMargin: null, unitMargin: null, marginRate: null, catAvgMarginRate: null, tiedCapital: null };
+    const revenueCents = "item" in row ? row.revenueCents : (moneyCents(isStoreMode ? rawItem.hallRevenue : rawItem.revenue) ?? 0n);
     const marginCents = !canViewProfit ? null : ("item" in row ? row.marginCents : moneyCents(rawItem.totalMargin));
     const capitalCents = !canViewProfit ? null : ("item" in row ? row.capitalCents : moneyCents(rawItem.tiedCapital));
-    if (!isSearching && item.catGroup === "other") continue;
-    const ranks = resolveRankings(item, q.periodDays, profitThreshold);
+    if (!isSearching && baseItem.catGroup === "other") continue;
+
+    const bench = benchmarks.get(baseItem.catGroup) ?? null;
+    const skipOffSeason = (q.seasonIds?.length ?? 0) > 0;
+    const { item, ranks, isNew } = decorateItemWithBenchmark(baseItem, q.periodDays, bench, canViewProfit, q.today, skipOffSeason);
+
+    if (isNew) roleCounts.new_arrival++;
     if (ranks.best) roleCounts.best++;
     if (ranks.profit && roleCounts.profit !== null) roleCounts.profit++;
     if (ranks.shortage) roleCounts.shortage++;
     if (ranks.overstock) roleCounts.overstock++;
-    if (!isSearching && !ranks[q.role]) continue;
+    for (const code of warehouseActionCodes) {
+      if ((item.actionCounts[code] ?? 0) > 0) actionCounts[code]++;
+    }
+
+    const matchTag = (t: ProductTag) => (t === "new_arrival" ? isNew : ranks[t]);
+    if (!isSearching && reqTags.length > 0 && !reqTags.every(matchTag)) continue;
+    if (!isSearching && reqActions.length > 0 && !reqActions.every(a => (item.actionCounts[a] ?? 0) > 0)) continue;
+
     catGroupCounts.all++;
     catGroupCounts[item.catGroup]++;
     if (!isSearching && q.catGroup !== "all" && q.catGroup !== item.catGroup) continue;
+
     selected.push(item);
     totalSold += BigInt(item.hallSold ?? item.sold);
+    totalRevCents += revenueCents;
     whStocks.push(item.whStock);
     storeStocks.push(q.hallId ? item.hallStock : item.storeStock);
     const stock = q.hallId ? item.hallStock : item.totalStock;
@@ -328,8 +440,8 @@ export function buildAnalysisList(
   }
   const totalWhStock = sumStock(whStocks), totalStoreStock = sumStock(storeStocks), totalOverstockQty = sumStock(overstockQtys);
   selected.sort((a, b) => compareItems(a, b, q) || a.productCode.localeCompare(b.productCode) || a.productId.localeCompare(b.productId));
-  return { ...analysisContext(q, halls), isSearching, roleCounts, catGroupCounts, total: selected.length, page, pageSize,
-    summary: { totalSold: safeSales(totalSold), totalWhStock, totalStoreStock, totalOverstockQty,
+  return { ...analysisContext(q, halls), isSearching, roleCounts, actionCounts, catGroupCounts, total: selected.length, page, pageSize,
+    summary: { totalSold: safeSales(totalSold), totalRevenue: amount(totalRevCents) ?? 0, totalWhStock, totalStoreStock, totalOverstockQty,
       totalMargin: amount(margin), totalTiedCapital: capitalPoisoned ? null : (selected.length === 0 ? 0 : amount(capital)) },
     items: selected.slice((page - 1) * pageSize, page * pageSize) };
 }

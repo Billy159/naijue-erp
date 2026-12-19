@@ -9,7 +9,7 @@ import type { AnalysisListFilter } from "../packages/application/src/merchandise
 
 const filter: AnalysisListFilter = {
   ...resolveAnalysisDates("custom", "2026-12-11T00:00:00Z", "2024-02-29", "2024-03-01"),
-  canViewProfit: true, hallId: null, seasonIds: ["冬"], role: "best", catGroup: "all",
+  canViewProfit: true, hallId: null, seasonIds: ["冬"], role: "all", catGroup: "all",
   keyword: "", pageSize: 20, page: 1, sortCol: "",
 };
 
@@ -43,7 +43,7 @@ function fixture(options: { data?: string; cost?: string | null; catalogPrice?: 
       if (options.data) return analysisRows(options.data);
       const sku = { product_id: "p", sku_id: "k", enabled: true, transferable: options.transferable ?? true, size_id: "s", fit_id: "a", color_id: "c" };
       return [{ ...sku, wh_qty: "1", quantities: options.unknown ? null : { h1: 0, h2: 0 }, outlets: { h1: 7 },
-        hall_sales: [{ hall_id: "h1", sold: 4, retail_sold: 3, retail_cents: 24000,
+        hall_sales: [{ hall_id: "h1", sold: 4, retail_sold: 3, retail_cents: 24000, revenue_cents: 32000,
           before_fallback: 25000, needs_fallback: !options.snapshot, fallback_qty: options.snapshot || options.offset ? 0 : 2, outlet_sold: 8 }] }];
     }
     if (options.data && sql.includes("analysis:arrivals")) return options.arrivals ? arrivalRows(sql, options.arrivals) : [];

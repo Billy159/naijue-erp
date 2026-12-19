@@ -4,7 +4,8 @@ import {
   type CategoryGroup, type Hall, type Option, type ProductBase,
 } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import {
-  amount, analysisContext, assessCapacity, buildAnalysisList, moneyCents, resolveCategoryGroup, resolveHallCity, safeSales, sumStock,
+  amount, analysisContext, assessCapacity, buildAnalysisList, computeCategoryBenchmarks, decorateItemWithBenchmark,
+  moneyCents, resolveCategoryGroup, resolveHallCity, safeSales, sumStock,
 } from "../../../packages/application/src/merchandise-analysis-engine.ts";
 import {
   colorFitKey, emptyHallFacts, projectProduct, type HallFacts, type ProductFacts,
@@ -132,12 +133,16 @@ function buildProductFacts(
     base: cp.base, costCents: cp.costCents, fallbackCostCents: cp.fallbackCostCents,
     wh: new Map(), halls: new Map(), specs: new Map(), soldByColorFit: new Map(),
   };
-  const d59 = addDaysIso(endDate, -59), d13 = addDaysIso(endDate, -13), d27 = addDaysIso(endDate, -27), d14 = addDaysIso(endDate, -14);
+  const d59 = addDaysIso(endDate, -59), d29 = addDaysIso(endDate, -29), d30 = addDaysIso(endDate, -30);
+  const d13 = addDaysIso(endDate, -13), d27 = addDaysIso(endDate, -27), d14 = addDaysIso(endDate, -14);
   const liveD59 = addDaysIso(today, -59);
   const activeHalls = new Set(topo.halls.map(h => h.hallId));
   type SkuHallAgg = { hasSold: boolean; sold: bigint; outSold: bigint; retSold: bigint; retCents: bigint; revCents: bigint; bf: bigint; nf: boolean; fbQty: bigint };
   const salesBySku = new Map<string, Map<string, SkuHallAgg>>();
-  const trendsByHall = new Map<string, { s60: bigint; liveS60: bigint; s14: bigint; p14: bigint; hasLy: boolean; ly: bigint }>();
+  const trendsByHall = new Map<string, {
+    s60: bigint; liveS60: bigint; s30: bigint; p30: bigint; rev30: bigint; prevRev30: bigint;
+    s14: bigint; p14: bigint; hasLy: boolean; ly: bigint; lyRev: bigint;
+  }>();
 
   for (const ds of cp.dailySales) {
     if (!activeHalls.has(ds.hallId)) continue;
@@ -152,20 +157,30 @@ function buildProductFacts(
       if (ds.nf) agg.nf = true;
       agg.fbQty += ds.fbQty;
     }
-    if (ds.rng !== null) {
-      const in60 = ds.d >= d59 && ds.d <= endDate;
-      const inLive60 = ds.d >= liveD59 && ds.d <= today;
-      const inLy = ds.d >= lyStart && ds.d <= lyEnd;
-      if (in60 || inLive60 || inLy) {
-        let tr = trendsByHall.get(ds.hallId);
-        if (!tr) { tr = { s60: 0n, liveS60: 0n, s14: 0n, p14: 0n, hasLy: false, ly: 0n }; trendsByHall.set(ds.hallId, tr); }
-        if (in60) {
+    const in60 = ds.d >= d59 && ds.d <= endDate;
+    const inLive60 = ds.d >= liveD59 && ds.d <= today;
+    const inLy = ds.d >= lyStart && ds.d <= lyEnd;
+    if ((ds.rng !== null || ds.revCents !== 0n) && (in60 || inLive60 || inLy)) {
+      let tr = trendsByHall.get(ds.hallId);
+      if (!tr) {
+        tr = { s60: 0n, liveS60: 0n, s30: 0n, p30: 0n, rev30: 0n, prevRev30: 0n, s14: 0n, p14: 0n, hasLy: false, ly: 0n, lyRev: 0n };
+        trendsByHall.set(ds.hallId, tr);
+      }
+      if (in60) {
+        if (ds.rng !== null) {
           tr.s60 += ds.rng;
+          if (ds.d >= d29) tr.s30 += ds.rng;
+          else if (ds.d <= d30) tr.p30 += ds.rng;
           if (ds.d >= d13) tr.s14 += ds.rng;
           else if (ds.d >= d27 && ds.d <= d14) tr.p14 += ds.rng;
         }
-        if (inLive60) tr.liveS60 += ds.rng;
-        if (inLy) { tr.hasLy = true; tr.ly += ds.rng; }
+        if (ds.d >= d29) tr.rev30 += ds.revCents;
+        else if (ds.d <= d30) tr.prevRev30 += ds.revCents;
+      }
+      if (inLive60 && ds.rng !== null) tr.liveS60 += ds.rng;
+      if (inLy) {
+        if (ds.rng !== null) { tr.hasLy = true; tr.ly += ds.rng; }
+        tr.lyRev += ds.revCents;
       }
     }
   }
@@ -223,7 +238,12 @@ function buildProductFacts(
   for (const [hf, list] of outletValues) hf.outletStock = sumStock(list);
   for (const [hid, tr] of trendsByHall) {
     const hf = hallFacts(facts, hid);
-    hf.sold60d = safeSales(tr.s60); hf.liveSold60d = safeSales(tr.liveS60); hf.sold14d = tr.s14; hf.prev14d = tr.p14; hf.lySold = tr.hasLy ? tr.ly : null;
+    hf.sold60d = safeSales(tr.s60); hf.liveSold60d = safeSales(tr.liveS60);
+    hf.sold30d = tr.s30; hf.prevSold30d = tr.p30;
+    hf.rev30dCents = tr.rev30; hf.prevRev30dCents = tr.prevRev30;
+    hf.sold14d = tr.s14; hf.prev14d = tr.p14;
+    hf.lySold = tr.hasLy ? tr.ly : null;
+    hf.lyRevCents = tr.hasLy ? tr.lyRev : null;
   }
   for (const [hid, arr] of cp.arrivals) {
     if (!activeHalls.has(hid)) continue;
@@ -283,10 +303,10 @@ async function loadProductsSlice(q: PgQuery, topo: Topology, filterIds: readonly
   if (filterIds && filterIds.length === 0) return new Map();
   const scoped = filterIds !== null;
   const prodRes = await q(`/* analysis:v2-products */
-    SELECT p.id, p.product_code, p.name, p.enabled, p.category_id, p.size_group_id, p.season_ids, p.retail_price,
+    SELECT p.id, p.product_code, p.name, p.year, sup.name AS supplier_name, p.enabled, p.category_id, p.size_group_id, p.season_ids, p.retail_price,
            COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0)) AS fallback_cost,
            COALESCE(NULLIF(p.purchase_price, 0), NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0)) AS cost
-    FROM naijue_erp.product p LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id
+    FROM naijue_erp.product p LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id LEFT JOIN naijue_erp.supplier sup ON sup.id = p.supplier_id
     WHERE p.deleted_at IS NULL ${scoped ? "AND p.id = ANY($1::uuid[])" : ""}`, scoped ? [filterIds] : []);
   if (prodRes.rows.length === 0) return new Map();
 
@@ -430,7 +450,7 @@ async function loadProductsSlice(q: PgQuery, topo: Topology, filterIds: readonly
     const productCode = String(r.product_code), productName = String(r.name);
     out.set(pid, {
       base: {
-        productId: pid, productCode, productName, categoryName: cat.name, catGroup: cat.group,
+        productId: pid, productCode, productName, categoryName: cat.name, catGroup: cat.group, year: r.year == null ? null : Number(r.year), supplierName: r.supplier_name ? String(r.supplier_name) : null,
         sizeGroupId, isDualFit: enabledFits.size >= 2, seasons: topo.seasons.filter(s => seasonSet.has(s.id)),
         cost: amount(costCents), retailPrice: amount(moneyCents(r.retail_price)),
       },
@@ -572,7 +592,22 @@ export class MerchandiseIncrementalReadModel {
     if (!cp) return { found: true, value: null };
     const colors = new Map<string, string>(), fits = new Map<string, string>();
     const facts = buildProductFacts(cp, state.topology, query.startDate, query.endDate, query.lyStart, query.lyEnd, query.today, { colors, fits });
-    const { item, routes, matrix, stocked, unstocked } = projectProduct(facts, meta.halls, query, src.warehouseName, true, src.warehouseId !== null);
+    const { item: rawItem, routes, matrix, stocked, unstocked } = projectProduct(facts, meta.halls, query, src.warehouseName, true, src.warehouseId !== null);
+    const entriesMap = this.getWindowMap(state, query);
+    const peerEntries: ReturnType<typeof projectProduct>["listEntry"][] = [];
+    const allowReturn = state.topology.src.warehouseId !== null;
+    for (const [pid, peer] of state.products) {
+      if (peer.base.catGroup !== cp.base.catGroup) continue;
+      let entry = entriesMap.get(pid);
+      if (!entry) {
+        const pf = buildProductFacts(peer, state.topology, query.startDate, query.endDate, query.lyStart, query.lyEnd, query.today);
+        entry = projectProduct(pf, state.topology.halls, query, state.topology.src.warehouseName, false, allowReturn).listEntry;
+        entriesMap.set(pid, entry);
+      }
+      peerEntries.push(entry);
+    }
+    const bench = computeCategoryBenchmarks(peerEntries, cp.base.catGroup === "other", query.canViewProfit, Boolean(query.hallId)).get(cp.base.catGroup) ?? null;
+    const { item } = decorateItemWithBenchmark(rawItem, query.periodDays, bench, query.canViewProfit, query.today);
 
     const unstockedSet = new Set(unstocked.map(h => h.hallId));
     const capacity = new Map<string, ReturnType<typeof assessCapacity>>();
