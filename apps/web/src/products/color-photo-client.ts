@@ -21,12 +21,7 @@ async function compressViaCanvas(source: CanvasImageSource, w: number, h: number
 export async function preparePhotoForUpload(file: File): Promise<{ readonly blob: Blob; readonly mime: 'image/jpeg' | 'image/png' | 'image/webp' }> {
   const supported = file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp';
   if (supported && file.size <= 600_000) return { blob: file, mime: file.type as 'image/jpeg' | 'image/png' | 'image/webp' };
-  if (typeof createImageBitmap === 'function') {
-    try {
-      const bm = await createImageBitmap(file);
-      try { const out = await compressViaCanvas(bm, bm.width, bm.height); if (out) return { blob: out, mime: 'image/jpeg' }; } finally { bm.close(); }
-    } catch { /* fallback */ }
-  }
+  // Prefer HTMLImageElement over createImageBitmap to avoid Android/WeChat XWeb EXIF orientation crop/black-bar bugs.
   if (typeof Image === 'function' && typeof URL?.createObjectURL === 'function') {
     const url = URL.createObjectURL(file);
     try {
@@ -34,6 +29,12 @@ export async function preparePhotoForUpload(file: File): Promise<{ readonly blob
       const out = await compressViaCanvas(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
       if (out) return { blob: out, mime: 'image/jpeg' };
     } catch { /* fallback */ } finally { URL.revokeObjectURL(url); }
+  }
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bm = await createImageBitmap(file);
+      try { const out = await compressViaCanvas(bm, bm.width, bm.height); if (out) return { blob: out, mime: 'image/jpeg' }; } finally { bm.close(); }
+    } catch { /* fallback */ }
   }
   if (!supported) throw new Error('仅支持 JPG、PNG、WebP 图片格式');
   if (file.size > 8 * 1024 * 1024) throw new Error('图片超过 8MB，请换一张重试');
