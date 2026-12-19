@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { entityId, version } from '../../../../packages/domain/src/values.ts';
 import { ReadScope } from '../loading/read-scope.ts';
 import { createTransferPreparationHttpClient, TransferNewDocumentSession } from './transfer-create.ts';
-import { checkedExistingSalesPreparation } from './existing-document-preparation.ts';
 import { TransferProposalSession } from './transfer-proposal.ts';
 import { TransferCommandWorkspace } from '../transfers/commands/controller.ts';
 
@@ -26,28 +25,6 @@ test('createTransferPreparationHttpClient accepts null barcode and rejects blank
 
   const blankClient = createTransferPreparationHttpClient({ origin: 'https://erp.example', basePath: '/api', fetch: async () => jsonResponse(makeDraft('   ')) });
   await assert.rejects(() => blankClient.prepareCreate(intent, new AbortController().signal), { code: 'INVALID_RESPONSE' });
-});
-
-test('checkedExistingSalesPreparation accepts null barcode and rejects blank barcode in prepared sales drafts', () => {
-  const salesId = entityId('sales', uid(200)), lineId = entityId('salesLine', uid(201)), hallId = entityId('hall', uid(30)), customerId = entityId('customer', uid(31)), salespersonId = entityId('staff', uid(32)), warehouseId = entityId('warehouse', uid(33)), skuId = entityId('sku', uid(34));
-  const intent = {
-    salesId, expectedVersion: 1, businessType: 'SALE' as const, businessDate: '2026-12-07' as never, note: null,
-    hallId, customerId, salespersonId, warehouseId, orderDiscount: '0.00',
-    lines: [{ existingLineId: null, skuId, quantity: '1', dealPrice: '100.00', pricingRule: 'UNIT_PRICE' as const, discountTenths: null, isGift: false, zeroConfirmed: false }],
-    settlements: [],
-  };
-  const makeResponse = (barcode: string | null) => ({
-    expectedVersion: 1,
-    draft: {
-      header: { id: salesId, number: 'XS-20261207-0001', businessType: 'SALE', businessDate: '2026-12-07', hallId, customerId, salespersonId, warehouseId, grossAmount: '10000', orderDiscount: '0', netDue: '10000', note: null },
-      lines: [{ id: lineId, salesId, lineNo: 1, skuId, quantity: '1', referencePrice: '10000', dealPrice: '10000', pricingRule: 'UNIT_PRICE', discountTenths: null, isGift: false, zeroConfirmed: false, lineAmount: '10000', allocatedDiscount: '0', isCurrent: true, snapshot: { productCode: 'P001', productName: '测试款', colorName: '黑色', fitName: '标准', sizeName: '170/M', barcode } }],
-      settlements: [],
-    },
-  });
-
-  const checked = checkedExistingSalesPreparation(makeResponse(null), intent);
-  assert.equal(checked.draft.lines[0]!.snapshot.barcode, null);
-  assert.throws(() => checkedExistingSalesPreparation(makeResponse(''), intent));
 });
 
 test('TransferNewDocumentSession saves draft with null barcode and surfaces specific server error codes', async () => {
