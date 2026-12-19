@@ -124,11 +124,17 @@ function hallAnalysis(
   const daysInHall = f.first ? Math.max(0, daysBetween(f.first, today)) : null;
   const daysSinceArrival = f.last ? Math.max(0, daysBetween(f.last, today)) : null;
   const eligible = canReplenish({ sold: sales.sold, sold60d: f.sold60d, ...(f.liveSold60d !== undefined ? { liveSold60d: f.liveSold60d } : {}), daysInHall, daysSinceArrival });
-  const cells = matrix.map(c => {
-    const stock = f.stock.get(c.skuId) ?? null;
-    const sold = safeSales(f.sold.get(c.skuId) ?? 0n);
-    const offset = f.negSkus?.has(c.skuId) ?? false;
-    return { ...c, sold, stock, isMissing: eligible && c.transferable && stock === 0 && !offset && isStoreProvenSize(c.isHot, sold) };
+  const cfStats = new Map<string, { hot: number; hotIn: number }>();
+  const rawCells = matrix.map(c => {
+    const stock = f.stock.get(c.skuId) ?? null, sold = safeSales(f.sold.get(c.skuId) ?? 0n), proven = isStoreProvenSize(c.isHot, sold);
+    const k = colorFitKey(c), st = cfStats.get(k) ?? { hot: 0, hotIn: 0 };
+    if (c.transferable && proven) { st.hot++; if ((stock ?? 0) > 0) st.hotIn++; }
+    cfStats.set(k, st);
+    return { c, stock, sold, proven, k };
+  });
+  const cells = rawCells.map(({ c, stock, sold, proven, k }) => {
+    const st = cfStats.get(k)!, offset = f.negSkus?.has(c.skuId) ?? false;
+    return { ...c, sold, stock, isMissing: eligible && c.transferable && stock === 0 && !offset && proven && (st.hot < 2 || st.hotIn > 0) };
   });
   const stock = cells.length ? sumStock(cells.map(c => c.stock)) : null;
   const isBroken = eligible && cells.some(c => c.isMissing);

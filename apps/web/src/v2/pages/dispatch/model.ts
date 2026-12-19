@@ -187,7 +187,7 @@ export function computeUnifiedHallRows(product: AnalysisProduct, match: SpecMatc
     const cells = hall.cells.filter(match);
     const incomingRoutes = visibleRoutes.filter(r => r.toHallId === hall.hallId), outgoingRoutes = visibleRoutes.filter(r => r.fromHallId === hall.hallId);
     const broken = hall.isBroken && cells.some(c => c.isMissing), policy = donorPolicy(hall);
-    const actions: DrawerActionKey[] = [...hall.actions];
+    const actions: DrawerActionKey[] = hall.actions.filter(a => a !== 'missing' || broken);
     if (broken && !actions.includes('missing')) actions.unshift('missing');
     if (!broken && policy === 'full' && !actions.includes('return') && (sumCellsStock(cells) ?? 0n) > 0n) actions.push('return');
     return { kind: 'stocked', hall, cells, stock: sumCellsStock(cells), sold: hall.sold, avgPrice: hall.avgPrice, broken, actions, incomingRoutes, outgoingRoutes };

@@ -556,4 +556,18 @@ test("历史已售罄零库存或未达补货资格的营业厅，尺码格不�
   assert.deepEqual(hotHall.cells.map(c => c.isMissing), [true, false]);
   assert.equal(coldHall.isBroken, false);
   assert.deepEqual(coldHall.cells.map(c => c.isMissing), [false, false]);
+  // 同色多个主力码全空（仅剩边码或0库存）不标缺码
+  const edgeOnly = emptyHallFacts();
+  edgeOnly.stock.set(m.skuId, 0);
+  edgeOnly.stock.set(l.skuId, 0);
+  edgeOnly.sold.set(m.skuId, 3n);
+  edgeOnly.sold.set(l.skuId, 3n);
+  edgeOnly.sold60d = 6;
+  const p2 = product();
+  p2.halls.get("热卖")!.sold.set(l.skuId, 10n);
+  p2.soldByColorFit.set("blue/A", 25n);
+  p2.halls.set("未铺", edgeOnly);
+  const edgeRes = projectProduct(p2, halls, q, "总仓", true).stocked.find(h => h.hallId === "未铺")!;
+  assert.equal(edgeRes.isBroken, false);
+  assert.deepEqual(edgeRes.cells.map(c => c.isMissing), [false, false]);
 });
