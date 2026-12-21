@@ -767,7 +767,7 @@ if (sqlOutPath) {
     const payAcct = fp ? (fp.company === 'DILAN' ? 'PUBLIC_5733' : 'PUBLIC_6385') : 'PRIVATE_4203';
     const safeIdCard = fp && !dupIds.has(fp.idCard) ? fp.idCard : '';
     const safePhone = fp && !dupPhones.has(fp.phone) ? fp.phone : '';
-    const empStatus = p.isResigned ? 'RESIGNED' : 'ACTIVE';
+    const empStatus = p.isResigned ? 'LEFT' : 'ACTIVE';
     lines.push(
       `INSERT INTO naijue_erp.payroll_employee (id, name, kind, employment_status, default_pay_account, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note) ` +
       `VALUES (${sqlLit(eid)}::uuid, ${sqlLit(name)}, ${sqlLit(p.kind)}, ${sqlLit(empStatus)}, ${sqlLit(payAcct)}, ${sqlLit(safeIdCard)}, ${sqlLit(safePhone)}, ${sqlLit(Boolean(fp?.isRetired))}, ${fp?.commMinor ?? 30000}, ${fp?.pensionMinor ?? 0}, ${fp?.medicalMinor ?? 0}, ${fp?.unemploymentMinor ?? 0}, ${fp?.extraSocialMinor ?? 0}, ${fp?.taxMinor ?? 0}, ${sqlLit(fp?.note ?? '')}) ` +

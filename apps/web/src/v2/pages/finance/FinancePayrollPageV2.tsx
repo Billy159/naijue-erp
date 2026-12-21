@@ -25,7 +25,7 @@ interface WhRow {
   id: string;
   name: string;
   kind: 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY';
-  employment_status?: 'ACTIVE' | 'RESIGNED';
+  employment_status?: 'ACTIVE' | 'LEFT';
   paid_minor?: string | number;
   open_questions?: number;
 }
@@ -302,8 +302,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
 
   const openStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status === 'OPEN')), [boot.stores]);
   const closedStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status !== 'OPEN')), [boot.stores]);
-  const activeWh = useMemo(() => (boot.warehouse ?? []).filter(w => w.employment_status !== 'RESIGNED'), [boot.warehouse]);
-  const resignedWh = useMemo(() => (boot.warehouse ?? []).filter(w => w.employment_status === 'RESIGNED'), [boot.warehouse]);
+  const activeWh = useMemo(() => (boot.warehouse ?? []).filter(w => w.employment_status !== 'LEFT'), [boot.warehouse]);
+  const resignedWh = useMemo(() => (boot.warehouse ?? []).filter(w => w.employment_status === 'LEFT'), [boot.warehouse]);
   const currentStore = boot.stores?.find(x => x.id === selectedId);
   const currentWh = boot.warehouse?.find(x => x.id === selectedId);
   const sc = sheetData.salesCheck;
