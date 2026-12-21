@@ -29,6 +29,7 @@ interface WhRow {
 
 interface BootstrapRes {
   periodMonth: string;
+  latestPeriodMonth?: string;
   stores?: StoreRow[];
   warehouse?: WhRow[];
 }
@@ -82,6 +83,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   }, [session.http]);
 
   const sheetRef = useRef<PayrollUniverSheetHandle>(null);
+  const userPickedMonthRef = useRef(false);
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [boot, setBoot] = useState<BootstrapRes>({ periodMonth: '' });
   const [selectedId, setSelectedId] = useState('');
@@ -119,6 +121,14 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
 
   const reloadBoot = useCallback(async () => {
     const res = await client.post<BootstrapRes>(PAYROLL_ENDPOINTS.bootstrap, { periodMonth: month });
+    const hasAnyPaid =
+      (res.stores ?? []).some(s => Number(s.paid_minor ?? 0) !== 0) ||
+      (res.warehouse ?? []).some(w => Number(w.paid_minor ?? 0) !== 0);
+    if (!userPickedMonthRef.current && !hasAnyPaid && res.latestPeriodMonth && res.latestPeriodMonth !== month) {
+      userPickedMonthRef.current = true;
+      setMonth(res.latestPeriodMonth);
+      return;
+    }
     setBoot(res);
     setSelectedId(prev => {
       if (prev) return prev;
@@ -271,9 +281,9 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
         <div className="payroll-head-left">
           <h1>工资管理</h1>
           <div className="fin-v2-period-stepper">
-            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--prev" onClick={() => setMonth(m => shiftMonth(m, -1))}>‹</button>
-            <Input type="month" value={month} onChange={setMonth} style={{ width: 136 }} />
-            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--next" onClick={() => setMonth(m => shiftMonth(m, 1))}>›</button>
+            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--prev" onClick={() => { userPickedMonthRef.current = true; setMonth(m => shiftMonth(m, -1)); }}>‹</button>
+            <Input type="month" value={month} onChange={v => { userPickedMonthRef.current = true; setMonth(v); }} style={{ width: 136 }} />
+            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--next" onClick={() => { userPickedMonthRef.current = true; setMonth(m => shiftMonth(m, 1)); }}>›</button>
           </div>
         </div>
         <Button onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>
@@ -293,10 +303,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   className={isMall && selectedId === s.id ? 'is-active' : ''}
                   onClick={() => { setIsMall(true); setSelectedId(s.id); }}
                 >
-                  <span>{s.name}</span>
-                  <small>
-                    ¥{fmtYuan(s.paid_minor)}
+                  <span className="payroll-list-name" title={s.name}>{s.name}</span>
+                  <small className="payroll-list-meta">
                     {(s.open_questions ?? 0) > 0 && <Tag color="orangered" size="small">{s.open_questions}</Tag>}
+                    <span>{Number(s.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(s.paid_minor)}` : '—'}</span>
                   </small>
                 </button>
               ))}
@@ -318,8 +328,13 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   className={!isMall && selectedId === w.id ? 'is-active' : ''}
                   onClick={() => { setIsMall(false); setSelectedId(w.id); }}
                 >
-                  <span>{w.name}</span>
-                  <small>{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'} · ¥{fmtYuan(w.paid_minor)}</small>
+                  <span className="payroll-list-name" title={w.name}>
+                    {w.name}
+                    <em className="payroll-wh-kind">{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em>
+                  </span>
+                  <small className="payroll-list-meta">
+                    <span>{Number(w.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(w.paid_minor)}` : '—'}</span>
+                  </small>
                 </button>
               ))}
             </aside>

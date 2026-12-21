@@ -152,8 +152,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         presets: [
           UniverSheetsCorePreset({
             container: host.current,
-            header: !readOnly,
-            toolbar: !readOnly,
+            header: false,
+            toolbar: false,
             formulaBar: !readOnly,
             footer: false,
           }),

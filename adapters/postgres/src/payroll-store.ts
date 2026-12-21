@@ -135,7 +135,12 @@ export class PostgresPayrollStore implements PayrollStorePort {
         )
       ).rows;
 
-      return { periodMonth, config, stores, warehouse };
+      const latestRow = (
+        await q(`SELECT MAX(period_month) AS latest_month FROM naijue_erp.payroll_entry`)
+      ).rows[0];
+      const latestPeriodMonth = latestRow?.latest_month ? String(latestRow.latest_month) : periodMonth;
+
+      return { periodMonth, latestPeriodMonth, config, stores, warehouse };
     });
   }
 

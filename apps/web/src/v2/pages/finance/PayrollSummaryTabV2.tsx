@@ -165,6 +165,7 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
       <Table
         size="small"
         pagination={false}
+        scroll={{ x: 'max-content' }}
         data={rows}
         rowKey="employeeId"
         columns={[

@@ -1,4 +1,10 @@
 .payroll-page {
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -7,10 +13,20 @@
   background: var(--nj-color-surface);
   font-variant-numeric: tabular-nums;
 }
+.payroll-page .arco-tabs,
+.payroll-page .arco-tabs-content,
+.payroll-page .arco-tabs-content-inner,
+.payroll-page .arco-tabs-pane,
+.payroll-summary {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
 .payroll-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--nj-space-12);
   padding-bottom: var(--nj-space-10);
 }
@@ -28,38 +44,67 @@
 .payroll-layout {
   display: flex;
   gap: var(--nj-space-12);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: calc(100vh - 156px);
   min-height: 520px;
 }
 .payroll-list {
-  width: 212px;
+  width: 224px;
   flex-shrink: 0;
   overflow-y: auto;
   border: 1px solid var(--nj-color-border);
   border-radius: var(--nj-radius-group);
-  padding: var(--nj-space-8);
+  padding: var(--nj-space-6);
   background: var(--nj-color-surface-header);
   display: flex;
   flex-direction: column;
-  gap: var(--nj-space-4);
+  gap: 2px;
 }
 .payroll-list h3 {
   margin: var(--nj-space-6) var(--nj-space-4) var(--nj-space-4);
   font-size: var(--nj-font-size-small);
   color: var(--nj-color-text-muted);
 }
+.payroll-list details {
+  margin-top: var(--nj-space-6);
+}
+.payroll-list summary {
+  cursor: pointer;
+  padding: 4px 6px;
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-muted);
+}
 .payroll-list button {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nj-space-6);
   width: 100%;
-  padding: var(--nj-space-6) var(--nj-space-8);
+  padding: 5px 8px;
   border: 1px solid transparent;
   border-radius: var(--nj-radius-nav);
   background: transparent;
   color: var(--nj-color-text);
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
+}
+.payroll-list-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.payroll-wh-kind {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--nj-color-text-muted);
 }
 .payroll-list button:hover {
   background: var(--nj-color-fill-hover);
@@ -70,12 +115,14 @@
   color: var(--nj-color-primary);
   font-weight: var(--nj-font-weight-semibold);
 }
-.payroll-list button small {
+.payroll-list button small,
+.payroll-list-meta {
+  flex-shrink: 0;
   color: var(--nj-color-text-muted);
-  font-size: var(--nj-font-size-micro);
+  font-size: 12px;
   display: inline-flex;
   align-items: center;
-  gap: var(--nj-space-4);
+  gap: 4px;
 }
 .payroll-work {
   flex: 1;

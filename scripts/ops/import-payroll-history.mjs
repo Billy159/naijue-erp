@@ -287,31 +287,113 @@ function parseMallWorkbook(filePath) {
           rowNum: r,
         });
       }
-      // 保存该月度块在原表中的真实单元格快照（构建 Univer workbook_json 供历史对照无损展示）
-      const univerCellData = {};
+      // 保存该月度块在原表中的真实单元格快照（重算公式行号偏移 + 补齐模块配色与合并表头）
+      const rowEntries = [];
       let maxCol = 12;
-      let uRow = 0;
       for (let r = headerR; r <= Math.min(endR, headerR + 30); r++) {
         const cols = sheet.rows.get(r);
         if (!cols) continue;
-        const rowObj = {};
         let hasContent = false;
         for (const [c, cell] of cols.entries()) {
           if (c > 35) continue;
           if (c > maxCol) maxCol = c;
-          const v = cell.val;
-          const numV = v !== null && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v;
-          if (cell.formula && !cell.formula.includes('#REF!')) {
-            rowObj[c - 1] = { v: numV ?? '', f: `=${cell.formula}` };
-          } else if (v !== null && v !== '') {
-            rowObj[c - 1] = { v: numV };
-          } else continue;
-          hasContent = true;
+          if ((cell.formula && !cell.formula.includes('#REF!')) || (cell.val !== null && cell.val !== '')) {
+            hasContent = true;
+          }
         }
-        if (hasContent) {
-          univerCellData[uRow++] = rowObj;
+        if (hasContent) rowEntries.push([r, cols]);
+      }
+
+      // 构建原行号(1-based) -> 新表行号(1-based) 映射，确保所有公式引用精确落在新表对应行
+      const origToNewRow = new Map();
+      rowEntries.forEach(([origR], idx) => origToNewRow.set(origR, idx + 1));
+      const rebaseFormula = (rawFormula) => {
+        let valid = true;
+        const rewritten = rawFormula.replace(/(?<![A-Za-z0-9_!])(\$?[A-Z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (m, colPart, absRow, rowStr) => {
+          const mapped = origToNewRow.get(Number(rowStr));
+          if (!mapped) {
+            valid = false;
+            return m;
+          }
+          return `${colPart}${absRow}${mapped}`;
+        });
+        return valid ? `=${rewritten}` : null;
+      };
+
+      const MODULE_PALETTE = [
+        ['基础', '#E8F3FF'],
+        ['社保', '#F5E8FF'],
+        ['合计', '#EEF5FF'],
+        ['小计', '#EEF5FF'],
+        ['销售', '#E5F7F6'],
+        ['考核', '#FFF2E0'],
+        ['提成', '#FFF2E0'],
+        ['加班', '#FEFAE0'],
+        ['报销', '#EAF4F4'],
+        ['其他', '#FFECE8'],
+        ['实发', '#DCEBFF'],
+        ['实付', '#DCEBFF'],
+      ];
+      const pickModuleBg = (title) => {
+        for (const [kw, bg] of MODULE_PALETTE) {
+          if (title.includes(kw)) return bg;
+        }
+        return '#F2F3F5';
+      };
+
+      const univerCellData = {};
+      const mergeData = [];
+      let netColIdx = -1;
+      rowEntries.forEach(([, cols], uRow) => {
+        const rowObj = {};
+        for (const [c, cell] of cols.entries()) {
+          if (c > 35) continue;
+          const ci = c - 1;
+          const rawV = cell.val;
+          if (uRow === 0 || uRow === 1) {
+            const label = normalizeSpace(rawV);
+            if (!label) continue;
+            if (label.includes('实发') || label.includes('实付')) netColIdx = ci;
+            rowObj[ci] = {
+              v: label,
+              s: { bg: { rgb: uRow === 0 ? pickModuleBg(label) : '#FAFBFD' }, bl: 1, ht: 2, vt: 2, tb: 3 },
+            };
+            continue;
+          }
+          const numV = rawV !== null && rawV !== '' && !Number.isNaN(Number(rawV)) ? Number(rawV) : rawV;
+          const isNetCol = ci === netColIdx;
+          const cellStyle = isNetCol ? { bg: { rgb: '#F2F7FF' }, bl: 1 } : undefined;
+          if (cell.formula && !cell.formula.includes('#REF!')) {
+            const rebased = rebaseFormula(cell.formula);
+            if (rebased) {
+              rowObj[ci] = { v: numV ?? '', f: rebased, ...(cellStyle ? { s: cellStyle } : {}) };
+            } else if (rawV !== null && rawV !== '') {
+              rowObj[ci] = { v: numV, ...(cellStyle ? { s: cellStyle } : {}) };
+            }
+          } else if (rawV !== null && rawV !== '') {
+            rowObj[ci] = { v: numV, ...(cellStyle ? { s: cellStyle } : {}) };
+          }
+        }
+        univerCellData[uRow] = rowObj;
+      });
+
+      // 为第 1 行一级表头补齐合并区间和背景色，让不同模块色块清晰贯通
+      if (univerCellData[0]) {
+        const topCols = Object.keys(univerCellData[0]).map(Number).sort((a, b) => a - b);
+        for (let i = 0; i < topCols.length; i++) {
+          const startC = topCols[i];
+          const nextC = i + 1 < topCols.length ? topCols[i + 1] : maxCol;
+          const endC = Math.max(startC, nextC - 1);
+          const bg = univerCellData[0][startC]?.s?.bg?.rgb ?? '#F2F3F5';
+          for (let cc = startC + 1; cc <= endC; cc++) {
+            univerCellData[0][cc] = { v: '', s: { bg: { rgb: bg }, bl: 1, ht: 2, vt: 2 } };
+          }
+          if (endC > startC) {
+            mergeData.push({ startRow: 0, endRow: 0, startColumn: startC, endColumn: endC });
+          }
         }
       }
+      const uRow = rowEntries.length;
       storeBlocks.push({
         storeName: cleanName,
         isHidden: sheet.state === 'hidden',
@@ -335,7 +417,9 @@ function parseMallWorkbook(filePath) {
               rowCount: Math.max(uRow + 10, 30),
               columnCount: maxCol + 2,
               cellData: univerCellData,
-              defaultColumnWidth: 88,
+              mergeData,
+              rowData: { 0: { h: 28 }, 1: { h: 36 } },
+              defaultColumnWidth: 92,
               defaultRowHeight: 28,
               freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 },
             },
