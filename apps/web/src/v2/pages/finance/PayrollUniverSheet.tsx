@@ -189,6 +189,40 @@ function formatDisplayVal(v: unknown, isNetCol: boolean): string {
   return String(v);
 }
 
+function formatCompactHeader(raw: string): { short: string; full: string } {
+  const full = raw.replace(/\s+/g, ' ').trim();
+  if (!full) return { short: '', full: '' };
+  let s = full
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/\d+(?:\.\d+)?\s*元\s*\/\s*[月天班小时次]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const rewrites: Array<[RegExp, string]> = [
+    [/^全勤\/无休\/其他补贴$/, '全勤/无休'],
+    [/^餐补\/交通\/通讯\/化妆$/, '餐交通讯补'],
+    [/^社保补贴\/社保个人部分扣款$/, '社保补/扣'],
+    [/^基础薪资及社保合计$/, '基础+社保'],
+    [/^总销售指标$/, '销售指标'],
+    [/^实际销售收入$/, '实际销售'],
+    [/^基础指标内提成([\d.]+%?)$/, '提成$1'],
+    [/^超额\s*100[-–~]1[23]0%部分(?:以上)?按([\d.]+%?)提成?奖?励?$/, '超额$1'],
+    [/^超额\s*1[235]0%以上按([\d.]+%?)提成?奖?励?$/, '超额$1'],
+    [/^100[-–~]1[23]0%部分按([\d.]+%?)提成?奖?励?$/, '超额$1'],
+    [/^1[23]0[-–~]150%部分按([\d.]+%?)提成?奖?励?$/, '超额$1'],
+    [/^150%以上按([\d.]+%?)提成?奖?励?$/, '超额$1'],
+    [/^法定节假日上班补贴.*$/, '假日补贴'],
+    [/^做账费及其他补贴$/, '做账补贴'],
+    [/^活动\/裤边票\/修改$/, '活动/裤边'],
+    [/^垫付运费和其他费用报销$/, '垫付报销'],
+    [/^违纪罚款\/处罚$/, '违纪扣款'],
+    [/^意外险\s*包干报销$/, '意外险'],
+  ];
+  for (const [re, rep] of rewrites) {
+    s = s.replace(re, rep);
+  }
+  return { short: s || full, full };
+}
+
 function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse') {
   const base =
     workbookJson && typeof workbookJson === 'object' && Object.keys(workbookJson as object).length > 0
@@ -282,8 +316,22 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           }
         }
       }
+      // 单层列（第 1 行有标题、第 2 行为空且未横向合并）自动上下合并居中，消除空白断层
+      const r0 = matrix['0'] ?? {};
+      const r1 = matrix['1'] ?? {};
+      for (let c = 0; c < colCount; c++) {
+        const k0 = `0:${c}`;
+        const k1 = `1:${c}`;
+        if (start.has(k0) || covered.has(k0) || start.has(k1) || covered.has(k1)) continue;
+        const v0 = String(r0[String(c)]?.v ?? '').trim();
+        const v1 = String(r1[String(c)]?.v ?? '').trim();
+        if (v0 && !v1) {
+          start.set(k0, { rowSpan: 2, colSpan: 1 });
+          covered.add(k1);
+        }
+      }
       return { mergeStart: start, mergeCovered: covered };
-    }, [parsed.merges]);
+    }, [parsed.merges, matrix, colCount]);
 
     const openQuestionMap = useMemo(() => {
       const map = new Map<string, string>();
@@ -611,20 +659,24 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const isCellEditing = editing && isActive;
         const refStr = toCellRef(r, c);
         const qNote = openQuestionMap.get(refStr);
+        const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
         const displayText = isHeader
-          ? String(cell?.v ?? '')
+          ? headerFmt!.short
           : formatDisplayVal(cell?.v, isNet);
         const numVal = typeof cell?.v === 'number' ? cell.v : Number.NaN;
         const isNeg = !isHeader && Number.isFinite(numVal) && numVal < 0;
         const isFormula = !isHeader && Boolean(cell?.f);
         const TagName = isHeader ? 'th' : 'td';
+        const cellTitle = isHeader
+          ? (headerFmt!.full && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined)
+          : (qNote ? `疑问：${qNote}` : cell?.f ? `${displayText}  (${cell.f})` : undefined);
 
         cells.push(
           <TagName
             key={c}
             rowSpan={span?.rowSpan}
             colSpan={span?.colSpan}
-            title={qNote ? `疑问：${qNote}` : cell?.f ? `${displayText}  (${cell.f})` : undefined}
+            title={cellTitle}
             onMouseDown={e => handleCellMouseDown(r, c, e)}
             onMouseEnter={() => handleCellMouseEnter(r, c)}
             onDoubleClick={() => startEdit(r, c)}
