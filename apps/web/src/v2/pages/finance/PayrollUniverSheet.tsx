@@ -1,8 +1,21 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { createUniver, LocaleType } from '@univerjs/presets';
-import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
-import zhCN from '@univerjs/preset-sheets-core/locales/zh-CN';
-import '@univerjs/preset-sheets-core/lib/index.css';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Button } from '@arco-design/web-react';
+import {
+  colIndexToLetter,
+  recalculateMatrix,
+  shiftFormulaRow,
+  toCellRef,
+  type CellMatrix,
+  type SheetCell,
+} from './payroll-formula.ts';
 
 export interface PayrollEntry {
   employeeNameSnapshot: string;
@@ -20,10 +33,24 @@ export interface PayrollUniverSheetProps {
   workbookJson?: unknown;
   readOnly?: boolean;
   kind?: 'mall' | 'warehouse';
-  onCellSelected?: (cellRef: string) => void;
+  questions?: Array<{ cell_ref: string; question_note: string; status: 'OPEN' | 'RESOLVED' }> | undefined;
+  yoyAnomalies?: Array<{ employeeName: string; percent: number }> | undefined;
+  onCellSelected?: ((cellRef: string) => void) | undefined;
 }
 
-type CellObj = { v?: unknown; f?: string; s?: { bg?: { rgb: string }; bl?: number; cl?: { rgb: string }; ht?: number; vt?: number } };
+type MergeRange = { startRow: number; endRow: number; startColumn: number; endColumn: number };
+type SheetSnapshot = {
+  id?: string;
+  name?: string;
+  rowCount?: number;
+  columnCount?: number;
+  cellData?: CellMatrix;
+  mergeData?: MergeRange[];
+  defaultColumnWidth?: number;
+  defaultRowHeight?: number;
+  freeze?: Record<string, number>;
+  rowData?: Record<string, unknown>;
+};
 
 const MALL_GROUPS: readonly [string, string, readonly string[]][] = [
   ['基本信息', '#F2F3F5', ['姓名', '上班天数']],
@@ -49,25 +76,25 @@ const WH_GROUPS: readonly [string, string, readonly string[]][] = [
 
 export function makePayrollWorkbook(kind: 'mall' | 'warehouse' = 'mall'): Record<string, unknown> {
   const groups = kind === 'mall' ? MALL_GROUPS : WH_GROUPS;
-  const cellData: Record<number, Record<number, CellObj>> = { 0: {}, 1: {} };
-  const mergeData: { startRow: number; endRow: number; startColumn: number; endColumn: number }[] = [];
+  const cellData: CellMatrix = { '0': {}, '1': {} };
+  const mergeData: MergeRange[] = [];
   let col = 0;
   for (const [gName, bg, subs] of groups) {
     const startCol = col;
     for (const sub of subs) {
-      cellData[0]![col] = { v: col === startCol ? gName : '', s: { bg: { rgb: bg }, bl: 1, ht: 2, vt: 2 } };
-      cellData[1]![col] = { v: sub, s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } };
+      cellData['0']![String(col)] = { v: col === startCol ? gName : '', s: { bg: { rgb: bg }, bl: 1, ht: 2, vt: 2 } };
+      cellData['1']![String(col)] = { v: sub, s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } };
       col++;
     }
     if (subs.length > 1) {
       mergeData.push({ startRow: 0, endRow: 0, startColumn: startCol, endColumn: col - 1 });
     }
   }
-  const sheet: Record<string, unknown> = {
+  const sheet: SheetSnapshot = {
     id: 'payroll',
     name: kind === 'mall' ? '门店工资表' : '仓库个人工资表',
-    rowCount: 60,
-    columnCount: Math.max(col + 2, 16),
+    rowCount: 20,
+    columnCount: col,
     cellData,
     defaultColumnWidth: 88,
     defaultRowHeight: 28,
@@ -79,7 +106,7 @@ export function makePayrollWorkbook(kind: 'mall' | 'warehouse' = 'mall'): Record
     name: '工资表',
     sheetOrder: ['payroll'],
     appVersion: '0.1.0',
-    locale: LocaleType.ZH_CN,
+    locale: 'zhCN',
     sheets: { payroll: sheet },
   };
 }
@@ -87,32 +114,29 @@ export function makePayrollWorkbook(kind: 'mall' | 'warehouse' = 'mall'): Record
 export const defaultMallWorkbook = () => makePayrollWorkbook('mall');
 export const defaultWarehouseWorkbook = () => makePayrollWorkbook('warehouse');
 
-function extractEntriesFromSnapshot(snapshot: Record<string, unknown>, kind: 'mall' | 'warehouse'): PayrollEntry[] {
-  const sheets = (snapshot.sheets ?? {}) as Record<string, { cellData?: Record<string, Record<string, CellObj>> }>;
-  const firstSheet = Object.values(sheets)[0];
-  const cellData = firstSheet?.cellData;
-  if (!cellData) return [];
-
-  // 定位关键列索引（从第 2 行二级表头识别）
-  const headerRow = cellData['1'] ?? cellData['0'] ?? {};
+function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehouse'): PayrollEntry[] {
+  const headerRow1 = cellData['1'] ?? {};
+  const headerRow0 = cellData['0'] ?? {};
   let daysCol = 1;
   let salesCol = -1;
   let netCol = -1;
-  for (const [cKey, cell] of Object.entries(headerRow)) {
-    const label = String(cell?.v ?? '').trim();
+  const colKeys = new Set([...Object.keys(headerRow0), ...Object.keys(headerRow1)]);
+  for (const cKey of colKeys) {
+    const label = `${String(headerRow0[cKey]?.v ?? '')} ${String(headerRow1[cKey]?.v ?? '')}`.trim();
     const ci = Number(cKey);
+    if (!Number.isFinite(ci)) continue;
     if (label.includes('天数')) daysCol = ci;
     if (label.includes('实际销售')) salesCol = ci;
     if (label.includes('实发') || label.includes('实付')) netCol = ci;
   }
 
   const out: PayrollEntry[] = [];
-  const rowKeys = Object.keys(cellData).map(Number).filter(r => r >= 2).sort((a, b) => a - b);
+  const rowKeys = Object.keys(cellData).map(Number).filter(r => Number.isFinite(r) && r >= 2).sort((a, b) => a - b);
   for (const r of rowKeys) {
     const row = cellData[String(r)];
     if (!row) continue;
     const name = String(row['0']?.v ?? '').trim();
-    if (!name || name === '合计' || name === '小计') continue;
+    if (!name || name === '合计' || name === '小计' || name.startsWith('合计')) continue;
     const daysRaw = row[String(daysCol)]?.v;
     const daysNum = daysRaw !== undefined && daysRaw !== '' && Number.isFinite(Number(daysRaw)) ? Number(daysRaw) : null;
     const salesNum = salesCol >= 0 ? Number(row[String(salesCol)]?.v ?? 0) : 0;
@@ -130,86 +154,631 @@ function extractEntriesFromSnapshot(snapshot: Record<string, unknown>, kind: 'ma
   return out;
 }
 
+function cloneMatrix(m: CellMatrix): CellMatrix {
+  const out: CellMatrix = {};
+  for (const [rk, row] of Object.entries(m)) {
+    out[rk] = {};
+    for (const [ck, cell] of Object.entries(row)) {
+      out[rk]![ck] = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
+    }
+  }
+  return out;
+}
+
+function parseInputCell(raw: string, prevStyle?: SheetCell['s']): SheetCell | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  if (trimmed.startsWith('=')) {
+    return { f: trimmed, v: '', ...(prevStyle ? { s: prevStyle } : {}) };
+  }
+  const num = Number(trimmed);
+  if (trimmed !== '' && !Number.isNaN(num) && /^-?\d+(\.\d+)?$/.test(trimmed)) {
+    return { v: num, ...(prevStyle ? { s: prevStyle } : {}) };
+  }
+  return { v: raw, ...(prevStyle ? { s: prevStyle } : {}) };
+}
+
+function formatDisplayVal(v: unknown, isNetCol: boolean): string {
+  if (v === undefined || v === null || v === '') return '';
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) return '';
+    if (isNetCol) return String(Math.round(v));
+    const rounded = Math.round(v * 100) / 100;
+    return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+  }
+  return String(v);
+}
+
+function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse') {
+  const base =
+    workbookJson && typeof workbookJson === 'object' && Object.keys(workbookJson as object).length > 0
+      ? (workbookJson as Record<string, unknown>)
+      : makePayrollWorkbook(kind);
+  const sheets = (base.sheets ?? {}) as Record<string, SheetSnapshot>;
+  const sheetKey = Object.keys(sheets)[0] ?? 'payroll';
+  const sheet = sheets[sheetKey] ?? (makePayrollWorkbook(kind).sheets as Record<string, SheetSnapshot>).payroll!;
+  const rawMatrix = sheet.cellData ? cloneMatrix(sheet.cellData) : {};
+  const matrix = recalculateMatrix(rawMatrix);
+  const merges = Array.isArray(sheet.mergeData) ? sheet.mergeData : [];
+  return { base, sheetKey, sheet, matrix, merges };
+}
+
 export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUniverSheetProps>(
-  ({ workbookJson, readOnly = false, kind = 'mall', onCellSelected }, ref) => {
-    const selectedRef = useRef(onCellSelected);
-    selectedRef.current = onCellSelected;
-    const host = useRef<HTMLDivElement>(null);
-    const apiRef = useRef<{ getActiveWorkbook?: () => { save?: () => Record<string, unknown> } } | null>(null);
+  ({ workbookJson, readOnly = false, kind = 'mall', questions = [], yoyAnomalies = [], onCellSelected }, ref) => {
+    const parsed = useMemo(() => parseInitialWorkbook(workbookJson, kind), [workbookJson, kind]);
+    const [matrix, setMatrix] = useState<CellMatrix>(parsed.matrix);
+    const [undoStack, setUndoStack] = useState<CellMatrix[]>([]);
+    const [redoStack, setRedoStack] = useState<CellMatrix[]>([]);
+    const [anchor, setAnchor] = useState<{ r: number; c: number }>({ r: 2, c: 0 });
+    const [focus, setFocus] = useState<{ r: number; c: number }>({ r: 2, c: 0 });
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState('');
+    const draggingRef = useRef(false);
+    const gridWrapRef = useRef<HTMLDivElement>(null);
+    const inlineInputRef = useRef<HTMLInputElement>(null);
+    const formulaInputRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+      setMatrix(parsed.matrix);
+      setUndoStack([]);
+      setRedoStack([]);
+      setAnchor({ r: 2, c: 0 });
+      setFocus({ r: 2, c: 0 });
+      setEditing(false);
+      setDraft('');
+    }, [parsed]);
+
+    const selectedRefCb = useRef(onCellSelected);
+    selectedRefCb.current = onCellSelected;
+    useEffect(() => {
+      selectedRefCb.current?.(toCellRef(anchor.r, anchor.c));
+    }, [anchor]);
+
+    const { rowCount, colCount, netColIdx } = useMemo(() => {
+      const rNums = Object.keys(matrix).map(Number).filter(Number.isFinite);
+      const maxR = rNums.length > 0 ? Math.max(...rNums) : 2;
+      let maxC = 10;
+      let netC = -1;
+      for (const rk of Object.keys(matrix)) {
+        const row = matrix[rk];
+        if (!row) continue;
+        for (const ck of Object.keys(row)) {
+          const ci = Number(ck);
+          if (Number.isFinite(ci) && ci > maxC) maxC = ci;
+          if (rk === '0' || rk === '1') {
+            const lbl = String(row[ck]?.v ?? '');
+            if (lbl.includes('实发') || lbl.includes('实付')) netC = ci;
+          }
+        }
+      }
+      return { rowCount: Math.max(maxR + 4, 12), colCount: maxC + 1, netColIdx: netC };
+    }, [matrix]);
+
+    const { mergeStart, mergeCovered } = useMemo(() => {
+      const start = new Map<string, { rowSpan: number; colSpan: number }>();
+      const covered = new Set<string>();
+      for (const m of parsed.merges) {
+        start.set(`${m.startRow}:${m.startColumn}`, {
+          rowSpan: m.endRow - m.startRow + 1,
+          colSpan: m.endColumn - m.startColumn + 1,
+        });
+        for (let r = m.startRow; r <= m.endRow; r++) {
+          for (let c = m.startColumn; c <= m.endColumn; c++) {
+            if (r !== m.startRow || c !== m.startColumn) covered.add(`${r}:${c}`);
+          }
+        }
+      }
+      return { mergeStart: start, mergeCovered: covered };
+    }, [parsed.merges]);
+
+    const openQuestionMap = useMemo(() => {
+      const map = new Map<string, string>();
+      for (const q of questions) {
+        if (q.status === 'OPEN') map.set(q.cell_ref.toUpperCase(), q.question_note);
+      }
+      return map;
+    }, [questions]);
+
+    const anomalyNames = useMemo(() => new Set(yoyAnomalies.map(a => a.employeeName)), [yoyAnomalies]);
+
+    const pushMatrix = useCallback((nextRaw: CellMatrix) => {
+      const next = recalculateMatrix(nextRaw);
+      setMatrix(prev => {
+        setUndoStack(st => [...st.slice(-49), prev]);
+        setRedoStack([]);
+        return next;
+      });
+    }, []);
+
+    const getCellRaw = useCallback((r: number, c: number): string => {
+      const cell = matrix[String(r)]?.[String(c)];
+      if (!cell) return '';
+      if (cell.f) return cell.f;
+      return cell.v === undefined || cell.v === null ? '' : String(cell.v);
+    }, [matrix]);
+
+    const commitDraft = useCallback((rawText: string, r: number, c: number) => {
+      const next = cloneMatrix(matrix);
+      const rk = String(r);
+      const ck = String(c);
+      const prevStyle = next[rk]?.[ck]?.s;
+      const parsedCell = parseInputCell(rawText, prevStyle);
+      if (!parsedCell) {
+        if (next[rk]) delete next[rk]![ck];
+      } else {
+        if (!next[rk]) next[rk] = {};
+        next[rk]![ck] = parsedCell;
+      }
+      pushMatrix(next);
+      setEditing(false);
+    }, [matrix, pushMatrix]);
+
+    const startEdit = useCallback((r: number, c: number, seed?: string) => {
+      if (readOnly) return;
+      setAnchor({ r, c });
+      setFocus({ r, c });
+      setDraft(seed !== undefined ? seed : getCellRaw(r, c));
+      setEditing(true);
+      requestAnimationFrame(() => inlineInputRef.current?.focus());
+    }, [readOnly, getCellRaw]);
+
+    const selBounds = useMemo(() => ({
+      r0: Math.min(anchor.r, focus.r),
+      r1: Math.max(anchor.r, focus.r),
+      c0: Math.min(anchor.c, focus.c),
+      c1: Math.max(anchor.c, focus.c),
+    }), [anchor, focus]);
+
+    const isSelected = (r: number, c: number) =>
+      r >= selBounds.r0 && r <= selBounds.r1 && c >= selBounds.c0 && c <= selBounds.c1;
 
     useImperativeHandle(ref, () => ({
       getSnapshotAndEntries() {
-        const snap = apiRef.current?.getActiveWorkbook?.()?.save?.() ?? makePayrollWorkbook(kind);
-        return { workbook: snap, entries: extractEntriesFromSnapshot(snap, kind) };
+        const finalMatrix = recalculateMatrix(matrix);
+        const workbook: Record<string, unknown> = {
+          ...parsed.base,
+          sheets: {
+            ...(parsed.base.sheets as Record<string, unknown>),
+            [parsed.sheetKey]: {
+              ...parsed.sheet,
+              rowCount,
+              columnCount: colCount,
+              cellData: finalMatrix,
+              mergeData: parsed.merges,
+            },
+          },
+        };
+        return { workbook, entries: extractEntriesFromMatrix(finalMatrix, kind) };
       },
-    }), [kind]);
+    }), [matrix, parsed, rowCount, colCount, kind]);
+
+    // Row actions: add / delete / move up / move down
+    const addEmployeeRow = () => {
+      if (readOnly) return;
+      // Insert before 合计 row if present, else after last data row
+      const rNums = Object.keys(matrix).map(Number).filter(r => r >= 2).sort((a, b) => a - b);
+      let insertAt = rNums.length > 0 ? Math.max(...rNums) + 1 : 2;
+      for (const r of rNums) {
+        const n = String(matrix[String(r)]?.['0']?.v ?? '').trim();
+        if (n === '合计' || n.startsWith('合计')) {
+          insertAt = r;
+          break;
+        }
+      }
+      const next: CellMatrix = {};
+      for (const [rk, row] of Object.entries(matrix)) {
+        const rn = Number(rk);
+        const dest = rn >= insertAt ? rn + 1 : rn;
+        next[String(dest)] = {};
+        for (const [ck, cell] of Object.entries(row)) {
+          const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
+          if (copied.f && rn >= insertAt) {
+            copied.f = shiftFormulaRow(copied.f, rn + 1, dest + 1);
+          }
+          next[String(dest)]![ck] = copied;
+        }
+      }
+      // Copy formulas & styles from previous data row (insertAt - 1) if >= 2
+      const tplRowIdx = insertAt - 1 >= 2 ? insertAt - 1 : -1;
+      const newRow: Record<string, SheetCell> = {};
+      if (tplRowIdx >= 2 && matrix[String(tplRowIdx)]) {
+        for (const [ck, cell] of Object.entries(matrix[String(tplRowIdx)]!)) {
+          if (cell.f) {
+            newRow[ck] = {
+              f: shiftFormulaRow(cell.f, tplRowIdx + 1, insertAt + 1),
+              v: '',
+              ...(cell.s ? { s: { ...cell.s } } : {}),
+            };
+          } else if (cell.s) {
+            newRow[ck] = { v: '', s: { ...cell.s } };
+          }
+        }
+      }
+      next[String(insertAt)] = newRow;
+      pushMatrix(next);
+      setAnchor({ r: insertAt, c: 0 });
+      setFocus({ r: insertAt, c: 0 });
+    };
+
+    const deleteCurrentRow = () => {
+      if (readOnly || anchor.r < 2) return;
+      const target = anchor.r;
+      const next: CellMatrix = {};
+      for (const [rk, row] of Object.entries(matrix)) {
+        const rn = Number(rk);
+        if (rn === target) continue;
+        const dest = rn > target ? rn - 1 : rn;
+        next[String(dest)] = {};
+        for (const [ck, cell] of Object.entries(row)) {
+          const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
+          if (copied.f && rn > target) {
+            copied.f = shiftFormulaRow(copied.f, rn + 1, dest + 1);
+          }
+          next[String(dest)]![ck] = copied;
+        }
+      }
+      pushMatrix(next);
+    };
+
+    const moveCurrentRow = (delta: -1 | 1) => {
+      if (readOnly || anchor.r < 2) return;
+      const fromR = anchor.r;
+      const toR = fromR + delta;
+      if (toR < 2) return;
+      const next = cloneMatrix(matrix);
+      const rowA = next[String(fromR)] ?? {};
+      const rowB = next[String(toR)] ?? {};
+      const rebind = (row: Record<string, SheetCell>, oldR: number, newR: number) => {
+        const out: Record<string, SheetCell> = {};
+        for (const [ck, cell] of Object.entries(row)) {
+          out[ck] = {
+            ...cell,
+            ...(cell.f ? { f: shiftFormulaRow(cell.f, oldR + 1, newR + 1) } : {}),
+          };
+        }
+        return out;
+      };
+      next[String(toR)] = rebind(rowA, fromR, toR);
+      next[String(fromR)] = rebind(rowB, toR, fromR);
+      pushMatrix(next);
+      setAnchor({ r: toR, c: anchor.c });
+      setFocus({ r: toR, c: anchor.c });
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (editing) return;
+      const meta = e.metaKey || e.ctrlKey;
+      if (meta && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        if (undoStack.length > 0) {
+          const prev = undoStack[undoStack.length - 1]!;
+          setUndoStack(s => s.slice(0, -1));
+          setRedoStack(s => [...s, matrix]);
+          setMatrix(prev);
+        }
+        return;
+      }
+      if (meta && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
+        e.preventDefault();
+        if (redoStack.length > 0) {
+          const next = redoStack[redoStack.length - 1]!;
+          setRedoStack(s => s.slice(0, -1));
+          setUndoStack(s => [...s, matrix]);
+          setMatrix(next);
+        }
+        return;
+      }
+      if (meta && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        const lines: string[] = [];
+        for (let r = selBounds.r0; r <= selBounds.r1; r++) {
+          const cols: string[] = [];
+          for (let c = selBounds.c0; c <= selBounds.c1; c++) {
+            const cell = matrix[String(r)]?.[String(c)];
+            cols.push(cell?.v === undefined || cell?.v === null ? '' : String(cell.v));
+          }
+          lines.push(cols.join('\t'));
+        }
+        void navigator.clipboard?.writeText(lines.join('\n')).catch(() => undefined);
+        return;
+      }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Tab') {
+        e.preventDefault();
+        const dr = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+        const dc = e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey) ? -1 : e.key === 'ArrowRight' || e.key === 'Tab' ? 1 : 0;
+        const nr = Math.max(0, Math.min(rowCount - 1, anchor.r + dr));
+        const nc = Math.max(0, Math.min(colCount - 1, anchor.c + dc));
+        setAnchor({ r: nr, c: nc });
+        setFocus({ r: nr, c: nc });
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'F2') {
+        e.preventDefault();
+        startEdit(anchor.r, anchor.c);
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !readOnly) {
+        e.preventDefault();
+        const next = cloneMatrix(matrix);
+        for (let r = selBounds.r0; r <= selBounds.r1; r++) {
+          for (let c = selBounds.c0; c <= selBounds.c1; c++) {
+            if (next[String(r)]) delete next[String(r)]![String(c)];
+          }
+        }
+        pushMatrix(next);
+        return;
+      }
+      if (!meta && !e.altKey && e.key.length === 1 && !readOnly) {
+        e.preventDefault();
+        startEdit(anchor.r, anchor.c, e.key);
+      }
+    };
+
+    const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+      if (readOnly || editing) return;
+      const text = e.clipboardData.getData('text/plain');
+      if (!text) return;
+      e.preventDefault();
+      const rows = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+      if (rows.length > 1 && rows[rows.length - 1] === '') rows.pop();
+      const next = cloneMatrix(matrix);
+      rows.forEach((line, dr) => {
+        const cols = line.split('\t');
+        cols.forEach((val, dc) => {
+          const r = anchor.r + dr;
+          const c = anchor.c + dc;
+          const rk = String(r);
+          const ck = String(c);
+          const prevStyle = next[rk]?.[ck]?.s;
+          const parsedCell = parseInputCell(val, prevStyle);
+          if (!parsedCell) {
+            if (next[rk]) delete next[rk]![ck];
+          } else {
+            if (!next[rk]) next[rk] = {};
+            next[rk]![ck] = parsedCell;
+          }
+        });
+      });
+      pushMatrix(next);
+    };
+
+    const activeRefLabel = toCellRef(anchor.r, anchor.c);
+    const activeFormulaVal = editing ? draft : getCellRaw(anchor.r, anchor.c);
+
+    const handleCellMouseDown = (r: number, c: number, e: React.MouseEvent) => {
+      // If currently editing a formula (starts with '='), clicking another cell inserts its ref!
+      if (editing && draft.trim().startsWith('=') && (r !== anchor.r || c !== anchor.c)) {
+        e.preventDefault();
+        const inserted = `${draft}${toCellRef(r, c)}`;
+        setDraft(inserted);
+        requestAnimationFrame(() => inlineInputRef.current?.focus());
+        return;
+      }
+      if (editing) {
+        commitDraft(draft, anchor.r, anchor.c);
+      }
+      if (e.shiftKey) {
+        setFocus({ r, c });
+      } else {
+        setAnchor({ r, c });
+        setFocus({ r, c });
+        draggingRef.current = true;
+      }
+      gridWrapRef.current?.focus({ preventScroll: true });
+    };
+
+    const handleCellMouseEnter = (r: number, c: number) => {
+      if (draggingRef.current) setFocus({ r, c });
+    };
 
     useEffect(() => {
-      if (!host.current) return;
-      const instance = createUniver({
-        locale: LocaleType.ZH_CN,
-        locales: { [LocaleType.ZH_CN]: zhCN },
-        presets: [
-          UniverSheetsCorePreset({
-            container: host.current,
-            header: false,
-            toolbar: false,
-            formulaBar: !readOnly,
-            footer: false,
-          }),
-        ],
-      });
-      const initialData =
-        workbookJson && typeof workbookJson === 'object' && Object.keys(workbookJson as object).length > 0
-          ? workbookJson
-          : makePayrollWorkbook(kind);
-      instance.univerAPI.createWorkbook(initialData as never);
-      apiRef.current = instance.univerAPI as never;
+      const up = () => { draggingRef.current = false; };
+      window.addEventListener('mouseup', up);
+      return () => window.removeEventListener('mouseup', up);
+    }, []);
 
-      const sub = (instance.univerAPI as any).addEvent?.(
-        (instance.univerAPI as any).Event?.SelectionChanged,
-        (params: { selections?: Array<{ range?: { startRow?: number; startColumn?: number } }> }) => {
-          const range = params?.selections?.[0]?.range;
-          if (!range) return;
-          const colIdx = range.startColumn ?? 0;
-          const rowIdx = range.startRow ?? 0;
-          const colLetter = String.fromCharCode(65 + (colIdx % 26));
-          selectedRef.current?.(`${colLetter}${rowIdx + 1}`);
-        },
-      );
+    return (
+      <div className="payroll-sheet-shell">
+        {!readOnly && (
+          <div className="payroll-fx-bar">
+            <span className="payroll-fx-ref">{activeRefLabel}</span>
+            <span className="payroll-fx-icon">fx</span>
+            <input
+              ref={formulaInputRef}
+              className="payroll-fx-input"
+              value={activeFormulaVal}
+              placeholder="输入数值或公式（如 =SUM(C3:E3)，编辑公式时可直接点选其他单元格）"
+              onFocus={() => {
+                if (!editing) {
+                  setDraft(getCellRaw(anchor.r, anchor.c));
+                  setEditing(true);
+                }
+              }}
+              onChange={e => {
+                setEditing(true);
+                setDraft(e.target.value);
+              }}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitDraft(draft, anchor.r, anchor.c);
+                  gridWrapRef.current?.focus();
+                } else if (e.key === 'Escape') {
+                  setEditing(false);
+                  gridWrapRef.current?.focus();
+                }
+              }}
+              onBlur={() => {
+                if (editing && document.activeElement !== inlineInputRef.current) {
+                  commitDraft(draft, anchor.r, anchor.c);
+                }
+              }}
+            />
+            <div className="payroll-row-ops">
+              <Button size="mini" onClick={addEmployeeRow}>+ 加行</Button>
+              <Button size="mini" disabled={anchor.r < 2} onClick={() => moveCurrentRow(-1)}>上移</Button>
+              <Button size="mini" disabled={anchor.r < 2} onClick={() => moveCurrentRow(1)}>下移</Button>
+              <Button size="mini" status="danger" disabled={anchor.r < 2} onClick={deleteCurrentRow}>删行</Button>
+            </div>
+          </div>
+        )}
 
-      return () => {
-        sub?.dispose?.();
-        instance.univer.dispose();
-        apiRef.current = null;
-      };
-    }, [workbookJson, kind, readOnly]);
+        <div
+          ref={gridWrapRef}
+          className="payroll-grid-wrap"
+          tabIndex={0}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+          aria-label="工资电子表格"
+        >
+          <table className="payroll-grid-table">
+            <thead>
+              <tr className="payroll-col-letters">
+                <th className="payroll-row-num-hd" />
+                {Array.from({ length: colCount }, (_, c) => (
+                  <th
+                    key={c}
+                    className={`${c === 0 ? 'is-sticky-left' : ''} ${c === netColIdx ? 'is-sticky-right' : ''} ${anchor.c === c ? 'is-col-active' : ''}`.trim()}
+                  >
+                    {colIndexToLetter(c)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: rowCount }, (_, r) => {
+                const row = matrix[String(r)] ?? {};
+                const isHeader = r <= 1;
+                const empName = !isHeader ? String(row['0']?.v ?? '').trim() : '';
+                const isTotalRow = !isHeader && (empName === '合计' || empName.startsWith('合计'));
+                const isAnomalousRow = !isHeader && empName !== '' && anomalyNames.has(empName);
+                const cells = [];
+                for (let c = 0; c < colCount; c++) {
+                  const key = `${r}:${c}`;
+                  if (mergeCovered.has(key)) continue;
+                  const span = mergeStart.get(key);
+                  const cell = row[String(c)];
+                  const bg = cell?.s?.bg?.rgb;
+                  const bold = cell?.s?.bl === 1 || isTotalRow;
+                  const isNet = c === netColIdx;
+                  const isActive = anchor.r === r && anchor.c === c;
+                  const inSel = isSelected(r, c);
+                  const isCellEditing = editing && isActive;
+                  const refStr = toCellRef(r, c);
+                  const qNote = openQuestionMap.get(refStr);
+                  const displayText = isHeader
+                    ? String(cell?.v ?? '')
+                    : formatDisplayVal(cell?.v, isNet);
+                  const numVal = typeof cell?.v === 'number' ? cell.v : Number.NaN;
+                  const isNeg = !isHeader && Number.isFinite(numVal) && numVal < 0;
+                  const isFormula = !isHeader && Boolean(cell?.f);
+                  const TagName = isHeader ? 'th' : 'td';
 
-    return <div className={`payroll-univer${readOnly ? ' is-readonly' : ''}`} ref={host} aria-label="工资电子表格" />;
+                  cells.push(
+                    <TagName
+                      key={c}
+                      rowSpan={span?.rowSpan}
+                      colSpan={span?.colSpan}
+                      title={qNote ? `疑问：${qNote}` : cell?.f ? `${displayText}  (${cell.f})` : undefined}
+                      onMouseDown={e => handleCellMouseDown(r, c, e)}
+                      onMouseEnter={() => handleCellMouseEnter(r, c)}
+                      onDoubleClick={() => startEdit(r, c)}
+                      className={[
+                        c === 0 ? 'is-sticky-left' : '',
+                        isNet ? 'is-sticky-right is-net-col' : '',
+                        !isHeader && (typeof cell?.v === 'number' || isFormula) ? 'is-num' : '',
+                        isFormula ? 'is-formula' : '',
+                        isNeg ? 'is-neg' : '',
+                        inSel ? 'is-selected' : '',
+                        isActive ? 'is-active-cell' : '',
+                        qNote ? 'has-question' : '',
+                        isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
+                      ].filter(Boolean).join(' ')}
+                      style={{
+                        ...(bg ? { backgroundColor: bg } : {}),
+                        ...(bold ? { fontWeight: 600 } : {}),
+                      }}
+                    >
+                      {isCellEditing ? (
+                        <input
+                          ref={inlineInputRef}
+                          className="payroll-cell-editor"
+                          value={draft}
+                          onChange={e => setDraft(e.target.value)}
+                          onKeyDown={e => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitDraft(draft, r, c);
+                              setAnchor({ r: Math.min(rowCount - 1, r + 1), c });
+                              setFocus({ r: Math.min(rowCount - 1, r + 1), c });
+                              gridWrapRef.current?.focus();
+                            } else if (e.key === 'Tab') {
+                              e.preventDefault();
+                              commitDraft(draft, r, c);
+                              const nc = Math.max(0, Math.min(colCount - 1, c + (e.shiftKey ? -1 : 1)));
+                              setAnchor({ r, c: nc });
+                              setFocus({ r, c: nc });
+                              gridWrapRef.current?.focus();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setEditing(false);
+                              gridWrapRef.current?.focus();
+                            }
+                          }}
+                          onBlur={() => {
+                            if (document.activeElement !== formulaInputRef.current) {
+                              commitDraft(draft, r, c);
+                            }
+                          }}
+                        />
+                      ) : (
+                        displayText
+                      )}
+                    </TagName>,
+                  );
+                }
+
+                return (
+                  <tr
+                    key={r}
+                    className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''}`.trim()}
+                  >
+                    <th className={`payroll-row-num ${anchor.r === r ? 'is-row-active' : ''}`}>{r + 1}</th>
+                    {cells}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
   },
 );
-
-type SheetSnapshot = {
-  cellData?: Record<string, Record<string, CellObj>>;
-  mergeData?: Array<{ startRow: number; endRow: number; startColumn: number; endColumn: number }>;
-};
 
 export function PayrollReadOnlyGrid({ workbookJson }: { workbookJson?: unknown }) {
   const wb = (workbookJson ?? {}) as { sheets?: Record<string, SheetSnapshot> };
   const firstSheet = wb.sheets ? Object.values(wb.sheets)[0] : undefined;
-  const cellData = firstSheet?.cellData;
-  if (!cellData || Object.keys(cellData).length === 0) {
+  const rawData = firstSheet?.cellData;
+  if (!rawData || Object.keys(rawData).length === 0) {
     return <div className="payroll-ro-empty">该月份暂无历史工资记录</div>;
   }
+  const cellData = recalculateMatrix(rawData);
 
   const rowNums = Object.keys(cellData).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
   let maxCol = 0;
+  let netColIdx = -1;
   for (const r of rowNums) {
     const row = cellData[String(r)];
     if (!row) continue;
     for (const cKey of Object.keys(row)) {
       const ci = Number(cKey);
       if (Number.isFinite(ci) && ci > maxCol) maxCol = ci;
+      if (r <= 1) {
+        const lbl = String(row[cKey]?.v ?? '');
+        if (lbl.includes('实发') || lbl.includes('实付')) netColIdx = ci;
+      }
     }
   }
   const colCount = maxCol + 1;
@@ -243,8 +812,8 @@ export function PayrollReadOnlyGrid({ workbookJson }: { workbookJson?: unknown }
               const cell = row[String(c)];
               const bg = cell?.s?.bg?.rgb;
               const bold = cell?.s?.bl === 1;
-              const rawVal = cell?.v;
-              const text = rawVal === undefined || rawVal === null ? '' : String(rawVal);
+              const isNet = c === netColIdx;
+              const text = isHeader ? String(cell?.v ?? '') : formatDisplayVal(cell?.v, isNet);
               const isNum = !isHeader && text !== '' && !Number.isNaN(Number(text));
               const TagName = isHeader ? 'th' : 'td';
               cells.push(

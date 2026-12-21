@@ -360,6 +360,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 ref={sheetRef}
                 workbookJson={workbook}
                 kind={isMall ? 'mall' : 'warehouse'}
+                questions={sheetData.questions}
+                yoyAnomalies={sheetData.yoyAnomalies}
                 onCellSelected={handleCellSelected}
               />
 
