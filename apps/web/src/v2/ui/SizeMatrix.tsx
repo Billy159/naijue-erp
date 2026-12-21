@@ -28,6 +28,8 @@ export interface UiSizeMatrixSize {
 
 export interface UiSizeMatrixCellMeta {
   readonly hint?: string;
+  readonly hintTone?: 'default' | 'transfer' | 'danger';
+  readonly cellTone?: 'transfer' | 'danger';
   readonly warning?: boolean;
 }
 
@@ -450,13 +452,13 @@ export function UiSizeMatrix({
                               return (
                                 <td
                                   key={sz.id}
-                                  className={`nj-mx-size-td nj-mx-grid-cell ${!available ? 'nj-mx-size-blank' : ''}${showQtyBubble || showHintBubble ? ' nj-mx-cell-err' : ''}`}
+                                  className={`nj-mx-size-td nj-mx-grid-cell${cellMeta?.cellTone ? ` is-${cellMeta.cellTone}` : ''} ${!available ? 'nj-mx-size-blank' : ''}${showQtyBubble || showHintBubble ? ' nj-mx-cell-err' : ''}`}
                                 >
                                   {available ? (
                                     editable ? (
                                       <div className={`nj-mx-qty-wrap${cellMeta ? ' has-meta' : ''}`}>
                                         {cellMeta?.hint ? (
-                                          <span className={`nj-mx-size-hint${cellMeta.warning ? ' is-warning' : ''}`}>{cellMeta.hint}</span>
+                                          <span className={`nj-mx-size-hint${cellMeta.warning ? ' is-warning' : ''}${cellMeta.hintTone && cellMeta.hintTone !== 'default' ? ` is-${cellMeta.hintTone}` : ''}`}>{cellMeta.hint}</span>
                                         ) : null}
                                         <input
                                           type="text"
@@ -465,7 +467,7 @@ export function UiSizeMatrix({
                                           data-row-key={row.key}
                                           data-size-id={sz.id}
                                           aria-label={`${row.productCode} ${row.color} ${row.fit} ${sz.name} 数量`}
-                                          className={`nj-mx-qty-input ${invalid || showQtyBubble || cellHint?.tone === 'danger' ? 'is-invalid' : cellHint?.tone === 'warning' ? 'is-warn' : ''}${cellMeta?.warning && !invalid && !showQtyBubble && !cellHint ? ' is-warning' : ''}${isNegative ? ' is-negative' : ''}`}
+                                          className={`nj-mx-qty-input ${invalid || showQtyBubble || cellHint?.tone === 'danger' ? 'is-invalid' : cellHint?.tone === 'warning' ? 'is-warn' : ''}${cellMeta?.cellTone && !invalid && !showQtyBubble && !cellHint ? ` is-${cellMeta.cellTone}` : cellMeta?.warning && !invalid && !showQtyBubble && !cellHint ? ' is-warning' : ''}${isNegative ? ' is-negative' : ''}`}
                                           value={raw}
                                           disabled={disabled}
                                           onFocus={() => setFocusedQtyKey(cellKey)}
@@ -497,6 +499,13 @@ export function UiSizeMatrix({
                                         >
                                           {cellHint.text}
                                         </span>
+                                      </div>
+                                    ) : cellMeta?.hint ? (
+                                      <div className="nj-mx-ro-meta">
+                                        <span className={`${(displayText || (trimmed && trimmed !== '0' && trimmed !== '-0')) ? 'nj-mx-qty-val' : 'nj-mx-qty-zero'}${isNegative ? ' is-negative' : ''}`}>
+                                          {displayText || (trimmed && trimmed !== '0' && trimmed !== '-0' ? trimmed : '')}
+                                        </span>
+                                        <span className={`nj-mx-size-hint${cellMeta.hintTone && cellMeta.hintTone !== 'default' ? ` is-${cellMeta.hintTone}` : ''}`}>{cellMeta.hint}</span>
                                       </div>
                                     ) : (
                                       <span className={`${(displayText || (trimmed && trimmed !== '0' && trimmed !== '-0')) ? 'nj-mx-qty-val' : 'nj-mx-qty-zero'}${isNegative ? ' is-negative' : ''}`}>

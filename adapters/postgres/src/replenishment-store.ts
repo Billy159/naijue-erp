@@ -49,10 +49,10 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       return res.rows.map(r => ({ hallId: String(r.hall_id), hallName: String(r.hall_name), defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null, staffNames: Array.isArray(r.staff_names) ? r.staff_names.map(String).filter(Boolean) : [] }));
     });
   }
-  async searchProductStock(queryText: string, limit = 12): Promise<readonly ReplenishmentProductStockDto[]> {
+  async searchProductStock(queryText: string, limit = 12, excludeHallId?: string | null): Promise<readonly ReplenishmentProductStockDto[]> {
     const q = queryText.trim(); if (!q) return [];
     const safeLimit = Math.min(20, Math.max(1, limit));
-    return this.cachedRead("rep:stock", `${q}:${safeLimit}`, async runQ => {
+    return this.cachedRead("rep:stock", `${q}:${safeLimit}:${excludeHallId ?? ""}`, async runQ => {
     const prodRes = await runQ(
       `WITH barcode_hits AS (
          SELECT DISTINCT s.product_id
@@ -132,7 +132,9 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
              THEN NULL
            WHEN naijue_erp.standard_inventory_key_proof(sw.id,s.id)->>'state'='EXPLICIT_ZERO' THEN 0
            ELSE NULL
-         END AS stock
+                   END AS stock,
+          COALESCE((SELECT SUM(ib2.quantity) FROM naijue_erp.inventory_balance ib2 JOIN naijue_erp.warehouse w ON w.id=ib2.warehouse_id AND w.enabled=true JOIN naijue_erp.hall h ON h.id=w.hall_id AND h.enabled=true WHERE ib2.sku_id=s.id AND ib2.quantity>0 AND (sw.id IS NULL OR w.id<>sw.id) AND ($2::uuid IS NULL OR w.hall_id<>$2::uuid)),0) AS other_stock,
+          (SELECT COUNT(DISTINCT w.hall_id) FROM naijue_erp.inventory_balance ib2 JOIN naijue_erp.warehouse w ON w.id=ib2.warehouse_id AND w.enabled=true JOIN naijue_erp.hall h ON h.id=w.hall_id AND h.enabled=true WHERE ib2.sku_id=s.id AND ib2.quantity>0 AND (sw.id IS NULL OR w.id<>sw.id) AND ($2::uuid IS NULL OR w.hall_id<>$2::uuid)) AS other_store_count
        FROM naijue_erp.sku s
        CROSS JOIN src_wh sw
        JOIN naijue_erp.product p ON p.id=s.product_id
@@ -144,20 +146,21 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
        WHERE s.product_id=ANY($1::uuid[]) AND s.enabled=true AND col.enabled=true AND col.deleted_at IS NULL
          AND (s.fit_id IS NULL OR (fit.enabled=true AND fit.deleted_at IS NULL))
        ORDER BY col.name ASC,fit.name ASC NULLS FIRST,display_order ASC,sz.name ASC`,
-      [prodIds],
+      [prodIds, excludeHallId ?? null],
     );
-    const byP = new Map<string, Map<string, { colorName: string; fitName: string | null; sizes: { skuId: string; sizeName: string; displayOrder: number; stock: string | null }[] }>>();
+    const byP = new Map<string, Map<string, { colorName: string; fitName: string | null; sizes: { skuId: string; sizeName: string; displayOrder: number; stock: string | null; otherStock: string; otherStoreCount: number }[] }>>();
     for (const r of skuRes.rows) {
       const pid = String(r.product_id), cn = String(r.color_name), fn = r.fit_name ? String(r.fit_name) : null, ck = `${cn}|${fn ?? ""}`;
       if (!byP.has(pid)) byP.set(pid, new Map());
       const cm = byP.get(pid)!; if (!cm.has(ck)) cm.set(ck, { colorName: cn, fitName: fn, sizes: [] });
-      cm.get(ck)!.sizes.push({ skuId: String(r.sku_id), sizeName: String(r.size_name), displayOrder: Number(r.display_order), stock: r.stock === null || r.stock === undefined ? null : String(r.stock) });
+      cm.get(ck)!.sizes.push({ skuId: String(r.sku_id), sizeName: String(r.size_name), displayOrder: Number(r.display_order), stock: r.stock === null || r.stock === undefined ? null : String(r.stock), otherStock: String(r.other_stock ?? "0"), otherStoreCount: Number(r.other_store_count ?? 0) });
     }
     return prodRes.rows.map(p => {
       const pid = String(p.id), colors: ReplenishmentProductStockColorDto[] = [...(byP.get(pid)?.values() ?? [])];
       const allSizes = colors.flatMap(c => c.sizes);
       const totalStock = !allSizes.length || allSizes.some(sz => sz.stock === null) ? null : allSizes.reduce((s, sz) => s + BigInt(sz.stock!), 0n).toString();
-      return { productId: pid, productCode: String(p.product_code), productName: String(p.name), categoryName: p.category_name ? String(p.category_name) : null, totalStock, colors };
+      const totalOtherStock = !allSizes.length ? null : allSizes.reduce((s, sz) => s + BigInt(sz.otherStock ?? "0"), 0n).toString();
+       return { productId: pid, productCode: String(p.product_code), productName: String(p.name), categoryName: p.category_name ? String(p.category_name) : null, totalStock, totalOtherStock, colors };
     });
     });
   }
@@ -293,9 +296,42 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         if (!list.includes(sname)) list.push(sname);
       }
     }
+    const otherBySku = new Map<string, { total: bigint; halls: Set<string>; stores: { warehouseId: string; warehouseName: string; hallId: string; hallName: string; quantity: string }[] }>();
+    if (restrictHallId === null && lr.rows.length) {
+      const skuIds = [...new Set(lr.rows.map(l => String(l.sku_id)))];
+      const or = await this.query(
+        `SELECT ib.sku_id,w.id AS warehouse_id,w.name AS warehouse_name,h.id AS hall_id,h.name AS hall_name,ib.quantity
+         FROM naijue_erp.inventory_balance ib
+         JOIN naijue_erp.warehouse w ON w.id=ib.warehouse_id AND w.enabled=true
+         JOIN naijue_erp.hall h ON h.id=w.hall_id AND h.enabled=true
+         WHERE ib.sku_id=ANY($1::uuid[]) AND ib.quantity>0
+           AND ($2::uuid IS NULL OR w.id<>$2::uuid)
+           AND w.hall_id<>$3::uuid
+         ORDER BY ib.quantity DESC,w.name ASC`,
+        [skuIds, cfg.sourceWarehouseId, String(r.hall_id)],
+      );
+      for (const row of or.rows) {
+        const sid = String(row.sku_id), hid = String(row.hall_id), qStr = String(row.quantity);
+        let acc = otherBySku.get(sid);
+        if (!acc) { acc = { total: 0n, halls: new Set(), stores: [] }; otherBySku.set(sid, acc); }
+        acc.total += BigInt(qStr);
+        acc.halls.add(hid);
+        acc.stores.push({ warehouseId: String(row.warehouse_id), warehouseName: String(row.warehouse_name), hallId: hid, hallName: String(row.hall_name), quantity: qStr });
+      }
+    }
     const lines: ReplenishmentLineDto[] = lr.rows.map(l => {
-      const pid = String(l.product_id), sgSizes = sizesByProd.get(pid);
-      return { id: String(l.id), lineNo: Number(l.line_no), skuId: String(l.sku_id), productId: pid, quantity: Number(l.quantity), productCode: String(l.product_code_snapshot), productName: String(l.product_name_snapshot), categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null, colorName: String(l.color_name_snapshot), fitName: l.fit_name_snapshot ? String(l.fit_name_snapshot) : null, sizeName: String(l.size_name_snapshot), sourceStock: l.source_stock === null || l.source_stock === undefined ? null : String(l.source_stock), ...(sgSizes?.length ? { sizeGroupSizes: sgSizes } : {}) };
+      const pid = String(l.product_id), sid = String(l.sku_id), sgSizes = sizesByProd.get(pid);
+      const other = restrictHallId === null ? otherBySku.get(sid) : undefined;
+      return {
+        id: String(l.id), lineNo: Number(l.line_no), skuId: sid, productId: pid, quantity: Number(l.quantity),
+        productCode: String(l.product_code_snapshot), productName: String(l.product_name_snapshot),
+        categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null,
+        colorName: String(l.color_name_snapshot), fitName: l.fit_name_snapshot ? String(l.fit_name_snapshot) : null,
+        sizeName: String(l.size_name_snapshot),
+        sourceStock: l.source_stock === null || l.source_stock === undefined ? null : String(l.source_stock),
+        ...(restrictHallId === null ? { otherStock: other ? other.total.toString() : "0", otherStoreCount: other ? other.halls.size : 0, ...(other?.stores.length ? { otherStores: other.stores } : {}) } : {}),
+        ...(sgSizes?.length ? { sizeGroupSizes: sgSizes } : {}),
+      };
     });
     const st = String(r.status) as ReplenishmentOrderDetailDto["status"], ps = String(r.print_status) as ReplenishmentOrderDetailDto["printStatus"], readyAt = toIso(r.print_ready_at), nowMs = new Date(this.now()).getTime();
     const printClaimed = hasPrintClaim(r, nowMs);

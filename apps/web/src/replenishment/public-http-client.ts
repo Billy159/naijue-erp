@@ -89,9 +89,9 @@ export function createPublicReplenishmentClient(token: string) {
   };
   return Object.freeze({
     listStores: () => reqWithPrefetch<{ readonly stores: readonly ReplenishmentStoreOption[] }>('/stores', 'stores'),
-    searchProductStock: (q: string, signal?: AbortSignal) =>
+    searchProductStock: (q: string, signal?: AbortSignal, hallId?: string | null) =>
       req<{ readonly items: readonly ReplenishmentProductStockDto[] }>(
-        `/product-stock?q=${encodeURIComponent(q)}`,
+        `/product-stock?q=${encodeURIComponent(q)}${hallId ? `&hallId=${encodeURIComponent(hallId)}` : ''}`,
         signal ? { signal } : undefined,
       ),
     listOrders: (hallId: string) =>

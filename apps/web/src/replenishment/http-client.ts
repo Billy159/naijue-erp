@@ -30,7 +30,7 @@ export function createReplenishmentHttpClient(options: HttpQueryOptions) {
   return Object.freeze({
     reminders: (signal: AbortSignal) => get<{ pending: number; unprinted: number }>('/replenishment/reminders', signal),
     listStores: (signal?: AbortSignal) => get<{ readonly stores: readonly ReplenishmentStoreOption[] }>('/replenishment/stores', signal),
-    searchProductStock: (q: string, signal?: AbortSignal) => get<{ readonly items: readonly ReplenishmentProductStockDto[] }>(`/replenishment/product-stock?q=${encodeURIComponent(q)}`, signal),
+    searchProductStock: (q: string, signal?: AbortSignal, hallId?: string | null) => get<{ readonly items: readonly ReplenishmentProductStockDto[] }>(`/replenishment/product-stock?q=${encodeURIComponent(q)}${hallId ? `&hallId=${encodeURIComponent(hallId)}` : ''}`, signal),
     listOrders: (f: ReplenishmentListFilter, signal?: AbortSignal) => {
       const qs = new URLSearchParams();
       if (f.startDate) qs.set('startDate', f.startDate); if (f.endDate) qs.set('endDate', f.endDate);

@@ -68,7 +68,7 @@ const REPLENISH_MOBILE_INSTANT_SHELL =
   + '<div class="mrp-native-select-wrap"><select id="mrp-staff-select" aria-label="选择营业员" class="mrp-native-select is-placeholder" required disabled><option value="">请选择营业员</option></select></div></div>'
   + '</div></div>'
   + '<div class="mrp-card"><div class="mrp-search-row">'
-  + '<div class="mrp-search-wrap"><div class="mrp-input-wrap"><input id="mrp-search-input" type="text" autocomplete="off" aria-label="搜索货号" class="mrp-input" placeholder="输入货号查多立方库存"></div></div>'
+  + '<div class="mrp-search-wrap"><div class="mrp-input-wrap"><input id="mrp-search-input" type="text" autocomplete="off" aria-label="搜索货号" class="mrp-input" placeholder="输入货号或品名查库存"></div></div>'
   + '<button type="button" class="mrp-btn mrp-btn--secondary" disabled>扫吊牌</button>'
   + '</div></div>'
   + '<div class="mrp-card mrp-card--flush"><div class="mrp-cart-head"><strong>已添加补货</strong><span class="mrp-cart-summary">0 款 · 0 件</span></div><div class="mrp-cart-empty">暂未添加商品</div></div>'

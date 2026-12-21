@@ -23,7 +23,6 @@ import {
 import { groupRetouchedImages } from '../transfer/adapters.ts';
 import {
   buildEditorMatrixSections,
-  countOverStockSizes,
   DEFAULT_EMPTY_SIZES,
   editorRowIdentity,
   formatStockSummaryAttributes,
@@ -31,6 +30,7 @@ import {
   mergeColorRow,
   removeErpPendingCreate,
   saveErpPendingCreate,
+  summarizeEditorStockStatus,
   type ReplenishEditorRow,
   type ReplenishRoleCapabilities,
 } from './model.ts';
@@ -92,7 +92,7 @@ export function ReplenishCreateDrawerV2(p: {
   const visibleSkus = useMemo(() => new Set(rows.flatMap(r => r.sizes.map(s => s.skuId))), [rows]);
   const totalQty = useMemo(() => Object.entries(qtyBySku).reduce((a, [id, q]) => a + (visibleSkus.has(id) ? q : 0), 0), [qtyBySku, visibleSkus]);
   const styleCount = useMemo(() => new Set(rows.filter(r => r.sizes.some(s => (qtyBySku[s.skuId] ?? 0) > 0)).map(r => r.productId)).size, [rows, qtyBySku]);
-  const overStockCount = useMemo(() => countOverStockSizes(rows, qtyBySku), [rows, qtyBySku]);
+  const stockStatus = useMemo(() => summarizeEditorStockStatus(rows, qtyBySku), [rows, qtyBySku]);
   const isDirty = rows.length > 0 || note.trim().length > 0 || pendingSubmit;
 
   useEffect(() => { p.onGuardStateChange?.({ dirty: isDirty, writing: submitting || pendingSubmit }); }, [isDirty, submitting, pendingSubmit, p.onGuardStateChange]);
@@ -120,7 +120,7 @@ export function ReplenishCreateDrawerV2(p: {
     const missingCodes = [...new Set(rows.filter(r => !productCacheRef.current.has(r.productId)).map(r => r.productCode))];
     if (!missingCodes.length || prefillLoading) return;
     let cancelled = false;
-    void Promise.allSettled(missingCodes.map(c => p.client.searchProductStock(c, p.scope.signal))).then(rs => {
+    void Promise.allSettled(missingCodes.map(c => p.client.searchProductStock(c, p.scope.signal, hallId))).then(rs => {
       if (p.scope.signal.aborted || cancelled) return;
       let changed = false;
       for (const r of rs) if (r.status === 'fulfilled') for (const pr of r.value.items) { productCacheRef.current.set(pr.productId, pr); changed = true; }
@@ -142,7 +142,7 @@ export function ReplenishCreateDrawerV2(p: {
     }
     setQtyBySku(init); setRows([...baseMap.values()]);
     const codes = [...new Set(p.initialPrefill.lines.map(l => l.productCode))]; let cancelled = false;
-    void Promise.allSettled(codes.map(c => p.client.searchProductStock(c, p.scope.signal))).then(rs => {
+    void Promise.allSettled(codes.map(c => p.client.searchProductStock(c, p.scope.signal, hallId))).then(rs => {
       if (p.scope.signal.aborted || cancelled) return;
       const skuCatalog = new Map<string, { pr: ReplenishmentProductStockDto; col: ReplenishmentProductStockColorDto }>();
       for (const r of rs) if (r.status === 'fulfilled') for (const pr of r.value.items) { productCacheRef.current.set(pr.productId, pr); for (const col of pr.colors) for (const s of col.sizes) skuCatalog.set(s.skuId, { pr, col }); }
@@ -155,7 +155,7 @@ export function ReplenishCreateDrawerV2(p: {
           const hit = skuCatalog.get(l.skuId), same = hit && hit.pr.productId === l.productId && hit.col.colorName === l.colorName && hit.col.fitName === l.fitName && hit.col.sizes.some(s => s.skuId === l.skuId && s.sizeName === l.sizeName);
           if (same) {
             const k = `${hit.pr.productId}|${hit.col.colorName}|${hit.col.fitName ?? ''}`, prev = rebuilt.get(k), nextSz = prev ? [...prev.sizes] : [];
-            for (const s of hit.col.sizes) { const il = initBySku.get(s.skuId); if ((!il || (curSkus.has(s.skuId) && il.productId === hit.pr.productId && il.colorName === hit.col.colorName && il.fitName === hit.col.fitName && il.sizeName === s.sizeName)) && !nextSz.some(x => x.skuId === s.skuId)) nextSz.push({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }); }
+            for (const s of hit.col.sizes) { const il = initBySku.get(s.skuId); if ((!il || (curSkus.has(s.skuId) && il.productId === hit.pr.productId && il.colorName === hit.col.colorName && il.fitName === hit.col.fitName && il.sizeName === s.sizeName)) && !nextSz.some(x => x.skuId === s.skuId)) nextSz.push({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock, otherStock: s.otherStock ?? '0', otherStoreCount: s.otherStoreCount ?? 0 }); }
             rebuilt.set(k, { productId: hit.pr.productId, productCode: hit.pr.productCode, productName: hit.pr.productName, colorName: hit.col.colorName, fitName: hit.col.fitName, sizes: nextSz });
           } else {
             const k = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
@@ -182,7 +182,7 @@ export function ReplenishCreateDrawerV2(p: {
     const now = Date.now(), last = specRefreshTsRef.current.get(productId) ?? 0;
     if (productCacheRef.current.has(productId) && now - last < 4000) return;
     specRefreshTsRef.current.set(productId, now);
-    void p.client.searchProductStock(productCode, p.scope.signal).then(res => {
+    void p.client.searchProductStock(productCode, p.scope.signal, hallId).then(res => {
       if (p.scope.signal.aborted) return;
       for (const pr of res.items) productCacheRef.current.set(pr.productId, pr);
       if (!res.items.some(pr => pr.productId === productId)) productCacheRef.current.delete(productId);
@@ -206,7 +206,7 @@ export function ReplenishCreateDrawerV2(p: {
   const searchProductsPage = useCallback(async (term: string, _page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
     try {
-      const res = await p.client.searchProductStock(term, signal);
+      const res = await p.client.searchProductStock(term, signal, hallId);
       if (signal.aborted) return { ids: [], hasMore: false };
       for (const pr of res.items) productCacheRef.current.set(pr.productId, pr);
       setPickerMap(prev => {
@@ -301,7 +301,7 @@ export function ReplenishCreateDrawerV2(p: {
     const choice = pickerMap.get(productId);
     if (!choice?.styleCode) return null;
     try {
-      const res = await p.client.searchProductStock(choice.styleCode, p.scope.signal);
+      const res = await p.client.searchProductStock(choice.styleCode, p.scope.signal, hallId);
       if (p.scope.signal.aborted) return null;
       for (const pr of res.items) productCacheRef.current.set(pr.productId, pr);
       setCacheTick(t => t + 1);
@@ -375,7 +375,7 @@ export function ReplenishCreateDrawerV2(p: {
     const r0 = rowsRef.current.find(row => editorRowIdentity(row) === rowKey);
     if (!r0 || submitLockedRef.current || specSwitchingRef.current) return;
     specSwitchingRef.current = true; setSpecSwitching(true);
-    void p.client.searchProductStock(r0.productCode, p.scope.signal).then(res => {
+    void p.client.searchProductStock(r0.productCode, p.scope.signal, hallId).then(res => {
       if (p.scope.signal.aborted || submitLockedRef.current) return;
       for (const item of res.items) productCacheRef.current.set(item.productId, item);
       const pr = res.items.find(item => item.productId === r0.productId);
@@ -517,9 +517,10 @@ export function ReplenishCreateDrawerV2(p: {
             <div className="td-footer-left">
               <strong className="td-footer-total">共 {styleCount} 款 · 合计 {totalQty} 件</strong>
             </div>
-            {overStockCount > 0 ? (
-              <div className="td-footer-right">
-                <span className="rp-footer-hint rp-footer-hint--warning">有 {overStockCount} 个尺码超总仓余量</span>
+            {(stockStatus.transferCount > 0 || stockStatus.overCount > 0) ? (
+              <div className="td-footer-right rp-footer-hints">
+                {stockStatus.transferCount > 0 ? <span className="rp-footer-hint rp-footer-hint--transfer">有 {stockStatus.transferCount} 个尺码需外厅调货</span> : null}
+                {stockStatus.overCount > 0 ? <span className="rp-footer-hint rp-footer-hint--danger">有 {stockStatus.overCount} 个尺码超全公司余量</span> : null}
               </div>
             ) : null}
           </div>
@@ -554,6 +555,11 @@ export function ReplenishCreateDrawerV2(p: {
             <UiAlertBar tone="warning" label="待确认提交结果">上次提交未收到服务器回复，请点击右上角「重试确认提交」核实结果。</UiAlertBar>
           ) : null}
           {notice ? <UiAlertBar tone={notice.tone} label={notice.tone === 'danger' ? '请检查' : '提示'} onClose={() => setNotice(null)}>{notice.text}</UiAlertBar> : null}
+          {stockStatus.transferTips.length > 0 ? (
+            <UiAlertBar tone="info" label="外厅调货">
+              以下尺码多立方总仓不足，需从其他门店调货：{stockStatus.transferTips.join('；')}，发货可能稍慢。
+            </UiAlertBar>
+          ) : null}
         </div>
 
         <div className="td-stage">

@@ -147,7 +147,7 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       return true;
     };
     app.get("/replenishment/stores", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const stores = await store.listStores(); return { stores: a.role === "SALESPERSON" ? stores.filter(s => s.hallId === a.hallId) : stores }; });
-    app.get("/replenishment/product-stock", async (req, reply) => { if (!(await reqActor(req, reply))) return; return { items: await store.searchProductStock(String((req.query as { q?: string }).q ?? ""), 12) }; });
+    app.get("/replenishment/product-stock", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const q = req.query as { q?: string; hallId?: string }; const hallId = a.role === "SALESPERSON" ? a.hallId : optUuid(q.hallId, "INVALID_STORE", "门店标识格式无效"); return { items: await store.searchProductStock(String(q.q ?? ""), 12, hallId) }; });
     app.get("/replenishment/reminders", async (req, reply) => {
       if (!(await reqWh(req, reply))) return;
       return store.getReminders();
@@ -203,7 +203,7 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
     app.get("/replenishment/config", async (req, reply) => { if (!(await reqWh(req, reply))) return; return { config: pubConfig(await store.getConfig()) }; });
     app.post("/replenishment/config", async (req, reply) => { if (!(await reqWh(req, reply))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; return { config: pubConfig(await store.updateConfig({ ...(typeof b.bufferMinutes === "number" ? { bufferMinutes: b.bufferMinutes } : {}), ...(typeof b.sfSenderPhoneLast4 === "string" ? { sfSenderPhoneLast4: b.sfSenderPhoneLast4 } : {}) })) }; });
     app.get("/replenishment/public/:token/stores", async (req, reply) => { if (!(await reqPub(req, reply))) return; return { stores: await store.listStores() }; });
-    app.get("/replenishment/public/:token/product-stock", async (req, reply) => { if (!(await reqPub(req, reply))) return; return { items: await store.searchProductStock(String((req.query as { q?: string }).q ?? ""), 10) }; });
+    app.get("/replenishment/public/:token/product-stock", async (req, reply) => { if (!(await reqPub(req, reply))) return; const q = req.query as { q?: string; hallId?: string }; const hallId = optUuid(q.hallId, "INVALID_STORE", "门店标识格式无效"); return { items: await store.searchProductStock(String(q.q ?? ""), 10, hallId) }; });
     app.get("/replenishment/public/:token/orders", async (req, reply) => { if (!(await reqPub(req, reply))) return; const h = optUuid((req.query as { hallId?: string })?.hallId, "INVALID_STORE", "门店标识格式无效"); return h ? store.listOrders({ hallId: h, page: 1, pageSize: 20 }, h) : { items: [], totalCount: 0, totalQuantity: 0, page: 1, pageSize: 20 }; });
     app.get("/replenishment/public/:token/orders/:id", async (req, reply) => {
       if (!(await reqPub(req, reply))) return;

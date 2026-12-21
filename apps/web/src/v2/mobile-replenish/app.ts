@@ -100,7 +100,7 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, ..
   for (const c of children) if (c !== null && c !== undefined && c !== false) node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
   return node;
 }
-function makeAlert(tone: 'warning' | 'danger', label: string, bodyNodes: readonly ChildNodeLike[], actionBtn?: HTMLButtonElement): HTMLDivElement {
+function makeAlert(tone: 'warning' | 'danger' | 'transfer', label: string, bodyNodes: readonly ChildNodeLike[], actionBtn?: HTMLButtonElement): HTMLDivElement {
   const bar = h('div', `mrp-alert mrp-alert--${tone}`, h('div', 'mrp-alert-main', h('span', 'mrp-alert-label', label), ...bodyNodes));
   if (actionBtn) bar.appendChild(h('div', 'mrp-alert-actions', actionBtn));
   return bar;
@@ -202,7 +202,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
 
   const searchInput = h('input', 'mrp-input');
   searchInput.id = 'mrp-search-input'; searchInput.type = 'text'; searchInput.autocomplete = 'off';
-  searchInput.setAttribute('aria-label', '搜索货号'); searchInput.placeholder = '输入货号查多立方库存'; searchInput.value = search;
+  searchInput.setAttribute('aria-label', '搜索货号'); searchInput.placeholder = '输入货号或品名查库存'; searchInput.value = search;
   const searchClearBtn = h('button', 'mrp-input-clear', '×');
   searchClearBtn.type = 'button'; searchClearBtn.setAttribute('aria-label', '清空搜索'); searchClearBtn.hidden = !search;
   const scanBtn = h('button', 'mrp-btn mrp-btn--secondary', '扫吊牌');
@@ -313,7 +313,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     for (const pr of suggestions) {
       const opt = h('button', 'mrp-search-option',
         h('span', 'mrp-search-main', h('strong', 'mrp-search-code', pr.productCode), h('span', 'mrp-search-name', pr.productName)),
-        h('span', `mrp-search-stock${pr.totalStock === null ? ' is-unknown' : ''}`, `余 ${pr.totalStock === null ? '—' : pr.totalStock}`),
+        h('span', `mrp-search-stock${pr.totalStock === null ? ' is-unknown' : BigInt(pr.totalStock) === 0n && BigInt(pr.totalOtherStock ?? '0') > 0n ? ' is-other' : ''}`, pr.totalStock === null ? '余 —' : BigInt(pr.totalStock) > 0n ? `余 ${pr.totalStock}` : BigInt(pr.totalOtherStock ?? '0') > 0n ? `外厅 ${pr.totalOtherStock}` : '余 0'),
       );
       opt.type = 'button'; opt.setAttribute('role', 'option');
       opt.addEventListener('click', () => pickProd(pr));
@@ -338,13 +338,17 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
       colorRow.appendChild(btn);
     }
     const sizeGrid = h('div', 'mrp-size-grid'), colorLbl = colorLabelOf(colorObj);
-    let hasOver = false;
+    const transferTips: string[] = [], overSizes: string[] = [];
     for (const sz of colorObj.sizes) {
       const q = cart[sz.skuId]?.quantity ?? 0, stockNum = parseStockBigInt(sz.stock);
-      const over = q > 0 && stockNum !== null && BigInt(q) > stockNum;
-      if (over) hasOver = true;
-      const isZero = stockNum !== null && stockNum <= 0n;
-      const cell = h('div', `mrp-size-cell${q > 0 ? (over ? ' is-over' : ' is-picked') : ''}`);
+      const otherNum = parseStockBigInt(sz.otherStock ?? '0') ?? 0n;
+      const otherStoreCnt = sz.otherStoreCount ?? 0;
+      const qBig = BigInt(q);
+      const isTransfer = q > 0 && stockNum !== null && qBig > stockNum && qBig <= stockNum + otherNum;
+      const isOver = q > 0 && stockNum !== null && qBig > stockNum + otherNum;
+      if (isTransfer) transferTips.push(`${sz.sizeName}（外厅 ${otherNum.toString()} 件${otherStoreCnt > 0 ? `·${otherStoreCnt} 家店` : ''}）`);
+      if (isOver) overSizes.push(sz.sizeName);
+      const cell = h('div', `mrp-size-cell${q > 0 ? (isOver ? ' is-over' : isTransfer ? ' is-transfer' : ' is-picked') : ''}`);
       cell.addEventListener('click', () => tap(pr, colorLbl, sz, 1));
       if (q > 0) {
         const minusBtn = h('button', 'mrp-size-minus', h('span', '', '−'));
@@ -352,12 +356,15 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
         minusBtn.addEventListener('click', e => { e.stopPropagation(); tap(pr, colorLbl, sz, -1); });
         cell.appendChild(minusBtn);
       }
-      cell.append(h('div', 'mrp-size-name', sz.sizeName), h('div', `mrp-size-stock${isZero ? ' is-zero' : ''}`, `余${sz.stock === null ? '—' : sz.stock}`));
+      const stockCls = stockNum === null ? ' is-zero' : stockNum > 0n ? '' : otherNum > 0n ? ' is-other' : ' is-zero';
+      const stockTxt = stockNum === null ? '余—' : stockNum > 0n ? `余${stockNum.toString()}` : otherNum > 0n ? `外厅${otherNum.toString()}` : '余0';
+      cell.append(h('div', 'mrp-size-name', sz.sizeName), h('div', `mrp-size-stock${stockCls}`, stockTxt));
       if (q > 0) cell.appendChild(h('span', 'mrp-size-badge', `×${q}`));
       sizeGrid.appendChild(cell);
     }
     const nodes: Node[] = [head, colorRow, sizeGrid];
-    if (hasOver) nodes.push(makeAlert('warning', '提醒', ['含超多立方总仓余量尺码']));
+    if (transferTips.length) nodes.push(makeAlert('transfer', '调货', [`总仓不足，需外厅调货：${transferTips.join('；')}，发货可能稍慢`]));
+    if (overSizes.length) nodes.push(makeAlert('danger', '不足', [`${overSizes.join('、')} 超出总仓及外厅可用库存`]));
     activeProdEl.replaceChildren(...nodes);
   };
 
@@ -580,18 +587,18 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     window.clearTimeout(searchTimer); searchAbort?.abort();
     const seq = ++searchSeq, q = v.trim();
     if (!q) { suggestions = []; renderSuggestions(); return; }
-    const key = q.toUpperCase(), now = Date.now(), exact = searchCache.get(key);
+    const qUpper = q.toUpperCase(), key = `${hallId}:${qUpper}`, now = Date.now(), exact = searchCache.get(key);
     if (exact && now - exact.ts < SEARCH_CACHE_TTL_MS) { suggestions = exact.items; renderSuggestions(); return; }
-    for (let len = key.length - 1; len >= 1; len--) {
-      const hit = searchCache.get(key.slice(0, len));
+    for (let len = qUpper.length - 1; len >= 1; len--) {
+      const hit = searchCache.get(`${hallId}:${qUpper.slice(0, len)}`);
       if (!hit || now - hit.ts >= SEARCH_CACHE_TTL_MS) continue;
-      const narrowed = hit.items.filter(pr => pr.productCode.toUpperCase().includes(key) || pr.productName.toUpperCase().includes(key));
+      const narrowed = hit.items.filter(pr => pr.productCode.toUpperCase().includes(qUpper) || pr.productName.toUpperCase().includes(qUpper));
       if (narrowed.length > 0) { suggestions = narrowed; renderSuggestions(); }
       break;
     }
     searchTimer = window.setTimeout(() => {
       const ctrl = new AbortController(); searchAbort = ctrl;
-      void client.searchProductStock(q, ctrl.signal).then(r => {
+      void client.searchProductStock(q, ctrl.signal, hallId).then(r => {
         if (destroyed || searchSeq !== seq || ctrl.signal.aborted) return;
         if (searchCache.size >= 120) { const oldest = searchCache.keys().next().value; if (oldest !== undefined) searchCache.delete(oldest); }
         searchCache.set(key, { items: r.items, complete: r.items.length < SEARCH_PAGE_LIMIT, ts: Date.now() });
@@ -604,7 +611,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     const code = raw.trim(); if (!code) return;
     stopCamera();
     try {
-      const r = await client.searchProductStock(code);
+      const r = await client.searchProductStock(code, undefined, hallId);
       if (destroyed) return;
       if (r.items[0]) { pickProd(r.items[0]); showToast(`已识别 ${r.items[0].productCode}`, 'success'); }
       else { search = code; searchInput.value = code; searchClearBtn.hidden = false; showToast(`已扫出条码 ${code}，未匹配到启用款号`, 'warning'); }
@@ -765,9 +772,20 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
 
   const handleHallChange = (nextHallId: string) => {
     if (formLocked()) return;
+    searchCache.clear();
     hallId = nextHallId;
     authorName = ''; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, '');
     rotateSubmitKey(); syncStoreAndStaff(); loadOrders(nextHallId);
+    if (activeProduct) {
+      const curProdId = activeProduct.productId, curCode = activeProduct.productCode;
+      void client.searchProductStock(curCode, undefined, nextHallId).then(r => {
+        if (destroyed || hallId !== nextHallId || activeProduct?.productId !== curProdId) return;
+        const fresh = r.items.find(it => it.productId === curProdId);
+        if (fresh) { activeProduct = fresh; renderActiveProduct(); }
+      }, () => {});
+    } else if (search.trim()) {
+      onSearch(search);
+    }
   };
 
   formTabBtn.addEventListener('click', () => { if (busy || subTab === 'form') return; subTab = 'form'; renderTabs(); if (hallId) loadOrders(hallId); });

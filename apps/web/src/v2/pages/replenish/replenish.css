@@ -99,3 +99,22 @@
 .rp-prod-copy-icon:focus-visible { outline: 2px solid var(--nj-color-primary); outline-offset: 1px; }
 .rp-prod-skel-head { display: flex; justify-content: space-between; gap: 12px; }
 .rp-prod-error { padding: 20px 0; }
+
+/* 外厅调货提示与仓库端外厅货源参考 */
+.rp-footer-hints { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.rp-footer-hint--transfer { color: var(--nj-color-success-text); font-weight: var(--nj-font-weight-medium); }
+.rp-footer-hint--danger { color: var(--nj-color-error-text); font-weight: var(--nj-font-weight-medium); }
+.rp-transfer-ref { margin-top: 12px; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); overflow: hidden; background: var(--nj-color-surface); }
+.rp-transfer-ref-head { padding: 7px 12px; background: var(--nj-color-surface-header); border-bottom: 1px solid var(--nj-color-border); display: flex; justify-content: space-between; align-items: center; font-size: var(--nj-font-size-small); color: var(--nj-color-text); }
+.rp-transfer-ref-head > span { color: var(--nj-color-text-muted); font-variant-numeric: tabular-nums; }
+.rp-transfer-ref-body { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; font-size: var(--nj-font-size-small); }
+.rp-transfer-ref-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px dashed var(--nj-color-border); }
+.rp-transfer-ref-row:last-child { padding-bottom: 0; border-bottom: 0; }
+.rp-transfer-ref-meta { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: var(--nj-color-text); }
+.rp-transfer-ref-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.rp-transfer-ref-summary { color: var(--nj-color-success-text); font-variant-numeric: tabular-nums; }
+.rp-transfer-ref-summary.is-danger { color: var(--nj-color-error-text); }
+.rp-transfer-ref-stores { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.rp-transfer-store-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: var(--nj-radius-small); background: var(--nj-color-success-bg); border: 1px solid var(--nj-color-success-border); color: var(--nj-color-text); font-size: var(--nj-font-size-micro); font-variant-numeric: tabular-nums; }
+.rp-transfer-store-chip > strong { color: var(--nj-color-success-text); }
+.rp-transfer-ref-empty { color: var(--nj-color-text-muted); font-size: var(--nj-font-size-micro); }

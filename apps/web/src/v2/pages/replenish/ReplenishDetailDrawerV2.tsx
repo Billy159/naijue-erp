@@ -7,7 +7,7 @@ import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../r
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiActionMenu, UiAlertBar, UiButton, UiCellLink, UiDrawer, UiSizeMatrix, UiStatusTag } from '../../ui/index.ts';
-import { addErpRetryWithdraw, buildDetailMatrixSections, formatBufferCountdown, removeErpRetryWithdraw, type ReplenishRoleCapabilities } from './model.ts';
+import { addErpRetryWithdraw, buildDetailMatrixSections, collectDetailTransferRefs, formatBufferCountdown, removeErpRetryWithdraw, type ReplenishRoleCapabilities } from './model.ts';
 import { ReplenishDeleteConfirmModalV2, ReplenishLogisticsModalV2, ReplenishPrintModalV2, ReplenishRevertConfirmModalV2, ReplenishShipModalV2, ReplenishWithdrawConfirmModalV2 } from './ReplenishModalsV2.tsx';
 import { ReplenishProductSidePanelV2, type ReplenishViewedProductTarget } from './ReplenishProductSidePanelV2.tsx';
 
@@ -149,7 +149,8 @@ export function ReplenishDetailDrawerV2(p: {
     };
   }, [needsCountdown, order?.id, order?.printReadyAt, order?.canWithdraw, tick]);
 
-  const sections = useMemo(() => (order ? buildDetailMatrixSections(order.lines) : []), [order]);
+  const sections = useMemo(() => (order ? buildDetailMatrixSections(order.lines, !isSales) : []), [order, isSales]);
+  const transferRefs = useMemo(() => (order && !isSales ? collectDetailTransferRefs(order.lines) : []), [order, isSales]);
   const styleCount = useMemo(() => (order ? new Set(order.lines.map(l => l.productId)).size : 0), [order]);
 
   const handleWithdraw = async () => {
@@ -323,12 +324,17 @@ export function ReplenishDetailDrawerV2(p: {
                 </div>
               </div>
             </div>
-            {hasAlerts ? (
+            {hasAlerts || transferRefs.length > 0 ? (
               <div className="td-alerts">
                 {actionError ? <UiAlertBar tone="danger" label="提示" onClose={() => setActionError('')}>{actionError}</UiAlertBar> : null}
                 {isSales && canWithdraw ? (
                   <UiAlertBar tone="info" label="可撤回修改">
                     还剩 {countdown.longText} 可撤回重填。
+                  </UiAlertBar>
+                ) : null}
+                {!isSales && transferRefs.length > 0 ? (
+                  <UiAlertBar tone="info" label="外厅调货">
+                    本单有 {transferRefs.length} 个尺码多立方总仓余量不足（下方矩阵已高亮标出），可在明细下方直接查看有货外厅。
                   </UiAlertBar>
                 ) : null}
               </div>
@@ -348,6 +354,34 @@ export function ReplenishDetailDrawerV2(p: {
                   {...(viewProduct ? { activeRowKey: viewProduct.rowKey } : {})}
                   onViewProduct={row => setViewProduct(prev => (prev?.rowKey === row.key ? null : { rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName }))}
                 />
+                {!isSales && transferRefs.length > 0 ? (
+                  <div className="rp-transfer-ref">
+                    <div className="rp-transfer-ref-head">
+                      <strong>外厅调货参考（仅列出总仓不足项，不含已停用营业厅）</strong>
+                      <span>共 {transferRefs.length} 项</span>
+                    </div>
+                    <div className="rp-transfer-ref-body">
+                      {transferRefs.map(ref => (
+                        <div key={ref.key} className="rp-transfer-ref-row">
+                          <div className="rp-transfer-ref-meta">
+                            <strong className="rp-transfer-ref-code">{ref.productCode}</strong>
+                            <span>{ref.productName} · {ref.colorLabel} · <strong>{ref.sizeName}</strong></span>
+                            <span className={ref.insufficient ? 'rp-transfer-ref-summary is-danger' : 'rp-transfer-ref-summary'}>
+                              要 {ref.quantity} 件（总仓 {ref.sourceStock}，外厅 {ref.otherStock} 件{ref.otherStoreCount > 0 ? ` / ${ref.otherStoreCount} 家店` : ''}）
+                            </span>
+                          </div>
+                          <div className="rp-transfer-ref-stores">
+                            {ref.otherStores.length > 0 ? ref.otherStores.map(st => (
+                              <span key={st.warehouseName} className="rp-transfer-store-chip" title={st.warehouseName}>
+                                {st.shortName} <strong>{st.quantity}</strong>
+                              </span>
+                            )) : <span className="rp-transfer-ref-empty">暂无外厅正库存</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </div>
           </>

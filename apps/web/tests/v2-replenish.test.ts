@@ -12,6 +12,7 @@ import {
   buildDetailMatrixSections,
   buildEditorMatrixSections,
   buildOrderedStoreChoices,
+  collectDetailTransferRefs,
   countOverStockSizes,
   formatBufferCountdown,
   formatStockSummaryAttributes,
@@ -22,6 +23,7 @@ import {
   resolveReplenishCapabilities,
   saveMobilePendingCreate,
   shouldClearMobilePendingSubmit,
+  summarizeEditorStockStatus,
 } from '../src/v2/pages/replenish/model.ts';
 import { buildQrSvgMarkup, encodeQrMatrix } from '../src/v2/pages/replenish/qr-code.ts';
 import { ReplenishmentHttpError } from '../src/replenishment/http-client.ts';
@@ -256,7 +258,7 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   const prodHostSrc = fs.readFileSync(path.join(root, 'apps/web/build-production-host.mjs'), 'utf8');
   assert.ok(!prodHostSrc.includes('营业员（选填）') && !prodHostSrc.includes('不选（选填）') && prodHostSrc.includes('id="mrp-staff-select" aria-label="选择营业员"'), 'production instant mobile shell must require 营业员 selection');
   assert.ok(!mobileSrc.includes('mrp-native-select-caret'), 'mobile native <select> must not overlay a duplicate custom caret');
-  assert.ok(mobileSrc.includes('q > 0 && stockNum !== null && BigInt(q) > stockNum'), 'mobile overstock check must ignore zero-quantity negative-stock sizes');
+  assert.ok(mobileSrc.includes('q > 0 && stockNum !== null && qBig > stockNum'), 'mobile overstock check must ignore zero-quantity negative-stock sizes');
   assert.ok(mobileSrc.includes('staffNames') && mobileSrc.includes('handleHallChange'), 'mobile 营业员 picker must link to selected store staffNames');
   assert.ok(!mobileSrc.includes('修改补货件数') && !mobileSrc.includes('qtyEdit'), 'mobile must remove quantity edit modal in favor of pure tap +/-');
   assert.ok(mobileSrc.includes('searchCache') && mobileSrc.includes('AbortController') && !mobileSrc.includes('prefixHandledComplete'), 'mobile search must use optimistic prefix cache and AbortController without suppressing exact barcode lookup');
@@ -568,11 +570,11 @@ test('zero-framework mobile replenish app consumes HTML prefetch once, preserves
     optBtn.click();
     const cells = () => root.querySelectorAll<HTMLDivElement>('.mrp-size-cell');
     assert.equal(cells().length, 2);
-    assert.equal(root.textContent?.includes('含超多立方总仓余量尺码'), false, 'zero-qty negative-stock size must not trigger overstock warning');
+    assert.equal(root.textContent?.includes('超出总仓及外厅可用库存'), false, 'zero-qty negative-stock size must not trigger overstock warning');
     cells()[0]!.click();
-    assert.equal(root.textContent?.includes('含超多立方总仓余量尺码'), false, 'qty=1 <= stock=1 must not warn');
+    assert.equal(root.textContent?.includes('超出总仓及外厅可用库存'), false, 'qty=1 <= stock=1 must not warn');
     cells()[0]!.click();
-    assert.equal(root.textContent?.includes('含超多立方总仓余量尺码'), true, 'qty=2 > stock=1 must warn');
+    assert.equal(root.textContent?.includes('超出总仓及外厅可用库存'), true, 'qty=2 > stock=1 + other=0 must warn');
     assert.ok(root.querySelector('.mrp-footer-total')?.textContent?.includes('共 1 款 · 合计 2 件'));
 
     const staff = () => root.querySelector<HTMLSelectElement>('select#mrp-staff-select')!;
@@ -712,4 +714,57 @@ test('mobile replenish disallows free-text staff and locks retry banner under pe
     Object.assign(globalThis, prevGlobals);
     dom.window.close();
   }
+});
+
+test('other-store stock priority: editor 3-tier status, zero-warehouse outer hint, and warehouse detail transfer refs', () => {
+  const rows = [
+    {
+      productId: 'p1', productCode: 'B2608121', productName: '商务夹克', colorName: '黑色', fitName: '标准',
+      sizes: [
+        { skuId: 's1', sizeName: '165/S', stock: '3', otherStock: '5', otherStoreCount: 2 },
+        { skuId: 's2', sizeName: '175/L', stock: '0', otherStock: '4', otherStoreCount: 3 },
+        { skuId: 's3', sizeName: '185/2XL', stock: '0', otherStock: '0', otherStoreCount: 0 },
+      ],
+    },
+  ];
+  const { sections } = buildEditorMatrixSections(rows, { s1: 2, s2: 2, s3: 1 });
+  const meta = sections[0]!.rows[0]!.sizeMeta!;
+  assert.equal(meta['165/S']!.hint, '余3');
+  assert.equal(meta['165/S']!.cellTone, undefined);
+  assert.equal(meta['175/L']!.hint, '外厅4');
+  assert.equal(meta['175/L']!.cellTone, 'transfer');
+  assert.equal(meta['175/L']!.hintTone, 'transfer');
+  assert.equal(meta['185/2XL']!.hint, '余0');
+  assert.equal(meta['185/2XL']!.cellTone, 'danger');
+
+  const status = summarizeEditorStockStatus(rows, { s1: 2, s2: 2, s3: 1 });
+  assert.equal(status.transferCount, 1);
+  assert.equal(status.overCount, 1);
+  assert.equal(status.transferTips[0], 'B2608121 175/L（外厅 4 件·3 家店）');
+
+  const detailLines = [
+    {
+      id: 'l1', lineNo: 1, skuId: 's1', productId: 'p1', quantity: 1,
+      productCode: 'B2608121', productName: '商务夹克', categoryName: '夹克', colorName: '黑色', fitName: '标准', sizeName: '165/S',
+      sourceStock: '3', otherStock: '5', otherStoreCount: 2,
+    },
+    {
+      id: 'l2', lineNo: 2, skuId: 's2', productId: 'p1', quantity: 2,
+      productCode: 'B2608121', productName: '商务夹克', categoryName: '夹克', colorName: '黑色', fitName: '标准', sizeName: '175/L',
+      sourceStock: '0', otherStock: '4', otherStoreCount: 2,
+      otherStores: [
+        { warehouseId: 'w1', warehouseName: '金华银泰ST仓库', hallId: 'h1', hallName: '金华银泰ST', quantity: '3' },
+        { warehouseId: 'w2', warehouseName: '舟山银泰ST特卖仓库', hallId: 'h2', hallName: '舟山银泰ST', quantity: '1' },
+      ],
+    },
+  ];
+  const refs = collectDetailTransferRefs(detailLines);
+  assert.equal(refs.length, 1);
+  assert.equal(refs[0]!.sizeName, '175/L');
+  assert.equal(refs[0]!.otherStores[0]!.shortName, '金华银泰ST');
+  assert.equal(refs[0]!.otherStores[1]!.shortName, '舟山银泰ST特卖');
+  const detailSecs = buildDetailMatrixSections(detailLines, true);
+  assert.equal(detailSecs[0]!.rows[0]!.sizeMeta?.['165/S'], undefined);
+  assert.equal(detailSecs[0]!.rows[0]!.sizeMeta?.['175/L']?.hint, '总0·外4');
+  assert.equal(detailSecs[0]!.rows[0]!.sizeMeta?.['175/L']?.cellTone, 'transfer');
 });
