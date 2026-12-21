@@ -127,6 +127,8 @@
 .payroll-work {
   flex: 1;
   min-width: 0;
+  align-self: flex-start;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--nj-color-border);
@@ -200,8 +202,9 @@
   flex-shrink: 0;
 }
 .payroll-grid-wrap {
-  flex: 1;
-  min-height: 0;
+  flex: 0 1 auto;
+  max-height: calc(100vh - 286px);
+  min-height: 160px;
   width: 100%;
   overflow: auto;
   outline: none;
@@ -392,6 +395,7 @@
   position: absolute;
   top: -1px;
   left: -1px;
+  width: calc(100% + 2px);
   height: calc(100% + 2px);
   z-index: 25;
   border: 2px solid var(--nj-color-primary);
@@ -402,8 +406,77 @@
   font: inherit;
   color: var(--nj-color-text);
   background: #ffffff;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
   box-sizing: border-box;
+}
+.payroll-cell-editor.is-expanded {
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+}
+.payroll-cell-editor.is-align-right {
+  left: auto;
+  right: -1px;
+}
+.payroll-q-popover {
+  position: fixed;
+  z-index: 1050;
+  width: 300px;
+  background: #ffffff;
+  border: 1px solid #c9cdd4;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.payroll-q-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--nj-color-text-secondary);
+}
+.payroll-q-pop-head strong {
+  color: var(--nj-color-text);
+  font-size: 13px;
+}
+.payroll-q-pop-close {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--nj-color-text-muted);
+  cursor: pointer;
+}
+.payroll-q-pop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.payroll-q-pop-existing {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #fff7e8;
+  color: #b75a00;
+  font-size: 12px;
+}
+.payroll-q-pop-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #c9cdd4;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+  outline: none;
+}
+.payroll-q-pop-textarea:focus {
+  border-color: var(--nj-color-primary);
+}
+.payroll-q-pop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 .payroll-grid-table th.payroll-row-num,
 .payroll-grid-table th.payroll-row-num-hd,

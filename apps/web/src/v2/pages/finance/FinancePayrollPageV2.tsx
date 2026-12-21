@@ -25,6 +25,7 @@ interface WhRow {
   id: string;
   name: string;
   kind: 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY';
+  employment_status?: 'ACTIVE' | 'RESIGNED';
   paid_minor?: string | number;
   open_questions?: number;
 }
@@ -47,6 +48,8 @@ interface SalesCheck {
 interface QuestionRow {
   id: string;
   cell_ref: string;
+  row_label?: string;
+  col_label?: string;
   question_note: string;
   status: 'OPEN' | 'RESOLVED';
   resolution_note?: string;
@@ -220,11 +223,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     }
   };
 
-  const createQuestion = async () => {
-    if (!questionNote.trim()) {
-      Message.warning('请先填写疑问备注');
-      return;
-    }
+  const addQuestionForCell = async (input: { cellRef: string; rowLabel: string; colLabel: string; note: string }) => {
     try {
       let sid = sheetData.sheet?.id ?? null;
       if (!sid) sid = await saveSheet(false);
@@ -232,10 +231,11 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       await client.post(PAYROLL_ENDPOINTS.questionSave, {
         sheetId: sid,
         periodMonth: month,
-        cellRef,
-        questionNote: questionNote.trim(),
+        cellRef: input.cellRef,
+        rowLabel: input.rowLabel,
+        colLabel: input.colLabel,
+        questionNote: input.note,
       });
-      setQuestionNote('');
       await loadCurrentSheet();
       await reloadBoot();
       Message.success('疑问已标记');
@@ -244,12 +244,11 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     }
   };
 
-  const submitResolve = async () => {
-    if (!resolvingId) return;
+  const resolveQuestionById = async (questionId: string, note: string) => {
     try {
       await client.post(PAYROLL_ENDPOINTS.questionResolve, {
-        questionId: resolvingId,
-        resolutionNote: resolutionNote.trim(),
+        questionId,
+        resolutionNote: note.trim(),
       });
       setResolvingId(null);
       setResolutionNote('');
@@ -259,6 +258,20 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     } catch (e) {
       Message.error(String(e));
     }
+  };
+
+  const createQuestion = async () => {
+    if (!questionNote.trim()) {
+      Message.warning('请先填写疑问备注');
+      return;
+    }
+    await addQuestionForCell({ cellRef, rowLabel: '', colLabel: '', note: questionNote.trim() });
+    setQuestionNote('');
+  };
+
+  const submitResolve = async () => {
+    if (!resolvingId) return;
+    await resolveQuestionById(resolvingId, resolutionNote);
   };
 
   const loadHistory = async (targetYm: string) => {
@@ -289,6 +302,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
 
   const openStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status === 'OPEN')), [boot.stores]);
   const closedStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status !== 'OPEN')), [boot.stores]);
+  const activeWh = useMemo(() => (boot.warehouse ?? []).filter(w => w.employment_status !== 'RESIGNED'), [boot.warehouse]);
+  const resignedWh = useMemo(() => (boot.warehouse ?? []).filter(w => w.employment_status === 'RESIGNED'), [boot.warehouse]);
   const currentStore = boot.stores?.find(x => x.id === selectedId);
   const currentWh = boot.warehouse?.find(x => x.id === selectedId);
   const sc = sheetData.salesCheck;
@@ -349,8 +364,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   ))}
                 </details>
               )}
-              <h3>仓库 / 公司 ({boot.warehouse?.length ?? 0})</h3>
-              {(boot.warehouse ?? []).map(w => (
+              <h3>仓库 / 公司 ({activeWh.length})</h3>
+              {activeWh.map(w => (
                 <button
                   key={w.id}
                   type="button"
@@ -366,6 +381,24 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   </small>
                 </button>
               ))}
+              {resignedWh.length > 0 && (
+                <details>
+                  <summary>已离职人员 ({resignedWh.length})</summary>
+                  {resignedWh.map(w => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      className={!isMall && selectedId === w.id ? 'is-active' : ''}
+                      onClick={() => { setIsMall(false); setSelectedId(w.id); }}
+                    >
+                      <span className="payroll-list-name" title={w.name}>
+                        {w.name}
+                        <em className="payroll-wh-kind">{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em>
+                      </span>
+                    </button>
+                  ))}
+                </details>
+              )}
             </aside>
 
             <section className="payroll-work">
@@ -390,6 +423,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 questions={sheetData.questions}
                 yoyAnomalies={sheetData.yoyAnomalies}
                 onCellSelected={handleCellSelected}
+                onAddQuestion={addQuestionForCell}
+                onResolveQuestion={resolveQuestionById}
               />
 
               {isMall && sc && (
@@ -468,29 +503,52 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
         )}
       </Drawer>
 
-      <Modal title="疑问标记与处理留痕" visible={questionOpen} onCancel={() => { setQuestionOpen(false); setResolvingId(null); }} onOk={() => void createQuestion()} okText="新增疑问">
-        <p style={{ marginBottom: 8 }}>当前选中单元格：<strong>{cellRef}</strong></p>
-        <Input.TextArea placeholder="写下拿不准的原因或核对备注..." value={questionNote} onChange={setQuestionNote} style={{ marginBottom: 12 }} />
-        {(sheetData.questions ?? []).map(q => (
-          <div key={q.id} style={{ padding: '6px 8px', borderBottom: '1px solid var(--nj-color-border-row)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <div>
-              <Tag color={q.status === 'OPEN' ? 'orangered' : 'green'} size="small">{q.status === 'OPEN' ? '未解决' : '已解决'}</Tag>{' '}
-              <strong>{q.cell_ref}</strong>：{q.question_note}
-              {q.resolution_note && <div style={{ fontSize: 12, color: 'var(--nj-color-text-muted)' }}>解决说明：{q.resolution_note}</div>}
-            </div>
-            {q.status === 'OPEN' && (
-              <Button size="mini" onClick={() => { setResolvingId(q.id); setResolutionNote(''); }}>标记已解决</Button>
-            )}
+      <Drawer
+        title="疑问列表与处理留痕（右键单元格可快捷标疑问）"
+        visible={questionOpen}
+        onCancel={() => { setQuestionOpen(false); setResolvingId(null); }}
+        footer={null}
+        width={420}
+      >
+        <div style={{ marginBottom: 12, padding: 10, background: 'var(--nj-color-surface-header)', borderRadius: 6 }}>
+          <div style={{ marginBottom: 6, fontSize: 12, color: 'var(--nj-color-text-secondary)' }}>
+            给当前选中格 <strong>{cellRef}</strong> 记一条疑问（也可以直接在表格里右键任意单元格标记）
           </div>
-        ))}
+          <Input.TextArea rows={2} placeholder="写下拿不准的原因或核对备注..." value={questionNote} onChange={setQuestionNote} style={{ marginBottom: 8 }} />
+          <Button size="small" type="primary" onClick={() => void createQuestion()}>新增疑问</Button>
+        </div>
+        {(sheetData.questions ?? []).length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--nj-color-text-muted)' }}>当前表暂无疑问记录</div>
+        ) : (
+          (sheetData.questions ?? []).map(q => (
+            <div key={q.id} style={{ padding: '8px 10px', borderBottom: '1px solid var(--nj-color-border-row)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+              <div
+                style={{ cursor: 'pointer', flex: 1 }}
+                title="点击定位到对应单元格"
+                onClick={() => {
+                  setQuestionOpen(false);
+                  sheetRef.current?.focusCell(q.cell_ref);
+                }}
+              >
+                <Tag color={q.status === 'OPEN' ? 'orangered' : 'green'} size="small">{q.status === 'OPEN' ? '未解决' : '已解决'}</Tag>{' '}
+                <strong>{q.row_label || q.col_label ? `${q.row_label ?? ''} · ${q.col_label ?? ''} (${q.cell_ref})` : q.cell_ref}</strong>
+                <div style={{ marginTop: 4 }}>{q.question_note}</div>
+                {q.resolution_note && <div style={{ fontSize: 12, color: 'var(--nj-color-text-muted)', marginTop: 2 }}>解决说明：{q.resolution_note}</div>}
+              </div>
+              {q.status === 'OPEN' && (
+                <Button size="mini" onClick={() => { setResolvingId(q.id); setResolutionNote(''); }}>标记已解决</Button>
+              )}
+            </div>
+          ))
+        )}
         {resolvingId && (
-          <div style={{ marginTop: 10, padding: 8, background: 'var(--nj-color-surface-header)', borderRadius: 4 }}>
-            <Input placeholder="可选填写解决说明（如：已核对排班）" value={resolutionNote} onChange={setResolutionNote} style={{ marginBottom: 6 }} />
+          <div style={{ marginTop: 10, padding: 10, background: 'var(--nj-color-surface-header)', borderRadius: 6 }}>
+            <Input placeholder="可选填写解决说明（如：已核对排班）" value={resolutionNote} onChange={setResolutionNote} style={{ marginBottom: 8 }} />
             <Button size="mini" type="primary" onClick={() => void submitResolve()}>确认已解决</Button>{' '}
             <Button size="mini" onClick={() => setResolvingId(null)}>取消</Button>
           </div>
         )}
-      </Modal>
+      </Drawer>
 
       <Modal title={`${currentStore?.name ?? '门店'} · 工资设置`} visible={settingOpen} onCancel={() => setSettingOpen(false)} onOk={() => void saveSettings()}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

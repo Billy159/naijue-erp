@@ -129,8 +129,8 @@ export class PostgresPayrollStore implements PayrollStorePort {
              WHERE s.entity_type = 'WAREHOUSE_PERSON'
              GROUP BY s.employee_id
            ) pq ON pq.employee_id = e.id
-           WHERE e.kind IN ('WAREHOUSE_FULLTIME', 'WAREHOUSE_HOURLY') AND e.employment_status = 'ACTIVE'
-           ORDER BY e.kind, e.sort_order, e.name`,
+           WHERE e.kind IN ('WAREHOUSE_FULLTIME', 'WAREHOUSE_HOURLY')
+           ORDER BY CASE WHEN e.employment_status = 'ACTIVE' THEN 0 ELSE 1 END, e.kind, e.sort_order, e.name`,
           [periodMonth],
         )
       ).rows;

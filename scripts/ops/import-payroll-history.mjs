@@ -527,33 +527,58 @@ function parseWarehouseWorkbook(filePath) {
       continue;
     }
 
-    // 个人页签：判断是正式月薪还是临时计时（看是否有基本工资填写或主要靠 C14 工时）
+    // 个人页签：判断在职/离职(隐藏页签)、正式月薪 vs 临时计时，并保留原表全部明细列
+    const isResigned = sheet.state === 'hidden';
     let hourlyRows = 0;
     let baseRows = 0;
-    const records = [];
+    const byYm = new Map();
+    const numOrBlank = (v) => {
+      if (v === undefined || v === null || v === '') return '';
+      const n = Number(v);
+      return Number.isFinite(n) && n !== 0 ? Math.round(n * 100) / 100 : '';
+    };
     for (const [rIdx, cols] of [...sheet.rows.entries()].sort((a, b) => a[0] - b[0])) {
       const c1 = normalizeSpace(cols.get(1)?.val);
       if (!c1 || c1.includes('编制') || c1 === '姓名' || c1 === '小计' || c1 === '合计') continue;
       const ym = excelSerialToYm(cols.get(2)?.val) ?? excelSerialToYm(cols.get(3)?.val);
-      const netMinor = toMinor(cols.get(21)?.val ?? cols.get(17)?.val);
-      if (!ym && netMinor === 0) continue;
+      const netMinor = toMinor(cols.get(21)?.val ?? cols.get(18)?.val ?? cols.get(17)?.val);
+      if (!ym || netMinor === 0) continue;
       const baseVal = Number(cols.get(6)?.val ?? 0);
       const hoursVal = Number(cols.get(14)?.val ?? 0);
       if (hoursVal > 40 && baseVal === 0) hourlyRows++;
       if (baseVal > 0) baseRows++;
-      records.push({
-        periodMonth: ym ?? 'UNKNOWN',
+      // 同月若重复出现保留最新一条有效记录
+      byYm.set(ym, {
+        periodMonth: ym,
         days: Number.isFinite(Number(cols.get(4)?.val)) ? Number(cols.get(4)?.val) : null,
-        hours: Number.isFinite(hoursVal) ? hoursVal : null,
+        restDays: numOrBlank(cols.get(5)?.val),
+        base: numOrBlank(cols.get(6)?.val),
+        noRestBonus: numOrBlank(cols.get(7)?.val),
+        holidayBonus: numOrBlank(cols.get(8)?.val),
+        mealBonus: numOrBlank(cols.get(9)?.val),
+        phoneBonus: numOrBlank(cols.get(10)?.val),
+        socialBonus: numOrBlank(cols.get(11)?.val),
+        otherBonus: numOrBlank(cols.get(12)?.val),
+        subTotal: numOrBlank(cols.get(13)?.val),
+        hours: Number.isFinite(hoursVal) && hoursVal !== 0 ? Math.round(hoursVal * 100) / 100 : null,
+        rate: numOrBlank(cols.get(15)?.val),
+        otPay: numOrBlank(cols.get(16)?.val),
+        grossPay: numOrBlank(cols.get(17)?.val),
+        deductSocial: numOrBlank(cols.get(18)?.val),
+        deductOther: numOrBlank(cols.get(19)?.val),
+        addOther: numOrBlank(cols.get(20)?.val),
         netPayMinor: netMinor,
+        remark: normalizeSpace(cols.get(22)?.val),
         rowNum: rIdx,
       });
     }
+    const records = [...byYm.values()].sort((a, b) => a.periodMonth.localeCompare(b.periodMonth));
     people.push({
       personName: name,
+      isResigned,
       kind: hourlyRows > baseRows ? 'WAREHOUSE_HOURLY' : 'WAREHOUSE_FULLTIME',
       recordsCount: records.length,
-      latestYm: records.map(r => r.periodMonth).filter(x => x !== 'UNKNOWN').sort().at(-1) ?? null,
+      latestYm: records.at(-1)?.periodMonth ?? null,
       records,
     });
   }
@@ -742,24 +767,109 @@ if (sqlOutPath) {
     const payAcct = fp ? (fp.company === 'DILAN' ? 'PUBLIC_5733' : 'PUBLIC_6385') : 'PRIVATE_4203';
     const safeIdCard = fp && !dupIds.has(fp.idCard) ? fp.idCard : '';
     const safePhone = fp && !dupPhones.has(fp.phone) ? fp.phone : '';
+    const empStatus = p.isResigned ? 'RESIGNED' : 'ACTIVE';
     lines.push(
-      `INSERT INTO naijue_erp.payroll_employee (id, name, kind, default_pay_account, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note) ` +
-      `VALUES (${sqlLit(eid)}::uuid, ${sqlLit(name)}, ${sqlLit(p.kind)}, ${sqlLit(payAcct)}, ${sqlLit(safeIdCard)}, ${sqlLit(safePhone)}, ${sqlLit(Boolean(fp?.isRetired))}, ${fp?.commMinor ?? 30000}, ${fp?.pensionMinor ?? 0}, ${fp?.medicalMinor ?? 0}, ${fp?.unemploymentMinor ?? 0}, ${fp?.extraSocialMinor ?? 0}, ${fp?.taxMinor ?? 0}, ${sqlLit(fp?.note ?? '')}) ` +
-      `ON CONFLICT (name, kind) DO UPDATE SET default_pay_account = EXCLUDED.default_pay_account, default_pension_minor = EXCLUDED.default_pension_minor;`
+      `INSERT INTO naijue_erp.payroll_employee (id, name, kind, employment_status, default_pay_account, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note) ` +
+      `VALUES (${sqlLit(eid)}::uuid, ${sqlLit(name)}, ${sqlLit(p.kind)}, ${sqlLit(empStatus)}, ${sqlLit(payAcct)}, ${sqlLit(safeIdCard)}, ${sqlLit(safePhone)}, ${sqlLit(Boolean(fp?.isRetired))}, ${fp?.commMinor ?? 30000}, ${fp?.pensionMinor ?? 0}, ${fp?.medicalMinor ?? 0}, ${fp?.unemploymentMinor ?? 0}, ${fp?.extraSocialMinor ?? 0}, ${fp?.taxMinor ?? 0}, ${sqlLit(fp?.note ?? '')}) ` +
+      `ON CONFLICT (name, kind) DO UPDATE SET employment_status = EXCLUDED.employment_status, default_pay_account = EXCLUDED.default_pay_account, default_pension_minor = EXCLUDED.default_pension_minor;`
     );
-    // 仓库个人纵向多月 sheet + entries
-    const whCellData = {
-      0: { 0: { v: '月份' }, 1: { v: '出勤天数' }, 2: { v: '工时(小时)' }, 3: { v: '实付工资' } },
-      1: { 0: { v: '月份' }, 1: { v: '出勤天数' }, 2: { v: '工时(小时)' }, 3: { v: '实付工资' } },
-    };
+    // 仓库个人纵向多月 sheet（完整还原正式月薪 / 临时计时双层表头、配色与实时公式）
+    const whGroups = p.kind === 'WAREHOUSE_HOURLY'
+      ? [
+          ['考勤', '#F2F3F5', ['月份', '出勤天数']],
+          ['计时工资', '#FFF2E0', ['总工时', '时薪', '计时金额']],
+          ['其他款项', '#FFECE8', ['应扣', '应补']],
+          ['实付工资', '#DCEBFF', ['实付工资']],
+          ['备注', '#F2F3F5', ['备注']],
+        ]
+      : [
+          ['考勤', '#F2F3F5', ['月份', '出勤天数', '月休']],
+          ['薪资及福利', '#E8F3FF', ['基本工资', '无休补贴', '假日/直播', '伙食补贴', '话费补贴', '社保补贴', '其他', '福利小计']],
+          ['加班工资', '#FFF2E0', ['加班工时', '单价', '加班金额']],
+          ['应付工资', '#E5F7F6', ['应付工资']],
+          ['其他款项', '#FFECE8', ['应扣社保', '应扣其他', '应补其他']],
+          ['实付工资', '#DCEBFF', ['实付工资']],
+          ['备注', '#F2F3F5', ['备注']],
+        ];
+    const whCellData = { 0: {}, 1: {} };
+    const whMerges = [];
+    let colCursor = 0;
+    for (const [gTitle, bg, subs] of whGroups) {
+      const startC = colCursor;
+      for (const sub of subs) {
+        whCellData[0][colCursor] = { v: colCursor === startC ? gTitle : '', s: { bg: { rgb: bg }, bl: 1, ht: 2, vt: 2 } };
+        whCellData[1][colCursor] = { v: subs.length === 1 && sub === gTitle ? '' : sub, s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } };
+        colCursor++;
+      }
+      if (subs.length > 1) {
+        whMerges.push({ startRow: 0, endRow: 0, startColumn: startC, endColumn: colCursor - 1 });
+      }
+    }
     const validRecs = p.records.filter(r => /^20\d{2}-(0[1-9]|1[0-2])$/.test(r.periodMonth));
+    const putVal = (rowObj, ci, v, extra) => {
+      if (v === '' || v === null || v === undefined) {
+        if (extra) rowObj[ci] = { v: '', ...extra };
+        return;
+      }
+      rowObj[ci] = { v, ...(extra || {}) };
+    };
     validRecs.forEach((r, idx) => {
-      whCellData[idx + 2] = {
-        0: { v: r.periodMonth },
-        1: { v: r.days ?? '' },
-        2: { v: r.hours ?? '' },
-        3: { v: Number((r.netPayMinor / 100).toFixed(2)) },
-      };
+      const row1 = idx + 3;
+      const rowObj = {};
+      const netYuan = Number((r.netPayMinor / 100).toFixed(2));
+      if (p.kind === 'WAREHOUSE_HOURLY') {
+        putVal(rowObj, 0, r.periodMonth);
+        putVal(rowObj, 1, r.days ?? '');
+        putVal(rowObj, 2, r.hours ?? '');
+        putVal(rowObj, 3, r.rate);
+        if (r.hours && r.rate) {
+          rowObj[4] = { v: r.otPay !== '' ? r.otPay : Number((r.hours * r.rate).toFixed(2)), f: `=C${row1}*D${row1}` };
+        } else {
+          putVal(rowObj, 4, r.otPay);
+        }
+        putVal(rowObj, 5, r.deductOther);
+        putVal(rowObj, 6, r.addOther);
+        const hasFormulaBase = rowObj[4] !== undefined;
+        rowObj[7] = hasFormulaBase
+          ? { v: netYuan, f: `=E${row1}+F${row1}+G${row1}`, s: { bg: { rgb: '#F2F7FF' }, bl: 1 } }
+          : { v: netYuan, s: { bg: { rgb: '#F2F7FF' }, bl: 1 } };
+        putVal(rowObj, 8, r.remark);
+      } else {
+        putVal(rowObj, 0, r.periodMonth);
+        putVal(rowObj, 1, r.days ?? '');
+        putVal(rowObj, 2, r.restDays);
+        putVal(rowObj, 3, r.base);
+        putVal(rowObj, 4, r.noRestBonus);
+        putVal(rowObj, 5, r.holidayBonus);
+        putVal(rowObj, 6, r.mealBonus);
+        putVal(rowObj, 7, r.phoneBonus);
+        putVal(rowObj, 8, r.socialBonus);
+        putVal(rowObj, 9, r.otherBonus);
+        rowObj[10] = { v: r.subTotal !== '' ? r.subTotal : '', f: `=SUM(D${row1}:J${row1})` };
+        putVal(rowObj, 11, r.hours ?? '');
+        putVal(rowObj, 12, r.rate);
+        if (r.hours && r.rate) {
+          rowObj[13] = { v: r.otPay !== '' ? r.otPay : Number((r.hours * r.rate).toFixed(2)), f: `=L${row1}*M${row1}` };
+        } else {
+          putVal(rowObj, 13, r.otPay);
+        }
+        rowObj[14] = { v: r.grossPay !== '' ? r.grossPay : '', f: `=K${row1}+N${row1}` };
+        putVal(rowObj, 15, r.deductSocial);
+        putVal(rowObj, 16, r.deductOther);
+        putVal(rowObj, 17, r.addOther);
+        // 若实付值与明细公式基本一致则挂实时公式，否则保留历史原实付值防误差
+        const calcSum =
+          (Number(r.base) || 0) + (Number(r.noRestBonus) || 0) + (Number(r.holidayBonus) || 0) +
+          (Number(r.mealBonus) || 0) + (Number(r.phoneBonus) || 0) + (Number(r.socialBonus) || 0) +
+          (Number(r.otherBonus) || 0) + ((r.hours && r.rate) ? r.hours * r.rate : (Number(r.otPay) || 0)) +
+          (Number(r.deductSocial) || 0) + (Number(r.deductOther) || 0) + (Number(r.addOther) || 0);
+        const matchesFormula = Math.abs(calcSum - netYuan) <= 2;
+        rowObj[18] = matchesFormula
+          ? { v: netYuan, f: `=O${row1}+SUM(P${row1}:R${row1})`, s: { bg: { rgb: '#F2F7FF' }, bl: 1 } }
+          : { v: netYuan, s: { bg: { rgb: '#F2F7FF' }, bl: 1 } };
+        putVal(rowObj, 19, r.remark);
+      }
+      whCellData[idx + 2] = rowObj;
     });
     const whWb = {
       id: `wh-${name}`,
@@ -767,7 +877,19 @@ if (sqlOutPath) {
       sheetOrder: ['payroll'],
       appVersion: '0.1.0',
       locale: 'zhCN',
-      sheets: { payroll: { id: 'payroll', name: `${name}工资表`, rowCount: Math.max(validRecs.length + 10, 30), columnCount: 10, cellData: whCellData, defaultColumnWidth: 96, defaultRowHeight: 28, freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 } } },
+      sheets: {
+        payroll: {
+          id: 'payroll',
+          name: `${name}工资表`,
+          rowCount: Math.max(validRecs.length + 4, 10),
+          columnCount: colCursor,
+          cellData: whCellData,
+          mergeData: whMerges,
+          defaultColumnWidth: 88,
+          defaultRowHeight: 28,
+          freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 },
+        },
+      },
     };
     const sid = stableUuid(`payroll_wh_sheet:${key}`);
     lines.push(
