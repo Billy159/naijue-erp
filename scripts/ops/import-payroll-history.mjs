@@ -750,10 +750,12 @@ if (sqlOutPath) {
     const fp = finByName.get(e.name);
     const safeIdCard = fp && !dupIds.has(fp.idCard) ? fp.idCard : '';
     const safePhone = fp && !dupPhones.has(fp.phone) ? fp.phone : '';
+    // 以最新 10月工资.xlsx 的公司归属为准（已迁移到奈爵的统一归 PUBLIC_6385，狄兰归 PUBLIC_5733）
+    const finalPayAccount = fp ? (fp.company === 'DILAN' ? 'PUBLIC_5733' : 'PUBLIC_6385') : e.payAccount;
     lines.push(
       `INSERT INTO naijue_erp.payroll_employee (id, name, current_store_id, kind, default_pay_account, bank_account_no, bank_name, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note) ` +
-      `VALUES (${sqlLit(eid)}::uuid, ${sqlLit(e.name)}, (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1), 'MALL', ${sqlLit(e.payAccount)}, ${sqlLit(e.bankNo)}, ${sqlLit(e.bankName)}, ${sqlLit(safeIdCard)}, ${sqlLit(safePhone)}, ${sqlLit(Boolean(fp?.isRetired))}, ${fp?.commMinor ?? 30000}, ${fp?.pensionMinor ?? 0}, ${fp?.medicalMinor ?? 0}, ${fp?.unemploymentMinor ?? 0}, ${fp?.extraSocialMinor ?? 0}, ${fp?.taxMinor ?? 0}, ${sqlLit(fp?.note ?? '')}) ` +
-      `ON CONFLICT (name, kind) DO UPDATE SET bank_account_no = EXCLUDED.bank_account_no, default_pay_account = EXCLUDED.default_pay_account, default_pension_minor = EXCLUDED.default_pension_minor, default_medical_minor = EXCLUDED.default_medical_minor, default_unemployment_minor = EXCLUDED.default_unemployment_minor, default_extra_social_minor = EXCLUDED.default_extra_social_minor;`
+      `VALUES (${sqlLit(eid)}::uuid, ${sqlLit(e.name)}, (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1), 'MALL', ${sqlLit(finalPayAccount)}, ${sqlLit(e.bankNo)}, ${sqlLit(e.bankName)}, ${sqlLit(safeIdCard)}, ${sqlLit(safePhone)}, ${sqlLit(Boolean(fp?.isRetired))}, ${fp?.commMinor ?? 30000}, ${fp?.pensionMinor ?? 0}, ${fp?.medicalMinor ?? 0}, ${fp?.unemploymentMinor ?? 0}, ${fp?.extraSocialMinor ?? 0}, ${fp?.taxMinor ?? 0}, ${sqlLit(fp?.note ?? '')}) ` +
+      `ON CONFLICT (name, kind) DO UPDATE SET bank_account_no = EXCLUDED.bank_account_no, default_pay_account = EXCLUDED.default_pay_account, default_comm_minor = EXCLUDED.default_comm_minor, default_pension_minor = EXCLUDED.default_pension_minor, default_medical_minor = EXCLUDED.default_medical_minor, default_unemployment_minor = EXCLUDED.default_unemployment_minor, default_extra_social_minor = EXCLUDED.default_extra_social_minor, default_tax_minor = EXCLUDED.default_tax_minor;`
     );
   }
 
@@ -908,6 +910,90 @@ if (sqlOutPath) {
         `ON CONFLICT (id) DO UPDATE SET work_days = EXCLUDED.work_days, net_pay_minor = EXCLUDED.net_pay_minor, row_order = EXCLUDED.row_order, row_ref = EXCLUDED.row_ref;`
       );
     });
+  }
+
+  // 2.5 补齐只在 10月工资.xlsx 中出现的公司固定人员（如陈春祥、郝柏翠、陈松桃、何美英）及其 2026-10 工资记录
+  const importedNames = new Set([...seenEmp].map(k => k.split('|')[0]));
+  for (const fp of fin.profiles) {
+    if (importedNames.has(fp.name)) continue;
+    importedNames.add(fp.name);
+    const key = `${fp.name}|WAREHOUSE_FULLTIME`;
+    seenEmp.add(key);
+    const eid = stableUuid(`payroll_emp:${key}`);
+    const payAcct = fp.company === 'DILAN' ? 'PUBLIC_5733' : 'PUBLIC_6385';
+    const safeIdCard = !dupIds.has(fp.idCard) ? fp.idCard : '';
+    const safePhone = !dupPhones.has(fp.phone) ? fp.phone : '';
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_employee (id, name, kind, employment_status, default_pay_account, id_card, phone, is_retired, base_salary_minor, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note) ` +
+      `VALUES (${sqlLit(eid)}::uuid, ${sqlLit(fp.name)}, 'WAREHOUSE_FULLTIME', 'ACTIVE', ${sqlLit(payAcct)}, ${sqlLit(safeIdCard)}, ${sqlLit(safePhone)}, ${sqlLit(Boolean(fp.isRetired))}, ${fp.netMinor}, ${fp.commMinor}, ${fp.pensionMinor}, ${fp.medicalMinor}, ${fp.unemploymentMinor}, ${fp.extraSocialMinor}, ${fp.taxMinor}, ${sqlLit(fp.note)}) ` +
+      `ON CONFLICT (name, kind) DO UPDATE SET employment_status = 'ACTIVE', default_pay_account = EXCLUDED.default_pay_account, default_comm_minor = EXCLUDED.default_comm_minor, default_pension_minor = EXCLUDED.default_pension_minor, default_medical_minor = EXCLUDED.default_medical_minor, default_unemployment_minor = EXCLUDED.default_unemployment_minor, default_extra_social_minor = EXCLUDED.default_extra_social_minor, default_tax_minor = EXCLUDED.default_tax_minor;`
+    );
+    const netYuan = Number((fp.netMinor / 100).toFixed(2));
+    const fixedWb = {
+      id: `wh-${fp.name}`,
+      name: `${fp.name} 工资表`,
+      sheetOrder: ['payroll'],
+      appVersion: '0.1.0',
+      locale: 'zhCN',
+      sheets: {
+        payroll: {
+          id: 'payroll',
+          name: `${fp.name}工资表`,
+          rowCount: 10,
+          columnCount: 5,
+          cellData: {
+            0: {
+              0: { v: '考勤', s: { bg: { rgb: '#F2F3F5' }, bl: 1, ht: 2, vt: 2 } },
+              1: { v: '', s: { bg: { rgb: '#F2F3F5' }, bl: 1, ht: 2, vt: 2 } },
+              2: { v: '薪资', s: { bg: { rgb: '#E8F3FF' }, bl: 1, ht: 2, vt: 2 } },
+              3: { v: '实付工资', s: { bg: { rgb: '#DCEBFF' }, bl: 1, ht: 2, vt: 2 } },
+              4: { v: '备注', s: { bg: { rgb: '#F2F3F5' }, bl: 1, ht: 2, vt: 2 } },
+            },
+            1: {
+              0: { v: '月份', s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } },
+              1: { v: '出勤天数', s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } },
+              2: { v: '月薪', s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } },
+              3: { v: '', s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } },
+              4: { v: '', s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } },
+            },
+            2: {
+              0: { v: '2026-10' },
+              1: { v: 31 },
+              2: { v: netYuan },
+              3: { v: netYuan, f: '=C3', s: { bg: { rgb: '#F2F7FF' }, bl: 1 } },
+              4: { v: fp.note || '' },
+            },
+          },
+          mergeData: [{ startRow: 0, endRow: 0, startColumn: 0, endColumn: 1 }],
+          defaultColumnWidth: 92,
+          defaultRowHeight: 28,
+          freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 },
+        },
+      },
+    };
+    const sid = stableUuid(`payroll_wh_sheet:${key}`);
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, employee_id, period_month, title, workbook_json, is_legacy_imported) ` +
+      `VALUES (${sqlLit(sid)}::uuid, 'WAREHOUSE_PERSON', (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(fp.name)} AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), 'ALL', ${sqlLit(`${fp.name} 工资表`)}, ${sqlLit(JSON.stringify(fixedWb))}::jsonb, true) ` +
+      `ON CONFLICT (employee_id) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`
+    );
+    const enId = stableUuid(`payroll_wh_entry:${key}:2026-10`);
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, employee_id, employee_name_snapshot, store_name_snapshot, work_days, net_pay_minor, row_order, row_ref) ` +
+      `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(fp.name)} AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1) LIMIT 1), '2026-10', (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(fp.name)} AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), ${sqlLit(fp.name)}, '公司仓库', 31, ${fp.netMinor}, 0, 'R3') ` +
+      `ON CONFLICT (id) DO UPDATE SET net_pay_minor = EXCLUDED.net_pay_minor;`
+    );
+    // 若单人实发高于全局默认 4462（如陈春祥 8000），在 2026-10 写入手动对公调整
+    if (fp.netMinor > 446200) {
+      const ovId = stableUuid(`payroll_split_ov:${fp.name}:2026-10`);
+      const p6385 = payAcct === 'PUBLIC_6385' ? fp.netMinor : 0;
+      const p5733 = payAcct === 'PUBLIC_5733' ? fp.netMinor : 0;
+      lines.push(
+        `INSERT INTO naijue_erp.payroll_payment_split (id, period_month, employee_id, employee_name_snapshot, store_names_summary, payable_minor, public_6385_minor, public_5733_minor, private_4203_minor, is_manual_override, is_legacy_summary) ` +
+        `VALUES (${sqlLit(ovId)}::uuid, '2026-10', (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(fp.name)} AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), ${sqlLit(fp.name)}, '公司仓库', ${fp.netMinor}, ${p6385}, ${p5733}, 0, true, false) ` +
+        `ON CONFLICT (period_month, employee_id) WHERE is_legacy_summary = false AND employee_id IS NOT NULL DO UPDATE SET public_6385_minor = EXCLUDED.public_6385_minor, public_5733_minor = EXCLUDED.public_5733_minor, is_manual_override = true;`
+      );
+    }
   }
 
   // 3. 商场历史月度块（每店每月去重保留首次出现块）+ entries

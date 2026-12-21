@@ -261,7 +261,7 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
         </div>
       </Modal>
 
-      <Drawer title={`${month} 财务工资表预览`} visible={preview !== null} onCancel={() => setPreview(null)} width={820}>
+      <Drawer title={`${month} 财务工资表预览`} visible={preview !== null} onCancel={() => setPreview(null)} footer={null} width={820}>
         {preview && (
           <Tabs defaultActiveTab="naijue">
             <Tabs.TabPane key="naijue" title={`对公6385职工工资 (${preview.naijue.length}人)`}>
