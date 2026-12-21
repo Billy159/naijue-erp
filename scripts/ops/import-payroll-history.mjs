@@ -897,12 +897,15 @@ if (sqlOutPath) {
       `VALUES (${sqlLit(sid)}::uuid, 'WAREHOUSE_PERSON', (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1), 'ALL', ${sqlLit(`${name} 工资表`)}, ${sqlLit(JSON.stringify(whWb))}::jsonb, true) ` +
       `ON CONFLICT (employee_id) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`
     );
+    lines.push(
+      `DELETE FROM naijue_erp.payroll_entry WHERE sheet_id = (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1) LIMIT 1);`
+    );
     validRecs.forEach((r, idx) => {
-      const enId = stableUuid(`payroll_wh_entry:${key}:${r.periodMonth}:${idx}`);
+      const enId = stableUuid(`payroll_wh_entry:${key}:${r.periodMonth}`);
       lines.push(
         `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, employee_id, employee_name_snapshot, store_name_snapshot, work_days, net_pay_minor, row_order, row_ref) ` +
         `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1) LIMIT 1), ${sqlLit(r.periodMonth)}, (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1), ${sqlLit(name)}, '公司仓库', ${r.days === null ? 'NULL' : r.days}, ${r.netPayMinor}, ${idx}, ${sqlLit(`R${idx + 3}`)}) ` +
-        `ON CONFLICT (id) DO NOTHING;`
+        `ON CONFLICT (id) DO UPDATE SET work_days = EXCLUDED.work_days, net_pay_minor = EXCLUDED.net_pay_minor, row_order = EXCLUDED.row_order, row_ref = EXCLUDED.row_ref;`
       );
     });
   }
