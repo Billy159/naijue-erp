@@ -528,7 +528,16 @@ export class PostgresPayrollStore implements PayrollStorePort {
 
   async #computeMonthSplits(q: PgQuery, periodMonth: string) {
     const config = await this.#getConfig(q);
-    const entries = (await q(`SELECT * FROM naijue_erp.payroll_entry WHERE period_month = $1 ORDER BY store_name_snapshot, row_order`, [periodMonth])).rows;
+    const entries = (
+      await q(
+        `SELECT * FROM naijue_erp.payroll_entry
+         WHERE period_month = $1
+           AND net_pay_minor <> 0
+           AND employee_name_snapshot !~ '^(底薪|养老社保|社保|销售奖励|福利费|加班工资|其他工资|垫付费用|其他奖励|活动/裤边|合计|小计|备注|说明|招聘)'
+         ORDER BY store_name_snapshot, row_order`,
+        [periodMonth],
+      )
+    ).rows;
     const employees = (await q(`SELECT * FROM naijue_erp.payroll_employee`)).rows;
     const rawOverrides = (
       await q(`SELECT employee_id, public_6385_minor, public_5733_minor, bank_remark FROM naijue_erp.payroll_payment_split WHERE period_month = $1 AND is_legacy_summary = false AND is_manual_override = true`, [periodMonth])

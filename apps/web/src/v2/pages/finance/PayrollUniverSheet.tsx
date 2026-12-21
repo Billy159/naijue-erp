@@ -130,13 +130,15 @@ function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehous
     if (label.includes('实发') || label.includes('实付')) netCol = ci;
   }
 
+  const JUNK_NAME_RE = /^(底薪|养老社保|社保|销售奖励|福利费|加班工资|其他工资|垫付费用|其他奖励|活动\/裤边|合计|小计|备注|说明|招聘)/;
   const out: PayrollEntry[] = [];
   const rowKeys = Object.keys(cellData).map(Number).filter(r => Number.isFinite(r) && r >= 2).sort((a, b) => a - b);
   for (const r of rowKeys) {
     const row = cellData[String(r)];
     if (!row) continue;
     const name = String(row['0']?.v ?? '').trim();
-    if (!name || name === '合计' || name === '小计' || name.startsWith('合计')) continue;
+    if (!name) continue;
+    if (name === '合计' || name === '小计' || name.startsWith('合计') || JUNK_NAME_RE.test(name)) break;
     const daysRaw = row[String(daysCol)]?.v;
     const daysNum = daysRaw !== undefined && daysRaw !== '' && Number.isFinite(Number(daysRaw)) ? Number(daysRaw) : null;
     const salesNum = salesCol >= 0 ? Number(row[String(salesCol)]?.v ?? 0) : 0;
@@ -865,6 +867,19 @@ export function PayrollReadOnlyGrid({ workbookJson }: { workbookJson?: unknown }
       }
     }
   }
+  const r0 = cellData['0'] ?? {};
+  const r1 = cellData['1'] ?? {};
+  for (let c = 0; c < colCount; c++) {
+    const k0 = `0:${c}`;
+    const k1 = `1:${c}`;
+    if (mergeStart.has(k0) || mergeCovered.has(k0) || mergeStart.has(k1) || mergeCovered.has(k1)) continue;
+    const v0 = String(r0[String(c)]?.v ?? '').trim();
+    const v1 = String(r1[String(c)]?.v ?? '').trim();
+    if (v0 && !v1) {
+      mergeStart.set(k0, { rowSpan: 2, colSpan: 1 });
+      mergeCovered.add(k1);
+    }
+  }
 
   return (
     <div className="payroll-ro-wrap" aria-label="历史工资只读表">
@@ -882,7 +897,8 @@ export function PayrollReadOnlyGrid({ workbookJson }: { workbookJson?: unknown }
               const bg = cell?.s?.bg?.rgb;
               const bold = cell?.s?.bl === 1;
               const isNet = c === netColIdx;
-              const text = isHeader ? String(cell?.v ?? '') : formatDisplayVal(cell?.v, isNet);
+              const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
+              const text = isHeader ? headerFmt!.short : formatDisplayVal(cell?.v, isNet);
               const isNum = !isHeader && text !== '' && !Number.isNaN(Number(text));
               const TagName = isHeader ? 'th' : 'td';
               cells.push(
@@ -890,6 +906,7 @@ export function PayrollReadOnlyGrid({ workbookJson }: { workbookJson?: unknown }
                   key={c}
                   rowSpan={span?.rowSpan}
                   colSpan={span?.colSpan}
+                  title={isHeader && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined}
                   className={`${c === 0 ? 'is-sticky-col' : ''} ${isNum ? 'is-num' : ''}`.trim()}
                   style={{
                     ...(bg ? { backgroundColor: bg } : {}),

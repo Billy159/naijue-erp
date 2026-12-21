@@ -464,7 +464,7 @@
 }
 .payroll-ro-table th,
 .payroll-ro-table td {
-  border: 1px solid var(--nj-color-border);
+  border: 1px solid #cfd5df;
   padding: 6px 8px;
   white-space: nowrap;
   color: var(--nj-color-text);

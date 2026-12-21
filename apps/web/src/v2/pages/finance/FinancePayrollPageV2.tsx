@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Input, Message, Modal, Select, Table, Tabs, Tag } from '@arco-design/web-react';
+import { Button, DatePicker, Drawer, Input, Message, Modal, Select, Table, Tabs, Tag } from '@arco-design/web-react';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
 import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle } from './PayrollUniverSheet.tsx';
@@ -284,7 +284,18 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           <h1>工资管理</h1>
           <div className="fin-v2-period-stepper">
             <button type="button" className="fin-v2-step-btn fin-v2-step-btn--prev" onClick={() => { userPickedMonthRef.current = true; setMonth(m => shiftMonth(m, -1)); }}>‹</button>
-            <Input type="month" value={month} onChange={v => { userPickedMonthRef.current = true; setMonth(v); }} style={{ width: 136 }} />
+            <DatePicker.MonthPicker
+              value={month}
+              format="YYYY-MM"
+              allowClear={false}
+              onChange={v => {
+                if (v) {
+                  userPickedMonthRef.current = true;
+                  setMonth(v);
+                }
+              }}
+              style={{ width: 128 }}
+            />
             <button type="button" className="fin-v2-step-btn fin-v2-step-btn--next" onClick={() => { userPickedMonthRef.current = true; setMonth(m => shiftMonth(m, 1)); }}>›</button>
           </div>
         </div>
@@ -388,11 +399,17 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
         </Tabs.TabPane>
       </Tabs>
 
-      <Drawer title={`${currentStore?.name ?? ''} · 历史对照`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} width="78%" unmountOnExit>
+      <Drawer title={`${currentStore?.name ?? ''} · 历史对照`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null} width="78%" unmountOnExit>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
           <div className="fin-v2-period-stepper">
             <button type="button" className="fin-v2-step-btn fin-v2-step-btn--prev" onClick={() => void loadHistory(shiftMonth(historyMonth, -1))}>‹</button>
-            <Input type="month" value={historyMonth} onChange={v => void loadHistory(v)} style={{ width: 136 }} />
+            <DatePicker.MonthPicker
+              value={historyMonth}
+              format="YYYY-MM"
+              allowClear={false}
+              onChange={v => { if (v) void loadHistory(v); }}
+              style={{ width: 128 }}
+            />
             <button type="button" className="fin-v2-step-btn fin-v2-step-btn--next" onClick={() => void loadHistory(shiftMonth(historyMonth, 1))}>›</button>
           </div>
           <Button size="small" onClick={() => void loadHistory(shiftMonth(month, -1))}>上月 ({shiftMonth(month, -1)})</Button>
