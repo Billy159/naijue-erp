@@ -5,6 +5,8 @@ import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/cli
 import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle } from './PayrollUniverSheet.tsx';
 import { PayrollSummaryTabV2 } from './PayrollSummaryTabV2.tsx';
 import { PayrollStaffTabV2 } from './PayrollStaffTabV2.tsx';
+import { orderedWarehouses } from '../../ui/warehouse-order.ts';
+import { inferWarehouseCity, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 import './payroll-v2.css';
 
 interface StoreRow {
@@ -76,6 +78,19 @@ function shiftMonth(ym: string, delta: number): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+function sortStoresByInventoryOrder(list: readonly StoreRow[]): StoreRow[] {
+  const byId = new Map(list.map(s => [s.id, s]));
+  const ordered = orderedWarehouses({
+    warehouses: list.map(s => ({
+      id: s.id,
+      name: s.name,
+      province: inferWarehouseProvince(s.name),
+      city: inferWarehouseCity(s.name),
+    })),
+  });
+  return ordered.map(w => byId.get(w.id)!).filter(Boolean);
+}
+
 export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>) {
   const client = useMemo(() => {
     const base = `${session.http.origin.replace(/\/$/, '')}${session.http.basePath.replace(/\/$/, '')}`;
@@ -132,7 +147,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     setBoot(res);
     setSelectedId(prev => {
       if (prev) return prev;
-      const firstOpen = res.stores?.find(s => s.status === 'OPEN') ?? res.stores?.[0];
+      const openSorted = sortStoresByInventoryOrder((res.stores ?? []).filter(s => s.status === 'OPEN'));
+      const firstOpen = openSorted[0] ?? res.stores?.[0];
       return firstOpen?.id ?? res.warehouse?.[0]?.id ?? '';
     });
   }, [client, month]);
@@ -271,8 +287,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     }
   };
 
-  const openStores = useMemo(() => (boot.stores ?? []).filter(s => s.status === 'OPEN'), [boot.stores]);
-  const closedStores = useMemo(() => (boot.stores ?? []).filter(s => s.status !== 'OPEN'), [boot.stores]);
+  const openStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status === 'OPEN')), [boot.stores]);
+  const closedStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status !== 'OPEN')), [boot.stores]);
   const currentStore = boot.stores?.find(x => x.id === selectedId);
   const currentWh = boot.warehouse?.find(x => x.id === selectedId);
   const sc = sheetData.salesCheck;

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Drawer, Input, Message, Modal, Table, Tabs } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
+import { orderedWarehouses } from '../../ui/warehouse-order.ts';
+import { inferWarehouseCity, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
 interface SplitRow {
   employeeId: string;
@@ -47,6 +49,11 @@ interface FinanceRow {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const money = (v: unknown): string =>
   ((Number(v) || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const moneyBlankZero = (v: unknown): string => {
+  const n = Number(v) || 0;
+  return n === 0 ? '' : Math.round(n / 100).toLocaleString('zh-CN');
+};
+const moneyInt = (v: unknown): string => Math.round((Number(v) || 0) / 100).toLocaleString('zh-CN');
 
 export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClient; month: string }) {
   const [summary, setSummary] = useState<SummaryRes>({ periodMonth: month, splits: [], totals: {} });
@@ -125,7 +132,24 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     }
   };
 
-  const rows = summary.printRows ?? summary.splits;
+  const rows = useMemo(() => {
+    const raw = summary.printRows ?? summary.splits;
+    const storeNames = [...new Set(raw.map(r => (r.storeNamesSummary ?? '').split('/')[0]?.trim() || ''))].filter(Boolean);
+    const orderedNames = orderedWarehouses({
+      warehouses: storeNames
+        .filter(n => !n.includes('仓库') && !n.includes('公司'))
+        .map(n => ({ id: n, name: n, province: inferWarehouseProvince(n), city: inferWarehouseCity(n) })),
+    }).map(w => w.name);
+    const rankMap = new Map<string, number>();
+    orderedNames.forEach((n, idx) => rankMap.set(n, idx));
+    const getRank = (r: SplitRow) => {
+      const primary = (r.storeNamesSummary ?? '').split('/')[0]?.trim() || '';
+      if (primary.includes('仓库') || primary.includes('公司')) return 100_000;
+      return rankMap.get(primary) ?? 50_000;
+    };
+    return [...raw].sort((a, b) => getRank(a) - getRank(b));
+  }, [summary]);
+  const shortYm = month.length === 7 ? `${month.slice(2, 4)}.${month.slice(5, 7)}` : month;
   const financeCols = [
     { title: '姓名', dataIndex: 'employeeName' },
     { title: '基本工资', render: (_: unknown, r: FinanceRow) => `¥${money(r.baseMinor)}` },
@@ -165,30 +189,48 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
       <Table
         className="payroll-summary-table"
         size="small"
+        border={{ wrapper: true, cell: true }}
         pagination={false}
         scroll={{ x: 'max-content' }}
         data={rows}
         rowKey="employeeId"
+        summary={() => (
+          <Table.Summary.Row className="payroll-summary-total-row">
+            <Table.Summary.Cell>合计</Table.Summary.Cell>
+            <Table.Summary.Cell>{rows.length}人</Table.Summary.Cell>
+            <Table.Summary.Cell>{shortYm}</Table.Summary.Cell>
+            <Table.Summary.Cell style={{ textAlign: 'right' }}>{moneyInt(totals.payableMinor)}</Table.Summary.Cell>
+            <Table.Summary.Cell style={{ textAlign: 'right' }}>{moneyBlankZero(totals.public6385Minor)}</Table.Summary.Cell>
+            <Table.Summary.Cell style={{ textAlign: 'right' }}>{moneyBlankZero(totals.public5733Minor)}</Table.Summary.Cell>
+            <Table.Summary.Cell style={{ textAlign: 'right' }}>{moneyBlankZero(totals.private4203Minor)}</Table.Summary.Cell>
+            <Table.Summary.Cell style={{ textAlign: 'right' }}>{moneyBlankZero(totals.otherPrivateCombinedMinor)}</Table.Summary.Cell>
+            <Table.Summary.Cell />
+            <Table.Summary.Cell />
+            <Table.Summary.Cell />
+          </Table.Summary.Row>
+        )}
         columns={[
-          { title: '门店', dataIndex: 'storeNamesSummary', width: 130 },
-          { title: '姓名', dataIndex: 'employeeName', width: 76 },
-          { title: '应付工资', width: 92, render: (_, r) => `¥${money((r as SplitRow).payableMinor)}` },
-          { title: '对公6385', width: 88, render: (_, r) => `¥${money((r as SplitRow).public6385Minor)}` },
-          { title: '对公5733', width: 88, render: (_, r) => `¥${money((r as SplitRow).public5733Minor)}` },
-          { title: '工行4203', width: 92, render: (_, r) => `¥${money((r as SplitRow).private4203Minor)}` },
+          { title: '门店', dataIndex: 'storeNamesSummary', width: 132 },
+          { title: '姓名', dataIndex: 'employeeName', width: 74 },
+          { title: '月份', width: 60, align: 'center' as const, render: () => shortYm },
+          { title: '应付工资', width: 84, align: 'right' as const, render: (_, r) => <strong>{moneyInt((r as SplitRow).payableMinor)}</strong> },
+          { title: '对公6385', width: 80, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).public6385Minor) },
+          { title: '对公5733', width: 80, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).public5733Minor) },
+          { title: '工行4203', width: 82, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).private4203Minor) },
           {
             title: '其余对私',
-            width: 88,
+            width: 80,
+            align: 'right' as const,
             render: (_, r) => {
               const x = r as SplitRow;
-              return `¥${money((x.private8547Minor ?? 0) + (x.private6877Minor ?? 0) + x.otherPrivateMinor)}`;
+              return moneyBlankZero((x.private8547Minor ?? 0) + (x.private6877Minor ?? 0) + x.otherPrivateMinor);
             },
           },
-          { title: '付款卡', dataIndex: 'payAccountLabel', width: 120 },
-          { title: '备注（收款卡号）', dataIndex: 'bankRemark', width: 160 },
+          { title: '付款账户', dataIndex: 'payAccountLabel', width: 112 },
+          { title: '备注（收款卡号）', dataIndex: 'bankRemark', width: 170 },
           {
             title: '操作',
-            width: 86,
+            width: 82,
             fixed: 'right' as const,
             render: (_, r) => {
               const x = r as SplitRow;
