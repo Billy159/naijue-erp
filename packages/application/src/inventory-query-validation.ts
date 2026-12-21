@@ -5,10 +5,14 @@ import type { InventoryCandidateKind, InventoryCandidateQuery, InventoryQuery, I
 import { INVENTORY_TEXT_MAX_CHARS, INVENTORY_TOTAL_MAX_CHARS, INVENTORY_SCOPE_MAX_ITEMS } from "./inventory-query-contracts.ts";
 
 export const INVENTORY_MAX_SELECTIONS = 100;
-const KINDS = ["product", "category", "warehouse", "supplier", "fit", "season", "color"] as const;
+const KINDS = ["product", "category", "warehouse", "supplier", "fit", "season", "color", "year"] as const;
 export function rejectInventoryInput(): never { throw new DomainError("INVALID_INVENTORY_INPUT", "Invalid inventory read parameters"); }
 export function rejectInventoryResponse(): never { throw new DomainError("INVALID_INVENTORY_RESPONSE", "Invalid trusted inventory response"); }
 type Reject = () => never;
+export function yearValue(value: unknown, reject: Reject = rejectInventoryInput): string {
+  if (typeof value !== "string" || !/^(?:0|[1-9]\d*|-[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < -2147483648 || Number(value) > 2147483647) reject();
+  return value;
+}
 export function record(value: unknown, required: readonly string[], optional: readonly string[] = [], reject: Reject = rejectInventoryInput): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) reject();
   const result = value as Record<string, unknown>;
@@ -40,6 +44,15 @@ function selections<K extends EntityKind>(kind: K, value: unknown): readonly Ent
   if (new Set(ids).size !== ids.length) rejectInventoryInput();
   return Object.freeze(ids);
 }
+function yearSelections(value: unknown): readonly string[] {
+  const years = arrayValue(value, INVENTORY_MAX_SELECTIONS, rejectInventoryInput).map(item => {
+    const selected = record(item, ["id", "label"]);
+    textValue(selected.label);
+    return yearValue(selected.id);
+  });
+  if (new Set(years).size !== years.length) rejectInventoryInput();
+  return Object.freeze(years);
+}
 function pagination(page: unknown, pageSize: unknown, allowed: readonly number[]): { page: number; pageSize: number } {
   const parsedPage = numberValue(page, 1);
   const size = numberValue(pageSize, 1);
@@ -48,13 +61,14 @@ function pagination(page: unknown, pageSize: unknown, allowed: readonly number[]
 }
 export function parseInventoryQuery(value: unknown): InventoryQuery {
   const row = record(value, ["filter", "page", "pageSize"]);
-  const filter = record(row.filter, ["products", "categories", "warehouses", "suppliers", "fits", "seasons"], ["colors"]);
+  const filter = record(row.filter, ["products", "categories", "warehouses", "suppliers", "fits", "seasons"], ["colors", "years"]);
   const page = pagination(row.page, row.pageSize, [100, 200, 500]);
   return Object.freeze({ page: page.page, pageSize: page.pageSize as InventoryQuery["pageSize"], filter: Object.freeze({
     productIds: selections("product", filter.products), categoryIds: selections("category", filter.categories),
     warehouseIds: selections("warehouse", filter.warehouses), supplierIds: selections("supplier", filter.suppliers),
     fitIds: selections("fit", filter.fits), seasonIds: selections("season", filter.seasons),
-    ...(Object.hasOwn(filter, "colors") ? { colorIds: selections("color", filter.colors) } : {})
+    ...(Object.hasOwn(filter, "colors") ? { colorIds: selections("color", filter.colors) } : {}),
+    ...(Object.hasOwn(filter, "years") ? { years: yearSelections(filter.years) } : {})
   }) });
 }
 export function parseInventoryOutputQuery(value: unknown): InventoryQuery {
@@ -67,7 +81,7 @@ export function parseInventoryCandidateQuery(value: unknown): InventoryCandidate
   const kind = row.kind as InventoryCandidateKind;
   if (Object.hasOwn(row, "includeDisabled") && (typeof row.includeDisabled !== "boolean" || (row.includeDisabled && kind !== "product"))) rejectInventoryInput();
   if (Object.hasOwn(row, "productIds") && kind !== "color") rejectInventoryInput();
-  const selectedIds = arrayValue(row.selectedIds, INVENTORY_MAX_SELECTIONS, rejectInventoryInput).map(id => idValue(kind, id));
+  const selectedIds = arrayValue(row.selectedIds, INVENTORY_MAX_SELECTIONS, rejectInventoryInput).map(id => kind === "year" ? yearValue(id) : idValue(kind, id));
   if (new Set(selectedIds).size !== selectedIds.length) rejectInventoryInput();
   const categoryIds = arrayValue(row.categoryIds, INVENTORY_MAX_SELECTIONS, rejectInventoryInput).map(id => idValue("category", id));
   if (new Set(categoryIds).size !== categoryIds.length) rejectInventoryInput();
@@ -81,8 +95,9 @@ export function parseInventoryCandidateQuery(value: unknown): InventoryCandidate
 }
 export function checkedInventoryScope(value: InventoryReadScope): InventoryReadScope {
   const reject = rejectInventoryResponse;
-  const scope = record(value, ["hallIds", "warehouses"], ["hideSupplier", "allowCrossHallSales"], reject);
+  const scope = record(value, ["hallIds", "warehouses"], ["hideSupplier", "hideYear", "allowCrossHallSales"], reject);
   if (Object.hasOwn(scope, "hideSupplier") && scope.hideSupplier !== true) reject();
+  if (Object.hasOwn(scope, "hideYear") && scope.hideYear !== true) reject();
   if (Object.hasOwn(scope, "allowCrossHallSales") && scope.allowCrossHallSales !== true) reject();
   const hallIds = arrayValue(scope.hallIds, INVENTORY_SCOPE_MAX_ITEMS, reject).map(id => idValue("hall", id, reject));
   const warehouses = arrayValue(scope.warehouses, INVENTORY_SCOPE_MAX_ITEMS, reject).map(item => {
@@ -96,6 +111,7 @@ export function checkedInventoryScope(value: InventoryReadScope): InventoryReadS
     hallIds: Object.freeze(hallIds),
     warehouses: Object.freeze(warehouses),
     ...(scope.hideSupplier === true ? { hideSupplier: true as const } : {}),
+    ...(scope.hideYear === true ? { hideYear: true as const } : {}),
     ...(scope.allowCrossHallSales === true ? { allowCrossHallSales: true as const } : {}),
   });
 }

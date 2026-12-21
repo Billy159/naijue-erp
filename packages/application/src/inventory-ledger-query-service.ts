@@ -22,6 +22,7 @@ export function createInventoryLedgerQueryService(dependencies: InventoryLedgerQ
       hallIds: [warehouse.hallId],
       warehouses: [warehouse],
       ...(supplied.hideSupplier === true ? { hideSupplier: true as const } : {}),
+      ...(supplied.hideYear === true ? { hideYear: true as const } : {}),
       ...(supplied.allowCrossHallSales === true ? { allowCrossHallSales: true as const } : {}),
     });
     const result = await readLedger(Object.freeze({ actor: trustedActor, scope, parameters, signal })); activeInventoryLedgerRead(signal);

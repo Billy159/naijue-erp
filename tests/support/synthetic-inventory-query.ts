@@ -52,7 +52,12 @@ export function syntheticInventorySnapshot(read: InventoryScopedRead<InventoryQu
     warehouseLabels: read.scope.warehouses.map(row => row.label), allMatchesTotal, readReference } };
 }
 export function syntheticCandidateSnapshot(read: InventoryScopedRead<InventoryCandidateQuery>): InventoryReadSnapshot<InventoryCandidatePage> {
-  const all = read.parameters.kind === "warehouse" ? read.scope.warehouses : Array.from({ length: 23 }, (_, n) => ({ id: inventoryId(read.parameters.kind, 1000 + n), label: `SYNTHETIC CANDIDATE ${n}` }));
+  const kind = read.parameters.kind;
+  const all = kind === "warehouse"
+    ? read.scope.warehouses
+    : kind === "year"
+      ? Array.from({ length: 12 }, (_, n) => ({ id: String(2026 - n), label: `${2026 - n}年` }))
+      : Array.from({ length: 23 }, (_, n) => ({ id: inventoryId(kind, 1000 + n), label: `SYNTHETIC CANDIDATE ${n}` }));
   const offset = (read.parameters.page - 1) * 20;
   return { readReference: "SYNTHETIC-CANDIDATE-SNAPSHOT-1", readiness: "ready", data: {
     items: all.slice(offset, offset + 20).map(({ id, label }, n) => ({ id, label,

@@ -5,7 +5,7 @@ import { candidatesResponse, inventoryResponse, inventoryViewResponse, inventory
 function filterBody(filter: InventoryFilter) {
   return { products: filter.products.map(selection), categories: filter.categories.map(selection), warehouses: filter.warehouses.map(selection),
     suppliers: filter.suppliers.map(selection), fits: filter.fits.map(selection), seasons: filter.seasons.map(selection),
-    ...(filter.colors?.length ? { colors: filter.colors.map(selection) } : {}) };
+    ...(filter.colors?.length ? { colors: filter.colors.map(selection) } : {}), ...(filter.years?.length ? { years: filter.years.map(selection) } : {}) };
 }
 function selection(value: Selection): Selection { return { id: value.id, label: value.label }; }
 export function createInventoryHttpReader(options: HttpQueryOptions): InventoryReader {

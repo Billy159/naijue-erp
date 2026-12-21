@@ -114,7 +114,7 @@ export function createSourceConfirmedPostgresReadAuthorization(
         const res = await mvccCache.memoizeEphemeral(key, () => snapshot(trusted, signal, activeInventoryRead, async (identity, query) => {
           const scope = await allInventoryWarehouses(query);
           if (hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE")) return scope;
-          return Object.freeze({ ...scope, hideSupplier: true as const, ...(hasAnyStaffRole(identity, "FINANCE") ? { allowCrossHallSales: true as const } : {}) });
+          return Object.freeze({ ...scope, hideSupplier: true as const, hideYear: true as const, ...(hasAnyStaffRole(identity, "FINANCE") ? { allowCrossHallSales: true as const } : {}) });
         }));
         activeInventoryRead(signal);
         return res;
@@ -125,7 +125,7 @@ export function createSourceConfirmedPostgresReadAuthorization(
         if (canSeeSupplyChain) return scope;
         return Object.freeze({
           ...scope,
-          hideSupplier: true as const,
+          hideSupplier: true as const, hideYear: true as const,
           ...(hasAnyStaffRole(identity, "FINANCE") ? { allowCrossHallSales: true as const } : {}),
         });
       });

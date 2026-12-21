@@ -2,7 +2,7 @@ import { DomainError } from "../../domain/src/errors.ts";
 import { sizeGroupLabelRank } from "../../domain/src/size-group-order.ts";
 import { Buffer } from "node:buffer";
 import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryCandidate, InventoryQueryColorFit, InventoryQueryPage, InventoryPageRows, InventoryFilterTotal, InventoryQueryProduct, InventoryQueryRow, InventoryReadScope, InventoryReadSnapshot, InventorySelection, InventoryStockCell, InventoryStockTotal, InventoryOutputFrame, InventoryOutputSummary } from "./inventory-query-contracts.ts";
-import { equalTotal, exactInteger, idValue, numberValue, record, rejectInventoryResponse as reject, stockTotal, sumTotals, textValue } from "./inventory-query-validation.ts";
+import { equalTotal, exactInteger, idValue, numberValue, record, rejectInventoryResponse as reject, stockTotal, sumTotals, textValue, yearValue } from "./inventory-query-validation.ts";
 import type { EntityKind } from "../../domain/src/values.ts";
 import { INVENTORY_BARCODE_MAX_CHARS, INVENTORY_MATRIX_CHUNK_MAX_UNITS, INVENTORY_PRODUCT_MAX_SIZES, INVENTORY_PRODUCT_MAX_VARIANTS, INVENTORY_TEXT_MAX_CHARS } from "./inventory-query-contracts.ts";
 
@@ -213,7 +213,7 @@ export function checkedCandidateSnapshot(value: unknown, query: InventoryCandida
   const items = list(row.items, 20).map((item): InventoryQueryCandidate => {
     const required = query.kind === "product" ? ["id", "label", "code", "name"] : query.kind === "category" ? ["id", "label", "parentId", "depth"] : ["id", "label"];
     const candidate = record(item, required, query.kind === "category" ? ["disabled", "parentLabel"] : ["disabled"], reject);
-    const id = idValue(query.kind, candidate.id, reject), label = textValue(candidate.label, reject);
+    const id = query.kind === "year" ? yearValue(candidate.id, reject) : idValue(query.kind, candidate.id, reject), label = textValue(candidate.label, reject);
     if (query.kind === "warehouse" && !scope.warehouses.some(warehouse => warehouse.id === id && warehouse.label === label)) reject();
     if (Object.hasOwn(candidate, "disabled") && typeof candidate.disabled !== "boolean") reject();
     if (query.kind === "category") {

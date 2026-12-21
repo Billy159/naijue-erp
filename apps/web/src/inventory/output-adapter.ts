@@ -1,5 +1,5 @@
 import { inventorySourceRowVisible } from "./display-projection.ts";
-import { canViewProductSupplier } from '../products/product-supplier-visibility.ts';
+import { canViewProductSupplier, canViewProductYear } from '../products/product-supplier-visibility.ts';
 import { InventoryOutputBudget } from './output-budget.ts';
 import type { InventoryDisplaySettings, InventoryFilter, InventoryOutputData, InventoryOutputReader, InventoryOutputChunk, InventoryProduct, StockTotal, StockCell } from './contracts.ts';
 import { projectInventoryColors, type InventoryDisplayCell } from './display-projection.ts';
@@ -49,7 +49,13 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) throw new TypeError('Invalid output read timeout.');
   async function* streamOutput(read:Parameters<InventoryOutputReader['readOutput']>[0]):AsyncGenerator<InventoryOutputChunk> {
     const filter: InventoryFilter = {
-      ...(Object.fromEntries((Object.keys(filterNames) as (keyof typeof filterNames)[]).map(key => [key, read.parameters[key].map(item => ({ id: item.id, label: item.label }))])) as unknown as InventoryFilter),
+      products: read.parameters.products.map(item => ({ id: item.id, label: item.label })),
+      categories: read.parameters.categories.map(item => ({ id: item.id, label: item.label })),
+      warehouses: read.parameters.warehouses.map(item => ({ id: item.id, label: item.label })),
+      suppliers: read.parameters.suppliers.map(item => ({ id: item.id, label: item.label })),
+      fits: read.parameters.fits.map(item => ({ id: item.id, label: item.label })),
+      seasons: read.parameters.seasons.map(item => ({ id: item.id, label: item.label })),
+      ...(read.parameters.years?.length ? { years: read.parameters.years.map(item => ({ id: item.id, label: item.label })) } : {}),
       ...(read.parameters.colors?.length ? { colors: read.parameters.colors.map(item => ({ id: item.id, label: item.label })) } : {}),
     };
     let body: string;
@@ -160,7 +166,7 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
 
 const HTML_ESCAPE_RE = /[&<>"']/;
 const escape = (value: string) => HTML_ESCAPE_RE.test(value) ? value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!) : value;
-const filterNames = { products: '商品', categories: '商品分类', warehouses: '仓库', suppliers: '供应商', fits: '版型', seasons: '季节' };
+const filterNames = { products: '商品', categories: '商品分类', warehouses: '仓库', suppliers: '供应商', years: '年份', seasons: '季节' };
 function sizeSectionKey(product: InventoryProduct): string {
   let key = `${product.sizeGroup.id.length}:${product.sizeGroup.id}`;
   for (let i = 0; i < product.sizes.length; i++) {
@@ -169,11 +175,13 @@ function sizeSectionKey(product: InventoryProduct): string {
   }
   return key;
 }
-export function inventoryOutputScope(filter: InventoryFilter, data: Pick<InventoryOutputData,'warehouseLabels'>, showSupplier = true): string {
-  const base = (Object.keys(filterNames) as (keyof typeof filterNames)[]).filter(key => showSupplier || key !== 'suppliers').map(key => {
-    const labels = key === 'warehouses' ? data.warehouseLabels : filter[key].map(item => item.label);
-    return `${filterNames[key]}：${labels.length ? labels.join('、') : key === 'warehouses' ? '无可用仓库' : '全部'}`;
-  });
+export function inventoryOutputScope(filter: InventoryFilter, data: Pick<InventoryOutputData,'warehouseLabels'>, showSupplier = true, showYear = showSupplier): string {
+  const base = (Object.keys(filterNames) as (keyof typeof filterNames)[])
+    .filter(key => (showSupplier || key !== 'suppliers') && (showYear || key !== 'years'))
+    .map(key => {
+      const labels = key === 'warehouses' ? data.warehouseLabels : (filter[key] ?? []).map(item => item.label);
+      return `${filterNames[key]}：${labels.length ? labels.join('、') : key === 'warehouses' ? '无可用仓库' : '全部'}`;
+    });
   if (filter.colors?.length) base.push(`颜色：${filter.colors.map(item => item.label).join('、')}`);
   return base.join(' · ');
 }
@@ -205,8 +213,8 @@ function* workbookProductRows(product: InventoryProduct, settings: InventoryDisp
 }
 
 /** Frozen inventory-matrix-experiment.js report(): native full-scope rows, not a DOM/page export. */
-function* workbookRows(data:InventoryOutputData,filter:InventoryFilter,settings:InventoryDisplaySettings,showSupplier:boolean):Generator<readonly string[]>{
-  yield ['杰威亚服饰 库存状况'];yield ['查询范围',inventoryOutputScope(filter,data,showSupplier)];
+function* workbookRows(data:InventoryOutputData,filter:InventoryFilter,settings:InventoryDisplaySettings,showSupplier:boolean,showYear=showSupplier):Generator<readonly string[]>{
+  yield ['杰威亚服饰 库存状况'];yield ['查询范围',inventoryOutputScope(filter,data,showSupplier,showYear)];
   for (const products of sections(data)) {
     yield* workbookSectionHeader(products[0]!, settings);
     for (const product of products) yield* workbookProductRows(product, settings);
@@ -239,7 +247,7 @@ export async function* inventoryWorkbookRowsStream(reader:InventoryOutputReader,
    for(const row of workbookProductRows(product,settings)){budget.reserveRow(row);group.rows.push(row);await checkpoint();}
   }
   if(!summary||!complete)return invalid();await checkpoint();
-  const heading=['杰威亚服饰 库存状况'],scopeRow=['查询范围',inventoryOutputScope(read.parameters,summary,canViewProductSupplier(read.identity))];budget.reserveRow(heading);budget.reserveRow(scopeRow);yield heading;yield scopeRow;
+  const heading=['杰威亚服饰 库存状况'],scopeRow=['查询范围',inventoryOutputScope(read.parameters,summary,canViewProductSupplier(read.identity),canViewProductYear(read.identity))];budget.reserveRow(heading);budget.reserveRow(scopeRow);yield heading;yield scopeRow;
   const orderedGroups=[...groups.entries()].sort((a,b)=>compareSizeGroupRank(a[1].label,b[1].label));
   for(const [key,group] of orderedGroups){for(let index=0;index<group.rows.length;index++){await checkpoint();const row=group.rows[index]!;group.rows[index]=[];yield row;}group.rows.length=0;groups.delete(key);}
  }finally{for(const group of groups.values())group.rows.length=0;groups.clear();}
@@ -259,7 +267,7 @@ export async function createInventoryPrintHtmlStream(reader:InventoryOutputReade
    // The last yielded fragment closes the section; close once after all products.
   }
   if(!summary||!complete)return invalid();const parts:string[]=[];const orderedGroups=[...groups.entries()].sort((a,b)=>compareSizeGroupRank(a[1].label,b[1].label));for(const [key,group] of orderedGroups){parts.push(group.head,group.parts.join(''),'</tbody></table></section>');group.parts.length=0;groups.delete(key);await checkpoint();}
-  const showSupplier=canViewProductSupplier(read.identity);budget.reserveXml(printDocument(summary,read.parameters,detailRows,'',showSupplier));const html=printDocument(summary,read.parameters,detailRows,parts.join(''),showSupplier);parts.length=0;await checkpoint();return html;
+  const showSupplier=canViewProductSupplier(read.identity),showYear=canViewProductYear(read.identity);budget.reserveXml(printDocument(summary,read.parameters,detailRows,'',showSupplier,showYear));const html=printDocument(summary,read.parameters,detailRows,parts.join(''),showSupplier,showYear);parts.length=0;await checkpoint();return html;
  }finally{for(const group of groups.values())group.parts.length=0;groups.clear();}
 }
 
@@ -288,8 +296,8 @@ function* printTables(data:InventoryOutputData,settings:InventoryDisplaySettings
   }
   return detailRows;
 }
-function printDocument(data:Omit<InventoryOutputData,'products'>,filter:InventoryFilter,detailRows:number,tables:string,showSupplier:boolean):string{
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>库存状况打印</title><style>@page{size:A4 landscape;margin:9mm}body{font:11px Arial,"PingFang SC",sans-serif;color:#263440}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{padding:4px;overflow-wrap:break-word;border:1px solid #dce1e5;text-align:right}th{background:#f3f5f7}thead{display:table-header-group}tr{break-inside:avoid}.mx-product,.mx-color,.mx-warehouse,.mx-sum-label{text-align:left}.mx-product strong{white-space:nowrap}.mx-product span{display:block}.mx-color,.mx-warehouse{word-break:keep-all}.mx-meta{display:block;color:#52616f}.mx-section h3{font-size:12px}.mx-section{break-inside:auto;margin-bottom:12px}.mx-subtotal,.mx-total{background:#f3f5f7}small{font-weight:normal}</style></head><body><h1>库存状况</h1><p>${escape(inventoryOutputScope(filter, data, showSupplier))}</p><p>共 ${detailRows} 条数据行 · 全量库存 ${escape(outputTotal(data.allMatchesTotal))}。遵循颜色小计、商品合计及尺码组说明设置；打印全部展开。</p>${tables}</body></html>`;
+function printDocument(data:Omit<InventoryOutputData,'products'>,filter:InventoryFilter,detailRows:number,tables:string,showSupplier:boolean,showYear=showSupplier):string{
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>库存状况打印</title><style>@page{size:A4 landscape;margin:9mm}body{font:11px Arial,"PingFang SC",sans-serif;color:#263440}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{padding:4px;overflow-wrap:break-word;border:1px solid #dce1e5;text-align:right}th{background:#f3f5f7}thead{display:table-header-group}tr{break-inside:avoid}.mx-product,.mx-color,.mx-warehouse,.mx-sum-label{text-align:left}.mx-product strong{white-space:nowrap}.mx-product span{display:block}.mx-color,.mx-warehouse{word-break:keep-all}.mx-meta{display:block;color:#52616f}.mx-section h3{font-size:12px}.mx-section{break-inside:auto;margin-bottom:12px}.mx-subtotal,.mx-total{background:#f3f5f7}small{font-weight:normal}</style></head><body><h1>库存状况</h1><p>${escape(inventoryOutputScope(filter, data, showSupplier, showYear))}</p><p>共 ${detailRows} 条数据行 · 全量库存 ${escape(outputTotal(data.allMatchesTotal))}。遵循颜色小计、商品合计及尺码组说明设置；打印全部展开。</p>${tables}</body></html>`;
 }
 
 export function createInventoryPrintHtml(data: InventoryOutputData, filter: InventoryFilter, settings: InventoryDisplaySettings, showSupplier = true): string {

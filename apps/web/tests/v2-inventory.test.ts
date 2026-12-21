@@ -334,7 +334,10 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(adaptersSrc.includes("fetchAllCandidates(p.inventoryReader, 'supplier', p.scope, signal, { categoryIds: stableSupplierCategoryIds })"), 'Supplier candidates must be linked to selected categories');
   assert.ok(!adaptersSrc.includes('MAX_CANDIDATE_PAGES = 25'), 'Candidate paging must not cap at 500 items');
   assert.ok(adaptersSrc.includes('if (isAccessDenied(err)) throw err;'), 'Product detail sub-reads must propagate 401/403 instead of swallowing them');
-  assert.ok(adaptersSrc.includes('searchSuppliers') && adaptersSrc.includes('searchFits') && adaptersSrc.includes('searchSeasons'), 'Inventory candidates must support remote code search for suppliers, fits, and seasons');
+  assert.ok(adaptersSrc.includes('searchSuppliers') && adaptersSrc.includes('searchYears') && adaptersSrc.includes('searchSeasons'), 'Inventory candidates must support remote search for suppliers, years, and seasons');
+  assert.ok(!pageSrc.includes('全部版型'), 'InventoryPageV2 must remove the 版型 filter control');
+  assert.ok(pageSrc.includes('showYear ? [{') && pageSrc.includes('placeholder="全部年份"'), 'InventoryPageV2 must gate the 年份 filter control behind showYear');
+  assert.ok(adaptersSrc.includes("p.showYear ? fetchAllCandidates(p.inventoryReader, 'year', p.scope, signal) : Promise.resolve([])"), 'useInventoryCandidates must skip year candidate reads when showYear is false');
   assert.ok(pageSrc.includes('!candidates.supplierCategoryScoped'), 'Category-scoped supplier list must never falsely collapse to all suppliers');
   assert.ok(pageSrc.includes('onRemoteSearch={candidates.searchSuppliers}'), 'Supplier filter must wire remote code search');
 
@@ -475,13 +478,41 @@ test('color filter validation, product-linked color candidates, output scope, an
     kind: 'fit', search: '', page: 1, pageSize: 20, selectedIds: [], categoryIds: [], productIds: [prodUuid],
   }));
 
-  // Output scope includes colors only when non-empty
+  const parsedWithYears = parseInventoryQuery({
+    page: 1,
+    pageSize: 100,
+    filter: {
+      products: [], categories: [], warehouses: [], suppliers: [], fits: [], seasons: [],
+      years: [{ id: '2026', label: '2026年' }, { id: '2025', label: '2025年' }],
+    },
+  });
+  assert.deepEqual(parsedWithYears.filter.years, ['2026', '2025']);
+  assert.throws(() => parseInventoryQuery({
+    page: 1, pageSize: 100,
+    filter: { products: [], categories: [], warehouses: [], suppliers: [], fits: [], seasons: [], years: [{ id: '2026', label: '2026年' }, { id: '2026', label: '2026年' }] },
+  }));
+  const yearCand = parseInventoryCandidateQuery({
+    kind: 'year', search: '2026', page: 1, pageSize: 20, selectedIds: ['2026'], categoryIds: [],
+  });
+  assert.equal(yearCand.kind, 'year');
+  assert.deepEqual(yearCand.selectedIds, ['2026']);
+
+  // Output scope includes colors only when non-empty and hides year when showYear is false
   const scopeText = inventoryOutputScope(
-    { ...emptyInventoryFilter(), colors: [{ id: colorUuid1, label: '藏青' }, { id: colorUuid2, label: '酒红' }] },
+    { ...emptyInventoryFilter(), years: [{ id: '2026', label: '2026年' }], colors: [{ id: colorUuid1, label: '藏青' }, { id: colorUuid2, label: '酒红' }] },
     { warehouseLabels: ['杭州多立方总仓'] },
     true,
+    true,
   );
+  assert.ok(scopeText.includes('年份：2026年'));
   assert.ok(scopeText.includes('颜色：藏青、酒红'));
+  const hiddenYearScope = inventoryOutputScope(
+    { ...emptyInventoryFilter(), years: [{ id: '2026', label: '2026年' }] },
+    { warehouseLabels: ['杭州多立方总仓'] },
+    false,
+    false,
+  );
+  assert.ok(!hiddenYearScope.includes('年份：') && !hiddenYearScope.includes('供应商：'));
 
   // Color summaries and fold keys
   const sampleProduct = {

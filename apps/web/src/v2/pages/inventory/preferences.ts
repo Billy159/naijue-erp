@@ -77,6 +77,10 @@ export function readLastInventoryQuerySnapshot(accountId: string): InventoryPara
       if (!isSelectionList(list)) return null;
       normalized[key] = list.map(item => ({ id: item.id, label: item.label }));
     }
+    if (filterRecord.years !== undefined) {
+      if (!isSelectionList(filterRecord.years)) return null;
+      normalized.years = filterRecord.years.map(item => ({ id: item.id, label: item.label }));
+    }
     if (filterRecord.colors !== undefined) {
       if (!isSelectionList(filterRecord.colors)) return null;
       normalized.colors = filterRecord.colors.map(item => ({ id: item.id, label: item.label }));
@@ -191,7 +195,7 @@ export function filterColorsSignature(filter: InventoryFilter): string {
     categories: filter.categories.map(x => x.id),
     warehouses: filter.warehouses.map(x => x.id),
     suppliers: filter.suppliers.map(x => x.id),
-    fits: filter.fits.map(x => x.id),
+    years: (filter.years ?? []).map(x => x.id),
     seasons: filter.seasons.map(x => x.id),
   });
 }

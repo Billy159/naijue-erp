@@ -93,7 +93,7 @@ export function useInventoryColorCandidates(p: {
 
 export function useInventoryCandidates(p: {
   inventoryReader: InventoryReader; http: HttpQueryOptions; scope: ReadScope;
-  principal: AuthenticationPrincipal; showSupplier: boolean;
+  principal: AuthenticationPrincipal; showSupplier: boolean; showYear: boolean;
   categoryIds: readonly string[]; selectedSuppliers?: readonly Selection[];
   denied: (error: HttpQueryError) => void;
 }) {
@@ -101,7 +101,7 @@ export function useInventoryCandidates(p: {
   const [employeeWarehouseId, setEmployeeWarehouseId] = useState('');
   const [categories, setCategories] = useState<readonly Candidate[]>([]);
   const [suppliers, setSuppliers] = useState<readonly Candidate[]>([]);
-  const [fits, setFits] = useState<readonly Candidate[]>([]);
+  const [years, setYears] = useState<readonly Candidate[]>([]);
   const [seasons, setSeasons] = useState<readonly Candidate[]>([]);
   const [baseLoading, setBaseLoading] = useState(false);
   const [supplierLoading, setSupplierLoading] = useState(false);
@@ -130,10 +130,10 @@ export function useInventoryCandidates(p: {
     setBaseError(false);
     void (async () => {
       try {
-        const [whRes, catRes, fitRes, seasonRes] = await Promise.allSettled([
+        const [whRes, catRes, yearRes, seasonRes] = await Promise.allSettled([
           fetchAllCandidates(p.inventoryReader, 'warehouse', p.scope, signal),
           fetchAllCandidates(p.inventoryReader, 'category', p.scope, signal),
-          fetchAllCandidates(p.inventoryReader, 'fit', p.scope, signal),
+          p.showYear ? fetchAllCandidates(p.inventoryReader, 'year', p.scope, signal) : Promise.resolve([]),
           fetchAllCandidates(p.inventoryReader, 'season', p.scope, signal),
         ]);
         if (signal.aborted) return;
@@ -147,7 +147,7 @@ export function useInventoryCandidates(p: {
         };
         handleResult(whRes, setWarehouses);
         handleResult(catRes, setCategories);
-        handleResult(fitRes, setFits);
+        handleResult(yearRes, setYears);
         handleResult(seasonRes, setSeasons);
 
         if (deniedError) {
@@ -180,7 +180,7 @@ export function useInventoryCandidates(p: {
       }
     })();
     return () => ctrl.abort();
-  }, [p.inventoryReader, p.scope, p.principal.hallId, canLookupHallWarehouse, transferWarehouseReader, p.denied, attempt]);
+  }, [p.inventoryReader, p.scope, p.showYear, p.principal.hallId, canLookupHallWarehouse, transferWarehouseReader, p.denied, attempt]);
 
   useEffect(() => {
     if (!p.scope.active || !p.showSupplier) {
@@ -238,9 +238,9 @@ export function useInventoryCandidates(p: {
     }
     return extras.length ? [...base, ...extras] : base;
   }, [activeSuppliers, p.selectedSuppliers]);
-  const fitChoices = useMemo<readonly UiFilterChoice[]>(
-    () => fits.filter(f => !f.disabled).map(f => ({ value: f.id, label: f.label, search: [f.label, f.code].filter(Boolean).join(' ') })),
-    [fits],
+  const yearChoices = useMemo<readonly UiFilterChoice[]>(
+    () => years.filter(y => !y.disabled).map(y => ({ value: y.id, label: y.label, search: [y.label, y.id].filter(Boolean).join(' ') })),
+    [years],
   );
   const seasonChoices = useMemo<readonly UiFilterChoice[]>(
     () => seasons.filter(s => !s.disabled).map(s => ({ value: s.id, label: s.label, search: [s.label, s.code].filter(Boolean).join(' ') })),
@@ -250,12 +250,12 @@ export function useInventoryCandidates(p: {
     warehouses: new Map(warehouses.map(w => [w.id, w.label])),
     categories: new Map(categories.map(c => [c.id, c.label])),
     suppliers: new Map(suppliers.map(s => [s.id, s.label])),
-    fits: new Map(fits.map(f => [f.id, f.label])),
+    years: new Map(years.map(y => [y.id, y.label])),
     seasons: new Map(seasons.map(s => [s.id, s.label])),
-  }), [warehouses, categories, suppliers, fits, seasons]);
+  }), [warehouses, categories, suppliers, years, seasons]);
 
   const searchRemoteIds = useCallback(async (
-    kind: 'supplier' | 'fit' | 'season',
+    kind: 'supplier' | 'year' | 'season',
     term: string,
     abortSignal: AbortSignal,
     categoryIds: readonly string[] = [],
@@ -284,21 +284,21 @@ export function useInventoryCandidates(p: {
     (term: string, signal: AbortSignal) => searchRemoteIds('supplier', term, signal, stableSupplierCategoryIds),
     [searchRemoteIds, stableSupplierCategoryIds],
   );
-  const searchFits = useCallback((term: string, signal: AbortSignal) => searchRemoteIds('fit', term, signal), [searchRemoteIds]);
+  const searchYears = useCallback((term: string, signal: AbortSignal) => searchRemoteIds('year', term, signal), [searchRemoteIds]);
   const searchSeasons = useCallback((term: string, signal: AbortSignal) => searchRemoteIds('season', term, signal), [searchRemoteIds]);
 
   const activeWarehouseIds = useMemo(() => new Set(warehouseOptions.warehouses.map(w => w.id)), [warehouseOptions.warehouses]);
   const activeSupplierIds = useMemo(() => new Set(activeSuppliers.map(s => s.id)), [activeSuppliers]);
-  const activeFitIds = useMemo(() => new Set(fitChoices.map(f => f.value)), [fitChoices]);
+  const activeYearIds = useMemo(() => new Set(yearChoices.map(y => y.value)), [yearChoices]);
   const activeSeasonIds = useMemo(() => new Set(seasonChoices.map(s => s.value)), [seasonChoices]);
 
   return {
     categories, categoryTree, warehouseOptions, categoryChoices, supplierChoices,
     activeSupplierCount: activeSuppliers.length,
     supplierCategoryScoped,
-    activeIds: { warehouses: activeWarehouseIds, suppliers: activeSupplierIds, fits: activeFitIds, seasons: activeSeasonIds },
-    searchSuppliers, searchFits, searchSeasons,
-    fitChoices, seasonChoices, labelByKind,
+    activeIds: { warehouses: activeWarehouseIds, suppliers: activeSupplierIds, years: activeYearIds, seasons: activeSeasonIds },
+    searchSuppliers, searchYears, searchSeasons,
+    yearChoices, seasonChoices, labelByKind,
     loading: baseLoading || supplierLoading,
     error: baseError || supplierError,
     retry: () => setAttempt(n => n + 1),

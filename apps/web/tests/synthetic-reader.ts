@@ -104,7 +104,9 @@ export function createSyntheticInventoryReader(options: { readonly productCount?
       const shouldFail = failCandidates; failCandidates = false;
       await wait(read.signal, options.delayMs ?? 140);
       if (shouldFail) throw new Error('TEST ONLY candidate read failure');
-      const source: readonly Candidate[] = read.parameters.kind === 'product' ? Array.from({ length: count }, (_, index) => productSelection(index + 1)) : ({ category: categories, warehouse: warehouses, supplier: suppliers, fit: fits, season: seasons, color: colors } as const)[read.parameters.kind];
+      const source: readonly Candidate[] = read.parameters.kind === 'product'
+        ? Array.from({ length: count }, (_, index) => productSelection(index + 1))
+        : ({ category: categories, warehouse: warehouses, supplier: suppliers, fit: fits, season: seasons, color: colors, year: [{ id: '2026', label: '2026年' }, { id: '2025', label: '2025年' }] } as const)[read.parameters.kind];
       const matching = source.filter(item => item.label.toLocaleLowerCase().includes(read.parameters.search.toLocaleLowerCase()));
       return { items: matching.slice((read.parameters.page - 1) * 20, read.parameters.page * 20), exactTotal: matching.length, page: read.parameters.page };
     },

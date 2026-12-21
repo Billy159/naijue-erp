@@ -2,7 +2,7 @@ import type { QueryRead } from '../loading/latest-query.ts';
 import type { HttpQueryError } from '../transport/http-query.ts';
 
 export type InventoryPageSize = 100 | 200 | 500;
-export type CandidateKind = 'product' | 'category' | 'warehouse' | 'supplier' | 'fit' | 'season' | 'color';
+export type CandidateKind = 'product' | 'category' | 'warehouse' | 'supplier' | 'fit' | 'season' | 'color' | 'year';
 export interface Selection { readonly id: string; readonly label: string }
 export interface InventoryFilter {
   readonly products: readonly Selection[];
@@ -11,6 +11,7 @@ export interface InventoryFilter {
   readonly suppliers: readonly Selection[];
   readonly fits: readonly Selection[];
   readonly seasons: readonly Selection[];
+  readonly years?: readonly Selection[];
   readonly colors?: readonly Selection[];
 }
 export interface InventoryParameters {

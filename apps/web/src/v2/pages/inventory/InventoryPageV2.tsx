@@ -19,7 +19,7 @@ import { createInventoryOutputReader } from '../../../inventory/output-adapter.t
 import { InventoryOutputTooLargeError } from '../../../inventory/output-budget.ts';
 import { snapshotQueryParameters } from '../../../loading/query-parameters.ts';
 import { createProductFullPageHttpReader } from '../../../products/product-page-http-reader.ts';
-import { canViewProductSupplier, inventoryFilterWithoutSupplier, inventoryParametersWithoutSupplier } from '../../../products/product-supplier-visibility.ts';
+import { canViewProductSupplier, canViewProductYear, inventoryFilterWithoutRestricted, inventoryParametersWithoutRestricted } from '../../../products/product-supplier-visibility.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
@@ -68,12 +68,12 @@ import {
 } from './preferences.ts';
 
 const FILTER_LABELS: Readonly<Record<keyof InventoryFilter, string>> = {
-  products: '商品', categories: '商品分类', warehouses: '仓库', suppliers: '供应商', fits: '版型', seasons: '季节', colors: '颜色',
+  products: '商品', categories: '商品分类', warehouses: '仓库', suppliers: '供应商', fits: '版型', years: '年份', seasons: '季节', colors: '颜色',
 };
 
-const normalizeFilterForCompare = (filter: InventoryFilter, showSupplier: boolean) => {
-  const clean = inventoryFilterWithoutSupplier(filter, showSupplier);
-  return { ...clean, colors: clean.colors ?? [] };
+const normalizeFilterForCompare = (filter: InventoryFilter, showSupplier: boolean, showYear: boolean) => {
+  const clean = inventoryFilterWithoutRestricted(filter, showSupplier, showYear);
+  return { ...clean, years: clean.years ?? [], colors: clean.colors ?? [] };
 };
 
 export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
@@ -87,6 +87,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const yintaiReader = useMemo(() => createProductFullPageHttpReader(p.session.http, ['barcodes']), [p.session.http]);
 
   const showSupplier = canViewProductSupplier(scope.identity);
+  const showYear = canViewProductYear(scope.identity);
   const [query, setQuery] = useState(() => createInventoryViewQuery(scope, inventoryReader));
   const state = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot);
 
@@ -163,7 +164,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
 
   const draftCategoryIds = useMemo(() => draft.categories.map(c => c.id), [draft.categories]);
   const candidates = useInventoryCandidates({
-    inventoryReader, http: p.session.http, scope, principal: p.principal, showSupplier,
+    inventoryReader, http: p.session.http, scope, principal: p.principal, showSupplier, showYear,
     categoryIds: draftCategoryIds, selectedSuppliers: draft.suppliers,
     denied: p.session.onAccessFailure,
   });
@@ -192,14 +193,14 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       suppliers: categories.length === 0 && !candidates.supplierCategoryScoped
         ? collapseByIds(filter.suppliers, candidates.activeIds.suppliers)
         : filter.suppliers,
-      fits: collapseByIds(filter.fits, candidates.activeIds.fits),
+      years: collapseByIds(filter.years ?? [], candidates.activeIds.years),
       seasons: collapseByIds(filter.seasons, candidates.activeIds.seasons),
     };
   }, [
     categoryTree,
     candidates.activeIds.warehouses,
     candidates.activeIds.suppliers,
-    candidates.activeIds.fits,
+    candidates.activeIds.years,
     candidates.activeIds.seasons,
     candidates.supplierCategoryScoped,
   ]);
@@ -238,7 +239,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     const targetParams: InventoryParameters = parameters
       ? { ...rawParams, filter: cleanedFilter }
       : { ...rawParams, filter: normalizeFilterForQuery(cleanedFilter) };
-    const input = inventoryParametersWithoutSupplier(targetParams, showSupplier);
+    const input = inventoryParametersWithoutRestricted(targetParams, showSupplier, showYear);
     const generation = refreshTotal ? ++totalGeneration.current : totalGeneration.current;
     if (refreshTotal) independentTotal.reset();
     void query.run(input).then(outcome => {
@@ -246,7 +247,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         void independentTotal.start(input);
       }
     });
-  }, [draft.colors, effectiveDraft, normalizeFilterForQuery, pageSize, showSupplier, success, independentTotal, query]);
+  }, [draft.colors, effectiveDraft, normalizeFilterForQuery, pageSize, showSupplier, showYear, success, independentTotal, query]);
 
   const latestRef = useRef({ run, success });
   latestRef.current = { run, success };
@@ -265,14 +266,14 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     if (!ctx?.id || !scope.active || handledContextRef.current === ctx) return;
     handledContextRef.current = ctx;
     const saved = latestRef.current.success?.parameters ?? readLastInventoryQuerySnapshot(p.principal.accountId);
-    const previous = saved ? snapshotQueryParameters(inventoryParametersWithoutSupplier(saved, showSupplier)) : null;
+    const previous = saved ? snapshotQueryParameters(inventoryParametersWithoutRestricted(saved, showSupplier, showYear)) : null;
     setOriginalQuery({ parameters: previous });
     const nextFilter: InventoryFilter = { ...emptyInventoryFilter(), products: [{ id: ctx.id, label: ctx.label }] };
     const nextPageSize: InventoryPageSize = previous?.pageSize ?? 100;
     setDraft(nextFilter);
     setPageSize(nextPageSize);
     latestRef.current.run({ filter: nextFilter, page: 1, pageSize: nextPageSize }, true);
-  }, [p.initialRoute.productContext, scope, p.principal.accountId, showSupplier]);
+  }, [p.initialRoute.productContext, scope, p.principal.accountId, showSupplier, showYear]);
 
   useLayoutEffect(() => {
     if (!success) return;
@@ -360,7 +361,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const handleNavigateSource = (route: string) => { window.location.hash = `#${route}`; };
 
   const updateDimension = (
-    key: 'categories' | 'warehouses' | 'suppliers' | 'fits' | 'seasons' | 'colors',
+    key: 'categories' | 'warehouses' | 'suppliers' | 'years' | 'seasons' | 'colors',
     rawIds: readonly string[],
     allCount: number,
   ) => {
@@ -412,8 +413,8 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
 
   const dirty = Boolean(
     success
-    && JSON.stringify(normalizeFilterForCompare(effectiveDraft, showSupplier))
-      !== JSON.stringify(normalizeFilterForCompare(success.parameters.filter, showSupplier)),
+    && JSON.stringify(normalizeFilterForCompare(effectiveDraft, showSupplier, showYear))
+      !== JSON.stringify(normalizeFilterForCompare(success.parameters.filter, showSupplier, showYear)),
   );
   const total = data?.allMatchesTotal ?? (summary.phase === 'ready' ? summary.total : undefined);
 
@@ -442,7 +443,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         scope,
         reader: outputReader,
         yintaiReader,
-        filter: inventoryFilterWithoutSupplier(success.parameters.filter, showSupplier),
+        filter: inventoryFilterWithoutRestricted(success.parameters.filter, showSupplier, showYear),
         settings,
         signal,
       });
@@ -464,7 +465,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       if (exportCtrlRef.current === own) exportCtrlRef.current = null;
       if (exportGenRef.current === gen && mountedRef.current && scope.active) setExporting(null);
     }
-  }, [outputEnabled, success, scope, outputReader, yintaiReader, showSupplier, settings, p.session]);
+  }, [outputEnabled, success, scope, outputReader, yintaiReader, showSupplier, showYear, settings, p.session]);
   const ledgerQuantity = ledgerTarget && data?.products.find(x => x.id === ledgerTarget.productId)?.colorFits.find(x => x.color.id === ledgerTarget.color.id && x.fit.id === ledgerTarget.fit.id)?.rows.find(x => x.warehouse.id === ledgerTarget.warehouse.id)?.cells[ledgerTarget.size.id];
   const allColorFoldKeys = useMemo(() => (data ? collectAllColorFoldKeys(data.products, settings.fit) : new Set<string>()), [data, settings.fit]);
   const viewLevel = resolveInventoryViewLevel({
@@ -565,17 +566,17 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         />
       ),
     } satisfies UiFilterBarField] : []),
-    {
-      key: 'fits', label: '版型', active: effectiveDraft.fits.length > 0,
-      render: id => (
+    ...(showYear ? [{
+      key: 'years', label: '年份', active: (effectiveDraft.years?.length ?? 0) > 0,
+      render: (id: string) => (
         <UiFilterSelect
-          id={id} label="版型" choices={candidates.fitChoices} value={draft.fits.map(f => f.id)}
-          placeholder="全部版型" allLabel="全部版型" searchPlaceholder="搜索版型名称或编码"
-          onRemoteSearch={candidates.searchFits}
-          onChange={ids => updateDimension('fits', ids, candidates.fitChoices.length)}
+          id={id} label="年份" choices={candidates.yearChoices} value={(draft.years ?? []).map(y => y.id)}
+          placeholder="全部年份" allLabel="全部年份" searchPlaceholder="搜索年份"
+          onRemoteSearch={candidates.searchYears}
+          onChange={ids => updateDimension('years', ids, candidates.yearChoices.length)}
         />
       ),
-    },
+    } satisfies UiFilterBarField] : []),
     {
       key: 'seasons', label: '季节', active: effectiveDraft.seasons.length > 0,
       render: id => (
@@ -819,7 +820,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       {outputEnabled && printOpen && success ? (
         <InventoryOutputModalsV2
           scope={scope} reader={outputReader}
-          filter={inventoryFilterWithoutSupplier(success.parameters.filter, showSupplier)}
+          filter={inventoryFilterWithoutRestricted(success.parameters.filter, showSupplier, showYear)}
           settings={settings} onAccessFailure={p.session.onAccessFailure} onClose={() => setPrintOpen(false)}
         />
       ) : null}

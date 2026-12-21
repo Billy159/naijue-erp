@@ -72,12 +72,16 @@ test("fresh native role hides supplier values and filters across inventory page/
     fitIds: [], thicknesses: [], shapeCodes: [] } };
   const candidate = { kind: "supplier", search: "", selectedIds: [], page: 1, pageSize: 20 };
   const invSupplierFilter = { ...inventory.filter, suppliers: [{ id: supplierId, label: supplierLabel }] };
+  const invYearFilter = { ...inventory.filter, years: [{ id: "2026", label: "2026年" }] };
   const catSupplierFilter = { ...catalogue.filter, supplierIds: [supplierId] };
   const yearCandidates = { ...candidate, kind: "year" };
   for (const result of [
     await post("/inventory/query", { ...inventory, filter: invSupplierFilter }),
     await post("/inventory/output/query", { filter: invSupplierFilter }),
     await post("/inventory/candidates/query", { ...candidateParameters(), kind: "supplier" }),
+    await post("/inventory/query", { ...inventory, filter: invYearFilter }),
+    await post("/inventory/output/query", { filter: invYearFilter }),
+    await post("/inventory/candidates/query", { ...candidateParameters(), kind: "year" }),
     await post("/product-management/query", { ...catalogue, filter: catSupplierFilter }),
     await post("/product-management/candidates/query", candidate), await partyCandidates("suppliers"),
     await post("/product-management/query", { ...catalogue, filter: { ...catalogue.filter, years: ["2026"] } }), await post("/product-management/candidates/query", yearCandidates),
@@ -108,8 +112,10 @@ test("fresh native role hides supplier values and filters across inventory page/
       assert.equal((await partyCandidates("suppliers")).json().items[0].name, supplierLabel);
       assert.equal((await post("/product-management/candidates/query", candidate)).json().items[0].label, supplierLabel);
       assert.equal((await post("/inventory/candidates/query", { ...candidateParameters(), kind: "supplier" })).statusCode, 200);
+      assert.equal((await post("/inventory/candidates/query", { ...candidateParameters(), kind: "year" })).statusCode, 200);
       assert.equal((await post("/product-management/query", { ...catalogue, filter: catSupplierFilter })).statusCode, 200);
       assert.equal((await post("/inventory/query", { ...inventory, filter: invSupplierFilter })).statusCode, 200);
+      assert.equal((await post("/inventory/query", { ...inventory, filter: invYearFilter })).statusCode, 200);
     }
   }
   assert.equal(app.server.listening, false);

@@ -212,11 +212,11 @@ test('replica stream keeps A/B/A global sections and exact full rows without rea
     assert.equal(await createInventoryPrintHtmlStream(streaming, read(), settings), createInventoryPrintHtml(expected, filter, settings));
     assert.equal(calls, 2);
 });
-test('salesperson download and print scope omit the entire supplier condition, even when empty', async () => {
+test('salesperson download and print scope omit supplier and year conditions, even when empty', async () => {
     const source = reader(async () => response(frames()));
     const settings = { category: true, supplier: false, fit: false, sizeGroup: false, season: false, subtotal: false, total: true, sizeDescription: false };
     for (const suppliers of [[], [{ id: id(99), label: '合成供应商秘密' }]]) {
-        const request = read(), parameters = { ...filter, suppliers, fits: [{ id: id(600000), label: 'A版' }] };
+        const request = read(), parameters = { ...filter, suppliers, years: [{ id: '2026', label: '2026年' }], seasons: [{ id: id(600000), label: '冬季' }] };
         const data = await source.readOutput({ ...request, parameters });
         for (const role of ['SALESPERSON', 'ADMIN', 'WAREHOUSE']) {
             const scoped = { ...request, parameters, identity: { ...request.identity, role } };
@@ -231,11 +231,15 @@ test('salesperson download and print scope omit the entire supplier condition, e
             const asyncPrint = await createInventoryPrintHtmlAsync(data, parameters, settings, request.signal, visible);
             for (const output of [rows[1]!.join(' '), html, asyncRows[1]!.join(' '), asyncPrint]) {
                 assert.equal(output.includes('供应商：'), visible);
-                assert.match(output, /版型：A版/);
-                if (visible)
+                assert.equal(output.includes('年份：'), visible);
+                assert.match(output, /季节：冬季/);
+                if (visible) {
                     assert.ok(output.includes(suppliers[0]?.label ?? '供应商：全部'));
-                else
+                    assert.match(output, /年份：2026年/);
+                } else {
                     assert.doesNotMatch(output, /合成供应商秘密/);
+                    assert.doesNotMatch(output, /2026年/);
+                }
             }
         }
     }

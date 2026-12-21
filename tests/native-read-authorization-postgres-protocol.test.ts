@@ -64,7 +64,7 @@ const productIntents: ProductReadIntent[] = ["basics", "specifications", "images
 productIntents.push({ kind: "image", parameters: { productId, imageId: sid("product", 2006) } });
 function policies(client: Client) { return createSourceConfirmedPostgresReadAuthorization({ async connect() { return client; } }); }
 const expectedScope = () => ({ hallIds: [hallB, ids.hall], warehouses: warehouseRows().map(row => ({ id: row.id, hallId: row.hall_id, label: row.name })) });
-const clerkRestriction = { hideSupplier: true } as const;
+const clerkRestriction = { hideSupplier: true, hideYear: true } as const;
 const productBasicsClerkRestriction = { hideSupplier: true, hideYear: true } as const;
 const expectedInventoryGrant = (role: typeof roles[number]) =>
   role === "SALESPERSON" ? { ...expectedScope(), ...clerkRestriction } : expectedScope();
@@ -88,7 +88,7 @@ test("native read authorization: every canonical role retains ALL native warehou
   }
 });
 test("native read authorization: all candidate kinds retain the warehouse grant; supplier visibility depends only on the current role", async () => {
-  for (const role of roles) for (const kind of ["product", "category", "warehouse", "supplier", "fit", "season"] as const) {
+  for (const role of roles) for (const kind of ["product", "category", "warehouse", "supplier", "fit", "season", "year"] as const) {
     const client = new Client([begin(), identityStep([identity(role)]), warehouses(), commit()]);
     const result = await policies(client).inventory.authorize(actor, { kind: "candidates", parameters: { ...candidateParameters(), kind, pageSize: 20 } }, signal());
     assert.deepEqual(result, expectedInventoryGrant(role)); assert.equal(client.calls.length, 4); client.done();

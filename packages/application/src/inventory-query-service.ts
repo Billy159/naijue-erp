@@ -29,8 +29,12 @@ export function createInventoryQueryService(dependencies: InventoryQueryDependen
     if (scope.hideSupplier && (intent.kind === "inventory" ? intent.parameters.filter.supplierIds.length !== 0 : intent.parameters.kind === "supplier")) {
       throw new DomainError("FORBIDDEN", "Supplier filters are not available to the current role");
     }
+    if (scope.hideYear && (intent.kind === "inventory" ? (intent.parameters.filter.years?.length ?? 0) !== 0 : intent.parameters.kind === "year")) {
+      throw new DomainError("FORBIDDEN", "Year filters are not available to the current role");
+    }
     return scope;
   }
+
   async function inventoryRead(actor: ActorContext, parameters: InventoryQuery, signal: AbortSignal) {
     const trustedActor = checkedInventoryActor(actor);
     let scope = await scopeFor(trustedActor, { kind: "inventory", parameters }, signal);
