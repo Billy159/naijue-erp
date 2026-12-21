@@ -313,7 +313,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     for (const pr of suggestions) {
       const opt = h('button', 'mrp-search-option',
         h('span', 'mrp-search-main', h('strong', 'mrp-search-code', pr.productCode), h('span', 'mrp-search-name', pr.productName)),
-        h('span', `mrp-search-stock${pr.totalStock === null ? ' is-unknown' : BigInt(pr.totalStock) === 0n && BigInt(pr.totalOtherStock ?? '0') > 0n ? ' is-other' : ''}`, pr.totalStock === null ? '余 —' : BigInt(pr.totalStock) > 0n ? `余 ${pr.totalStock}` : BigInt(pr.totalOtherStock ?? '0') > 0n ? `外厅 ${pr.totalOtherStock}` : '余 0'),
+        h('span', `mrp-search-stock${pr.totalStock === null ? ' is-unknown' : BigInt(pr.totalStock) <= 0n && BigInt(pr.totalOtherStock ?? '0') > 0n ? ' is-other' : ''}`, pr.totalStock === null ? '余 —' : BigInt(pr.totalStock) > 0n ? `余 ${pr.totalStock}` : BigInt(pr.totalOtherStock ?? '0') > 0n ? `外厅 ${pr.totalOtherStock}` : '余 0'),
       );
       opt.type = 'button'; opt.setAttribute('role', 'option');
       opt.addEventListener('click', () => pickProd(pr));
@@ -344,8 +344,9 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
       const otherNum = parseStockBigInt(sz.otherStock ?? '0') ?? 0n;
       const otherStoreCnt = sz.otherStoreCount ?? 0;
       const qBig = BigInt(q);
-      const isTransfer = q > 0 && stockNum !== null && qBig > stockNum && qBig <= stockNum + otherNum;
-      const isOver = q > 0 && stockNum !== null && qBig > stockNum + otherNum;
+      const whAvail = stockNum !== null && stockNum > 0n ? stockNum : 0n;
+      const isTransfer = q > 0 && stockNum !== null && qBig > stockNum && qBig <= whAvail + otherNum;
+      const isOver = q > 0 && stockNum !== null && qBig > whAvail + otherNum;
       if (isTransfer) transferTips.push(`${sz.sizeName}（外厅 ${otherNum.toString()} 件${otherStoreCnt > 0 ? `·${otherStoreCnt} 家店` : ''}）`);
       if (isOver) overSizes.push(sz.sizeName);
       const cell = h('div', `mrp-size-cell${q > 0 ? (isOver ? ' is-over' : isTransfer ? ' is-transfer' : ' is-picked') : ''}`);

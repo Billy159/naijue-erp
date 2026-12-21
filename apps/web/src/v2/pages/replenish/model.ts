@@ -124,10 +124,10 @@ export function summarizeEditorStockStatus(rows: readonly ReplenishEditorRow[], 
     for (const s of r.sizes) {
       const q = qtyBySku[s.skuId] ?? 0;
       if (q <= 0 || s.stock === null) continue;
-      const wh = BigInt(s.stock), other = BigInt(s.otherStock ?? '0'), qBig = BigInt(q);
-      if (qBig > wh + other) {
+      const wh = BigInt(s.stock), whAvail = wh > 0n ? wh : 0n, other = BigInt(s.otherStock ?? '0'), qBig = BigInt(q);
+      if (qBig > whAvail + other) {
         overCount++;
-      } else if (qBig > wh) {
+      } else if (qBig > whAvail) {
         transferCount++;
         const storeCnt = s.otherStoreCount ?? 0;
         transferTips.push(`${r.productCode} ${s.sizeName}（外厅 ${other.toString()} 件${storeCnt > 0 ? `·${storeCnt} 家店` : ''}）`);
@@ -150,10 +150,11 @@ export function buildEditorMatrixSections(rows: readonly ReplenishEditorRow[], q
         const sumQty = matched.reduce((a, s) => a + (qtyBySku[s.skuId] ?? 0), 0);
         quantities[szName] = sumQty > 0 ? String(sumQty) : '';
         const totStock = matched.every(s => s.stock !== null) ? matched.reduce((a, s) => a + BigInt(s.stock!), 0n) : null;
+        const whAvail = totStock !== null && totStock > 0n ? totStock : 0n;
         const otherStock = matched.reduce((a, s) => a + BigInt(s.otherStock ?? '0'), 0n);
         const qBig = BigInt(sumQty);
-        const transfer = sumQty > 0 && totStock !== null && qBig > totStock && qBig <= totStock + otherStock;
-        const danger = sumQty > 0 && totStock !== null && qBig > totStock + otherStock;
+        const transfer = sumQty > 0 && totStock !== null && qBig > whAvail && qBig <= whAvail + otherStock;
+        const danger = sumQty > 0 && totStock !== null && qBig > whAvail + otherStock;
         const onlyOther = totStock !== null && totStock <= 0n && otherStock > 0n;
         sizeMeta[szName] = {
           hint: totStock === null ? '余—' : totStock > 0n ? `余${totStock}` : otherStock > 0n ? `外厅${otherStock}` : '余0',
@@ -187,8 +188,8 @@ export function collectDetailTransferRefs(lines: readonly ReplenishmentLineDto[]
   const out: ReplenishDetailTransferRef[] = [];
   for (const l of lines) {
     if (l.sourceStock === undefined || l.sourceStock === null) continue;
-    const wh = BigInt(l.sourceStock), q = BigInt(l.quantity);
-    if (q <= wh) continue;
+    const wh = BigInt(l.sourceStock), whAvail = wh > 0n ? wh : 0n, q = BigInt(l.quantity);
+    if (q <= whAvail) continue;
     const other = BigInt(l.otherStock ?? '0');
     const fitPart = l.fitName && l.fitName !== '标准' && l.fitName !== '均码' ? `/${l.fitName}` : '';
     out.push({
@@ -201,7 +202,7 @@ export function collectDetailTransferRefs(lines: readonly ReplenishmentLineDto[]
       sourceStock: wh.toString(),
       otherStock: other.toString(),
       otherStoreCount: l.otherStoreCount ?? 0,
-      insufficient: q > wh + other,
+      insufficient: q > whAvail + other,
       otherStores: (l.otherStores ?? []).map(st => ({
         warehouseName: st.warehouseName,
         shortName: st.warehouseName.replace(/仓库$/, ''),
@@ -245,9 +246,10 @@ export function buildDetailMatrixSections(lines: readonly ReplenishmentLineDto[]
             const knownWh = matched.length > 0 && matched.every(m => m.sourceStock !== undefined && m.sourceStock !== null);
             if (knownWh) {
               const whSum = matched.reduce((a, m) => a + BigInt(m.sourceStock!), 0n);
-              if (BigInt(q) > whSum) {
+              const whAvail = whSum > 0n ? whSum : 0n;
+              if (BigInt(q) > whAvail) {
                 const otherSum = matched.reduce((a, m) => a + BigInt(m.otherStock ?? '0'), 0n);
-                const isDanger = BigInt(q) > whSum + otherSum;
+                const isDanger = BigInt(q) > whAvail + otherSum;
                 sizeMeta[sz] = {
                   hint: otherSum > 0n ? `总${whSum}·外${otherSum}` : `总${whSum}·缺货`,
                   cellTone: isDanger ? 'danger' : 'transfer',
