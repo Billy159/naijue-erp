@@ -287,30 +287,98 @@ function parseMallWorkbook(filePath) {
           rowNum: r,
         });
       }
-      // 保存该月度块在原表中的真实单元格快照（重算公式行号偏移 + 补齐模块配色与合并表头）
+      // 保存该月度块在原表中的真实单元格快照：
+      // 1) 到「合计」行为止，彻底裁掉合计下方的旧财务拆分/招聘备注等杂项行
+      // 2) 去掉员工行与合计行之间的空行，并把原合计里的 SUM 区间精确对齐到员工行
+      // 3) 表头去多余空格与换行实体、精简过长列名，补齐模块配色与合并表头
+      const decodeEntities = (s) =>
+        String(s ?? '')
+          .replace(/&#10;|&#13;/g, ' ')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"');
+      const shortenHeader = (raw) => {
+        const s = normalizeSpace(decodeEntities(raw));
+        if (!s) return '';
+        const rules = [
+          [/^其他薪资（调休补贴及其他）$/, '其他薪资'],
+          [/^社保补贴\/社保个人部分扣款$/, '社保补贴/扣款'],
+          [/^总销售指标（元）$/, '销售指标'],
+          [/^实际销售收入（元）$/, '实际销售'],
+          [/^基础指标内提成([\d.]+%?)$/, '基础提成$1'],
+          [/^超额\s*100[-–~]120%部分以上按([\d.]+%)提成奖励$/, '超额$1'],
+          [/^超额\s*120%以上按([\d.]+%)提成奖励$/, '超额$1'],
+          [/^100[-–~]130%部分按([\d.]+%)提成?$/, '超额$1'],
+          [/^130[-–~]150%部分按([\d.]+%)提成?$/, '超额$1'],
+          [/^法定节假日上班补贴(\d+)元\/天$/, '假日$1/天'],
+          [/^高温补贴(\d+)元\/月$/, '高温补贴'],
+          [/^岗位补贴（店长）$/, '岗位补贴'],
+          [/^工龄奖（60元\/月 5年封顶）$/, '工龄奖'],
+          [/^延时加班(\d+)元\/小时$/, '延时加班'],
+          [/^加班(\d+)元\/班$/, '加班按班'],
+          [/^垫付运费和其他费用报销$/, '垫付报销'],
+          [/^活动\/裤边票\/修改$/, '活动/裤边'],
+          [/^意外险 包干报销$/, '意外险报销'],
+          [/^违纪罚款\/处罚$/, '违纪扣款'],
+          [/^基础薪资及社保合计$/, '基础+社保'],
+        ];
+        let out = s;
+        for (const [re, rep] of rules) {
+          out = out.replace(re, rep);
+        }
+        return out;
+      };
+
+      const JUNK_ROW_RE = /^(底薪|养老社保|社保|销售奖励|福利费|加班工资|其他工资|垫付费用|其他奖励|备注|说明|招聘)/;
       const rowEntries = [];
+      let totalRowOrig = -1;
       let maxCol = 12;
+      const colLimit = netCol > 0 ? netCol : 35;
       for (let r = headerR; r <= Math.min(endR, headerR + 30); r++) {
         const cols = sheet.rows.get(r);
         if (!cols) continue;
+        const c1Text = normalizeSpace(decodeEntities(cols.get(1)?.val));
+        if (r > subHeaderR) {
+          if (JUNK_ROW_RE.test(c1Text)) break;
+          // 跳过无姓名且无有效数值的空白占位行（保留合计行）
+          const isTotal = c1Text === '合计' || c1Text.startsWith('合计');
+          if (!isTotal && !c1Text) continue;
+          if (isTotal) {
+            totalRowOrig = r;
+          }
+        }
         let hasContent = false;
         for (const [c, cell] of cols.entries()) {
-          if (c > 35) continue;
+          if (c > colLimit) continue;
           if (c > maxCol) maxCol = c;
           if ((cell.formula && !cell.formula.includes('#REF!')) || (cell.val !== null && cell.val !== '')) {
             hasContent = true;
           }
         }
         if (hasContent) rowEntries.push([r, cols]);
+        if (totalRowOrig === r) break;
       }
 
       // 构建原行号(1-based) -> 新表行号(1-based) 映射，确保所有公式引用精确落在新表对应行
       const origToNewRow = new Map();
       rowEntries.forEach(([origR], idx) => origToNewRow.set(origR, idx + 1));
-      const rebaseFormula = (rawFormula) => {
+      const lastDataNewRow = totalRowOrig >= 0 ? rowEntries.length - 1 : rowEntries.length;
+      const rebaseFormula = (rawFormula, isTotalRow) => {
         let valid = true;
-        const rewritten = rawFormula.replace(/(?<![A-Za-z0-9_!])(\$?[A-Z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (m, colPart, absRow, rowStr) => {
-          const mapped = origToNewRow.get(Number(rowStr));
+        // 合计行中的区间 SUM(C3:C7) 可能覆盖被删掉的空白占位行，直接把区间终点对齐到最后一条员工行
+        let src = rawFormula;
+        if (isTotalRow && lastDataNewRow >= 3) {
+          src = src.replace(/(\$?[A-Z]{1,3})(\$?)(\d+):(\$?[A-Z]{1,3})(\$?)(\d+)/g, (_m, c1, a1, r1, c2, a2, r2) => {
+            const nr1 = origToNewRow.get(Number(r1)) ?? 3;
+            const nr2 = origToNewRow.get(Number(r2)) ?? lastDataNewRow;
+            return `${c1}${a1}${nr1}:${c2}${a2}${Math.min(nr2, lastDataNewRow)}`;
+          });
+        }
+        const rewritten = src.replace(/(?<![A-Za-z0-9_!])(\$?[A-Z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (m, colPart, absRow, rowStr) => {
+          const numR = Number(rowStr);
+          if (isTotalRow && numR >= 3 && numR <= lastDataNewRow) return m;
+          const mapped = origToNewRow.get(numR);
           if (!mapped) {
             valid = false;
             return m;
@@ -344,14 +412,15 @@ function parseMallWorkbook(filePath) {
       const univerCellData = {};
       const mergeData = [];
       let netColIdx = -1;
-      rowEntries.forEach(([, cols], uRow) => {
+      rowEntries.forEach(([origR, cols], uRow) => {
         const rowObj = {};
+        const isTotalRow = origR === totalRowOrig;
         for (const [c, cell] of cols.entries()) {
-          if (c > 35) continue;
+          if (c > colLimit) continue;
           const ci = c - 1;
           const rawV = cell.val;
           if (uRow === 0 || uRow === 1) {
-            const label = normalizeSpace(rawV);
+            const label = shortenHeader(rawV);
             if (!label) continue;
             if (label.includes('实发') || label.includes('实付')) netColIdx = ci;
             rowObj[ci] = {
@@ -360,17 +429,18 @@ function parseMallWorkbook(filePath) {
             };
             continue;
           }
-          const numV = rawV !== null && rawV !== '' && !Number.isNaN(Number(rawV)) ? Number(rawV) : rawV;
+          const cleanV = typeof rawV === 'string' ? normalizeSpace(decodeEntities(rawV)) : rawV;
+          const numV = cleanV !== null && cleanV !== '' && !Number.isNaN(Number(cleanV)) ? Number(cleanV) : cleanV;
           const isNetCol = ci === netColIdx;
           const cellStyle = isNetCol ? { bg: { rgb: '#F2F7FF' }, bl: 1 } : undefined;
           if (cell.formula && !cell.formula.includes('#REF!')) {
-            const rebased = rebaseFormula(cell.formula);
+            const rebased = rebaseFormula(cell.formula, isTotalRow);
             if (rebased) {
               rowObj[ci] = { v: numV ?? '', f: rebased, ...(cellStyle ? { s: cellStyle } : {}) };
-            } else if (rawV !== null && rawV !== '') {
+            } else if (cleanV !== null && cleanV !== '') {
               rowObj[ci] = { v: numV, ...(cellStyle ? { s: cellStyle } : {}) };
             }
-          } else if (rawV !== null && rawV !== '') {
+          } else if (cleanV !== null && cleanV !== '') {
             rowObj[ci] = { v: numV, ...(cellStyle ? { s: cellStyle } : {}) };
           }
         }

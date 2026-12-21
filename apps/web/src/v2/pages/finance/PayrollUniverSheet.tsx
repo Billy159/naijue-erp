@@ -234,14 +234,19 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       selectedRefCb.current?.(toCellRef(anchor.r, anchor.c));
     }, [anchor]);
 
-    const { rowCount, colCount, netColIdx } = useMemo(() => {
-      const rNums = Object.keys(matrix).map(Number).filter(Number.isFinite);
-      const maxR = rNums.length > 0 ? Math.max(...rNums) : 2;
+    const { bodyRows, totalRowIdx, rowCount, colCount, netColIdx } = useMemo(() => {
+      const rNums = Object.keys(matrix).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
       let maxC = 10;
       let netC = -1;
+      let foundTotal = -1;
       for (const rk of Object.keys(matrix)) {
         const row = matrix[rk];
         if (!row) continue;
+        const rn = Number(rk);
+        if (rn >= 2) {
+          const name = String(row['0']?.v ?? '').trim();
+          if ((name === '合计' || name.startsWith('合计')) && foundTotal < 0) foundTotal = rn;
+        }
         for (const ck of Object.keys(row)) {
           const ci = Number(ck);
           if (Number.isFinite(ci) && ci > maxC) maxC = ci;
@@ -251,7 +256,16 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           }
         }
       }
-      return { rowCount: Math.max(maxR + 4, 12), colCount: maxC + 1, netColIdx: netC };
+      // 只展示表头 + 员工行（有合计行时停在合计行前，不再在底部堆砌空行）
+      const lastDataR = foundTotal >= 0
+        ? foundTotal - 1
+        : Math.max(rNums.length > 0 ? Math.max(...rNums) : 2, 4);
+      const rowsList: number[] = [];
+      for (let r = 0; r <= Math.max(lastDataR, 2); r++) {
+        if (r !== foundTotal) rowsList.push(r);
+      }
+      const totalRows = Math.max(lastDataR + 1, foundTotal + 1, 3);
+      return { bodyRows: rowsList, totalRowIdx: foundTotal, rowCount: totalRows, colCount: maxC + 1, netColIdx: netC };
     }, [matrix]);
 
     const { mergeStart, mergeCovered } = useMemo(() => {
@@ -577,6 +591,110 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       return () => window.removeEventListener('mouseup', up);
     }, []);
 
+    const renderGridRow = (r: number) => {
+      const row = matrix[String(r)] ?? {};
+      const isHeader = r <= 1;
+      const empName = !isHeader ? String(row['0']?.v ?? '').trim() : '';
+      const isTotalRow = r === totalRowIdx || (!isHeader && (empName === '合计' || empName.startsWith('合计')));
+      const isAnomalousRow = !isHeader && empName !== '' && anomalyNames.has(empName);
+      const cells = [];
+      for (let c = 0; c < colCount; c++) {
+        const key = `${r}:${c}`;
+        if (mergeCovered.has(key)) continue;
+        const span = mergeStart.get(key);
+        const cell = row[String(c)];
+        const bg = cell?.s?.bg?.rgb;
+        const bold = cell?.s?.bl === 1 || isTotalRow;
+        const isNet = c === netColIdx;
+        const isActive = anchor.r === r && anchor.c === c;
+        const inSel = isSelected(r, c);
+        const isCellEditing = editing && isActive;
+        const refStr = toCellRef(r, c);
+        const qNote = openQuestionMap.get(refStr);
+        const displayText = isHeader
+          ? String(cell?.v ?? '')
+          : formatDisplayVal(cell?.v, isNet);
+        const numVal = typeof cell?.v === 'number' ? cell.v : Number.NaN;
+        const isNeg = !isHeader && Number.isFinite(numVal) && numVal < 0;
+        const isFormula = !isHeader && Boolean(cell?.f);
+        const TagName = isHeader ? 'th' : 'td';
+
+        cells.push(
+          <TagName
+            key={c}
+            rowSpan={span?.rowSpan}
+            colSpan={span?.colSpan}
+            title={qNote ? `疑问：${qNote}` : cell?.f ? `${displayText}  (${cell.f})` : undefined}
+            onMouseDown={e => handleCellMouseDown(r, c, e)}
+            onMouseEnter={() => handleCellMouseEnter(r, c)}
+            onDoubleClick={() => startEdit(r, c)}
+            className={[
+              c === 0 ? 'is-sticky-left' : '',
+              isNet ? 'is-sticky-right is-net-col' : '',
+              !isHeader && (typeof cell?.v === 'number' || isFormula) ? 'is-num' : '',
+              isFormula ? 'is-formula' : '',
+              isNeg ? 'is-neg' : '',
+              inSel ? 'is-selected' : '',
+              isActive ? 'is-active-cell' : '',
+              qNote ? 'has-question' : '',
+              isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
+            ].filter(Boolean).join(' ')}
+            style={{
+              ...(bg ? { backgroundColor: bg } : {}),
+              ...(bold ? { fontWeight: 600 } : {}),
+            }}
+          >
+            {isCellEditing ? (
+              <input
+                ref={inlineInputRef}
+                className="payroll-cell-editor"
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                onKeyDown={e => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitDraft(draft, r, c);
+                    setAnchor({ r: Math.min(rowCount - 1, r + 1), c });
+                    setFocus({ r: Math.min(rowCount - 1, r + 1), c });
+                    gridWrapRef.current?.focus();
+                  } else if (e.key === 'Tab') {
+                    e.preventDefault();
+                    commitDraft(draft, r, c);
+                    const nc = Math.max(0, Math.min(colCount - 1, c + (e.shiftKey ? -1 : 1)));
+                    setAnchor({ r, c: nc });
+                    setFocus({ r, c: nc });
+                    gridWrapRef.current?.focus();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditing(false);
+                    gridWrapRef.current?.focus();
+                  }
+                }}
+                onBlur={() => {
+                  if (document.activeElement !== formulaInputRef.current) {
+                    commitDraft(draft, r, c);
+                  }
+                }}
+              />
+            ) : (
+              displayText
+            )}
+          </TagName>,
+        );
+      }
+
+      return (
+        <tr
+          key={r}
+          className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''}`.trim()}
+        >
+          <th className={`payroll-row-num ${anchor.r === r ? 'is-row-active' : ''}`}>{r + 1}</th>
+          {cells}
+        </tr>
+      );
+    };
+
     return (
       <div className="payroll-sheet-shell">
         {!readOnly && (
@@ -616,9 +734,9 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             />
             <div className="payroll-row-ops">
               <Button size="mini" onClick={addEmployeeRow}>+ 加行</Button>
-              <Button size="mini" disabled={anchor.r < 2} onClick={() => moveCurrentRow(-1)}>上移</Button>
-              <Button size="mini" disabled={anchor.r < 2} onClick={() => moveCurrentRow(1)}>下移</Button>
-              <Button size="mini" status="danger" disabled={anchor.r < 2} onClick={deleteCurrentRow}>删行</Button>
+              <Button size="mini" disabled={anchor.r < 2 || anchor.r === totalRowIdx} onClick={() => moveCurrentRow(-1)}>上移</Button>
+              <Button size="mini" disabled={anchor.r < 2 || anchor.r === totalRowIdx} onClick={() => moveCurrentRow(1)}>下移</Button>
+              <Button size="mini" status="danger" disabled={anchor.r < 2 || anchor.r === totalRowIdx} onClick={deleteCurrentRow}>删行</Button>
             </div>
           </div>
         )}
@@ -645,111 +763,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                 ))}
               </tr>
             </thead>
-            <tbody>
-              {Array.from({ length: rowCount }, (_, r) => {
-                const row = matrix[String(r)] ?? {};
-                const isHeader = r <= 1;
-                const empName = !isHeader ? String(row['0']?.v ?? '').trim() : '';
-                const isTotalRow = !isHeader && (empName === '合计' || empName.startsWith('合计'));
-                const isAnomalousRow = !isHeader && empName !== '' && anomalyNames.has(empName);
-                const cells = [];
-                for (let c = 0; c < colCount; c++) {
-                  const key = `${r}:${c}`;
-                  if (mergeCovered.has(key)) continue;
-                  const span = mergeStart.get(key);
-                  const cell = row[String(c)];
-                  const bg = cell?.s?.bg?.rgb;
-                  const bold = cell?.s?.bl === 1 || isTotalRow;
-                  const isNet = c === netColIdx;
-                  const isActive = anchor.r === r && anchor.c === c;
-                  const inSel = isSelected(r, c);
-                  const isCellEditing = editing && isActive;
-                  const refStr = toCellRef(r, c);
-                  const qNote = openQuestionMap.get(refStr);
-                  const displayText = isHeader
-                    ? String(cell?.v ?? '')
-                    : formatDisplayVal(cell?.v, isNet);
-                  const numVal = typeof cell?.v === 'number' ? cell.v : Number.NaN;
-                  const isNeg = !isHeader && Number.isFinite(numVal) && numVal < 0;
-                  const isFormula = !isHeader && Boolean(cell?.f);
-                  const TagName = isHeader ? 'th' : 'td';
-
-                  cells.push(
-                    <TagName
-                      key={c}
-                      rowSpan={span?.rowSpan}
-                      colSpan={span?.colSpan}
-                      title={qNote ? `疑问：${qNote}` : cell?.f ? `${displayText}  (${cell.f})` : undefined}
-                      onMouseDown={e => handleCellMouseDown(r, c, e)}
-                      onMouseEnter={() => handleCellMouseEnter(r, c)}
-                      onDoubleClick={() => startEdit(r, c)}
-                      className={[
-                        c === 0 ? 'is-sticky-left' : '',
-                        isNet ? 'is-sticky-right is-net-col' : '',
-                        !isHeader && (typeof cell?.v === 'number' || isFormula) ? 'is-num' : '',
-                        isFormula ? 'is-formula' : '',
-                        isNeg ? 'is-neg' : '',
-                        inSel ? 'is-selected' : '',
-                        isActive ? 'is-active-cell' : '',
-                        qNote ? 'has-question' : '',
-                        isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
-                      ].filter(Boolean).join(' ')}
-                      style={{
-                        ...(bg ? { backgroundColor: bg } : {}),
-                        ...(bold ? { fontWeight: 600 } : {}),
-                      }}
-                    >
-                      {isCellEditing ? (
-                        <input
-                          ref={inlineInputRef}
-                          className="payroll-cell-editor"
-                          value={draft}
-                          onChange={e => setDraft(e.target.value)}
-                          onKeyDown={e => {
-                            e.stopPropagation();
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              commitDraft(draft, r, c);
-                              setAnchor({ r: Math.min(rowCount - 1, r + 1), c });
-                              setFocus({ r: Math.min(rowCount - 1, r + 1), c });
-                              gridWrapRef.current?.focus();
-                            } else if (e.key === 'Tab') {
-                              e.preventDefault();
-                              commitDraft(draft, r, c);
-                              const nc = Math.max(0, Math.min(colCount - 1, c + (e.shiftKey ? -1 : 1)));
-                              setAnchor({ r, c: nc });
-                              setFocus({ r, c: nc });
-                              gridWrapRef.current?.focus();
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault();
-                              setEditing(false);
-                              gridWrapRef.current?.focus();
-                            }
-                          }}
-                          onBlur={() => {
-                            if (document.activeElement !== formulaInputRef.current) {
-                              commitDraft(draft, r, c);
-                            }
-                          }}
-                        />
-                      ) : (
-                        displayText
-                      )}
-                    </TagName>,
-                  );
-                }
-
-                return (
-                  <tr
-                    key={r}
-                    className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''}`.trim()}
-                  >
-                    <th className={`payroll-row-num ${anchor.r === r ? 'is-row-active' : ''}`}>{r + 1}</th>
-                    {cells}
-                  </tr>
-                );
-              })}
-            </tbody>
+            <tbody>{bodyRows.map(r => renderGridRow(r))}</tbody>
+            {totalRowIdx >= 0 && (
+              <tfoot className="payroll-grid-tfoot">{renderGridRow(totalRowIdx)}</tfoot>
+            )}
           </table>
         </div>
       </div>
