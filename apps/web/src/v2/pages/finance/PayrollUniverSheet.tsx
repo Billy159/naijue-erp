@@ -200,19 +200,22 @@ function formatCompactHeader(raw: string): { short: string; full: string } {
     .replace(/\s+/g, ' ')
     .trim();
   const rewrites: Array<[RegExp, string]> = [
+    [/^营业员$/, '姓名'],
+    [/^薪资合计$/, '基础+社保'],
+    [/^基础薪资及社保合计$/, '基础+社保'],
+    [/^垫付费用报销$/, '报销费用'],
+    [/^其他款$/, '其他费用'],
     [/^全勤\/无休\/其他补贴$/, '全勤/无休'],
     [/^餐补\/交通\/通讯\/化妆$/, '餐交通讯补'],
     [/^社保补贴\/社保个人部分扣款$/, '社保补/扣'],
-    [/^基础薪资及社保合计$/, '基础+社保'],
     [/^总销售指标$/, '销售指标'],
     [/^实际销售收入$/, '实际销售'],
-    [/^基础指标内提成([\d.]+%?)$/, '提成$1'],
-    [/^超额\s*100[-–~]1[23]0%部分(?:以上)?按([\d.]+%?)提成?奖?励?$/, '超额$1'],
-    [/^超额\s*1[235]0%以上按([\d.]+%?)提成?奖?励?$/, '超额$1'],
-    [/^100[-–~]1[23]0%部分按([\d.]+%?)提成?奖?励?$/, '超额$1'],
-    [/^1[23]0[-–~]150%部分按([\d.]+%?)提成?奖?励?$/, '超额$1'],
-    [/^150%以上按([\d.]+%?)提成?奖?励?$/, '超额$1'],
+    [/^基础指标内提成([\d.]+%?)$/, '基础提成$1'],
+    [/^超额.*?按([\d.]+%?)提.*$/, '超额$1'],
+    [/^\d+[-–~]\d+%部分按([\d.]+%?)提.*$/, '超额$1'],
+    [/^\d+%以上按([\d.]+%?)提.*$/, '超额$1'],
     [/^法定节假日上班补贴.*$/, '假日补贴'],
+    [/^一年后工龄补贴.*$/, '工龄奖'],
     [/^做账费及其他补贴$/, '做账补贴'],
     [/^活动\/裤边票\/修改$/, '活动/裤边'],
     [/^垫付运费和其他费用报销$/, '垫付报销'],
@@ -509,30 +512,74 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       setFocus({ r: toR, c: anchor.c });
     };
 
+    const undo = useCallback(() => {
+      setUndoStack(st => {
+        if (st.length === 0) return st;
+        const prev = st[st.length - 1]!;
+        setMatrix(cur => {
+          setRedoStack(rs => [...rs, cur]);
+          return prev;
+        });
+        return st.slice(0, -1);
+      });
+    }, []);
+
+    const redo = useCallback(() => {
+      setRedoStack(st => {
+        if (st.length === 0) return st;
+        const next = st[st.length - 1]!;
+        setMatrix(cur => {
+          setUndoStack(us => [...us, cur]);
+          return next;
+        });
+        return st.slice(0, -1);
+      });
+    }, []);
+
+    // 全局 Ctrl+Z / Cmd+Z 撤销与重做，点击按钮或焦点移出表格后仍可直接撤销
+    useEffect(() => {
+      if (readOnly) return;
+      const onWinKey = (e: KeyboardEvent) => {
+        const meta = e.metaKey || e.ctrlKey;
+        if (!meta) return;
+        const k = e.key.toLowerCase();
+        if (k !== 'z' && k !== 'y') return;
+        const active = document.activeElement as HTMLElement | null;
+        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+          return;
+        }
+        if (k === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          undo();
+        } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          redo();
+        }
+      };
+      window.addEventListener('keydown', onWinKey);
+      return () => window.removeEventListener('keydown', onWinKey);
+    }, [readOnly, undo, redo]);
+
     const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (editing) return;
       const meta = e.metaKey || e.ctrlKey;
       if (meta && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
-        if (undoStack.length > 0) {
-          const prev = undoStack[undoStack.length - 1]!;
-          setUndoStack(s => s.slice(0, -1));
-          setRedoStack(s => [...s, matrix]);
-          setMatrix(prev);
-        }
+        undo();
         return;
       }
       if (meta && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
         e.preventDefault();
-        if (redoStack.length > 0) {
-          const next = redoStack[redoStack.length - 1]!;
-          setRedoStack(s => s.slice(0, -1));
-          setUndoStack(s => [...s, matrix]);
-          setMatrix(next);
-        }
+        redo();
         return;
       }
-      if (meta && e.key.toLowerCase() === 'c') {
+      if (meta && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setAnchor({ r: 2, c: 0 });
+        setFocus({ r: Math.max(2, rowCount - 1), c: colCount - 1 });
+        return;
+      }
+      if (meta && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'x')) {
         e.preventDefault();
         const lines: string[] = [];
         for (let r = selBounds.r0; r <= selBounds.r1; r++) {
@@ -544,16 +591,31 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           lines.push(cols.join('\t'));
         }
         void navigator.clipboard?.writeText(lines.join('\n')).catch(() => undefined);
+        if (e.key.toLowerCase() === 'x' && !readOnly) {
+          const next = cloneMatrix(matrix);
+          for (let r = selBounds.r0; r <= selBounds.r1; r++) {
+            for (let c = selBounds.c0; c <= selBounds.c1; c++) {
+              if (next[String(r)]) delete next[String(r)]![String(c)];
+            }
+          }
+          pushMatrix(next);
+        }
         return;
       }
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Tab') {
         e.preventDefault();
         const dr = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
         const dc = e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey) ? -1 : e.key === 'ArrowRight' || e.key === 'Tab' ? 1 : 0;
-        const nr = Math.max(0, Math.min(rowCount - 1, anchor.r + dr));
-        const nc = Math.max(0, Math.min(colCount - 1, anchor.c + dc));
-        setAnchor({ r: nr, c: nc });
-        setFocus({ r: nr, c: nc });
+        if (e.shiftKey && e.key !== 'Tab') {
+          const nr = Math.max(0, Math.min(rowCount - 1, focus.r + dr));
+          const nc = Math.max(0, Math.min(colCount - 1, focus.c + dc));
+          setFocus({ r: nr, c: nc });
+        } else {
+          const nr = Math.max(0, Math.min(rowCount - 1, anchor.r + dr));
+          const nc = Math.max(0, Math.min(colCount - 1, anchor.c + dc));
+          setAnchor({ r: nr, c: nc });
+          setFocus({ r: nr, c: nc });
+        }
         return;
       }
       if (e.key === 'Enter' || e.key === 'F2') {
@@ -699,38 +761,42 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             }}
           >
             {isCellEditing ? (
-              <input
-                ref={inlineInputRef}
-                className="payroll-cell-editor"
-                value={draft}
-                onChange={e => setDraft(e.target.value)}
-                onKeyDown={e => {
-                  e.stopPropagation();
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    commitDraft(draft, r, c);
-                    setAnchor({ r: Math.min(rowCount - 1, r + 1), c });
-                    setFocus({ r: Math.min(rowCount - 1, r + 1), c });
-                    gridWrapRef.current?.focus();
-                  } else if (e.key === 'Tab') {
-                    e.preventDefault();
-                    commitDraft(draft, r, c);
-                    const nc = Math.max(0, Math.min(colCount - 1, c + (e.shiftKey ? -1 : 1)));
-                    setAnchor({ r, c: nc });
-                    setFocus({ r, c: nc });
-                    gridWrapRef.current?.focus();
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setEditing(false);
-                    gridWrapRef.current?.focus();
-                  }
-                }}
-                onBlur={() => {
-                  if (document.activeElement !== formulaInputRef.current) {
-                    commitDraft(draft, r, c);
-                  }
-                }}
-              />
+              <>
+                <span className="payroll-cell-spacer">{displayText || '\u00A0'}</span>
+                <input
+                  ref={inlineInputRef}
+                  className="payroll-cell-editor"
+                  style={{ width: `max(100%, ${Math.min(420, Math.max(draft.length * 9 + 24, 96))}px)` }}
+                  value={draft}
+                  onChange={e => setDraft(e.target.value)}
+                  onKeyDown={e => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitDraft(draft, r, c);
+                      setAnchor({ r: Math.min(rowCount - 1, r + 1), c });
+                      setFocus({ r: Math.min(rowCount - 1, r + 1), c });
+                      gridWrapRef.current?.focus();
+                    } else if (e.key === 'Tab') {
+                      e.preventDefault();
+                      commitDraft(draft, r, c);
+                      const nc = Math.max(0, Math.min(colCount - 1, c + (e.shiftKey ? -1 : 1)));
+                      setAnchor({ r, c: nc });
+                      setFocus({ r, c: nc });
+                      gridWrapRef.current?.focus();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setEditing(false);
+                      gridWrapRef.current?.focus();
+                    }
+                  }}
+                  onBlur={() => {
+                    if (document.activeElement !== formulaInputRef.current) {
+                      commitDraft(draft, r, c);
+                    }
+                  }}
+                />
+              </>
             ) : (
               displayText
             )}
@@ -738,12 +804,29 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         );
       }
 
+      const rowSelected = r >= selBounds.r0 && r <= selBounds.r1 && selBounds.c0 === 0 && selBounds.c1 === colCount - 1;
       return (
         <tr
           key={r}
           className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''}`.trim()}
         >
-          <th className={`payroll-row-num ${anchor.r === r ? 'is-row-active' : ''}`}>{r + 1}</th>
+          <th
+            className={`payroll-row-num ${anchor.r === r || rowSelected ? 'is-row-active' : ''}`}
+            title="点击选中整行"
+            onMouseDown={e => {
+              e.preventDefault();
+              if (editing) commitDraft(draft, anchor.r, anchor.c);
+              if (e.shiftKey) {
+                setFocus({ r, c: colCount - 1 });
+              } else {
+                setAnchor({ r, c: 0 });
+                setFocus({ r, c: colCount - 1 });
+              }
+              gridWrapRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            {r + 1}
+          </th>
           {cells}
         </tr>
       );
@@ -806,10 +889,32 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           <table className="payroll-grid-table">
             <thead>
               <tr className="payroll-col-letters">
-                <th className="payroll-row-num-hd" />
+                <th
+                  className="payroll-row-num-hd"
+                  title="点击全选数据区"
+                  onMouseDown={e => {
+                    e.preventDefault();
+                    if (editing) commitDraft(draft, anchor.r, anchor.c);
+                    setAnchor({ r: 2, c: 0 });
+                    setFocus({ r: Math.max(2, rowCount - 1), c: colCount - 1 });
+                    gridWrapRef.current?.focus({ preventScroll: true });
+                  }}
+                />
                 {Array.from({ length: colCount }, (_, c) => (
                   <th
                     key={c}
+                    title="点击选中整列"
+                    onMouseDown={e => {
+                      e.preventDefault();
+                      if (editing) commitDraft(draft, anchor.r, anchor.c);
+                      if (e.shiftKey) {
+                        setFocus({ r: Math.max(2, rowCount - 1), c });
+                      } else {
+                        setAnchor({ r: 2, c });
+                        setFocus({ r: Math.max(2, rowCount - 1), c });
+                      }
+                      gridWrapRef.current?.focus({ preventScroll: true });
+                    }}
                     className={`${c === 0 ? 'is-sticky-left' : ''} ${c === netColIdx ? 'is-sticky-right' : ''} ${anchor.c === c ? 'is-col-active' : ''}`.trim()}
                   >
                     {colIndexToLetter(c)}
