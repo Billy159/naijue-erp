@@ -78,7 +78,7 @@ const REPLENISH_MOBILE_INSTANT_SHELL =
   + '</div>';
 
 const LAZY_PAGE_CSS_RE =
-  /apps[\\/]web[\\/]src[\\/](?:v2[\\/]pages[\\/](?:dispatch[\\/]dispatch|finance[\\/]finance-v2|inventory[\\/]inventory|labels[\\/]labels|products[\\/]products|purchase[\\/]purchase|replenish[\\/]replenish|sales[\\/]sales|sales-performance[\\/]sales-performance|settings[\\/]settings|transfer[\\/]transfer)|sales[\\/]historical-hall-note)\.css$/;
+  /apps[\\/]web[\\/]src[\\/](?:v2[\\/]pages[\\/](?:dispatch[\\/]dispatch|finance[\\/](?:finance-v2|payroll-v2)|inventory[\\/]inventory|labels[\\/]labels|products[\\/]products|purchase[\\/]purchase|replenish[\\/]replenish|sales[\\/]sales|sales-performance[\\/]sales-performance|settings[\\/]settings|transfer[\\/]transfer)|sales[\\/]historical-hall-note)\.css$|node_modules[\\/]@univerjs[\\/].*\.css$/;
 
 /** Production frontend builder emitting the code-split V2 workbench and single-file standalone mobile/guide pages. */
 export async function buildProductionHost({ configuration, outdir, sourceCheckpoint }) {
@@ -179,7 +179,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'warning',
     alias: Object.fromEntries(['react', 'react-dom', '@arco-design/web-react'].map(name => [name, path.join(root, 'node_modules', name)])),
-    loader: { '.svg': 'file', '.png': 'file', '.jpg': 'file', '.webp': 'file', '.woff2': 'file' },
+    loader: { '.svg': 'file', '.png': 'file', '.jpg': 'file', '.webp': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
   };
 
   // Pass 1: Code-split V2 desktop workbench (with per-route on-demand CSS injection)

@@ -24,6 +24,8 @@
   },
   "dependencies": {
     "@arco-design/web-react": "2.66.16",
+    "@univerjs/preset-sheets-core": "1.6.3",
+    "@univerjs/presets": "1.6.3",
     "fastify": "5.12.5",
     "pg": "8.23.1",
     "react": "19.1.1",

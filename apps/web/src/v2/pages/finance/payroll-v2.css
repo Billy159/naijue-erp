@@ -1,0 +1,166 @@
+.payroll-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: var(--nj-space-12) var(--nj-page-inset) var(--nj-space-16);
+  background: var(--nj-color-surface);
+  font-variant-numeric: tabular-nums;
+}
+.payroll-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nj-space-12);
+  padding-bottom: var(--nj-space-10);
+}
+.payroll-head-left {
+  display: flex;
+  align-items: center;
+  gap: var(--nj-space-14);
+}
+.payroll-head h1 {
+  margin: 0;
+  font-size: var(--nj-font-size-title);
+  font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-text);
+}
+.payroll-layout {
+  display: flex;
+  gap: var(--nj-space-12);
+  height: calc(100vh - 156px);
+  min-height: 520px;
+}
+.payroll-list {
+  width: 212px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-group);
+  padding: var(--nj-space-8);
+  background: var(--nj-color-surface-header);
+  display: flex;
+  flex-direction: column;
+  gap: var(--nj-space-4);
+}
+.payroll-list h3 {
+  margin: var(--nj-space-6) var(--nj-space-4) var(--nj-space-4);
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-muted);
+}
+.payroll-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: var(--nj-space-6) var(--nj-space-8);
+  border: 1px solid transparent;
+  border-radius: var(--nj-radius-nav);
+  background: transparent;
+  color: var(--nj-color-text);
+  text-align: left;
+  cursor: pointer;
+}
+.payroll-list button:hover {
+  background: var(--nj-color-fill-hover);
+}
+.payroll-list button.is-active {
+  background: var(--nj-color-primary-soft);
+  border-color: var(--nj-color-primary-border);
+  color: var(--nj-color-primary);
+  font-weight: var(--nj-font-weight-semibold);
+}
+.payroll-list button small {
+  color: var(--nj-color-text-muted);
+  font-size: var(--nj-font-size-micro);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nj-space-4);
+}
+.payroll-work {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-group);
+  overflow: hidden;
+  background: var(--nj-color-surface);
+}
+.payroll-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nj-space-8);
+  padding: var(--nj-space-8) var(--nj-space-12);
+  border-bottom: 1px solid var(--nj-color-border);
+  background: var(--nj-color-surface-header);
+}
+.payroll-univer {
+  flex: 1;
+  min-height: 420px;
+  width: 100%;
+}
+.payroll-sales-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nj-space-14);
+  padding: var(--nj-space-8) var(--nj-space-12);
+  border-top: 1px solid var(--nj-color-border);
+  background: var(--nj-color-surface-header);
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-secondary);
+}
+.payroll-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--nj-space-12);
+  margin-bottom: var(--nj-space-12);
+  padding: var(--nj-space-10) var(--nj-space-12);
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-group);
+  background: var(--nj-color-surface-header);
+}
+.payroll-kpis {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nj-space-20);
+}
+.payroll-kpis > div {
+  display: flex;
+  flex-direction: column;
+}
+.payroll-kpis span {
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-muted);
+}
+.payroll-kpis strong {
+  font-size: 16px;
+  color: var(--nj-color-text);
+}
+.payroll-summary-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nj-space-8);
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+  .nj-sidebar,
+  .payroll-head,
+  .arco-tabs-header-nav,
+  .payroll-summary-actions {
+    display: none !important;
+  }
+  .payroll-page {
+    padding: 0 !important;
+  }
+}

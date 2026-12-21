@@ -88,6 +88,7 @@ export function canAccessRouteForRole(target: string, role: string): boolean {
   if (role === 'SALESPERSON') return base === 'inventory' || matchSeg(base, 'transfer') || matchSeg(base, 'replenish') || matchSeg(base, 'sales');
   if (role === 'WAREHOUSE') return base !== 'finance' && !base.startsWith('finance/') && base !== 'settings/finance-categories' && base !== 'settings/staff' && base !== 'settings/accounts';
   if (role === 'FINANCE') {
+    if (base === 'finance/payroll' || base.startsWith('finance/payroll/')) return true;
     return matchSeg(base, 'finance') || base === 'inventory' || base === 'dispatch-reference' || base === 'sales' || base === 'sales-performance'
       || base.startsWith('sales/view/') || base === 'settings/parties' || base === 'customers' || base === 'suppliers'
       || base === 'settings/payments' || base === 'settings/fundAccounts' || base === 'settings/finance-categories';

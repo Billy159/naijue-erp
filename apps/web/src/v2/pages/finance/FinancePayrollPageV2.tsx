@@ -1,0 +1,466 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Drawer, Input, Message, Modal, Select, Table, Tabs, Tag } from '@arco-design/web-react';
+import type { V2RegisteredPageProps } from '../../app/registry.ts';
+import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
+import { PayrollUniverSheet, type PayrollUniverSheetHandle } from './PayrollUniverSheet.tsx';
+import { PayrollSummaryTabV2 } from './PayrollSummaryTabV2.tsx';
+import { PayrollStaffTabV2 } from './PayrollStaffTabV2.tsx';
+import './payroll-v2.css';
+
+interface StoreRow {
+  id: string;
+  name: string;
+  status: 'OPEN' | 'CLOSED';
+  paid_minor?: string | number;
+  open_questions?: number;
+  cycle_type?: 'NATURAL_MONTH' | 'CUSTOM_DAY_RANGE';
+  cycle_start_day?: number;
+  cycle_end_day?: number;
+  days_mode?: 'NATURAL_DAYS' | 'MANUAL';
+}
+
+interface WhRow {
+  id: string;
+  name: string;
+  kind: 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY';
+  paid_minor?: string | number;
+  open_questions?: number;
+}
+
+interface BootstrapRes {
+  periodMonth: string;
+  stores?: StoreRow[];
+  warehouse?: WhRow[];
+}
+
+interface SalesCheck {
+  startDate: string;
+  endDate: string;
+  erpSalesMinor: number;
+  tableSalesMinor: number;
+  diffMinor: number;
+}
+
+interface QuestionRow {
+  id: string;
+  cell_ref: string;
+  question_note: string;
+  status: 'OPEN' | 'RESOLVED';
+  resolution_note?: string;
+}
+
+interface SheetRes {
+  store?: StoreRow;
+  sheet?: { id?: string | null; version?: number; workbook_json?: unknown };
+  questions?: QuestionRow[];
+  salesCheck?: SalesCheck;
+  yoyAnomalies?: Array<{ employeeName: string; currentNetMinor: number; lastYearNetMinor: number; percent: number }>;
+}
+
+interface SalesDetailRes {
+  storeName: string;
+  startDate: string;
+  endDate: string;
+  totalNetMinor: number;
+  byDay: Array<{ businessDate: string; docCount: number; netMinor: number }>;
+  byStaff: Array<{ staffName: string; docCount: number; netMinor: number }>;
+}
+
+const fmtYuan = (minor: unknown): string =>
+  ((Number(minor) || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function shiftMonth(ym: string, delta: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1 + delta, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>) {
+  const client = useMemo(() => {
+    const base = `${session.http.origin.replace(/\/$/, '')}${session.http.basePath.replace(/\/$/, '')}`;
+    return createPayrollHttpClient(session.http.fetch.bind(session.http), base);
+  }, [session.http]);
+
+  const sheetRef = useRef<PayrollUniverSheetHandle>(null);
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [boot, setBoot] = useState<BootstrapRes>({ periodMonth: '' });
+  const [selectedId, setSelectedId] = useState('');
+  const [isMall, setIsMall] = useState(true);
+  const [workbook, setWorkbook] = useState<unknown>(undefined);
+  const [version, setVersion] = useState(0);
+  const [sheetData, setSheetData] = useState<SheetRes>({});
+  const [tab, setTab] = useState('sheet');
+  const [cellRef, setCellRef] = useState('A1');
+
+  // 历史对照抽屉
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyMonth, setHistoryMonth] = useState(() => shiftMonth(new Date().toISOString().slice(0, 7), -12));
+  const [historyWorkbook, setHistoryWorkbook] = useState<unknown>(undefined);
+
+  // 销货单明细抽屉
+  const [salesOpen, setSalesOpen] = useState(false);
+  const [salesDetail, setSalesDetail] = useState<SalesDetailRes | null>(null);
+
+  // 疑问与已解决留痕
+  const [questionOpen, setQuestionOpen] = useState(false);
+  const [questionNote, setQuestionNote] = useState('');
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [resolutionNote, setResolutionNote] = useState('');
+
+  // 门店设置受控表单
+  const [settingOpen, setSettingOpen] = useState(false);
+  const [cfgCycleType, setCfgCycleType] = useState<'NATURAL_MONTH' | 'CUSTOM_DAY_RANGE'>('NATURAL_MONTH');
+  const [cfgStartDay, setCfgStartDay] = useState('26');
+  const [cfgEndDay, setCfgEndDay] = useState('25');
+  const [cfgDaysMode, setCfgDaysMode] = useState<'NATURAL_DAYS' | 'MANUAL'>('NATURAL_DAYS');
+  const [cfgCopyFrom, setCfgCopyFrom] = useState('');
+
+  const handleCellSelected = useCallback((ref: string) => setCellRef(ref), []);
+
+  const reloadBoot = useCallback(async () => {
+    const res = await client.post<BootstrapRes>(PAYROLL_ENDPOINTS.bootstrap, { periodMonth: month });
+    setBoot(res);
+    setSelectedId(prev => {
+      if (prev) return prev;
+      const firstOpen = res.stores?.find(s => s.status === 'OPEN') ?? res.stores?.[0];
+      return firstOpen?.id ?? res.warehouse?.[0]?.id ?? '';
+    });
+  }, [client, month]);
+
+  useEffect(() => {
+    void reloadBoot().catch(e => Message.error(String(e)));
+  }, [reloadBoot]);
+
+  const loadCurrentSheet = useCallback(async () => {
+    if (!selectedId) return;
+    const path = isMall ? PAYROLL_ENDPOINTS.mallQuery : PAYROLL_ENDPOINTS.warehouseQuery;
+    const body = isMall ? { storeId: selectedId, periodMonth: month } : { employeeId: selectedId };
+    const r = await client.post<SheetRes>(path, body);
+    setSheetData(r);
+    const wb = r.sheet?.workbook_json;
+    setWorkbook(wb && typeof wb === 'object' && Object.keys(wb as object).length > 0 ? wb : undefined);
+    setVersion(r.sheet?.version ?? 0);
+  }, [client, selectedId, isMall, month]);
+
+  useEffect(() => {
+    void loadCurrentSheet().catch(e => Message.error(String(e)));
+  }, [loadCurrentSheet]);
+
+  const saveSheet = async (saveAsTemplate = false): Promise<string | null> => {
+    const snap = sheetRef.current?.getSnapshotAndEntries();
+    if (!snap || !selectedId) {
+      Message.error('电子表格尚未就绪');
+      return null;
+    }
+    const result = await client.post<{ sheetId: string; version: number }>(
+      isMall ? PAYROLL_ENDPOINTS.mallSave : PAYROLL_ENDPOINTS.warehouseSave,
+      isMall
+        ? { storeId: selectedId, periodMonth: month, version, workbookJson: snap.workbook, entries: snap.entries, saveAsTemplate }
+        : { employeeId: selectedId, version, workbookJson: snap.workbook, entries: snap.entries },
+    );
+    setVersion(result.version);
+    setSheetData(prev => ({ ...prev, sheet: { ...prev.sheet, id: result.sheetId, version: result.version } }));
+    await reloadBoot();
+    Message.success(saveAsTemplate ? '已保存并更新门店模板' : '工资表已保存');
+    return result.sheetId;
+  };
+
+  const openSettings = () => {
+    const st = boot.stores?.find(x => x.id === selectedId);
+    setCfgCycleType(st?.cycle_type === 'CUSTOM_DAY_RANGE' ? 'CUSTOM_DAY_RANGE' : 'NATURAL_MONTH');
+    setCfgStartDay(String(st?.cycle_start_day ?? 26));
+    setCfgEndDay(String(st?.cycle_end_day ?? 25));
+    setCfgDaysMode(st?.days_mode === 'MANUAL' ? 'MANUAL' : 'NATURAL_DAYS');
+    setCfgCopyFrom('');
+    setSettingOpen(true);
+  };
+
+  const saveSettings = async () => {
+    try {
+      await client.post(PAYROLL_ENDPOINTS.settingsSave, {
+        storeId: selectedId,
+        cycleType: cfgCycleType,
+        cycleStartDay: Math.min(31, Math.max(1, Number(cfgStartDay) || 1)),
+        cycleEndDay: Math.min(31, Math.max(1, Number(cfgEndDay) || 31)),
+        daysMode: cfgDaysMode,
+        ...(cfgCopyFrom ? { copyTemplateFromStoreId: cfgCopyFrom } : {}),
+      });
+      setSettingOpen(false);
+      await reloadBoot();
+      await loadCurrentSheet();
+      Message.success('门店工资设置已保存');
+    } catch (e) {
+      Message.error(String(e));
+    }
+  };
+
+  const createQuestion = async () => {
+    if (!questionNote.trim()) {
+      Message.warning('请先填写疑问备注');
+      return;
+    }
+    try {
+      let sid = sheetData.sheet?.id ?? null;
+      if (!sid) sid = await saveSheet(false);
+      if (!sid) return;
+      await client.post(PAYROLL_ENDPOINTS.questionSave, {
+        sheetId: sid,
+        periodMonth: month,
+        cellRef,
+        questionNote: questionNote.trim(),
+      });
+      setQuestionNote('');
+      await loadCurrentSheet();
+      await reloadBoot();
+      Message.success('疑问已标记');
+    } catch (e) {
+      Message.error(String(e));
+    }
+  };
+
+  const submitResolve = async () => {
+    if (!resolvingId) return;
+    try {
+      await client.post(PAYROLL_ENDPOINTS.questionResolve, {
+        questionId: resolvingId,
+        resolutionNote: resolutionNote.trim(),
+      });
+      setResolvingId(null);
+      setResolutionNote('');
+      await loadCurrentSheet();
+      await reloadBoot();
+      Message.success('疑问已标记解决并留痕');
+    } catch (e) {
+      Message.error(String(e));
+    }
+  };
+
+  const loadHistory = async (targetYm: string) => {
+    setHistoryMonth(targetYm);
+    if (!selectedId || !isMall) return;
+    try {
+      const r = await client.post<SheetRes>(PAYROLL_ENDPOINTS.mallQuery, { storeId: selectedId, periodMonth: targetYm });
+      const wb = r.sheet?.workbook_json;
+      setHistoryWorkbook(wb && typeof wb === 'object' && Object.keys(wb as object).length > 0 ? wb : undefined);
+      setHistoryOpen(true);
+    } catch (e) {
+      Message.error(String(e));
+    }
+  };
+
+  const openSalesDetail = async () => {
+    if (!selectedId || !isMall) return;
+    try {
+      const res = await client.post<SalesDetailRes>(PAYROLL_ENDPOINTS.hallSales, { storeId: selectedId, periodMonth: month });
+      setSalesDetail(res);
+      setSalesOpen(true);
+    } catch (e) {
+      Message.error(String(e));
+    }
+  };
+
+  const openStores = useMemo(() => (boot.stores ?? []).filter(s => s.status === 'OPEN'), [boot.stores]);
+  const closedStores = useMemo(() => (boot.stores ?? []).filter(s => s.status !== 'OPEN'), [boot.stores]);
+  const currentStore = boot.stores?.find(x => x.id === selectedId);
+  const currentWh = boot.warehouse?.find(x => x.id === selectedId);
+  const sc = sheetData.salesCheck;
+
+  return (
+    <main className="payroll-page">
+      <header className="payroll-head">
+        <div className="payroll-head-left">
+          <h1>工资管理</h1>
+          <div className="fin-v2-period-stepper">
+            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--prev" onClick={() => setMonth(m => shiftMonth(m, -1))}>‹</button>
+            <Input type="month" value={month} onChange={setMonth} style={{ width: 136 }} />
+            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--next" onClick={() => setMonth(m => shiftMonth(m, 1))}>›</button>
+          </div>
+        </div>
+        <Button onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>
+          导出原结构 Excel
+        </Button>
+      </header>
+
+      <Tabs activeTab={tab} onChange={setTab}>
+        <Tabs.TabPane key="sheet" title="算工资">
+          <div className="payroll-layout">
+            <aside className="payroll-list">
+              <h3>在营门店 ({openStores.length})</h3>
+              {openStores.map(s => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={isMall && selectedId === s.id ? 'is-active' : ''}
+                  onClick={() => { setIsMall(true); setSelectedId(s.id); }}
+                >
+                  <span>{s.name}</span>
+                  <small>
+                    ¥{fmtYuan(s.paid_minor)}
+                    {(s.open_questions ?? 0) > 0 && <Tag color="orangered" size="small">{s.open_questions}</Tag>}
+                  </small>
+                </button>
+              ))}
+              {closedStores.length > 0 && (
+                <details>
+                  <summary>已关闭门店 ({closedStores.length})</summary>
+                  {closedStores.map(s => (
+                    <button key={s.id} type="button" className={isMall && selectedId === s.id ? 'is-active' : ''} onClick={() => { setIsMall(true); setSelectedId(s.id); }}>
+                      <span>{s.name}</span>
+                    </button>
+                  ))}
+                </details>
+              )}
+              <h3>仓库 / 公司 ({boot.warehouse?.length ?? 0})</h3>
+              {(boot.warehouse ?? []).map(w => (
+                <button
+                  key={w.id}
+                  type="button"
+                  className={!isMall && selectedId === w.id ? 'is-active' : ''}
+                  onClick={() => { setIsMall(false); setSelectedId(w.id); }}
+                >
+                  <span>{w.name}</span>
+                  <small>{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'} · ¥{fmtYuan(w.paid_minor)}</small>
+                </button>
+              ))}
+            </aside>
+
+            <section className="payroll-work">
+              <div className="payroll-toolbar">
+                <strong>{isMall ? (currentStore?.name ?? '请选择门店') : (currentWh?.name ?? '仓库人员')}</strong>
+                {isMall && <Button size="small" onClick={openSettings}>设置</Button>}
+                <Button size="small" type="primary" onClick={() => void saveSheet(false).catch(e => Message.error(String(e)))}>保存</Button>
+                {isMall && <Button size="small" onClick={() => void saveSheet(true).catch(e => Message.error(String(e)))}>存为模板</Button>}
+                <Button size="small" onClick={() => setQuestionOpen(true)}>
+                  疑问 ({(sheetData.questions ?? []).filter(q => q.status === 'OPEN').length})
+                </Button>
+                {isMall && <Button size="small" onClick={() => void loadHistory(historyMonth)}>历史对照</Button>}
+                {(sheetData.yoyAnomalies?.length ?? 0) > 0 && (
+                  <Tag color="red">同比异常：{sheetData.yoyAnomalies!.map(a => `${a.employeeName}(${a.percent > 0 ? '+' : ''}${a.percent.toFixed(0)}%)`).join('、')}</Tag>
+                )}
+              </div>
+
+              <PayrollUniverSheet
+                ref={sheetRef}
+                workbookJson={workbook}
+                kind={isMall ? 'mall' : 'warehouse'}
+                onCellSelected={handleCellSelected}
+              />
+
+              {isMall && sc && (
+                <div className="payroll-sales-check">
+                  <span>销货单实销（{sc.startDate} ~ {sc.endDate}）：<strong>¥{fmtYuan(sc.erpSalesMinor)}</strong></span>
+                  <span>本表实际销售合计：<strong>¥{fmtYuan(sc.tableSalesMinor)}</strong></span>
+                  <span style={{ color: sc.diffMinor === 0 ? 'var(--nj-color-success-text)' : 'var(--nj-color-error-text)', fontWeight: 600 }}>
+                    {sc.diffMinor === 0 ? '✓ 全厅总额已对平' : `差额 ${sc.diffMinor > 0 ? '+' : ''}¥${fmtYuan(sc.diffMinor)}`}
+                  </span>
+                  <Button size="mini" onClick={() => void openSalesDetail()}>看销货明细</Button>
+                </div>
+              )}
+            </section>
+          </div>
+        </Tabs.TabPane>
+
+        <Tabs.TabPane key="summary" title="汇总发薪">
+          <PayrollSummaryTabV2 client={client} month={month} />
+        </Tabs.TabPane>
+
+        <Tabs.TabPane key="staff" title="员工管理">
+          <PayrollStaffTabV2 client={client} stores={boot.stores ?? []} />
+        </Tabs.TabPane>
+      </Tabs>
+
+      <Drawer title={`${currentStore?.name ?? ''} · 历史对照`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} width="75%">
+        <div style={{ marginBottom: 10 }}>
+          <Input type="month" value={historyMonth} onChange={v => void loadHistory(v)} style={{ width: 160 }} />
+        </div>
+        <PayrollUniverSheet readOnly workbookJson={historyWorkbook} kind="mall" />
+      </Drawer>
+
+      <Drawer title={`${salesDetail?.storeName ?? ''} · 销货单明细`} visible={salesOpen} onCancel={() => setSalesOpen(false)} width={640}>
+        {salesDetail && (
+          <div>
+            <p style={{ marginBottom: 10 }}>
+              周期：{salesDetail.startDate} ~ {salesDetail.endDate} · 合计实销 <strong>¥{fmtYuan(salesDetail.totalNetMinor)}</strong>
+            </p>
+            <h4 style={{ margin: '10px 0 6px' }}>按开单人汇总</h4>
+            <Table
+              size="small"
+              pagination={false}
+              rowKey="staffName"
+              data={salesDetail.byStaff}
+              columns={[
+                { title: '开单人', dataIndex: 'staffName' },
+                { title: '单据数', dataIndex: 'docCount' },
+                { title: '实销净额', render: (_, r) => `¥${fmtYuan((r as { netMinor: number }).netMinor)}` },
+              ]}
+            />
+            <h4 style={{ margin: '14px 0 6px' }}>按日期汇总</h4>
+            <Table
+              size="small"
+              pagination={false}
+              rowKey="businessDate"
+              data={salesDetail.byDay}
+              columns={[
+                { title: '业务日期', dataIndex: 'businessDate' },
+                { title: '单据数', dataIndex: 'docCount' },
+                { title: '实销净额', render: (_, r) => `¥${fmtYuan((r as { netMinor: number }).netMinor)}` },
+              ]}
+            />
+          </div>
+        )}
+      </Drawer>
+
+      <Modal title="疑问标记与处理留痕" visible={questionOpen} onCancel={() => { setQuestionOpen(false); setResolvingId(null); }} onOk={() => void createQuestion()} okText="新增疑问">
+        <p style={{ marginBottom: 8 }}>当前选中单元格：<strong>{cellRef}</strong></p>
+        <Input.TextArea placeholder="写下拿不准的原因或核对备注..." value={questionNote} onChange={setQuestionNote} style={{ marginBottom: 12 }} />
+        {(sheetData.questions ?? []).map(q => (
+          <div key={q.id} style={{ padding: '6px 8px', borderBottom: '1px solid var(--nj-color-border-row)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div>
+              <Tag color={q.status === 'OPEN' ? 'orangered' : 'green'} size="small">{q.status === 'OPEN' ? '未解决' : '已解决'}</Tag>{' '}
+              <strong>{q.cell_ref}</strong>：{q.question_note}
+              {q.resolution_note && <div style={{ fontSize: 12, color: 'var(--nj-color-text-muted)' }}>解决说明：{q.resolution_note}</div>}
+            </div>
+            {q.status === 'OPEN' && (
+              <Button size="mini" onClick={() => { setResolvingId(q.id); setResolutionNote(''); }}>标记已解决</Button>
+            )}
+          </div>
+        ))}
+        {resolvingId && (
+          <div style={{ marginTop: 10, padding: 8, background: 'var(--nj-color-surface-header)', borderRadius: 4 }}>
+            <Input placeholder="可选填写解决说明（如：已核对排班）" value={resolutionNote} onChange={setResolutionNote} style={{ marginBottom: 6 }} />
+            <Button size="mini" type="primary" onClick={() => void submitResolve()}>确认已解决</Button>{' '}
+            <Button size="mini" onClick={() => setResolvingId(null)}>取消</Button>
+          </div>
+        )}
+      </Modal>
+
+      <Modal title={`${currentStore?.name ?? '门店'} · 工资设置`} visible={settingOpen} onCancel={() => setSettingOpen(false)} onOk={() => void saveSettings()}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Select
+            value={cfgCycleType}
+            onChange={v => setCfgCycleType(v)}
+            options={[{ label: '自然月（1日 ~ 月末）', value: 'NATURAL_MONTH' }, { label: '自定义起止日', value: 'CUSTOM_DAY_RANGE' }]}
+          />
+          {cfgCycleType === 'CUSTOM_DAY_RANGE' && (
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Input prefix="上月起始日" value={cfgStartDay} onChange={setCfgStartDay} />
+              <Input prefix="本月截止日" value={cfgEndDay} onChange={setCfgEndDay} />
+            </div>
+          )}
+          <Select
+            value={cfgDaysMode}
+            onChange={v => setCfgDaysMode(v)}
+            options={[{ label: '按本月自然天数（可改）', value: 'NATURAL_DAYS' }, { label: '手填实际天数', value: 'MANUAL' }]}
+          />
+          <Select
+            allowClear
+            placeholder="可选：从已有门店复制工资模板"
+            {...(cfgCopyFrom ? { value: cfgCopyFrom } : {})}
+            onChange={v => setCfgCopyFrom(v ?? '')}
+            options={(boot.stores ?? []).filter(s => s.id !== selectedId).map(s => ({ label: s.name, value: s.id }))}
+          />
+        </div>
+      </Modal>
+    </main>
+  );
+}

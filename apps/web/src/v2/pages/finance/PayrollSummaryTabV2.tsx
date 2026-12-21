@@ -1,0 +1,231 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Drawer, Input, Message, Modal, Table, Tabs } from '@arco-design/web-react';
+import type { PayrollHttpClient } from '../../../payroll/client.ts';
+
+interface SplitRow {
+  employeeId: string;
+  employeeName: string;
+  storeNamesSummary?: string;
+  payableMinor: number;
+  public6385Minor: number;
+  public5733Minor: number;
+  private4203Minor: number;
+  private8547Minor?: number;
+  private6877Minor?: number;
+  otherPrivateMinor: number;
+  payAccountLabel?: string;
+  bankRemark?: string;
+  isManualOverride?: boolean;
+}
+
+interface SummaryRes {
+  periodMonth: string;
+  config?: { publicCapMinor?: number };
+  splits: SplitRow[];
+  totals: Record<string, number>;
+  printRows?: SplitRow[];
+}
+
+interface FinanceRow {
+  employeeId: string;
+  employeeName: string;
+  baseMinor: number;
+  commMinor: number;
+  grossMinor: number;
+  pensionMinor: number;
+  medicalMinor: number;
+  unemploymentMinor: number;
+  extraSocialMinor: number;
+  taxMinor: number;
+  deductionMinor: number;
+  netMinor: number;
+  idCard: string;
+  phone: string;
+  note: string;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const money = (v: unknown): string =>
+  ((Number(v) || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClient; month: string }) {
+  const [summary, setSummary] = useState<SummaryRes>({ periodMonth: month, splits: [], totals: {} });
+  const [limitYuan, setLimitYuan] = useState('4462');
+  const [loadedLimitYuan, setLoadedLimitYuan] = useState('4462');
+  const [preview, setPreview] = useState<{ dilan: FinanceRow[]; naijue: FinanceRow[] } | null>(null);
+  const [editRow, setEditRow] = useState<SplitRow | null>(null);
+  const [pub6385, setPub6385] = useState('');
+  const [pub5733, setPub5733] = useState('');
+  const [bankRemark, setBankRemark] = useState('');
+
+  const load = useCallback(async () => {
+    const v = await client.post<SummaryRes>('monthly-summary/query', { periodMonth: month });
+    setSummary(v);
+    if (v.config?.publicCapMinor !== undefined) {
+      const capStr = String(v.config.publicCapMinor / 100);
+      setLimitYuan(capStr);
+      setLoadedLimitYuan(capStr);
+    }
+  }, [client, month]);
+
+  useEffect(() => {
+    void load().catch(e => Message.error(String(e)));
+  }, [load]);
+
+  const totals = useMemo(() => {
+    const t = summary.totals ?? {};
+    const otherPrivCombined =
+      (Number(t.private8547Minor) || 0) + (Number(t.private6877Minor) || 0) + (Number(t.otherPrivateMinor) || 0);
+    return {
+      payableMinor: Number(t.payableMinor) || 0,
+      public6385Minor: Number(t.public6385Minor) || 0,
+      public5733Minor: Number(t.public5733Minor) || 0,
+      private4203Minor: Number(t.private4203Minor) || 0,
+      otherPrivateCombinedMinor: otherPrivCombined,
+    };
+  }, [summary]);
+
+  const saveGlobalCap = async () => {
+    if (limitYuan === loadedLimitYuan) return;
+    try {
+      await client.post('global-config/save', { publicCapMinor: Math.round((Number(limitYuan) || 0) * 100) });
+      setLoadedLimitYuan(limitYuan);
+      await load();
+      Message.success('全局对公实发上限已更新');
+    } catch (e) {
+      Message.error(String(e));
+    }
+  };
+
+  const saveOverride = async () => {
+    if (!editRow) return;
+    try {
+      await client.post('payment-override/save', {
+        periodMonth: month,
+        employeeId: editRow.employeeId,
+        employeeName: editRow.employeeName,
+        public6385Minor: Math.round((Number(pub6385) || 0) * 100),
+        public5733Minor: Math.round((Number(pub5733) || 0) * 100),
+        bankRemark,
+      });
+      setEditRow(null);
+      await load();
+      Message.success('已保存单人对公调整');
+    } catch (e) {
+      Message.error(String(e));
+    }
+  };
+
+  const showPreview = async () => {
+    try {
+      const res = await client.post<{ dilan: FinanceRow[]; naijue: FinanceRow[] }>('finance-export/preview', { periodMonth: month });
+      setPreview(res);
+    } catch (e) {
+      Message.error(String(e));
+    }
+  };
+
+  const rows = summary.printRows ?? summary.splits;
+  const financeCols = [
+    { title: '姓名', dataIndex: 'employeeName' },
+    { title: '基本工资', render: (_: unknown, r: FinanceRow) => `¥${money(r.baseMinor)}` },
+    { title: '通讯费', render: (_: unknown, r: FinanceRow) => `¥${money(r.commMinor)}` },
+    { title: '应发工资', render: (_: unknown, r: FinanceRow) => `¥${money(r.grossMinor)}` },
+    { title: '扣款合计', render: (_: unknown, r: FinanceRow) => `¥${money(r.deductionMinor)}` },
+    { title: '实发金额', render: (_: unknown, r: FinanceRow) => <strong>¥{money(r.netMinor)}</strong> },
+    { title: '备注', dataIndex: 'note' },
+  ];
+
+  return (
+    <section className="payroll-summary">
+      <div className="payroll-summary-bar">
+        <div className="payroll-kpis">
+          <div><span>总应付</span><strong>¥{money(totals.payableMinor)}</strong></div>
+          <div><span>对公 6385</span><strong>¥{money(totals.public6385Minor)}</strong></div>
+          <div><span>对公 5733</span><strong>¥{money(totals.public5733Minor)}</strong></div>
+          <div><span>工行 4203</span><strong>¥{money(totals.private4203Minor)}</strong></div>
+          <div><span>其余对私(含8547/6877)</span><strong>¥{money(totals.otherPrivateCombinedMinor)}</strong></div>
+        </div>
+        <div className="payroll-summary-actions">
+          <Input
+            prefix="对公上限(元)"
+            value={limitYuan}
+            onChange={setLimitYuan}
+            onBlur={() => void saveGlobalCap()}
+            style={{ width: 176 }}
+          />
+          <Button onClick={() => window.print()}>打印工资表</Button>
+          <Button onClick={() => void showPreview()}>预览财务表</Button>
+          <Button type="primary" onClick={() => void client.download('finance', { periodMonth: month }).catch(e => Message.error(String(e)))}>
+            导出财务工资表
+          </Button>
+        </div>
+      </div>
+
+      <Table
+        size="small"
+        pagination={false}
+        data={rows}
+        rowKey="employeeId"
+        columns={[
+          { title: '门店', dataIndex: 'storeNamesSummary' },
+          { title: '姓名', dataIndex: 'employeeName' },
+          { title: '应付工资', render: (_, r) => `¥${money((r as SplitRow).payableMinor)}` },
+          { title: '对公6385', render: (_, r) => `¥${money((r as SplitRow).public6385Minor)}` },
+          { title: '对公5733', render: (_, r) => `¥${money((r as SplitRow).public5733Minor)}` },
+          { title: '工行4203', render: (_, r) => `¥${money((r as SplitRow).private4203Minor)}` },
+          {
+            title: '其余对私(8547/6877)',
+            render: (_, r) => {
+              const x = r as SplitRow;
+              return `¥${money((x.private8547Minor ?? 0) + (x.private6877Minor ?? 0) + x.otherPrivateMinor)}`;
+            },
+          },
+          { title: '付款银行卡', dataIndex: 'payAccountLabel' },
+          { title: '备注（收款卡号）', dataIndex: 'bankRemark' },
+          {
+            title: '操作',
+            render: (_, r) => {
+              const x = r as SplitRow;
+              return (
+                <Button
+                  size="mini"
+                  disabled={!UUID_RE.test(x.employeeId)}
+                  onClick={() => {
+                    setEditRow(x);
+                    setPub6385(String(x.public6385Minor / 100));
+                    setPub5733(String(x.public5733Minor / 100));
+                    setBankRemark(x.bankRemark ?? '');
+                  }}
+                >
+                  调整对公
+                </Button>
+              );
+            },
+          },
+        ]}
+      />
+
+      <Modal title={`调整当月对公金额 · ${editRow?.employeeName ?? ''}`} visible={!!editRow} onCancel={() => setEditRow(null)} onOk={() => void saveOverride()}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Input prefix="对公 6385 (元)" value={pub6385} onChange={setPub6385} />
+          <Input prefix="对公 5733 (元)" value={pub5733} onChange={setPub5733} />
+          <Input prefix="银行卡备注" value={bankRemark} onChange={setBankRemark} />
+        </div>
+      </Modal>
+
+      <Drawer title={`${month} 财务工资表预览`} visible={preview !== null} onCancel={() => setPreview(null)} width={820}>
+        {preview && (
+          <Tabs defaultActiveTab="naijue">
+            <Tabs.TabPane key="naijue" title={`对公6385职工工资 (${preview.naijue.length}人)`}>
+              <Table size="small" pagination={false} rowKey="employeeId" data={preview.naijue} columns={financeCols} />
+            </Tabs.TabPane>
+            <Tabs.TabPane key="dilan" title={`对公5733职工工资 (${preview.dilan.length}人)`}>
+              <Table size="small" pagination={false} rowKey="employeeId" data={preview.dilan} columns={financeCols} />
+            </Tabs.TabPane>
+          </Tabs>
+        )}
+      </Drawer>
+    </section>
+  );
+}
