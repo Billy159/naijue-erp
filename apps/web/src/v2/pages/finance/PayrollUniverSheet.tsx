@@ -188,3 +188,84 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     return <div className={`payroll-univer${readOnly ? ' is-readonly' : ''}`} ref={host} aria-label="工资电子表格" />;
   },
 );
+
+type SheetSnapshot = {
+  cellData?: Record<string, Record<string, CellObj>>;
+  mergeData?: Array<{ startRow: number; endRow: number; startColumn: number; endColumn: number }>;
+};
+
+export function PayrollReadOnlyGrid({ workbookJson }: { workbookJson?: unknown }) {
+  const wb = (workbookJson ?? {}) as { sheets?: Record<string, SheetSnapshot> };
+  const firstSheet = wb.sheets ? Object.values(wb.sheets)[0] : undefined;
+  const cellData = firstSheet?.cellData;
+  if (!cellData || Object.keys(cellData).length === 0) {
+    return <div className="payroll-ro-empty">该月份暂无历史工资记录</div>;
+  }
+
+  const rowNums = Object.keys(cellData).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+  let maxCol = 0;
+  for (const r of rowNums) {
+    const row = cellData[String(r)];
+    if (!row) continue;
+    for (const cKey of Object.keys(row)) {
+      const ci = Number(cKey);
+      if (Number.isFinite(ci) && ci > maxCol) maxCol = ci;
+    }
+  }
+  const colCount = maxCol + 1;
+  const merges = firstSheet.mergeData ?? [];
+  const mergeStart = new Map<string, { rowSpan: number; colSpan: number }>();
+  const mergeCovered = new Set<string>();
+  for (const m of merges) {
+    mergeStart.set(`${m.startRow}:${m.startColumn}`, {
+      rowSpan: m.endRow - m.startRow + 1,
+      colSpan: m.endColumn - m.startColumn + 1,
+    });
+    for (let r = m.startRow; r <= m.endRow; r++) {
+      for (let c = m.startColumn; c <= m.endColumn; c++) {
+        if (r !== m.startRow || c !== m.startColumn) mergeCovered.add(`${r}:${c}`);
+      }
+    }
+  }
+
+  return (
+    <div className="payroll-ro-wrap" aria-label="历史工资只读表">
+      <table className="payroll-ro-table">
+        <tbody>
+          {rowNums.map(r => {
+            const row = cellData[String(r)] ?? {};
+            const isHeader = r <= 1;
+            const cells = [];
+            for (let c = 0; c < colCount; c++) {
+              const key = `${r}:${c}`;
+              if (mergeCovered.has(key)) continue;
+              const span = mergeStart.get(key);
+              const cell = row[String(c)];
+              const bg = cell?.s?.bg?.rgb;
+              const bold = cell?.s?.bl === 1;
+              const rawVal = cell?.v;
+              const text = rawVal === undefined || rawVal === null ? '' : String(rawVal);
+              const isNum = !isHeader && text !== '' && !Number.isNaN(Number(text));
+              const TagName = isHeader ? 'th' : 'td';
+              cells.push(
+                <TagName
+                  key={c}
+                  rowSpan={span?.rowSpan}
+                  colSpan={span?.colSpan}
+                  className={`${c === 0 ? 'is-sticky-col' : ''} ${isNum ? 'is-num' : ''}`.trim()}
+                  style={{
+                    ...(bg ? { backgroundColor: bg } : {}),
+                    ...(bold ? { fontWeight: 600 } : {}),
+                  }}
+                >
+                  {text}
+                </TagName>,
+              );
+            }
+            return <tr key={r} className={isHeader ? 'is-header-row' : ''}>{cells}</tr>;
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

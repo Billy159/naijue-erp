@@ -136,7 +136,16 @@ export class PostgresPayrollStore implements PayrollStorePort {
       ).rows;
 
       const latestRow = (
-        await q(`SELECT MAX(period_month) AS latest_month FROM naijue_erp.payroll_entry`)
+        await q(
+          `SELECT COALESCE(
+             (SELECT period_month FROM naijue_erp.payroll_entry
+              WHERE net_pay_minor > 0
+              GROUP BY period_month
+              HAVING COUNT(*) >= 5
+              ORDER BY period_month DESC LIMIT 1),
+             (SELECT MAX(period_month) FROM naijue_erp.payroll_entry)
+           ) AS latest_month`,
+        )
       ).rows[0];
       const latestPeriodMonth = latestRow?.latest_month ? String(latestRow.latest_month) : periodMonth;
 
@@ -145,6 +154,9 @@ export class PostgresPayrollStore implements PayrollStorePort {
   }
 
   getMallSheet(actor: ActorContext, storeId: string, periodMonth: string) {
+    if (!PERIOD_RE.test(periodMonth)) {
+      throw new DomainError("INVALID_INPUT", "月份格式应为 YYYY-MM");
+    }
     return this.#run(actor, async q => {
       const store = (await q(`SELECT * FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [storeId])).rows[0];
       if (!store) throw new DomainError("PAYROLL_NOT_FOUND", "未找到对应门店");

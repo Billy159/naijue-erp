@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Input, Message, Modal, Select, Table, Tabs, Tag } from '@arco-design/web-react';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
-import { PayrollUniverSheet, type PayrollUniverSheetHandle } from './PayrollUniverSheet.tsx';
+import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle } from './PayrollUniverSheet.tsx';
 import { PayrollSummaryTabV2 } from './PayrollSummaryTabV2.tsx';
 import { PayrollStaffTabV2 } from './PayrollStaffTabV2.tsx';
 import './payroll-v2.css';
@@ -248,9 +248,11 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const loadHistory = async (targetYm: string) => {
     setHistoryMonth(targetYm);
     if (!selectedId || !isMall) return;
+    if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(targetYm)) return;
     try {
       const r = await client.post<SheetRes>(PAYROLL_ENDPOINTS.mallQuery, { storeId: selectedId, periodMonth: targetYm });
-      const wb = r.sheet?.workbook_json;
+      const hasSaved = Boolean(r.sheet?.id);
+      const wb = hasSaved ? r.sheet?.workbook_json : undefined;
       setHistoryWorkbook(wb && typeof wb === 'object' && Object.keys(wb as object).length > 0 ? wb : undefined);
       setHistoryOpen(true);
     } catch (e) {
@@ -348,7 +350,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 <Button size="small" onClick={() => setQuestionOpen(true)}>
                   疑问 ({(sheetData.questions ?? []).filter(q => q.status === 'OPEN').length})
                 </Button>
-                {isMall && <Button size="small" onClick={() => void loadHistory(historyMonth)}>历史对照</Button>}
+                {isMall && <Button size="small" onClick={() => void loadHistory(shiftMonth(month, -1))}>历史对照</Button>}
                 {(sheetData.yoyAnomalies?.length ?? 0) > 0 && (
                   <Tag color="red">同比异常：{sheetData.yoyAnomalies!.map(a => `${a.employeeName}(${a.percent > 0 ? '+' : ''}${a.percent.toFixed(0)}%)`).join('、')}</Tag>
                 )}
@@ -385,14 +387,16 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       </Tabs>
 
       <Drawer title={`${currentStore?.name ?? ''} · 历史对照`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} width="78%" unmountOnExit>
-        <div style={{ marginBottom: 10 }}>
-          <Input type="month" value={historyMonth} onChange={v => void loadHistory(v)} style={{ width: 160 }} />
-        </div>
-        {historyOpen && (
-          <div style={{ height: 'calc(100vh - 150px)', minHeight: 460 }}>
-            <PayrollUniverSheet key={`${selectedId}-${historyMonth}`} readOnly workbookJson={historyWorkbook} kind="mall" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+          <div className="fin-v2-period-stepper">
+            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--prev" onClick={() => void loadHistory(shiftMonth(historyMonth, -1))}>‹</button>
+            <Input type="month" value={historyMonth} onChange={v => void loadHistory(v)} style={{ width: 136 }} />
+            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--next" onClick={() => void loadHistory(shiftMonth(historyMonth, 1))}>›</button>
           </div>
-        )}
+          <Button size="small" onClick={() => void loadHistory(shiftMonth(month, -1))}>上月 ({shiftMonth(month, -1)})</Button>
+          <Button size="small" onClick={() => void loadHistory(shiftMonth(month, -12))}>去年同月 ({shiftMonth(month, -12)})</Button>
+        </div>
+        {historyOpen && <PayrollReadOnlyGrid workbookJson={historyWorkbook} />}
       </Drawer>
 
       <Drawer title={`${salesDetail?.storeName ?? ''} · 销货单明细`} visible={salesOpen} onCancel={() => setSalesOpen(false)} width={640}>

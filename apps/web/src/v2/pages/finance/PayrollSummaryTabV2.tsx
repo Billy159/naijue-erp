@@ -163,29 +163,33 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
       </div>
 
       <Table
+        className="payroll-summary-table"
         size="small"
         pagination={false}
         scroll={{ x: 'max-content' }}
         data={rows}
         rowKey="employeeId"
         columns={[
-          { title: '门店', dataIndex: 'storeNamesSummary' },
-          { title: '姓名', dataIndex: 'employeeName' },
-          { title: '应付工资', render: (_, r) => `¥${money((r as SplitRow).payableMinor)}` },
-          { title: '对公6385', render: (_, r) => `¥${money((r as SplitRow).public6385Minor)}` },
-          { title: '对公5733', render: (_, r) => `¥${money((r as SplitRow).public5733Minor)}` },
-          { title: '工行4203', render: (_, r) => `¥${money((r as SplitRow).private4203Minor)}` },
+          { title: '门店', dataIndex: 'storeNamesSummary', width: 130 },
+          { title: '姓名', dataIndex: 'employeeName', width: 76 },
+          { title: '应付工资', width: 92, render: (_, r) => `¥${money((r as SplitRow).payableMinor)}` },
+          { title: '对公6385', width: 88, render: (_, r) => `¥${money((r as SplitRow).public6385Minor)}` },
+          { title: '对公5733', width: 88, render: (_, r) => `¥${money((r as SplitRow).public5733Minor)}` },
+          { title: '工行4203', width: 92, render: (_, r) => `¥${money((r as SplitRow).private4203Minor)}` },
           {
-            title: '其余对私(8547/6877)',
+            title: '其余对私',
+            width: 88,
             render: (_, r) => {
               const x = r as SplitRow;
               return `¥${money((x.private8547Minor ?? 0) + (x.private6877Minor ?? 0) + x.otherPrivateMinor)}`;
             },
           },
-          { title: '付款银行卡', dataIndex: 'payAccountLabel' },
-          { title: '备注（收款卡号）', dataIndex: 'bankRemark' },
+          { title: '付款卡', dataIndex: 'payAccountLabel', width: 120 },
+          { title: '备注（收款卡号）', dataIndex: 'bankRemark', width: 160 },
           {
             title: '操作',
+            width: 86,
+            fixed: 'right' as const,
             render: (_, r) => {
               const x = r as SplitRow;
               return (

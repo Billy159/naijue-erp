@@ -195,6 +195,56 @@
   flex-wrap: wrap;
   gap: var(--nj-space-8);
 }
+.payroll-summary-table .arco-table-th,
+.payroll-summary-table .arco-table-td {
+  padding: 6px 8px !important;
+  font-size: 13px;
+}
+.payroll-ro-wrap {
+  width: 100%;
+  max-height: calc(100vh - 150px);
+  overflow: auto;
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface);
+}
+.payroll-ro-table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.payroll-ro-table th,
+.payroll-ro-table td {
+  border: 1px solid var(--nj-color-border);
+  padding: 6px 8px;
+  white-space: nowrap;
+  color: var(--nj-color-text);
+}
+.payroll-ro-table th {
+  text-align: center;
+  font-weight: 600;
+}
+.payroll-ro-table td.is-num {
+  text-align: right;
+}
+.payroll-ro-table .is-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--nj-color-surface);
+}
+.payroll-ro-table tr.is-header-row .is-sticky-col {
+  z-index: 3;
+}
+.payroll-ro-empty {
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--nj-color-text-muted);
+  border: 1px dashed var(--nj-color-border);
+  border-radius: var(--nj-radius-control);
+}
 
 @media print {
   @page {
