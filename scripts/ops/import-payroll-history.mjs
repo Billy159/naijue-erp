@@ -287,6 +287,31 @@ function parseMallWorkbook(filePath) {
           rowNum: r,
         });
       }
+      // 保存该月度块在原表中的真实单元格快照（构建 Univer workbook_json 供历史对照无损展示）
+      const univerCellData = {};
+      let maxCol = 12;
+      let uRow = 0;
+      for (let r = headerR; r <= Math.min(endR, headerR + 30); r++) {
+        const cols = sheet.rows.get(r);
+        if (!cols) continue;
+        const rowObj = {};
+        let hasContent = false;
+        for (const [c, cell] of cols.entries()) {
+          if (c > 35) continue;
+          if (c > maxCol) maxCol = c;
+          const v = cell.val;
+          const numV = v !== null && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v;
+          if (cell.formula && !cell.formula.includes('#REF!')) {
+            rowObj[c - 1] = { v: numV ?? '', f: `=${cell.formula}` };
+          } else if (v !== null && v !== '') {
+            rowObj[c - 1] = { v: numV };
+          } else continue;
+          hasContent = true;
+        }
+        if (hasContent) {
+          univerCellData[uRow++] = rowObj;
+        }
+      }
       storeBlocks.push({
         storeName: cleanName,
         isHidden: sheet.state === 'hidden',
@@ -297,6 +322,25 @@ function parseMallWorkbook(filePath) {
         entries,
         totalNetMinor,
         brokenFormulaCount,
+        workbookJson: {
+          id: `legacy-${cleanName}-${ym}`,
+          name: `${cleanName} ${ym}`,
+          sheetOrder: ['payroll'],
+          appVersion: '0.1.0',
+          locale: 'zhCN',
+          sheets: {
+            payroll: {
+              id: 'payroll',
+              name: `${cleanName} ${ym}`.slice(0, 30),
+              rowCount: Math.max(uRow + 10, 30),
+              columnCount: maxCol + 2,
+              cellData: univerCellData,
+              defaultColumnWidth: 88,
+              defaultRowHeight: 28,
+              freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 },
+            },
+          },
+        },
       });
     }
   }
@@ -469,8 +513,150 @@ const report = {
   },
 };
 
-console.log(JSON.stringify(report, null, 2));
-if (!dryRun) {
-  console.error('NOTE: --apply database write step will be enabled after migration 0039 is verified on target PostgreSQL.');
-  process.exit(1);
+const sqlOutPath = getArg('--sql-out', null);
+
+function sqlLit(v) {
+  if (v === null || v === undefined) return 'NULL';
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '0';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  return `'${String(v).replaceAll("'", "''")}'`;
+}
+
+const STORE_ALIAS_TO_CANONICAL = {
+  '戴梦得': '嘉兴戴梦得AMJ',
+  '杭州西湖银泰文化店ST': '杭州西湖文化ST',
+  '临平银泰ST': '杭州临平银泰ST',
+  '下沙银泰XM': '杭州下沙银泰XM',
+  '普陀天地ST': '舟山普陀天地ST',
+  '金华银泰仓ST': '金华银泰ST',
+  '金华之心': '金华之心AMJ',
+  '丁桥店': '杭州丁桥店XM',
+  '临海银泰': '台州临海银泰ST',
+  '温岭银泰': '温岭银泰ST',
+  '江阴国购': '江阴国购ST',
+  '六安百大ST': '六安百大解放路ST',
+  '宜兴八佰伴': '宜兴八佰伴ST',
+};
+
+if (sqlOutPath) {
+  const dupIds = new Set(fin.duplicateIdCards.map(([id]) => id));
+  const dupPhones = new Set(fin.duplicatePhones.map(([ph]) => ph));
+  const finByName = new Map(fin.profiles.map(p => [p.name, p]));
+  const lines = ['BEGIN ISOLATION LEVEL READ COMMITTED;'];
+
+  // 1. 历史门店档案（若线上 hall 已同步出同名门店，不重复建，保留其 hall_id；否则按 CLOSED 建档）
+  const canonicalStoreNames = new Set();
+  for (const rawName of uniqueStores.keys()) {
+    canonicalStoreNames.add(STORE_ALIAS_TO_CANONICAL[rawName] ?? rawName);
+  }
+  for (const sName of canonicalStoreNames) {
+    const sid = stableUuid(`payroll_store:${sName}`);
+    const code = `HIST_${createHash('sha1').update(sName).digest('hex').slice(0, 10)}`;
+    const isDmd = sName.includes('戴梦得');
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_store_profile (id, store_code, name, status, cycle_type, cycle_start_day, cycle_end_day, days_mode) ` +
+      `VALUES (${sqlLit(sid)}::uuid, ${sqlLit(code)}, ${sqlLit(sName)}, 'CLOSED', ${sqlLit(isDmd ? 'CUSTOM_DAY_RANGE' : 'NATURAL_MONTH')}, ${isDmd ? 26 : 1}, ${isDmd ? 25 : 31}, 'NATURAL_DAYS') ` +
+      `ON CONFLICT (name) DO UPDATE SET cycle_type = EXCLUDED.cycle_type, cycle_start_day = EXCLUDED.cycle_start_day, cycle_end_day = EXCLUDED.cycle_end_day;`
+    );
+  }
+
+  // 2. 员工档案（商场 + 仓库 + 财务社保默认值，拦截重复身份证/手机号）
+  const seenEmp = new Set();
+  for (const e of mall.employees) {
+    const key = `${e.name}|MALL`;
+    if (seenEmp.has(key)) continue;
+    seenEmp.add(key);
+    const eid = stableUuid(`payroll_emp:${key}`);
+    const canonStore = STORE_ALIAS_TO_CANONICAL[e.storeName] ?? e.storeName;
+    const fp = finByName.get(e.name);
+    const safeIdCard = fp && !dupIds.has(fp.idCard) ? fp.idCard : '';
+    const safePhone = fp && !dupPhones.has(fp.phone) ? fp.phone : '';
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_employee (id, name, current_store_id, kind, default_pay_account, bank_account_no, bank_name, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note) ` +
+      `VALUES (${sqlLit(eid)}::uuid, ${sqlLit(e.name)}, (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1), 'MALL', ${sqlLit(e.payAccount)}, ${sqlLit(e.bankNo)}, ${sqlLit(e.bankName)}, ${sqlLit(safeIdCard)}, ${sqlLit(safePhone)}, ${sqlLit(Boolean(fp?.isRetired))}, ${fp?.commMinor ?? 30000}, ${fp?.pensionMinor ?? 0}, ${fp?.medicalMinor ?? 0}, ${fp?.unemploymentMinor ?? 0}, ${fp?.extraSocialMinor ?? 0}, ${fp?.taxMinor ?? 0}, ${sqlLit(fp?.note ?? '')}) ` +
+      `ON CONFLICT (name, kind) DO UPDATE SET bank_account_no = EXCLUDED.bank_account_no, default_pay_account = EXCLUDED.default_pay_account, default_pension_minor = EXCLUDED.default_pension_minor, default_medical_minor = EXCLUDED.default_medical_minor, default_unemployment_minor = EXCLUDED.default_unemployment_minor, default_extra_social_minor = EXCLUDED.default_extra_social_minor;`
+    );
+  }
+
+  for (const p of wh.people) {
+    const name = p.personName === '花花' ? '汪文花' : p.personName;
+    const key = `${name}|${p.kind}`;
+    if (seenEmp.has(key)) continue;
+    seenEmp.add(key);
+    const eid = stableUuid(`payroll_emp:${key}`);
+    const fp = finByName.get(name);
+    const payAcct = fp ? (fp.company === 'DILAN' ? 'PUBLIC_5733' : 'PUBLIC_6385') : 'PRIVATE_4203';
+    const safeIdCard = fp && !dupIds.has(fp.idCard) ? fp.idCard : '';
+    const safePhone = fp && !dupPhones.has(fp.phone) ? fp.phone : '';
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_employee (id, name, kind, default_pay_account, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note) ` +
+      `VALUES (${sqlLit(eid)}::uuid, ${sqlLit(name)}, ${sqlLit(p.kind)}, ${sqlLit(payAcct)}, ${sqlLit(safeIdCard)}, ${sqlLit(safePhone)}, ${sqlLit(Boolean(fp?.isRetired))}, ${fp?.commMinor ?? 30000}, ${fp?.pensionMinor ?? 0}, ${fp?.medicalMinor ?? 0}, ${fp?.unemploymentMinor ?? 0}, ${fp?.extraSocialMinor ?? 0}, ${fp?.taxMinor ?? 0}, ${sqlLit(fp?.note ?? '')}) ` +
+      `ON CONFLICT (name, kind) DO UPDATE SET default_pay_account = EXCLUDED.default_pay_account, default_pension_minor = EXCLUDED.default_pension_minor;`
+    );
+    // 仓库个人纵向多月 sheet + entries
+    const whCellData = {
+      0: { 0: { v: '月份' }, 1: { v: '出勤天数' }, 2: { v: '工时(小时)' }, 3: { v: '实付工资' } },
+      1: { 0: { v: '月份' }, 1: { v: '出勤天数' }, 2: { v: '工时(小时)' }, 3: { v: '实付工资' } },
+    };
+    const validRecs = p.records.filter(r => /^20\d{2}-(0[1-9]|1[0-2])$/.test(r.periodMonth));
+    validRecs.forEach((r, idx) => {
+      whCellData[idx + 2] = {
+        0: { v: r.periodMonth },
+        1: { v: r.days ?? '' },
+        2: { v: r.hours ?? '' },
+        3: { v: Number((r.netPayMinor / 100).toFixed(2)) },
+      };
+    });
+    const whWb = {
+      id: `wh-${name}`,
+      name: `${name} 工资表`,
+      sheetOrder: ['payroll'],
+      appVersion: '0.1.0',
+      locale: 'zhCN',
+      sheets: { payroll: { id: 'payroll', name: `${name}工资表`, rowCount: Math.max(validRecs.length + 10, 30), columnCount: 10, cellData: whCellData, defaultColumnWidth: 96, defaultRowHeight: 28, freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 } } },
+    };
+    const sid = stableUuid(`payroll_wh_sheet:${key}`);
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, employee_id, period_month, title, workbook_json, is_legacy_imported) ` +
+      `VALUES (${sqlLit(sid)}::uuid, 'WAREHOUSE_PERSON', (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1), 'ALL', ${sqlLit(`${name} 工资表`)}, ${sqlLit(JSON.stringify(whWb))}::jsonb, true) ` +
+      `ON CONFLICT (employee_id) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`
+    );
+    validRecs.forEach((r, idx) => {
+      const enId = stableUuid(`payroll_wh_entry:${key}:${r.periodMonth}:${idx}`);
+      lines.push(
+        `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, employee_id, employee_name_snapshot, store_name_snapshot, work_days, net_pay_minor, row_order, row_ref) ` +
+        `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1) LIMIT 1), ${sqlLit(r.periodMonth)}, (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1), ${sqlLit(name)}, '公司仓库', ${r.days === null ? 'NULL' : r.days}, ${r.netPayMinor}, ${idx}, ${sqlLit(`R${idx + 3}`)}) ` +
+        `ON CONFLICT (id) DO NOTHING;`
+      );
+    });
+  }
+
+  // 3. 商场历史月度块（每店每月去重保留首次出现块）+ entries
+  const seenStoreYm = new Set();
+  for (const b of mall.storeBlocks) {
+    const canonStore = STORE_ALIAS_TO_CANONICAL[b.storeName] ?? b.storeName;
+    const skey = `${canonStore}|${b.periodMonth}`;
+    if (seenStoreYm.has(skey)) continue;
+    seenStoreYm.add(skey);
+    const sid = stableUuid(`payroll_mall_sheet:${skey}`);
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, store_id, period_month, title, workbook_json, is_legacy_imported) ` +
+      `VALUES (${sqlLit(sid)}::uuid, 'MALL_STORE', (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1), ${sqlLit(b.periodMonth)}, ${sqlLit(`${canonStore} ${b.periodMonth}`)}, ${sqlLit(JSON.stringify(b.workbookJson))}::jsonb, true) ` +
+      `ON CONFLICT (store_id, period_month) WHERE entity_type = 'MALL_STORE' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`
+    );
+    b.entries.forEach((en, idx) => {
+      const enId = stableUuid(`payroll_mall_entry:${skey}:${en.employeeName}:${idx}`);
+      lines.push(
+        `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, store_id, employee_id, employee_name_snapshot, store_name_snapshot, work_days, actual_sales_minor, net_pay_minor, row_order, row_ref) ` +
+        `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'MALL_STORE' AND store_id = (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1) AND period_month = ${sqlLit(b.periodMonth)} LIMIT 1), ${sqlLit(b.periodMonth)}, (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1), (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(en.employeeName)} LIMIT 1), ${sqlLit(en.employeeName)}, ${sqlLit(canonStore)}, ${en.workDays === null ? 'NULL' : en.workDays}, ${en.actualSalesMinor}, ${en.netPayMinor}, ${idx}, ${sqlLit(`R${en.rowNum}`)}) ` +
+        `ON CONFLICT (id) DO NOTHING;`
+      );
+    });
+  }
+
+  lines.push('COMMIT;');
+  fs.writeFileSync(sqlOutPath, lines.join('\n') + '\n', 'utf8');
+  console.log(`Generated idempotent import SQL: ${sqlOutPath} (${lines.length} statements)`);
+} else {
+  console.log(JSON.stringify(report, null, 2));
 }

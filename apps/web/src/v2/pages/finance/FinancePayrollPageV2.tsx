@@ -369,11 +369,15 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
         </Tabs.TabPane>
       </Tabs>
 
-      <Drawer title={`${currentStore?.name ?? ''} · 历史对照`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} width="75%">
+      <Drawer title={`${currentStore?.name ?? ''} · 历史对照`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} width="78%" unmountOnExit>
         <div style={{ marginBottom: 10 }}>
           <Input type="month" value={historyMonth} onChange={v => void loadHistory(v)} style={{ width: 160 }} />
         </div>
-        <PayrollUniverSheet readOnly workbookJson={historyWorkbook} kind="mall" />
+        {historyOpen && (
+          <div style={{ height: 'calc(100vh - 150px)', minHeight: 460 }}>
+            <PayrollUniverSheet key={`${selectedId}-${historyMonth}`} readOnly workbookJson={historyWorkbook} kind="mall" />
+          </div>
+        )}
       </Drawer>
 
       <Drawer title={`${salesDetail?.storeName ?? ''} · 销货单明细`} visible={salesOpen} onCancel={() => setSalesOpen(false)} width={640}>
