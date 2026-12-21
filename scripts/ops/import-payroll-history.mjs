@@ -912,11 +912,20 @@ if (sqlOutPath) {
     });
   }
 
-  // 2.5 补齐只在 10月工资.xlsx 中出现的公司固定人员（如陈春祥、郝柏翠、陈松桃、何美英）及其 2026-10 工资记录
-  const importedNames = new Set([...seenEmp].map(k => k.split('|')[0]));
+  // 2.5 补齐 10月工资.xlsx 中在 2026-10 尚无发薪记录的公司固定人员（如陈春祥、郝柏翠、陈松桃、何美英）
+  const hasOct26Entry = new Set();
+  for (const b of mall.storeBlocks) {
+    if (b.periodMonth === '2026-10') {
+      for (const en of b.entries) hasOct26Entry.add(en.employeeName);
+    }
+  }
+  for (const p of wh.people) {
+    const nm = p.personName === '花花' ? '汪文花' : p.personName;
+    if (p.records.some(r => r.periodMonth === '2026-10')) hasOct26Entry.add(nm);
+  }
   for (const fp of fin.profiles) {
-    if (importedNames.has(fp.name)) continue;
-    importedNames.add(fp.name);
+    if (hasOct26Entry.has(fp.name)) continue;
+    hasOct26Entry.add(fp.name);
     const key = `${fp.name}|WAREHOUSE_FULLTIME`;
     seenEmp.add(key);
     const eid = stableUuid(`payroll_emp:${key}`);
