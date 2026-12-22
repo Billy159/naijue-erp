@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { canAccessRoute } from '../src/v2/app/route-registry-core.ts';
+import { buildLocalPrintHelperScript, CURRENT_WIN_HELPER_VERSION } from '../src/components/local-print-bridge.ts';
 import type { LabelProductWorkspace, LabelSizeDefaultGroup } from '../src/labels/api.ts';
 import { STANDARD_SIZE_PRESETS } from '../src/labels/size-reference.ts';
 import {
@@ -510,4 +511,24 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   ]) {
     assert.equal(fs.existsSync(path.join(root, retiredDuplicate)), false, `${retiredDuplicate} must stay deleted in favor of DocumentLabelModalHostV2`);
   }
+
+  // Regression guard: Windows print helper v16 split-box & dual-inline care-label model/spec/color patching
+  assert.ok(CURRENT_WIN_HELPER_VERSION >= 16, 'CURRENT_WIN_HELPER_VERSION must be >= 16 for split-box care-label patching');
+  assert.ok(modalSrc.includes('modelText: selectedItem.offlineModel') && modalSrc.includes('specText: selectedItem.offlineSpec'), 'LabelPrintModalV2 preview must pass separate modelText and specText');
+  assert.ok(modalSrc.includes('modelText: it.offlineModel') && modalSrc.includes('specText: it.offlineSpec'), 'LabelPrintModalV2 print must pass separate modelText and specText');
+  const winBat = buildLocalPrintHelperScript('windows', 'https://1n5635n614.goho.co').content;
+  const marker = '::NAIJUE_B64_START::\r\n';
+  const b64Idx = winBat.indexOf(marker);
+  assert.ok(b64Idx > 0, 'Windows helper .bat must embed base64 PowerShell payload');
+  const ps1 = Buffer.from(winBat.slice(b64Idx + marker.length).replace(/\s+/g, ''), 'base64').toString('utf8');
+  assert.ok(ps1.includes(`version=${CURRENT_WIN_HELPER_VERSION};`), 'Windows helper /health must report CURRENT_WIN_HELPER_VERSION');
+  assert.ok(ps1.includes(`if($targetVer -le ${CURRENT_WIN_HELPER_VERSION})`), 'Windows helper /self-update guard must match CURRENT_WIN_HELPER_VERSION');
+  for (const psToken of ['Resolve-BtSplitSize', 'Test-BtBoilerplate', '1000000', 'DataSource|Position', '$splitModelObjs', '$splitSpecObjs', '$splitColorObjs', '$stTrim -ceq [string]$splitColorObjs[$curTextIdx]', '$hasDualInline', "PSObject.Properties['modelText']", "PSObject.Properties['specText']"]) {
+    assert.ok(ps1.includes(psToken), `Windows helper PS1 must contain ${psToken}`);
+  }
+  // Verify balanced braces and valid regex escape sequences inside generated PS1
+  assert.ok(ps1.includes("'^[ \\t]*\\d{3}/\\d{2,3}[A-Za-z][ \\t]*$'"), 'PS1 $reModelBox must preserve literal regex backslashes');
+  assert.ok(ps1.includes("'(^|[\\r\\n])([ \\t]*号型[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'"), 'PS1 $reSizeModelOnly must preserve literal regex backslashes');
+  const capsuleSrc = fs.readFileSync(path.join(labelsDir, 'LabelHelperCapsuleV2.tsx'), 'utf8');
+  assert.ok(capsuleSrc.includes('可升级'), 'LabelHelperCapsuleV2 must surface upgrade badge when helper is outdated');
 });

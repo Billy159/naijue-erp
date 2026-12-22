@@ -2,7 +2,7 @@ import type { ReplenishmentA4SectionPayload } from '../replenishment/print-a4.ts
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
 import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, SLIP_PRINTABLE_WIDTH_MM, slipBodyFontPt, slipColumnWidths, slipMetadata, slipVoidNotice } from './slip-print.ts';
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
-export const CURRENT_WIN_HELPER_VERSION = 15;
+export const CURRENT_WIN_HELPER_VERSION = 16;
 export const REPLENISH_PRINT_PRINTER_KEY = 'naijue.erp.replenishPrintPrinter.v1';
 export interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
 export interface LocalPrintBridgeStatus {
@@ -35,28 +35,9 @@ export function saveReplenishPrintPrinter(printerName: string): void {
 export function isLocalPrintHelperOutdated(bridge: LocalPrintBridgeStatus): boolean {
   return bridge.connected && bridge.platform === 'win32' && (bridge.version ?? 0) < CURRENT_WIN_HELPER_VERSION;
 }
-export interface LabelBridgePrintItem {
-  readonly sha256: string;
-  readonly barcode: string | null;
-  readonly sizeText: string;
-  readonly colorText: string;
-  readonly fitText: string;
-  readonly quantity: number;
-}
-export interface LabelBridgePrintRequest {
-  readonly jobKey?: string;
-  readonly printerName: string;
-  readonly labelKind: 'PRICE_TAG' | 'CARE_LABEL';
-  readonly items: readonly LabelBridgePrintItem[];
-}
-export interface LabelBridgePreviewRequest {
-  readonly sha256: string;
-  readonly printerName?: string;
-  readonly barcode: string | null;
-  readonly sizeText: string;
-  readonly colorText: string;
-  readonly fitText: string;
-}
+export interface LabelBridgePrintItem { readonly sha256: string; readonly barcode: string | null; readonly sizeText: string; readonly modelText?: string; readonly specText?: string; readonly colorText: string; readonly fitText: string; readonly quantity: number; }
+export interface LabelBridgePrintRequest { readonly jobKey?: string; readonly printerName: string; readonly labelKind: 'PRICE_TAG' | 'CARE_LABEL'; readonly items: readonly LabelBridgePrintItem[]; }
+export interface LabelBridgePreviewRequest { readonly sha256: string; readonly printerName?: string; readonly barcode: string | null; readonly sizeText: string; readonly modelText?: string; readonly specText?: string; readonly colorText: string; readonly fitText: string; }
 export interface LabelBridgeOpenEditResult {
   readonly editId: string;
   readonly filePath: string;
@@ -433,102 +414,81 @@ function Get-BtwCachePath([string]$sha){
   if(-not (Test-ValidSha256 $sha)){ throw '无效的模板校验码' }
   return (Join-Path $script:BtwCacheDir ($sha+'.btw'))
 }
-function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
-  $raw=[System.IO.File]::ReadAllBytes($srcPath)
-  $outPath=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.btw')
-  $iend=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82)
-  $zpos=-1
-  for($i=$raw.Length-$iend.Length;$i -ge 0;$i--){
-    $ok=$true; for($j=0;$j -lt $iend.Length;$j++){ if($raw[$i+$j] -ne $iend[$j]){ $ok=$false; break } }
-    if($ok){
-      $lim=[Math]::Min($raw.Length-2,$i+$iend.Length+24)
-      for($k=$i+$iend.Length;$k -lt $lim;$k++){ if($raw[$k] -eq 0x78 -and ($raw[$k+1] -eq 0x9c -or $raw[$k+1] -eq 0x01 -or $raw[$k+1] -eq 0x5e -or $raw[$k+1] -eq 0xda)){ $zpos=$k; break } }
-      if($zpos -ge 0){ break }
-    }
-  }
+function Resolve-BtSplitSize([string]$sizeText,[string]$modelText,[string]$specText,[bool]$hasSplit){
+  $stAll=$sizeText.Trim(); if($hasSplit){ $mt=$modelText.Trim(); $st=$specText.Trim(); if((-not $mt) -and (-not $st)){ if(-not $stAll){ return @{model='';spec=''} }; return @{model=$sizeText;spec=' '} }; return @{model=$(if($mt){$mt}else{' '});spec=$(if($st){$st}else{' '})} }
+  if(-not $stAll){ return @{model='';spec=''} }; if($sizeText -match '^(\\d{3}/\\d{2,3}[A-Za-z])[ \\t]*[\\(（]([^\\)）]+)[\\)）]$'){ return @{model=$Matches[1];spec=$Matches[2]} }; return @{model=$sizeText;spec=' '}
+}
+function Test-BtBoilerplate([string]$t){ if((-not $t) -or $t.StartsWith("'") -or $t.StartsWith('Root.')){ return $true }; return ($t -cmatch '^(?:1|999999|1000000|0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ|0123456789ABC|输入数据|样本提示|样本文本|2052|Format1|_|Data Type|Screen Data|Functions and Subs|OnProcessData|OnPostSerialize|PromptOptionsPage|Box Options|Line Options|Data Source|DataSource|Position|MinimumPage|Arial|SimSun|SimHei|宋体|黑体|微软雅黑|Microsoft YaHei|Calibri|Times New Roman|Tahoma|Verdana|FangSong|KaiTi|楷体|仿宋|幼圆|隶书|等线|新宋体|\\(999\\) 000[/\\-]0000;0;_|\\(___\\) ___[/\\-]____|\\(\\?\\?\\?\\) \\?\\?\\?-\\?\\?\\?\\?)$') }
+function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText,[string]$modelText='',[string]$specText='',[bool]$hasSplit=$false){
+  $raw=[System.IO.File]::ReadAllBytes($srcPath); $outPath=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.btw'); $iend=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82); $zpos=-1
+  for($i=$raw.Length-$iend.Length;$i -ge 0;$i--){ $ok=$true; for($j=0;$j -lt $iend.Length;$j++){ if($raw[$i+$j] -ne $iend[$j]){ $ok=$false; break } }; if($ok){ $lim=[Math]::Min($raw.Length-2,$i+$iend.Length+24); for($k=$i+$iend.Length;$k -lt $lim;$k++){ if($raw[$k] -eq 0x78 -and ($raw[$k+1] -eq 0x9c -or $raw[$k+1] -eq 0x01 -or $raw[$k+1] -eq 0x5e -or $raw[$k+1] -eq 0xda)){ $zpos=$k; break } }; if($zpos -ge 0){ break } } }
   if($zpos -lt 0){ for($i=0;$i -le $raw.Length-2;$i++){ if($raw[$i] -eq 0x78 -and $raw[$i+1] -eq 0x9c){ $zpos=$i; break } } }
-  if($zpos -lt 0 -or $zpos+2 -ge $raw.Length -or $raw[$zpos] -ne 0x78){
-    [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false}
-  }
+  if($zpos -lt 0 -or $zpos+2 -ge $raw.Length -or $raw[$zpos] -ne 0x78){ [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false} }
   try{
-    $inMs=[System.IO.MemoryStream]::new($raw,$zpos+2,$raw.Length-$zpos-2)
-    $ds=[System.IO.Compression.DeflateStream]::new($inMs,[System.IO.Compression.CompressionMode]::Decompress)
-    $decMs=[System.IO.MemoryStream]::new(); $ds.CopyTo($decMs); $ds.Dispose(); $inMs.Dispose()
-    $dec=$decMs.ToArray(); $decMs.Dispose(); $allowBinaryBc=$false
-    if($barcode){
-      # BarTender 10.1 单一嵌入式条码在二进制流中通常成对出现 1~2 次（实际值 + 预览缓存值）；超过 2 次或存在不同数字段则不盲改
-      $pHasNamed=$false; $pInBc=$false; $pObjCnt=0; $pHitCnt=0; $pNums=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal); $pi=0; $pn=$dec.Length
-      while($pi -lt $pn){
-        if($pi+4 -le $pn -and $dec[$pi] -eq 0xff -and $dec[$pi+1] -eq 0xfe -and $dec[$pi+2] -eq 0xff){
-          $plb=$dec[$pi+3]; $pcl=if($plb -lt 0xff){$plb}elseif($pi+6 -le $pn){[BitConverter]::ToUInt16($dec,$pi+4)}else{0}; $phl=if($plb -lt 0xff){4}else{6}; $pst=$pi+$phl; $pen=$pst+($pcl*2)
-          if($pcl -gt 0 -and $pen -le $pn){ $ps=[System.Text.Encoding]::Unicode.GetString($dec,$pst,$pcl*2).Trim(); if($ps -ieq 'barcode' -or $ps -eq '条码'){ $pHasNamed=$true; break }; if($ps -match '^(?:条形码|Bar Code)\\s*\\d*$'){ $pInBc=$true; $pObjCnt++ }elseif($ps -match '^(?:文本|Text|方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format)\\s*\\d*$'){ $pInBc=$false }elseif($pInBc -and ($ps -match '^\\d{8,18}$')){ $pHitCnt++; [void]$pNums.Add($ps) }; $pi=$pen; continue }
+    $inMs=[System.IO.MemoryStream]::new($raw,$zpos+2,$raw.Length-$zpos-2); $ds=[System.IO.Compression.DeflateStream]::new($inMs,[System.IO.Compression.CompressionMode]::Decompress); $decMs=[System.IO.MemoryStream]::new(); $ds.CopyTo($decMs); $ds.Dispose(); $inMs.Dispose(); $dec=$decMs.ToArray(); $decMs.Dispose(); $allowBinaryBc=$false
+    $reSizeLbl='(^|[\\r\\n])([ \\t]*(?:号型/规格|号型/尺码|规格/号型|号型|尺码|规格)[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'; $reSizeComb='(^|[\\r\\n])([ \\t]*(?:号型/规格|号型/尺码|规格/号型)[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'
+    $reSizeModelOnly='(^|[\\r\\n])([ \\t]*号型[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'; $reSizeSpecOnly='(^|[\\r\\n])([ \\t]*(?:规格|尺码)[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'
+    $reSizeBare='\\b\\d{3}/\\d{2,3}[A-Za-z](?:[ \\t]*(?:\\([^)]*\\)|（[^）]*）))?'; $reModelBox='^[ \\t]*\\d{3}/\\d{2,3}[A-Za-z][ \\t]*$'
+    $reSpecBox='^[ \\t]*(?:\\(?[0-9]{2,3}[A-Za-z]?\\)?|（[0-9]{2,3}[A-Za-z]?）|\\(?(?:XS|S|M|L|XL|2XL|3XL|4XL|5XL|6XL|XXL|XXXL|均码)\\)?)[ \\t]*$'
+    $reColor='(^|[\\r\\n])([ \\t]*颜色[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'; $reColorLblOnly='^[ \\t]*颜色[ \\t]*[-:：;]?[ \\t]*$'
+    $reNonColor='(?i)[:：/%℃\\d\\r\\n]|水洗|干洗|漂白|晾干|干燥|熨烫|填充|面料|里料|袖里|配料|成分|成份|提示|洗涤|充绒|内胆|大身|其余|常规|缓和|不可|手洗|机洗|悬挂|阴凉|专业|TYPE|SIZE|COLOR|ARTICLE|WASHING|COMPOSITION'
+    $reFit='(^|[\\r\\n])([ \\t]*版型[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'; $reObjText='^(?:文本|Text)\\s*\\d*$'; $reObjBc='^(?:条形码|Bar Code)\\s*\\d*$'; $reObjOther='^(?:方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format|副本|序列号|按钮控件|分隔符行)\\s*\\d*$'
+    $split=Resolve-BtSplitSize $sizeText $modelText $specText $hasSplit; $effModel=[string]$split.model; $effSpec=[string]$split.spec
+    $pHasNamed=$false; $pInBc=$false; $pObjCnt=0; $pHitCnt=0; $pNums=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal); $pObjKind=''; $pTextIdx=-1; $textOrder=[System.Collections.ArrayList]::new(); $seenTextIdx=@{}; $hasInlineModel=$false; $hasInlineSpec=$false; $hasColorLblOnly=$false; $pi=0; $pn=$dec.Length
+    while($pi -lt $pn){
+      if($pi+4 -le $pn -and $dec[$pi] -eq 0xff -and $dec[$pi+1] -eq 0xfe -and $dec[$pi+2] -eq 0xff){
+        $plb=$dec[$pi+3]; $pcl=if($plb -lt 0xff){$plb}elseif($pi+6 -le $pn){[BitConverter]::ToUInt16($dec,$pi+4)}else{0}; $phl=if($plb -lt 0xff){4}else{6}; $pst=$pi+$phl; $pen=$pst+($pcl*2)
+        if($pcl -gt 0 -and $pen -le $pn){
+          $rawPs=[System.Text.Encoding]::Unicode.GetString($dec,$pst,$pcl*2); $ps=$rawPs.Trim(); if($ps -ieq 'barcode' -or $ps -eq '条码'){ $pHasNamed=$true }
+          if($ps -match $reObjBc){ $pInBc=$true; $pObjCnt++; $pObjKind='bc' }elseif($ps -match $reObjText){ $pInBc=$false; $pObjKind='text'; $pTextIdx++ }elseif($ps -match $reObjOther){ $pInBc=$false; $pObjKind='other' }
+          else{ if($barcode -and $pInBc -and ($ps -match '^\\d{8,18}$')){ $pHitCnt++; [void]$pNums.Add($ps) }; if($pObjKind -eq 'text' -and (-not (Test-BtBoilerplate $ps))){ if(-not $seenTextIdx.ContainsKey($pTextIdx)){ $seenTextIdx[$pTextIdx]=$true; [void]$textOrder.Add(@{idx=$pTextIdx;text=$rawPs}) }; if($rawPs -match $reSizeModelOnly){ $hasInlineModel=$true }; if($rawPs -match $reSizeSpecOnly){ $hasInlineSpec=$true }; if($rawPs -match $reColorLblOnly){ $hasColorLblOnly=$true } } }
+          $pi=$pen; continue
         }
-        $pi++
       }
-      if((-not $pHasNamed) -and ($pObjCnt -eq 1) -and ($pNums.Count -eq 1) -and ($pHitCnt -ge 1) -and ($pHitCnt -le 2)){ $allowBinaryBc=$true }
+      $pi++
     }
-    $outMs=[System.IO.MemoryStream]::new()
-    $i=0; $n=$dec.Length; $patched=$false; $inBcObj=$false; $bcPatched=$false
-    $reSizeLbl='(^|[\\r\\n])([ \\t]*(?:号型/规格|号型/尺码|规格/号型|号型|尺码|规格)[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'
-    $reSizeBare='\\b\\d{3}/\\d{2,3}[A-Za-z](?:[ \\t]*(?:\\([^)]*\\)|（[^）]*）))?'
-    $reColor='(^|[\\r\\n])([ \\t]*颜色[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'
-    $reFit='(^|[\\r\\n])([ \\t]*版型[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'
+    if($barcode -and (-not $pHasNamed) -and ($pObjCnt -eq 1) -and ($pNums.Count -eq 1) -and ($pHitCnt -ge 1) -and ($pHitCnt -le 2)){ $allowBinaryBc=$true }
+    $hasDualInline=($hasInlineModel -and $hasInlineSpec); $splitModelObjs=@{}; $splitSpecObjs=@{}; $splitColorObjs=@{}
+    for($k=0; $k -lt $textOrder.Count; $k++){ if(($textOrder[$k].text -match $reModelBox) -and ($k+1 -lt $textOrder.Count) -and ($textOrder[$k+1].text -match $reSpecBox)){ $splitModelObjs[$textOrder[$k].idx]=$true; $splitSpecObjs[$textOrder[$k+1].idx]=$true; if($hasColorLblOnly -and ($k+2 -lt $textOrder.Count)){ $ct=([string]$textOrder[$k+2].text).Trim(); if($ct.Length -ge 1 -and $ct.Length -le 10 -and ($ct -notmatch $reNonColor)){ $splitColorObjs[$textOrder[$k+2].idx]=$ct } } } }
+    $outMs=[System.IO.MemoryStream]::new(); $i=0; $n=$dec.Length; $patched=$false; $inBcObj=$false; $bcPatched=$false; $curObjKind=''; $curTextIdx=-1
     while($i -lt $n){
       if($i+4 -le $n -and $dec[$i] -eq 0xff -and $dec[$i+1] -eq 0xfe -and $dec[$i+2] -eq 0xff){
-        $lb=$dec[$i+3]; $charLen=0; $hdrLen=4
-        if($lb -lt 0xff){ $charLen=$lb } elseif($i+6 -le $n){ $charLen=[BitConverter]::ToUInt16($dec,$i+4); $hdrLen=6 }
-        $st=$i+$hdrLen; $en=$st+($charLen*2)
+        $lb=$dec[$i+3]; $charLen=0; $hdrLen=4; if($lb -lt 0xff){ $charLen=$lb }elseif($i+6 -le $n){ $charLen=[BitConverter]::ToUInt16($dec,$i+4); $hdrLen=6 }; $st=$i+$hdrLen; $en=$st+($charLen*2)
         if($charLen -gt 0 -and $en -le $n){
-          $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s; $stTrim=$s.Trim()
-          if($allowBinaryBc){
-            if($stTrim -match '^(?:条形码|Bar Code)\\s*\\d*$'){ $inBcObj=$true }
-            elseif($stTrim -match '^(?:文本|Text|方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format)\\s*\\d*$'){ $inBcObj=$false }
-            elseif($inBcObj -and ($stTrim -match '^\\d{8,18}$')){ $ns=$barcode; $bcPatched=$true }
+          $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s; $stTrim=$s.Trim(); $isObjHdr=$false
+          if($stTrim -match $reObjBc){ $inBcObj=$true; $curObjKind='bc'; $isObjHdr=$true }elseif($stTrim -match $reObjText){ $inBcObj=$false; $curObjKind='text'; $curTextIdx++; $isObjHdr=$true }elseif($stTrim -match $reObjOther){ $inBcObj=$false; $curObjKind='other'; $isObjHdr=$true }
+          if(-not $isObjHdr){
+            if($allowBinaryBc -and $inBcObj -and ($stTrim -match '^\\d{8,18}$')){ $ns=$barcode; $bcPatched=$true }
+            if($curObjKind -eq 'text' -and $splitModelObjs.ContainsKey($curTextIdx)){ if($effModel -and ($ns -match $reModelBox)){ $ns=$effModel } }
+            elseif($curObjKind -eq 'text' -and $splitSpecObjs.ContainsKey($curTextIdx)){ if($effSpec -and ($ns -match $reSpecBox)){ $ns=$effSpec } }
+            elseif($curObjKind -eq 'text' -and $splitColorObjs.ContainsKey($curTextIdx)){ if($colorText -and ($stTrim -ceq [string]$splitColorObjs[$curTextIdx])){ $ns=$colorText } }
+            else{
+              if($sizeText){ if($hasDualInline){ if($ns -match $reSizeComb){ $ns=[regex]::Replace($ns,$reSizeComb,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$sizeText }) }; if($effModel -and ($ns -match $reSizeModelOnly)){ $ns=[regex]::Replace($ns,$reSizeModelOnly,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$effModel }) }; if($effSpec -and ($ns -match $reSizeSpecOnly)){ $ns=[regex]::Replace($ns,$reSizeSpecOnly,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$effSpec }) } }else{ if($ns -match $reSizeLbl){ $ns=[regex]::Replace($ns,$reSizeLbl,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$sizeText }) } elseif(([regex]::Matches($ns,$reSizeBare)).Count -eq 1){ $ns=[regex]::Replace($ns,$reSizeBare,{ param($m) $sizeText }) } } }
+              if($colorText -and $ns -match $reColor){ $ns=[regex]::Replace($ns,$reColor,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$colorText }) }; if($fitText -and $ns -match $reFit){ $ns=[regex]::Replace($ns,$reFit,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$fitText }) }
+            }
           }
-          if($sizeText){
-            if($ns -match $reSizeLbl){ $ns=[regex]::Replace($ns,$reSizeLbl,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$sizeText }) }
-            elseif(([regex]::Matches($ns,$reSizeBare)).Count -eq 1){ $ns=[regex]::Replace($ns,$reSizeBare,{ param($m) $sizeText }) }
-          }
-          if($colorText -and $ns -match $reColor){ $ns=[regex]::Replace($ns,$reColor,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$colorText }) }
-          if($fitText -and $ns -match $reFit){ $ns=[regex]::Replace($ns,$reFit,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$fitText }) }
-          if($ns -cne $s){
-            $patched=$true; $nb=[System.Text.Encoding]::Unicode.GetBytes($ns); $nl=$ns.Length
-            if($nl -lt 255){ $outMs.Write([byte[]]@(0xff,0xfe,0xff,[byte]$nl),0,4) }
-            else{ $lb2=[BitConverter]::GetBytes([uint16]$nl); $outMs.Write([byte[]]@(0xff,0xfe,0xff,0xff,$lb2[0],$lb2[1]),0,6) }
-            $outMs.Write($nb,0,$nb.Length); $i=$en; continue
-          }
+          if($ns -cne $s){ $patched=$true; $nb=[System.Text.Encoding]::Unicode.GetBytes($ns); $nl=$ns.Length; if($nl -lt 255){ $outMs.Write([byte[]]@(0xff,0xfe,0xff,[byte]$nl),0,4) }else{ $lb2=[BitConverter]::GetBytes([uint16]$nl); $outMs.Write([byte[]]@(0xff,0xfe,0xff,0xff,$lb2[0],$lb2[1]),0,6) }; $outMs.Write($nb,0,$nb.Length); $i=$en; continue }
           $outMs.Write($dec,$i,$en-$i); $i=$en; continue
         }
       }
       $outMs.WriteByte($dec[$i]); $i++
     }
     if(-not $patched){ $outMs.Dispose(); [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$bcPatched} }
-    $newDec=$outMs.ToArray(); $outMs.Dispose()
-    $compMs=[System.IO.MemoryStream]::new()
-    $compMs.Write([byte[]]@(0x78,0x9c),0,2)
-    $df=[System.IO.Compression.DeflateStream]::new($compMs,[System.IO.Compression.CompressionMode]::Compress,$true)
-    $df.Write($newDec,0,$newDec.Length); $df.Dispose()
-    $s1=[uint32]1; $s2=[uint32]0
-    foreach($b in $newDec){ $s1=($s1+$b)%65521; $s2=($s2+$s1)%65521 }
-    $adler=($s2 -shl 16) -bor $s1
-    $compMs.Write([byte[]]@([byte](($adler -shr 24) -band 0xff),[byte](($adler -shr 16) -band 0xff),[byte](($adler -shr 8) -band 0xff),[byte]($adler -band 0xff)),0,4)
-    $compBytes=$compMs.ToArray(); $compMs.Dispose()
-    $finalMs=[System.IO.MemoryStream]::new()
-    $finalMs.Write($raw,0,$zpos); $finalMs.Write($compBytes,0,$compBytes.Length)
-    [System.IO.File]::WriteAllBytes($outPath,$finalMs.ToArray()); $finalMs.Dispose()
+    $newDec=$outMs.ToArray(); $outMs.Dispose(); $compMs=[System.IO.MemoryStream]::new(); $compMs.Write([byte[]]@(0x78,0x9c),0,2); $df=[System.IO.Compression.DeflateStream]::new($compMs,[System.IO.Compression.CompressionMode]::Compress,$true); $df.Write($newDec,0,$newDec.Length); $df.Dispose()
+    $s1=[uint32]1; $s2=[uint32]0; foreach($b in $newDec){ $s1=($s1+$b)%65521; $s2=($s2+$s1)%65521 }; $adler=($s2 -shl 16) -bor $s1
+    $compMs.Write([byte[]]@([byte](($adler -shr 24) -band 0xff),[byte](($adler -shr 16) -band 0xff),[byte](($adler -shr 8) -band 0xff),[byte]($adler -band 0xff)),0,4); $compBytes=$compMs.ToArray(); $compMs.Dispose()
+    $finalMs=[System.IO.MemoryStream]::new(); $finalMs.Write($raw,0,$zpos); $finalMs.Write($compBytes,0,$compBytes.Length); [System.IO.File]::WriteAllBytes($outPath,$finalMs.ToArray()); $finalMs.Dispose()
     return @{path=$outPath;barcodePatched=$bcPatched}
-  }catch{
-    [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false}
-  }
+  }catch{ [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false} }
 }
-function Set-BtNamedSubStrings($doc,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
-  $bcSet=$false
+function Set-BtNamedSubStrings($doc,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText,[string]$modelText='',[string]$specText='',[bool]$hasSplit=$false){
+  $bcSet=$false; $hasModelSub=$false; $hasSpecSub=$false; foreach($sub in $doc.SubStrings){ $nm=[string]$sub.Name; if($nm -ieq 'model_text' -or $nm -eq '号型'){ $hasModelSub=$true }elseif($nm -ieq 'spec_text' -or $nm -eq '规格' -or $nm -eq '尺码'){ $hasSpecSub=$true } }
+  $split=Resolve-BtSplitSize $sizeText $modelText $specText $hasSplit; $dualNamed=($hasModelSub -and $hasSpecSub)
   foreach($sub in $doc.SubStrings){
-    $nm=[string]$sub.Name
-    if($barcode -and ($nm -ieq 'barcode' -or $nm -eq '条码')){ $sub.Value=$barcode; $bcSet=$true }
-    elseif($sizeText -and ($nm -ieq 'size_text' -or $nm -ieq 'model_text' -or $nm -eq '号型' -or $nm -eq '规格' -or $nm -eq '尺码')){ $sub.Value=$sizeText }
-    elseif($colorText -and ($nm -ieq 'color' -or $nm -eq '颜色')){ $sub.Value=$colorText }
-    elseif($fitText -and ($nm -ieq 'fit' -or $nm -eq '版型')){ $sub.Value=$fitText }
+    $nm=[string]$sub.Name; if($barcode -and ($nm -ieq 'barcode' -or $nm -eq '条码')){ $sub.Value=$barcode; $bcSet=$true }
+    elseif($sizeText -and ($nm -ieq 'size_text')){ $sub.Value=$sizeText }elseif($sizeText -and ($nm -ieq 'model_text' -or $nm -eq '号型')){ $sub.Value=$(if($dualNamed){ [string]$split.model }else{ $sizeText }) }
+    elseif($sizeText -and ($nm -ieq 'spec_text' -or $nm -eq '规格' -or $nm -eq '尺码')){ $sub.Value=$(if($dualNamed){ [string]$split.spec }else{ $sizeText }) }
+    elseif($colorText -and ($nm -ieq 'color' -or $nm -eq '颜色')){ $sub.Value=$colorText }elseif($fitText -and ($nm -ieq 'fit' -or $nm -eq '版型')){ $sub.Value=$fitText }
   }
   return $bcSet
 }
@@ -542,13 +502,16 @@ function Invoke-BtPrintBatch($job){
     $src=Get-BtwCachePath ([string]$item.sha256)
     if(-not (Test-Path -LiteralPath $src)){ throw ('本机缓存缺少模板: '+[string]$item.sha256) }
     $bc=[string]$item.barcode
-    $patch=Patch-BtwTempCopy $src $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+    $hasSplit=($null -ne $item.PSObject.Properties['modelText']) -or ($null -ne $item.PSObject.Properties['specText'])
+    $mTxt=if($null -ne $item.PSObject.Properties['modelText']){ [string]$item.modelText }else{ '' }
+    $sTxt=if($null -ne $item.PSObject.Properties['specText']){ [string]$item.specText }else{ '' }
+    $patch=Patch-BtwTempCopy $src $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText) $mTxt $sTxt $hasSplit
     $tmp=$patch.path
     $doc=$null
     try{
       $doc=$eng.Documents.Open($tmp)
       if($printer -and ($doc.PrintSetup.PrinterName -ine $printer)){ $doc.PrintSetup.PrinterName=$printer }
-      $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+      $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText) $mTxt $sTxt $hasSplit
       if($bc -and (-not $namedBc) -and (-not $patch.barcodePatched)){ throw '该价格牌模板未检测到可替换的条码对象（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
       $qty=[Math]::Max(1,[int]$item.quantity)
       try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}; try{ $doc.PrintSetup.AutoPrintAgain=$false }catch{}
@@ -573,7 +536,10 @@ function Invoke-BtPreview($req){
   $src=Get-BtwCachePath ([string]$req.sha256)
   if(-not (Test-Path -LiteralPath $src)){ throw '本机缓存缺少模板' }
   $bc=[string]$req.barcode
-  $patch=Patch-BtwTempCopy $src $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+  $hasSplit=($null -ne $req.PSObject.Properties['modelText']) -or ($null -ne $req.PSObject.Properties['specText'])
+  $mTxt=if($null -ne $req.PSObject.Properties['modelText']){ [string]$req.modelText }else{ '' }
+  $sTxt=if($null -ne $req.PSObject.Properties['specText']){ [string]$req.specText }else{ '' }
+  $patch=Patch-BtwTempCopy $src $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText) $mTxt $sTxt $hasSplit
   $tmp=$patch.path
   $prevDir=Join-Path $script:BtwTempDir ([Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force -Path $prevDir | Out-Null
@@ -582,7 +548,7 @@ function Invoke-BtPreview($req){
     $printer=[string]$req.printerName
     $doc=$eng.Documents.Open($tmp)
     if($printer -and ($doc.PrintSetup.PrinterName -ine $printer)){ $doc.PrintSetup.PrinterName=$printer }
-    $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+    $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText) $mTxt $sTxt $hasSplit
     if($bc -and (-not $namedBc) -and (-not $patch.barcodePatched)){ throw '该价格牌模板未检测到可替换的条码对象（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
     try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}; try{ $doc.PrintSetup.AutoPrintAgain=$false }catch{}; try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
     if($doc.PrintSetup.SupportsIdenticalCopies){ try{ $doc.PrintSetup.IdenticalCopiesOfLabel=1 }catch{} }
@@ -607,8 +573,8 @@ while($true){
   try{
     $client.ReceiveTimeout=15000; $client.SendTimeout=15000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
     if($req.method -eq 'OPTIONS'){if(-not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 204 'No Content' $origin $null; continue}
-    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=15;canSelfUpdate=$true;a4Ready=$true;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
-    if($req.method -eq 'POST' -and $req.path -eq '/self-update'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $targetVer=[int]$p.version; if($targetVer -le 15){ throw '当前本机小助手已是最新或更高版本，无需降级' }; $rawBytes=[Convert]::FromBase64String([string]$p.scriptBase64); if($rawBytes.Length -lt 256 -or $rawBytes.Length -gt 524288){ throw '升级脚本大小异常' }; if((Get-FileSha256Hex $rawBytes) -ne ([string]$p.sha256).ToLowerInvariant()){ throw '升级脚本校验和不匹配' }; $txt=[System.Text.Encoding]::UTF8.GetString($rawBytes); if(-not $txt.Contains('naijue-print-helper')){ throw '升级脚本标识无效' }; try{ [System.IO.File]::WriteAllLines((Join-Path $script:BaseDir 'allowed-origins.txt'),[string[]]$script:AllowedOrigins,[System.Text.Encoding]::ASCII) }catch{}; $dst=Join-Path $script:BaseDir 'print-helper.ps1'; $tmp=$dst+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmp,$rawBytes); [System.IO.File]::Copy($tmp,$dst,$true); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }catch{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true;restarting=$true}; $client.Close(); Stop-BtEngine; $listener.Stop(); $vbs=Join-Path ([Environment]::GetFolderPath('Startup')) 'NaijuePrintHelper.vbs'; if(Test-Path -LiteralPath $vbs){ Start-Process -WindowStyle Hidden -FilePath wscript.exe -ArgumentList ('"'+($vbs -replace '"','\\"')+'"') }else{ $psExe=Join-Path $env:WINDIR 'SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe'; if(-not (Test-Path -LiteralPath $psExe)){ $psExe='powershell' }; Start-Process -WindowStyle Hidden -FilePath $psExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+($dst -replace '"','\\"')+'"') }; exit 0}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=16;canSelfUpdate=$true;a4Ready=$true;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/self-update'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $targetVer=[int]$p.version; if($targetVer -le 16){ throw '当前本机小助手已是最新或更高版本，无需降级' }; $rawBytes=[Convert]::FromBase64String([string]$p.scriptBase64); if($rawBytes.Length -lt 256 -or $rawBytes.Length -gt 524288){ throw '升级脚本大小异常' }; if((Get-FileSha256Hex $rawBytes) -ne ([string]$p.sha256).ToLowerInvariant()){ throw '升级脚本校验和不匹配' }; $txt=[System.Text.Encoding]::UTF8.GetString($rawBytes); if(-not $txt.Contains('naijue-print-helper')){ throw '升级脚本标识无效' }; try{ [System.IO.File]::WriteAllLines((Join-Path $script:BaseDir 'allowed-origins.txt'),[string[]]$script:AllowedOrigins,[System.Text.Encoding]::ASCII) }catch{}; $dst=Join-Path $script:BaseDir 'print-helper.ps1'; $tmp=$dst+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmp,$rawBytes); [System.IO.File]::Copy($tmp,$dst,$true); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }catch{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true;restarting=$true}; $client.Close(); Stop-BtEngine; $listener.Stop(); $vbs=Join-Path ([Environment]::GetFolderPath('Startup')) 'NaijuePrintHelper.vbs'; if(Test-Path -LiteralPath $vbs){ Start-Process -WindowStyle Hidden -FilePath wscript.exe -ArgumentList ('"'+($vbs -replace '"','\\"')+'"') }else{ $psExe=Join-Path $env:WINDIR 'SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe'; if(-not (Test-Path -LiteralPath $psExe)){ $psExe='powershell' }; Start-Process -WindowStyle Hidden -FilePath $psExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+($dst -replace '"','\\"')+'"') }; exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1' -or ($origin -and -not (Test-AllowedOrigin $origin))){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Stop-BtEngine; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/print-a4'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; $pc=Print-A4ReplenishJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true;pageCount=[int]$pc}; continue}

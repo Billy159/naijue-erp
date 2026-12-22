@@ -913,7 +913,7 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   for (const [y, width, height] of [['$y', '$w', '$headH'], ['$y', '$w', '$rowH'], ['$sy', '$sw', '$baseRowH'], ['$sy', '$sw', '$srH']]) {
     assert.ok(winPs1.includes(`$g.DrawLine($pen,$ox,${y}+${height},$ox+${width},${y}+${height})`));
   }
-  assert.match(winPs1, /version=15;canSelfUpdate=\$true;a4Ready=\$true;paperSize='241x140mm'/);
+  assert.match(winPs1, /version=16;canSelfUpdate=\$true;a4Ready=\$true;paperSize='241x140mm'/);
   assert.ok(winPs1.includes("if($req.method -eq 'POST' -and $req.path -eq '/print-a4')"));
   assert.ok(winPs1.includes('function Print-A4ReplenishJob($job)'));
   assert.ok(winPs1.includes("$iend=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82)"));
