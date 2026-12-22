@@ -330,7 +330,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const [draft, setDraft] = useState('');
     const [fnIdx, setFnIdx] = useState(0);
     const [fnPos, setFnPos] = useState<{ x: number; y: number } | null>(null);
-    const formulaPickRef = useRef<{ baseDraft: string; startR: number; startC: number } | null>(null);
+    const formulaPickRef = useRef<{ prefix: string; suffix: string; startR: number; startC: number } | null>(null);
     const [hideEmptyCols, setHideEmptyCols] = useState(true);
     const [hoverQ, setHoverQ] = useState<{ q: SheetQuestionItem; rowLabel: string; colLabel: string; x: number; y: number } | null>(null);
     const [qPop, setQPop] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
@@ -979,13 +979,22 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const activeFormulaVal = editing ? draft : getCellRaw(anchor.r, anchor.c);
 
     const handleCellMouseDown = (r: number, c: number, e: React.MouseEvent) => {
-      // 编辑公式时，点选/拖选其他单元格直接拼入引用（如 I4 或 I4:O4）
+      // 编辑公式时，点选/拖选其他单元格直接插到当前光标位置（如 I4 或 I4:O4）
       if (editing && draft.trim().startsWith('=') && (r !== anchor.r || c !== anchor.c)) {
         e.preventDefault();
-        const baseDraft = draft;
-        formulaPickRef.current = { baseDraft, startR: r, startC: c };
-        setDraft(`${baseDraft}${toCellRef(r, c)}`);
-        requestAnimationFrame(() => inlineInputRef.current?.focus());
+        const inp = inlineInputRef.current;
+        const posStart = inp?.selectionStart ?? draft.length;
+        const posEnd = inp?.selectionEnd ?? draft.length;
+        const prefix = draft.slice(0, posStart);
+        const suffix = draft.slice(posEnd);
+        const refStr = toCellRef(r, c);
+        formulaPickRef.current = { prefix, suffix, startR: r, startC: c };
+        setDraft(`${prefix}${refStr}${suffix}`);
+        const nextCaret = prefix.length + refStr.length;
+        requestAnimationFrame(() => {
+          inlineInputRef.current?.focus();
+          inlineInputRef.current?.setSelectionRange(nextCaret, nextCaret);
+        });
         return;
       }
       if (editing) {
@@ -1003,9 +1012,13 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
 
     const handleCellMouseEnter = (r: number, c: number) => {
       if (formulaPickRef.current) {
-        const { baseDraft, startR, startC } = formulaPickRef.current;
+        const { prefix, suffix, startR, startC } = formulaPickRef.current;
         const refPart = r === startR && c === startC ? toCellRef(startR, startC) : `${toCellRef(startR, startC)}:${toCellRef(r, c)}`;
-        setDraft(`${baseDraft}${refPart}`);
+        setDraft(`${prefix}${refPart}${suffix}`);
+        const nextCaret = prefix.length + refPart.length;
+        requestAnimationFrame(() => {
+          inlineInputRef.current?.setSelectionRange(nextCaret, nextCaret);
+        });
         return;
       }
       if (draggingRef.current) setFocus({ r, c });
@@ -1070,7 +1083,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             data-cell-ref={refStr}
             rowSpan={span?.rowSpan}
             colSpan={span?.colSpan}
-            title={cellTitle}
+            title={isCellEditing ? undefined : cellTitle}
             onMouseDown={e => {
               setCtxMenu(null);
               handleCellMouseDown(r, c, e);
@@ -1134,9 +1147,11 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                 <span className="payroll-cell-spacer">{displayText || '\u00A0'}</span>
                 <input
                   ref={inlineInputRef}
-                  className={`payroll-cell-editor${needsExpand ? ' is-expanded' : ''}${needsExpand && isNearRight ? ' is-align-right' : ''}`}
-                  style={needsExpand ? { width: `${Math.min(420, Math.max(draft.length * 9 + 24, 140))}px` } : undefined}
+                  className={`payroll-cell-editor${needsExpand ? ' is-expanded' : ''}${needsExpand && isNearRight ? ' is-align-right' : ''}${draft.startsWith('=') ? ' is-formula-edit' : ''}`}
+                  style={needsExpand ? { width: `${Math.min(580, Math.max(draft.length * 8.5 + 32, 160))}px` } : undefined}
                   value={draft}
+                  onMouseDown={e => e.stopPropagation()}
+                  onDoubleClick={e => e.stopPropagation()}
                   onChange={e => { setDraft(e.target.value); setFnIdx(0); }}
                   onKeyDown={e => {
                     e.stopPropagation();
