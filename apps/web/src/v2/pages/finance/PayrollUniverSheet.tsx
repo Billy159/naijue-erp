@@ -530,22 +530,32 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       setFnPos(null);
     }, [matrix, pushMatrix]);
 
+    const getActiveInput = () =>
+      document.activeElement === formulaInputRef.current
+        ? formulaInputRef.current
+        : (inlineInputRef.current ?? formulaInputRef.current);
+
     const startEdit = useCallback((r: number, c: number, seed?: string) => {
       if (readOnly) return;
+      const initialVal = seed !== undefined ? seed : getCellRaw(r, c);
       setAnchor({ r, c });
       setFocus({ r, c });
-      setDraft(seed !== undefined ? seed : getCellRaw(r, c));
+      setDraft(initialVal);
       setFnIdx(0);
       setEditing(true);
+      const useFxBar = c === netColIdx && initialVal.startsWith('=');
       requestAnimationFrame(() => {
-        inlineInputRef.current?.focus();
-        const el = gridWrapRef.current?.querySelector(`[data-cell-ref="${toCellRef(r, c)}"]`) as HTMLElement | null;
-        if (el) {
-          const rect = el.getBoundingClientRect();
+        const target = useFxBar ? formulaInputRef.current : inlineInputRef.current;
+        target?.focus();
+        const anchorEl = useFxBar
+          ? formulaInputRef.current
+          : (gridWrapRef.current?.querySelector(`[data-cell-ref="${toCellRef(r, c)}"]`) as HTMLElement | null);
+        if (anchorEl) {
+          const rect = anchorEl.getBoundingClientRect();
           setFnPos({ x: Math.min(Math.max(12, rect.left), window.innerWidth - 280), y: Math.min(rect.bottom + 4, window.innerHeight - 220) });
         }
       });
-    }, [readOnly, getCellRaw]);
+    }, [readOnly, getCellRaw, netColIdx]);
 
     const formulaSuggest = useMemo(() => {
       if (!editing || !draft.trim().startsWith('=')) return { list: [] as typeof FORMULA_FUNCS[number][], prefix: '', activeCall: null as typeof FORMULA_FUNCS[number] | null };
@@ -571,7 +581,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const applyFormulaFunc = useCallback((fnName: string) => {
       setDraft(prev => prev.replace(/([A-Za-z]+)$/, `${fnName}(`));
       setFnIdx(0);
-      requestAnimationFrame(() => inlineInputRef.current?.focus());
+      requestAnimationFrame(() => (inlineInputRef.current ?? formulaInputRef.current)?.focus());
     }, []);
 
     const selBounds = useMemo(() => ({
@@ -982,7 +992,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       // 编辑公式时，点选/拖选其他单元格按 Excel 习惯智能插入或替换当前光标前引用（Cmd/Ctrl 多选自动加逗号）
       if (editing && draft.trim().startsWith('=') && (r !== anchor.r || c !== anchor.c)) {
         e.preventDefault();
-        const inp = inlineInputRef.current;
+        const inp = getActiveInput();
         const posStart = inp?.selectionStart ?? draft.length;
         const posEnd = inp?.selectionEnd ?? draft.length;
         let prefix = draft.slice(0, posStart);
@@ -1000,8 +1010,9 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         setDraft(`${prefix}${refStr}${suffix}`);
         const nextCaret = prefix.length + refStr.length;
         requestAnimationFrame(() => {
-          inlineInputRef.current?.focus();
-          inlineInputRef.current?.setSelectionRange(nextCaret, nextCaret);
+          const activeInp = getActiveInput();
+          activeInp?.focus();
+          activeInp?.setSelectionRange(nextCaret, nextCaret);
         });
         return;
       }
@@ -1026,7 +1037,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         setDraft(`${prefix}${refPart}${suffix}`);
         const nextCaret = prefix.length + refPart.length;
         requestAnimationFrame(() => {
-          inlineInputRef.current?.setSelectionRange(nextCaret, nextCaret);
+          getActiveInput()?.setSelectionRange(nextCaret, nextCaret);
         });
         return;
       }
@@ -1038,7 +1049,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         draggingRef.current = false;
         if (formulaPickRef.current) {
           formulaPickRef.current = null;
-          requestAnimationFrame(() => inlineInputRef.current?.focus());
+          requestAnimationFrame(() => getActiveInput()?.focus());
         }
       };
       window.addEventListener('mouseup', up);
@@ -1151,7 +1162,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             ].filter(Boolean).join(' ')}
             style={bold ? { fontWeight: 600 } : undefined}
           >
-            {isCellEditing ? (
+            {isCellEditing && !(isNet && draft.startsWith('=')) ? (
               <>
                 <span className="payroll-cell-spacer">{displayText || '\u00A0'}</span>
                 <input
@@ -1287,38 +1298,64 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           <div className="payroll-fx-bar">
             <span className="payroll-fx-ref" title="当前单元格坐标">{toCellRef(anchor.r, anchor.c)}</span>
             <span className="payroll-fx-ctx">{activeLabel}</span>
-            <Input
-              size="small"
-              prefix={<span className="payroll-fx-icon">fx</span>}
-              value={activeFormulaVal}
-              placeholder="输入数值或公式（编辑公式时可直接点选其他单元格）"
-              onFocus={() => {
-                if (!editing) {
-                  setDraft(getCellRaw(anchor.r, anchor.c));
+            <div className={`payroll-fx-input-wrap${editing && anchor.c === netColIdx && draft.startsWith('=') ? ' is-focused' : ''}`}>
+              <span className="payroll-fx-icon">fx</span>
+              <input
+                ref={formulaInputRef}
+                className="payroll-fx-native-input"
+                value={activeFormulaVal}
+                placeholder="输入数值或公式（编辑公式时可直接点选或拖选单元格）"
+                onFocus={e => {
+                  if (!editing) {
+                    setDraft(getCellRaw(anchor.r, anchor.c));
+                    setEditing(true);
+                  }
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setFnPos({ x: Math.min(Math.max(12, rect.left), window.innerWidth - 280), y: Math.min(rect.bottom + 4, window.innerHeight - 220) });
+                }}
+                onChange={e => {
                   setEditing(true);
-                }
-              }}
-              onChange={val => {
-                setEditing(true);
-                setDraft(val);
-              }}
-              onPressEnter={() => {
-                commitDraft(draft, anchor.r, anchor.c);
-                gridWrapRef.current?.focus();
-              }}
-              onKeyDown={e => {
-                if (e.key === 'Escape') {
-                  setEditing(false);
-                  gridWrapRef.current?.focus();
-                }
-              }}
-              onBlur={() => {
-                if (editing && document.activeElement !== inlineInputRef.current) {
-                  commitDraft(draft, anchor.r, anchor.c);
-                }
-              }}
-              style={{ flex: 1, minWidth: 160 }}
-            />
+                  setDraft(e.target.value);
+                  setFnIdx(0);
+                }}
+                onKeyDown={e => {
+                  if (formulaSuggest.list.length > 0) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setFnIdx(i => (i + 1) % formulaSuggest.list.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setFnIdx(i => (i - 1 + formulaSuggest.list.length) % formulaSuggest.list.length);
+                      return;
+                    }
+                    if (e.key === 'Tab' || e.key === 'Enter') {
+                      e.preventDefault();
+                      const pick = formulaSuggest.list[fnIdx % formulaSuggest.list.length];
+                      if (pick) applyFormulaFunc(pick.name);
+                      return;
+                    }
+                  }
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitDraft(draft, anchor.r, anchor.c);
+                    gridWrapRef.current?.focus();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditing(false);
+                    setFnPos(null);
+                    gridWrapRef.current?.focus();
+                  }
+                }}
+                onBlur={() => {
+                  if (formulaPickRef.current) return;
+                  if (editing && document.activeElement !== inlineInputRef.current) {
+                    commitDraft(draft, anchor.r, anchor.c);
+                  }
+                }}
+              />
+            </div>
             <div className="payroll-row-ops">
               {colCount > 10 && (
                 <UiButton type="default" onClick={() => setHideEmptyCols(v => !v)}>
