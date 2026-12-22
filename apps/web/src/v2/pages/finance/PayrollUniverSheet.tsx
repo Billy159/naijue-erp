@@ -25,7 +25,7 @@ const MALL_GROUPS: readonly [string, string, readonly string[]][] = [
   ['销售额', '#E5F7F6', ['销售指标', '实际销售收入']],
   ['考核及提成栏', '#FFF2E0', ['基础提成', '超额提成', '法定假日', '高温补贴', '岗位补贴', '工龄奖']],
   ['加班工资', '#FEFAE0', ['延时加班', '加班按班']],
-  ['报销费用', '#EAF4F4', ['运费', '裤脚边', '垫付报销']],
+  ['报销费用', '#EAF4F4', ['垫付报销', '活动/裤脚边', '意外险']],
   ['其他费用', '#FFECE8', ['奖励/补扣']],
   ['实发工资', '#DCEBFF', ['实发工资']],
 ];
@@ -225,7 +225,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const { visibleCols, hiddenColCount } = useMemo(() => {
       const r0 = matrix['0'] ?? {};
       const r1 = matrix['1'] ?? {};
-      const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|报销|实发|实付|总工时|时薪|计时)/;
+      const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外险|报销|实发|实付|总工时|时薪|计时)/;
       const validCols: number[] = [];
       for (let c = 0; c < colCount; c++) {
         const hasHdr = Boolean(String(r0[String(c)]?.v ?? '').trim() || String(r1[String(c)]?.v ?? '').trim());
