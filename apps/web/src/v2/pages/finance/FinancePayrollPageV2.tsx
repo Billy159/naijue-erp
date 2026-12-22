@@ -110,8 +110,16 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   }, [session.http]);
 
   const sheetRef = useRef<PayrollUniverSheetHandle>(null);
-  const userPickedMonthRef = useRef(false);
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const initialSavedMonth = useMemo(() => {
+    try {
+      const m = sessionStorage.getItem('nj_payroll_month') ?? '';
+      return /^20\d{2}-(0[1-9]|1[0-2])$/.test(m) ? m : '';
+    } catch {
+      return '';
+    }
+  }, []);
+  const userPickedMonthRef = useRef(Boolean(initialSavedMonth));
+  const [month, setMonth] = useState(() => initialSavedMonth || shiftMonth(new Date().toISOString().slice(0, 7), -1));
   const [boot, setBoot] = useState<BootstrapRes>({ periodMonth: '' });
   const [selectedId, setSelectedId] = useState('');
   const [isMall, setIsMall] = useState(true);
@@ -330,6 +338,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       await saveSheet(false, true);
     }
     userPickedMonthRef.current = true;
+    try { sessionStorage.setItem('nj_payroll_month', nextMonth); } catch { /* ignore */ }
     setMonth(nextMonth);
   }, [month, saveSheet]);
 
