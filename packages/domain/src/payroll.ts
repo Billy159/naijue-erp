@@ -274,3 +274,49 @@ export function resolveSettlementDateRange(
   const end = Math.min(Math.max(1, endDay), last);
   return { startDate: `${prior}-${pad(start)}`, endDate: `${y}-${pad(m)}-${pad(end)}` };
 }
+
+export interface SenioritySegment { readonly amount: number; readonly from: string; readonly to: string; readonly months: number; }
+export interface SeniorityHint {
+  readonly employeeName: string; readonly currentAmount: number; readonly monthsAtCurrent: number; readonly currentSince: string;
+  readonly stepYuan: number; readonly capYuan: number; readonly suggestedAmount: number | null; readonly segments: readonly SenioritySegment[];
+}
+
+export function parseSeniorityRule(headerText: string): { readonly stepYuan: number; readonly capYuan: number } {
+  const stepYuan = Number(headerText.match(/(\d+)\s*元\s*\/\s*(?:月|年)/)?.[1] ?? 60);
+  const capYuanMatch = headerText.match(/(\d+)\s*元\s*封顶/);
+  const capYearMatch = headerText.match(/(\d+)\s*年\s*封顶/);
+  return { stepYuan, capYuan: capYuanMatch ? Number(capYuanMatch[1]) : capYearMatch ? Number(capYearMatch[1]) * stepYuan : stepYuan * 5 };
+}
+
+export function computeSeniorityHints(
+  headerText: string, currentMonth: string, employeeNames: readonly string[],
+  historyRows: ReadonlyArray<{ readonly periodMonth: string; readonly employeeName: string; readonly amount: number }>,
+): SeniorityHint[] {
+  const { stepYuan, capYuan } = parseSeniorityRule(headerText);
+  const byEmp = new Map<string, Map<string, number>>();
+  for (const row of historyRows) {
+    if (!row.employeeName || row.periodMonth >= currentMonth) continue;
+    let m = byEmp.get(row.employeeName);
+    if (!m) { m = new Map(); byEmp.set(row.employeeName, m); }
+    const prev = m.get(row.periodMonth);
+    if (prev === undefined || row.amount > prev) m.set(row.periodMonth, row.amount);
+  }
+  const hints: SeniorityHint[] = [];
+  for (const name of employeeNames) {
+    const m = byEmp.get(name);
+    if (!m || m.size === 0) continue;
+    const segs: SenioritySegment[] = [];
+    for (const [pm, amt] of [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const last = segs[segs.length - 1];
+      if (last && last.amount === amt) segs[segs.length - 1] = { amount: amt, from: last.from, to: pm, months: last.months + 1 };
+      else segs.push({ amount: amt, from: pm, to: pm, months: 1 });
+    }
+    const latest = segs[segs.length - 1]!;
+    hints.push({
+      employeeName: name, currentAmount: latest.amount, monthsAtCurrent: latest.months, currentSince: latest.from, stepYuan, capYuan,
+      suggestedAmount: latest.months >= 12 && latest.amount < capYuan ? Math.min(capYuan, latest.amount + stepYuan) : null,
+      segments: segs.slice(-4).reverse(),
+    });
+  }
+  return hints;
+}
