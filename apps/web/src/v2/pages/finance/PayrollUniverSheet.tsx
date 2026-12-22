@@ -67,6 +67,46 @@ type SheetSnapshot = {
   rowData?: Record<string, unknown>;
 };
 
+const FORMULA_FUNCS: readonly { name: string; sig: string; desc: string }[] = [
+  { name: 'SUM', sig: 'SUM(数值1, 数值2, ...)', desc: '返回单元格区域中所有数值之和' },
+  { name: 'ROUND', sig: 'ROUND(数值, 小数位)', desc: '按指定位数四舍五入（填 0 取整）' },
+  { name: 'ROUNDUP', sig: 'ROUNDUP(数值, 小数位)', desc: '向上舍入到指定小数位' },
+  { name: 'ROUNDDOWN', sig: 'ROUNDDOWN(数值, 小数位)', desc: '向下舍入到指定小数位' },
+  { name: 'AVERAGE', sig: 'AVERAGE(数值1, 数值2, ...)', desc: '返回区域内数值的平均值' },
+  { name: 'IF', sig: 'IF(条件, 满足返回值, 否则返回值)', desc: '根据条件判断返回不同结果' },
+  { name: 'MAX', sig: 'MAX(数值1, 数值2, ...)', desc: '返回区域中的最大值' },
+  { name: 'MIN', sig: 'MIN(数值1, 数值2, ...)', desc: '返回区域中的最小值' },
+  { name: 'ABS', sig: 'ABS(数值)', desc: '返回数字的绝对值' },
+  { name: 'INT', sig: 'INT(数值)', desc: '向下取整为最接近的整数' },
+  { name: 'COUNT', sig: 'COUNT(区域)', desc: '统计包含数字的单元格个数' },
+];
+
+function extractFormulaRefColors(formula: string): Map<string, number> {
+  const map = new Map<string, number>();
+  if (!formula.trim().startsWith('=')) return map;
+  const re = /(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?/gi;
+  let m: RegExpExecArray | null;
+  let colorIdx = 0;
+  while ((m = re.exec(formula)) !== null) {
+    const p1 = parseCellRef(m[1]!);
+    if (!p1) continue;
+    const p2 = m[2] ? parseCellRef(m[2]) : p1;
+    if (!p2) continue;
+    const r0 = Math.min(p1.row, p2.row);
+    const r1 = Math.max(p1.row, p2.row);
+    const c0 = Math.min(p1.col, p2.col);
+    const c1 = Math.max(p1.col, p2.col);
+    const ci = colorIdx % 5;
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        map.set(`${r}:${c}`, ci);
+      }
+    }
+    colorIdx++;
+  }
+  return map;
+}
+
 const MALL_GROUPS: readonly [string, string, readonly string[]][] = [
   ['基本信息', '#F2F3F5', ['姓名', '上班天数']],
   ['基础薪资', '#E8F3FF', ['底薪', '其他薪资']],
@@ -288,6 +328,9 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const [focus, setFocus] = useState<{ r: number; c: number }>({ r: 2, c: 0 });
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState('');
+    const [fnIdx, setFnIdx] = useState(0);
+    const [fnPos, setFnPos] = useState<{ x: number; y: number } | null>(null);
+    const formulaPickRef = useRef<{ baseDraft: string; startR: number; startC: number } | null>(null);
     const [hideEmptyCols, setHideEmptyCols] = useState(true);
     const [hoverQ, setHoverQ] = useState<{ q: SheetQuestionItem; rowLabel: string; colLabel: string; x: number; y: number } | null>(null);
     const [qPop, setQPop] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
@@ -465,11 +508,17 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     }, [matrix]);
 
     const commitDraft = useCallback((rawText: string, r: number, c: number) => {
+      let normalized = rawText;
+      if (normalized.trim().startsWith('=')) {
+        const opens = (normalized.match(/\(/g) ?? []).length;
+        const closes = (normalized.match(/\)/g) ?? []).length;
+        if (opens > closes) normalized += ')'.repeat(opens - closes);
+      }
       const next = cloneMatrix(matrix);
       const rk = String(r);
       const ck = String(c);
       const prevStyle = next[rk]?.[ck]?.s;
-      const parsedCell = parseInputCell(rawText, prevStyle);
+      const parsedCell = parseInputCell(normalized, prevStyle);
       if (!parsedCell) {
         if (next[rk]) delete next[rk]![ck];
       } else {
@@ -478,6 +527,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       }
       pushMatrix(next);
       setEditing(false);
+      setFnPos(null);
     }, [matrix, pushMatrix]);
 
     const startEdit = useCallback((r: number, c: number, seed?: string) => {
@@ -485,9 +535,44 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       setAnchor({ r, c });
       setFocus({ r, c });
       setDraft(seed !== undefined ? seed : getCellRaw(r, c));
+      setFnIdx(0);
       setEditing(true);
-      requestAnimationFrame(() => inlineInputRef.current?.focus());
+      requestAnimationFrame(() => {
+        inlineInputRef.current?.focus();
+        const el = gridWrapRef.current?.querySelector(`[data-cell-ref="${toCellRef(r, c)}"]`) as HTMLElement | null;
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          setFnPos({ x: Math.min(Math.max(12, rect.left), window.innerWidth - 280), y: Math.min(rect.bottom + 4, window.innerHeight - 220) });
+        }
+      });
     }, [readOnly, getCellRaw]);
+
+    const formulaSuggest = useMemo(() => {
+      if (!editing || !draft.trim().startsWith('=')) return { list: [] as typeof FORMULA_FUNCS[number][], prefix: '', activeCall: null as typeof FORMULA_FUNCS[number] | null };
+      const mPrefix = /(?:^=|[+\-*/,(\s])([A-Za-z]+)$/.exec(draft);
+      if (mPrefix) {
+        const p = mPrefix[1]!.toUpperCase();
+        const list = FORMULA_FUNCS.filter(fn => fn.name.startsWith(p));
+        if (list.length > 0) return { list, prefix: mPrefix[1]!, activeCall: null };
+      }
+      const mCall = /([A-Za-z]+)\([^()]*$/.exec(draft);
+      if (mCall) {
+        const found = FORMULA_FUNCS.find(fn => fn.name === mCall[1]!.toUpperCase()) ?? null;
+        return { list: [], prefix: '', activeCall: found };
+      }
+      return { list: [], prefix: '', activeCall: null };
+    }, [editing, draft]);
+
+    const formulaRefColors = useMemo(
+      () => (editing && draft.trim().startsWith('=') ? extractFormulaRefColors(draft) : new Map<string, number>()),
+      [editing, draft],
+    );
+
+    const applyFormulaFunc = useCallback((fnName: string) => {
+      setDraft(prev => prev.replace(/([A-Za-z]+)$/, `${fnName}(`));
+      setFnIdx(0);
+      requestAnimationFrame(() => inlineInputRef.current?.focus());
+    }, []);
 
     const selBounds = useMemo(() => ({
       r0: Math.min(anchor.r, focus.r),
@@ -894,11 +979,12 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const activeFormulaVal = editing ? draft : getCellRaw(anchor.r, anchor.c);
 
     const handleCellMouseDown = (r: number, c: number, e: React.MouseEvent) => {
-      // If currently editing a formula (starts with '='), clicking another cell inserts its ref!
+      // 编辑公式时，点选/拖选其他单元格直接拼入引用（如 I4 或 I4:O4）
       if (editing && draft.trim().startsWith('=') && (r !== anchor.r || c !== anchor.c)) {
         e.preventDefault();
-        const inserted = `${draft}${toCellRef(r, c)}`;
-        setDraft(inserted);
+        const baseDraft = draft;
+        formulaPickRef.current = { baseDraft, startR: r, startC: c };
+        setDraft(`${baseDraft}${toCellRef(r, c)}`);
         requestAnimationFrame(() => inlineInputRef.current?.focus());
         return;
       }
@@ -916,11 +1002,23 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     };
 
     const handleCellMouseEnter = (r: number, c: number) => {
+      if (formulaPickRef.current) {
+        const { baseDraft, startR, startC } = formulaPickRef.current;
+        const refPart = r === startR && c === startC ? toCellRef(startR, startC) : `${toCellRef(startR, startC)}:${toCellRef(r, c)}`;
+        setDraft(`${baseDraft}${refPart}`);
+        return;
+      }
       if (draggingRef.current) setFocus({ r, c });
     };
 
     useEffect(() => {
-      const up = () => { draggingRef.current = false; };
+      const up = () => {
+        draggingRef.current = false;
+        if (formulaPickRef.current) {
+          formulaPickRef.current = null;
+          requestAnimationFrame(() => inlineInputRef.current?.focus());
+        }
+      };
       window.addEventListener('mouseup', up);
       return () => window.removeEventListener('mouseup', up);
     }, []);
@@ -965,6 +1063,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const needsExpand = draft.startsWith('=') || draft.length > 8;
         const isNearRight = visibleCols.indexOf(c) >= visibleCols.length - 3;
 
+        const frefColor = !isHeader ? formulaRefColors.get(`${r}:${c}`) : undefined;
         cells.push(
           <TagName
             key={c}
@@ -1024,6 +1123,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               isNeg ? 'is-neg' : '',
               inSel ? 'is-selected' : '',
               isActive ? 'is-active-cell' : '',
+              frefColor !== undefined ? `is-fref-${frefColor}` : '',
               qItem ? 'has-question' : '',
               isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
             ].filter(Boolean).join(' ')}
@@ -1037,9 +1137,27 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                   className={`payroll-cell-editor${needsExpand ? ' is-expanded' : ''}${needsExpand && isNearRight ? ' is-align-right' : ''}`}
                   style={needsExpand ? { width: `${Math.min(420, Math.max(draft.length * 9 + 24, 140))}px` } : undefined}
                   value={draft}
-                  onChange={e => setDraft(e.target.value)}
+                  onChange={e => { setDraft(e.target.value); setFnIdx(0); }}
                   onKeyDown={e => {
                     e.stopPropagation();
+                    if (formulaSuggest.list.length > 0) {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setFnIdx(i => (i + 1) % formulaSuggest.list.length);
+                        return;
+                      }
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setFnIdx(i => (i - 1 + formulaSuggest.list.length) % formulaSuggest.list.length);
+                        return;
+                      }
+                      if (e.key === 'Tab' || e.key === 'Enter') {
+                        e.preventDefault();
+                        const pick = formulaSuggest.list[fnIdx % formulaSuggest.list.length];
+                        if (pick) applyFormulaFunc(pick.name);
+                        return;
+                      }
+                    }
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       commitDraft(draft, r, c);
@@ -1056,10 +1174,12 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
                       setEditing(false);
+                      setFnPos(null);
                       gridWrapRef.current?.focus();
                     }
                   }}
                   onBlur={() => {
+                    if (formulaPickRef.current) return;
                     if (document.activeElement !== formulaInputRef.current) {
                       commitDraft(draft, r, c);
                     }
@@ -1123,7 +1243,14 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               setCtxMenu({ kind: 'row', r, x: Math.min(e.clientX, window.innerWidth - 180), y: Math.min(e.clientY, window.innerHeight - 150) });
             }}
           >
-            {canDragRow ? <span className="payroll-drag-grip" aria-hidden="true">⋮⋮</span> : ''}
+            {canDragRow ? (
+              <span className="payroll-row-num-inner">
+                <span className="payroll-row-idx">{r + 1}</span>
+                <span className="payroll-drag-grip" aria-hidden="true">⋮⋮</span>
+              </span>
+            ) : (
+              <span className="payroll-row-idx">{r + 1}</span>
+            )}
           </th>
           {cells}
         </tr>
@@ -1134,7 +1261,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       <div className="payroll-sheet-shell">
         {!readOnly && (
           <div className="payroll-fx-bar">
-            <span className="payroll-fx-ctx" title={`单元格 ${toCellRef(anchor.r, anchor.c)}`}>{activeLabel}</span>
+            <span className="payroll-fx-ref" title="当前单元格坐标">{toCellRef(anchor.r, anchor.c)}</span>
+            <span className="payroll-fx-ctx">{activeLabel}</span>
             <Input
               size="small"
               prefix={<span className="payroll-fx-icon">fx</span>}
@@ -1189,6 +1317,29 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         >
           <table className="payroll-grid-table">
             <thead className="payroll-grid-thead">
+              <tr className="is-col-letters">
+                <th className="payroll-row-num is-corner" />
+                {visibleCols.map(c => (
+                  <th
+                    key={c}
+                    className={[
+                      'payroll-col-letter',
+                      c === 0 ? 'is-sticky-left' : '',
+                      c === netColIdx ? 'is-sticky-right' : '',
+                      c === anchor.c ? 'is-col-active' : '',
+                    ].filter(Boolean).join(' ')}
+                    onClick={() => { setAnchor({ r: 2, c }); setFocus({ r: Math.max(2, rowCount - 1), c }); }}
+                    onContextMenu={e => {
+                      if (readOnly) return;
+                      e.preventDefault();
+                      setQPop(null);
+                      setCtxMenu({ kind: 'col', c, x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 180) });
+                    }}
+                  >
+                    {colIndexToLetter(c)}
+                  </th>
+                ))}
+              </tr>
               {bodyRows.filter(r => r <= 1).map(r => renderGridRow(r))}
             </thead>
             <tbody>{bodyRows.filter(r => r > 1).map(r => renderGridRow(r))}</tbody>
@@ -1197,6 +1348,29 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             )}
           </table>
         </div>
+
+        {editing && fnPos && formulaSuggest.list.length > 0 && (
+          <div className="payroll-fn-menu" style={{ left: fnPos.x, top: fnPos.y }}>
+            {formulaSuggest.list.map((fn, idx) => (
+              <button
+                key={fn.name}
+                type="button"
+                className={idx === fnIdx % formulaSuggest.list.length ? 'is-active' : ''}
+                onMouseDown={e => { e.preventDefault(); applyFormulaFunc(fn.name); }}
+              >
+                <span className="payroll-fn-name"><em>fx</em> {fn.name}</span>
+                <span className="payroll-fn-desc">{fn.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {editing && fnPos && formulaSuggest.list.length === 0 && formulaSuggest.activeCall && (
+          <div className="payroll-fn-tip" style={{ left: fnPos.x, top: fnPos.y }}>
+            <strong>{formulaSuggest.activeCall.sig}</strong>
+            <span> · 点选或拖选单元格可自动填入</span>
+          </div>
+        )}
 
         {ctxMenu && (
           <div className="payroll-ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onClick={e => e.stopPropagation()}>
