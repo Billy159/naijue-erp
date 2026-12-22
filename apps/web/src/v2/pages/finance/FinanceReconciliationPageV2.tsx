@@ -6,7 +6,7 @@ import { PARTY_KIND_LABELS, createFinanceHttpClient, formatMoney, formatSignedBa
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, UiSwitch, type UiDataColumn, type UiFilterChoice } from '../../ui/index.ts';
 import { buildDebtFinalDirection, classifyDebtDisplay, clearPendingDebtKey, formatDebtExportAmount, formatExactMoney, formatExactQuantity, formatPlainMoneyExact, formatSignedExactPlain, getOrCreatePendingDebtKey, isDebtPayableDirection, isZeroDecimal, negateDecimal, parseExactInt, parseExactMoneyMinor, resolveCrossModuleHash, toMinorBig, type ReconciliationRouteState } from './finance-v2-core.ts';
-import { FinanceKpiStrip, FinanceSingleFilterSelect, FinanceTabs, buildPartyChoices, dispatchFinanceError, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useAbortableRef, useExportGuard, useFinanceNotice, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
+import { FinanceSingleFilterSelect, FinanceTabs, buildPartyChoices, dispatchFinanceError, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useAbortableRef, useExportGuard, useFinanceNotice } from './finance-v2-shared.tsx';
 import { FinanceDebtDrawerV2, type DebtEditingTarget } from './FinanceDebtDrawerV2.tsx';
 
 const STATEMENT_LABELS: Readonly<Record<PartyStatementEntry['sourceKind'], string>> = { OPENING: '期初余额', PURCHASE: '进货单', SALES: '销货单', PAYMENT: '付款单', RECEIPT: '收款单', EXPENSE: '挂账费用', PARTY_ADJUST: '登记欠账' };
@@ -315,16 +315,6 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
   const totalSummaryRows = report?.rows.length ?? 0, clampedSummaryPage = Math.min(summaryPage, Math.max(1, Math.ceil(totalSummaryRows / summaryPageSize)));
   const pagedSummaryRows = useMemo(() => (report?.rows ?? []).slice((clampedSummaryPage - 1) * summaryPageSize, clampedSummaryPage * summaryPageSize), [report?.rows, clampedSummaryPage, summaryPageSize]);
 
-  const summaryKpiItems = useMemo<readonly FinanceKpiCardItem[]>(() => {
-    const sp = toMinorBig(report?.summary.totalSupplierPayable), cp = toMinorBig(report?.summary.totalCustomerPayable), cr = toMinorBig(report?.summary.totalCustomerReceivable), sr = toMinorBig(report?.summary.totalSupplierReceivable);
-    return [
-      { key: 'sup-pay', label: '应付供应商', value: sp > 0n ? `-¥${formatMoney(report?.summary.totalSupplierPayable)}` : '¥0.00', sub: '采购货款欠款 · 含上期结存', tone: sp > 0n ? 'neg' : 'default' },
-      { key: 'other-pay', label: '其他应付（客户 / 往来）', value: cp > 0n ? `-¥${formatMoney(report?.summary.totalCustomerPayable)}` : '¥0.00', sub: '含理财 / 个人往来及客户预收', tone: cp > 0n ? 'neg' : 'default' },
-      { key: 'cus-rec', label: '应收客户 / 往来', value: cr > 0n ? `+¥${formatMoney(report?.summary.totalCustomerReceivable)}` : '¥0.00', sub: '销货挂账、押金及员工代缴', tone: cr > 0n ? 'pos' : 'default' },
-      { key: 'sup-rec', label: '应收供应商', value: sr > 0n ? `+¥${formatMoney(report?.summary.totalSupplierReceivable)}` : '¥0.00', sub: '供应商预付、退货或扣款形成', tone: sr > 0n ? 'pos' : 'default' },
-    ];
-  }, [report]);
-
   const openPartyFromRow = useCallback((r: PartyReconciliationRow) => {
     const rp = refs?.parties.find(pt => pt.kind === r.partyKind && pt.id === r.partyId);
     openPartyLedger({ partyKind: r.partyKind, partyId: r.partyId, code: r.code, name: r.name, isRetail: rp?.isRetail });
@@ -459,7 +449,6 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
                 {notice ? <UiAlertBar tone="success" label="操作完成" onClose={clearNotice}>{notice}</UiAlertBar> : null}
                 {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>{error}</UiAlertBar> : null}
               </UiFilterRegion>
-              <FinanceKpiStrip items={summaryKpiItems} columns={4} loading={loading && !report} />
               <UiDataTable<PartyReconciliationRow> className="fin-v2-table" scrollRef={summaryScrollRef} ariaLabel="往来对账汇总表" rows={pagedSummaryRows} columns={summaryColumns} rowKey={r => `${r.partyKind}:${r.partyId}`} loading={loading && !report} onRowClick={openPartyFromRow} empty={<UiEmpty message={error ? '往来对账尚未读取' : '暂无符合条件的往来单位'} />} />
               <UiPagination className="fin-v2-footer" total={totalSummaryRows} current={clampedSummaryPage} pageSize={summaryPageSize} pageSizes={[50, 100, 200]} unit="户" pageSizeAriaLabel="每页单位数" totalLabel={report ? <span>共 <strong>{report.summary.totalPartyCount ?? report.rows.length}</strong> 户（{report.summary.activePartyCount} 户未结清）</span> : undefined} summary={report ? <span className="fin-v2-totals"><span>应付合计 <strong className="fin-v2-neg">{totalPayableAllMinor > 0n ? `-¥${formatExactMoney(totalPayableAllMinor)}` : '¥0.00'}</strong></span><span>应收合计 <strong className="fin-v2-pos">{totalReceivableAllMinor > 0n ? `+¥${formatExactMoney(totalReceivableAllMinor)}` : '¥0.00'}</strong></span></span> : undefined} onPageChange={p => { setSummaryPage(p); if (summaryScrollRef.current) summaryScrollRef.current.scrollTop = 0; }} onPageSizeChange={next => { setSummaryPageSize(next as 50 | 100 | 200); setSummaryPage(1); if (summaryScrollRef.current) summaryScrollRef.current.scrollTop = 0; }} />
             </>
