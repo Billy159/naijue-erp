@@ -346,6 +346,8 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
             ...(printerName ? { printerName } : {}),
             barcode: isPrice ? selectedItem.mainBarcode : null,
             sizeText: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName),
+            modelText: selectedItem.offlineModel,
+            specText: selectedItem.offlineSpec,
             colorText: selectedItem.colorName,
             fitText: selectedItem.fitName,
           },
@@ -659,7 +661,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
         const sizeText = formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName);
         const bcVal = isPrice ? it.mainBarcode : null;
         const printedBefore = Math.max(0, runningCounts[it.skuId] ?? 0);
-        const jobKey = `${activeSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${printedBefore}:${needQty}`;
+        const jobKey = `${activeSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.offlineModel}|${it.offlineSpec}:${it.colorName}:${it.fitName}:${printedBefore}:${needQty}`;
         const prevKeys = attemptedJobsRef.current.get(it.skuId) ?? [];
         if (!prevKeys.includes(jobKey)) {
           attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]);
@@ -672,7 +674,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
               jobKey,
               printerName,
               labelKind: curBatch.labelKind,
-              items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: needQty }],
+              items: [{ sha256: actualSha, barcode: bcVal, sizeText, modelText: it.offlineModel, specText: it.offlineSpec, colorText: it.colorName, fitText: it.fitName, quantity: needQty }],
             },
             ctrl.signal,
           );

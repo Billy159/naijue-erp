@@ -62,6 +62,7 @@ export function LabelHelperCapsuleV2({ bridge, onBridgeChange, onNotify }: Label
     : bridge.connected
       ? '小助手待升级'
       : '未连小助手 · 点击处理';
+  const capsuleOk = bridgeReady && !canUpgrade;
 
   return (
     <Popover
@@ -73,10 +74,10 @@ export function LabelHelperCapsuleV2({ bridge, onBridgeChange, onNotify }: Label
       content={
         <div className="lbl-helper-popover">
           <div className="lbl-helper-popover-title">
-            <span className={`lbl-helper-dot ${bridgeReady ? 'is-ok' : 'is-warn'}`} />
+            <span className={`lbl-helper-dot ${capsuleOk ? 'is-ok' : 'is-warn'}`} />
             <span>
               {bridgeReady
-                ? `本机打印小助手 v${bridge.version} 已就绪`
+                ? (canUpgrade ? `本机打印小助手 v${bridge.version}（有新版本可升级）` : `本机打印小助手 v${bridge.version} 已就绪`)
                 : bridge.connected
                   ? `检测到旧版打印小助手（v${bridge.version ?? 0}）`
                   : '本机打印小助手未连接'}
@@ -84,7 +85,9 @@ export function LabelHelperCapsuleV2({ bridge, onBridgeChange, onNotify }: Label
           </div>
           <p className="lbl-helper-popover-desc">
             {bridgeReady
-              ? '已连接本机打印服务，可正常预览样张与直接出纸。换新电脑使用时可在此重新下载安装。'
+              ? (canUpgrade
+                ? '检测到新版打印小助手，建议点击下方「一键在线升级」以支持洗水唛号型与规格独立分框替换。'
+                : '已连接本机打印服务，可正常预览样张与直接出纸。换新电脑使用时可在此重新下载安装。')
               : '出纸打印和查看实物样张需在 Windows 电脑启动打印小助手；平时维护号型或下载模板文件不受影响。'}
           </p>
           <div className="lbl-helper-popover-actions">
@@ -113,10 +116,10 @@ export function LabelHelperCapsuleV2({ bridge, onBridgeChange, onNotify }: Label
       <span>
         <UiButton
           type="secondary"
-          className={`lbl-helper-trigger ${bridgeReady ? 'is-ready' : 'is-warn'}`}
+          className={`lbl-helper-trigger ${capsuleOk ? 'is-ready' : 'is-warn'}`}
           aria-label="打印小助手状态"
         >
-          <span className={`lbl-helper-dot ${bridgeReady ? 'is-ok' : 'is-warn'}`} />
+          <span className={`lbl-helper-dot ${capsuleOk ? 'is-ok' : 'is-warn'}`} />
           <span>{triggerLabel}</span>
           {canUpgrade ? <span className="lbl-helper-upgrade-pill">可升级</span> : null}
         </UiButton>
