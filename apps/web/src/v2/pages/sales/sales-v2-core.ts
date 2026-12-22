@@ -234,36 +234,20 @@ export function normalizeSalesQtyInput(raw: string, businessType: 'SALE' | 'RETU
 
 const ZERO_ONLY_AMOUNT_RE = /^(?:0+(?:\.0*)?|\.0*)$/;
 
-/**
- * Normalize a signed settlement amount input.
- * - In RETURN mode, store staff can type positive amounts like "500" without a minus sign:
- *   they are stored as direction "REFUND" and displayed with a leading "-" (e.g. "-500").
- *   Deleting down to a bare "-" clears the input cleanly so it never gets stuck.
- * - In SALE / EXCHANGE mode, preserve explicit sign-driven direction ("-" => REFUND, otherwise RECEIVE).
- */
+/** In RETURN mode, positive inputs auto-normalize to REFUND and bare "-" clears cleanly. */
 export function normalizeSalesSettlementInput(
   raw: string,
   businessType: 'SALE' | 'RETURN' | 'EXCHANGE',
 ): { readonly direction: 'RECEIVE' | 'REFUND'; readonly amount: string } {
   if (businessType === 'RETURN') {
     const trimmed = raw.trim();
-    if (trimmed === '' || trimmed === '-') {
-      return { direction: 'REFUND', amount: '' };
-    }
-    const unsigned = trimmed.replace(/^[+-]+/, '');
-    if (unsigned === '') {
-      return { direction: 'REFUND', amount: '' };
-    }
+    const unsigned = trimmed === '' || trimmed === '-' ? '' : trimmed.replace(/^[+-]+/, '');
     return { direction: 'REFUND', amount: unsigned };
   }
   const neg = raw.startsWith('-');
-  return {
-    direction: neg ? 'REFUND' : 'RECEIVE',
-    amount: neg ? raw.slice(1) : raw,
-  };
+  return { direction: neg ? 'REFUND' : 'RECEIVE', amount: neg ? raw.slice(1) : raw };
 }
 
-/** Format a settlement row's amount input value for display. */
 export function formatSalesSettlementInputDisplay(
   payment: { readonly direction: 'RECEIVE' | 'REFUND'; readonly amount: string; readonly method: unknown; readonly account: unknown } | null | undefined,
   businessType: 'SALE' | 'RETURN' | 'EXCHANGE',
@@ -271,10 +255,7 @@ export function formatSalesSettlementInputDisplay(
   if (!payment) return '';
   if (businessType === 'RETURN') {
     if (payment.amount === '') return '';
-    if (payment.direction === 'REFUND') {
-      return ZERO_ONLY_AMOUNT_RE.test(payment.amount.trim()) ? payment.amount : `-${payment.amount}`;
-    }
-    return payment.amount;
+    return payment.direction === 'REFUND' && !ZERO_ONLY_AMOUNT_RE.test(payment.amount.trim()) ? `-${payment.amount}` : payment.amount;
   }
   if (payment.amount === '' && (payment.method !== null || payment.account !== null)) return '';
   return (payment.direction === 'REFUND' ? '-' : '') + payment.amount;
