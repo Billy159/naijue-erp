@@ -977,7 +977,7 @@ export function compileSalesMatrixSaveProposal(input: {
   const compiledSettlements: NativeSalesSaveProposal['settlements'][number][] = [];
   draft.settlements.forEach((row, index) => {
     const label = `第 ${index + 1} 笔${row.direction === 'REFUND' ? '退款' : '收款'}`;
-    if (!row.method && !row.account && row.amount.trim() === '' && row.direction === 'RECEIVE') return;
+    if (!row.method && !row.account && row.amount.trim() === '' && (row.direction === 'RECEIVE' || draft.businessType === 'RETURN')) return;
     const isRetained = originalSettlementIds.has(row.key);
     if (isZeroNet && !isRetained && row.amount.trim() === '') return;
     if (isExplicitZeroSettlementRow(row)) {

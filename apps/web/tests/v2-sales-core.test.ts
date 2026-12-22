@@ -19,12 +19,14 @@ import {
   formatSalesListQtyCell,
   formatSalesPaymentStatusText,
   formatSalesReadOnlyDiscount,
+  formatSalesSettlementInputDisplay,
   formatSalesTableMoney,
   getSalesRoleCapabilities,
   hasNegativeSalesDealPriceMismatch,
   isLegacyExchangeSale,
   isSalesRowNegativeReturn,
   normalizeSalesQtyInput,
+  normalizeSalesSettlementInput,
   ownsSalesDraft,
   parseDiscountTenths,
   parseSalesUnitPriceToMinor,
@@ -1702,4 +1704,109 @@ test('all roles hide minimum price display in sales orders while retaining sales
   assert.match(modalSrc, /低于销售底价/, '阻断弹窗应对营业员隐藏具体底价数值');
   assert.match(headerSrc, /sales-roundoff-toggle/, '抹零应收纳为折叠入口，避免抢占收款前位置');
   assert.match(headerSrc, /sales-pay-quick-btn/, '收款行应提供一键填入应收金额按钮');
+});
+
+test('sales RETURN mode auto-normalizes positive refund amounts to REFUND and displays leading minus without getting stuck on bare minus', async () => {
+  // 1. Pure helper checks for RETURN mode
+  assert.deepEqual(normalizeSalesSettlementInput('500', 'RETURN'), { direction: 'REFUND', amount: '500' });
+  assert.deepEqual(normalizeSalesSettlementInput('500.00', 'RETURN'), { direction: 'REFUND', amount: '500.00' });
+  assert.deepEqual(normalizeSalesSettlementInput('-500', 'RETURN'), { direction: 'REFUND', amount: '500' });
+  assert.deepEqual(normalizeSalesSettlementInput('+500', 'RETURN'), { direction: 'REFUND', amount: '500' });
+  assert.deepEqual(normalizeSalesSettlementInput('-', 'RETURN'), { direction: 'REFUND', amount: '' });
+  assert.deepEqual(normalizeSalesSettlementInput('', 'RETURN'), { direction: 'REFUND', amount: '' });
+  assert.deepEqual(normalizeSalesSettlementInput('0', 'RETURN'), { direction: 'REFUND', amount: '0' });
+
+  // Display helper: RETURN shows leading "-", skips "-0", clears bare ""
+  assert.equal(formatSalesSettlementInputDisplay({ direction: 'REFUND', amount: '500', method: null, account: null }, 'RETURN'), '-500');
+  assert.equal(formatSalesSettlementInputDisplay({ direction: 'REFUND', amount: '500.00', method: { id: 'm1' }, account: { id: 'a1' } }, 'RETURN'), '-500.00');
+  assert.equal(formatSalesSettlementInputDisplay({ direction: 'REFUND', amount: '0.5', method: null, account: null }, 'RETURN'), '-0.5');
+  assert.equal(formatSalesSettlementInputDisplay({ direction: 'REFUND', amount: '0', method: null, account: null }, 'RETURN'), '0');
+  assert.equal(formatSalesSettlementInputDisplay({ direction: 'REFUND', amount: '0.00', method: null, account: null }, 'RETURN'), '0.00');
+  assert.equal(formatSalesSettlementInputDisplay({ direction: 'REFUND', amount: '', method: null, account: null }, 'RETURN'), '');
+
+  // SALE mode preserves explicit signed input behavior
+  assert.deepEqual(normalizeSalesSettlementInput('500', 'SALE'), { direction: 'RECEIVE', amount: '500' });
+  assert.deepEqual(normalizeSalesSettlementInput('-500', 'SALE'), { direction: 'REFUND', amount: '500' });
+  assert.deepEqual(normalizeSalesSettlementInput('-', 'SALE'), { direction: 'REFUND', amount: '' });
+  assert.equal(formatSalesSettlementInputDisplay({ direction: 'REFUND', amount: '', method: null, account: null }, 'SALE'), '-');
+  assert.equal(formatSalesSettlementInputDisplay({ direction: 'RECEIVE', amount: '500', method: null, account: null }, 'SALE'), '500');
+
+  // 2. End-to-end V2SalesMatrixSession in RETURN mode: typing positive "500" balances -500.00 due and compiles as REFUND 500.00
+  const hallId = entityId('hall', uid(801));
+  const whId = entityId('warehouse', uid(802));
+  const custId = entityId('customer', uid(803));
+  const pmId = entityId('paymentMethod', uid(804));
+  const paId = entityId('paymentAccount', uid(805));
+  const prodId = entityId('product', uid(806));
+  const sgId = entityId('sizeGroup', uid(807));
+  const colorId = entityId('color', uid(808));
+  const fitId = entityId('fit', uid(809));
+  const sizeId = entityId('size', uid(810));
+  const skuId = entityId('sku', uid(811));
+
+  const identity = { accountId: entityId('account', uid(899)), sessionRevision: '1', permissionRevision: '1', role: 'SALESPERSON' as const, roles: ['SALESPERSON' as const], hallId };
+  const scope = new ReadScope(identity, 'route-return-refund', null, () => {});
+  const prod: CurrentFormProduct = {
+    id: prodId, code: '001CS5331173', name: '长袖衬衫', sizeGroupId: sgId,
+    retailPrice: '898.00', minimumPrice: '300.00', minimumPriceAvailability: 'UNAVAILABLE',
+  };
+  const sku: CurrentFormSku = {
+    id: skuId, productId: prodId, productCode: '001CS5331173', productName: '长袖衬衫',
+    skuCode: 'SKU-170M', colorId, colorName: '绿色', fitId, fitName: 'A版', sizeGroupId: sgId, sizeId, sizeName: '170/M',
+    barcodeAvailability: 'UNAVAILABLE',
+  };
+  const reader = {
+    readProductSkus: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 1n, items: [sku] }),
+    readProducts: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 1n, items: [prod] }),
+  };
+  const sess = new V2SalesMatrixSession(scope, reader as never);
+  sess.setHall({ id: hallId, name: '杭州多立方', code: null, hallId, hallName: '杭州多立方', paymentMethodId: null, paymentMethodName: null });
+  sess.setWarehouse({ id: whId, name: '杭州多立方总仓', code: null, hallId, hallName: '杭州多立方', paymentMethodId: null, paymentMethodName: null });
+  sess.setSalesperson({ id: entityId('staff', uid(812)), name: '陈泽浩', code: null, hallId, hallName: '杭州多立方', paymentMethodId: null, paymentMethodName: null });
+  await sess.applyCustomer({ id: custId, name: '零售客户', code: null, hallId, hallName: '杭州多立方', paymentMethodId: null, paymentMethodName: null, priceTier: 'retail_price' }, false);
+  sess.setBusinessMode('RETURN_EXCHANGE');
+
+  const added = await sess.addProductRow(prod);
+  assert.equal(added.ok, true);
+  const rowId = added.rowId!;
+  sess.replaceRowSpecsMultiple(rowId, 'size', [sizeId], [{ id: sizeId, name: '170/M' }]);
+  sess.updateRowPricing(rowId, { dealPrice: '500', pricingRule: 'UNIT_PRICE', zeroConfirmed: false });
+
+  sess.setSettlementMethod(null, { id: pmId, name: '微信支付', code: null, hallId, hallName: '杭州多立方', paymentMethodId: null, paymentMethodName: null });
+  const settleKey = sess.getSnapshot().draft.settlements[0]!.key;
+  sess.setSettlementAccount(settleKey, { id: paId, name: '门店微信', code: null, hallId, hallName: '杭州多立方', paymentMethodId: pmId, paymentMethodName: '微信支付' });
+
+  // Staff types positive "500" without minus sign
+  sess.updateSignedSettlement(settleKey, '500');
+  const afterPositive = sess.getSnapshot().draft.settlements[0]!;
+  assert.equal(afterPositive.direction, 'REFUND');
+  assert.equal(afterPositive.amount, '500');
+  assert.equal(formatSalesSettlementInputDisplay(afterPositive, 'RETURN'), '-500');
+
+  const money = computeSalesMatrixMoney({
+    businessType: 'RETURN',
+    orderDiscount: '0.00',
+    rows: sess.getSnapshot().draft.rows.map(r => ({ ...r, key: r.id })),
+    settlements: sess.getSnapshot().draft.settlements,
+    settlementFactsMissing: false,
+    preservesHistoricalSale: false,
+  });
+  assert.ok(money);
+  assert.equal(money.netDueMinor, -50000n);
+  assert.equal(money.settledMinor, -50000n);
+  assert.equal(money.balanced, true);
+
+  const compiled = sess.buildSaveProposal(null);
+  assert.equal(compiled.ok, true);
+  assert.equal(compiled.proposal.settlements.length, 1);
+  assert.equal(compiled.proposal.settlements[0]!.direction, 'REFUND');
+  assert.equal(compiled.proposal.settlements[0]!.amount, '500.00');
+
+  // Deleting down to bare "-" clears cleanly
+  sess.updateSignedSettlement(settleKey, '-');
+  assert.equal(sess.getSnapshot().draft.settlements[0]!.amount, '');
+  assert.equal(formatSalesSettlementInputDisplay(sess.getSnapshot().draft.settlements[0]!, 'RETURN'), '');
+
+  sess.dispose();
+  scope.dispose();
 });

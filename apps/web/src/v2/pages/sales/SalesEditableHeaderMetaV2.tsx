@@ -30,6 +30,7 @@ import {
   formatCreditLimitText,
   formatMinorToYuan,
   formatSalesPaymentStatusText,
+  formatSalesSettlementInputDisplay,
   isNonRetailCustomer,
   parseYuanToMinor,
   type SalesLiveMoneySummary,
@@ -718,11 +719,7 @@ export function SalesEditableHeaderMetaV2(p: {
                         : []),
                       ...paymentMethodChoices,
                     ];
-                    const amountDisplay = !payment
-                      ? ''
-                      : (payment.amount === '' && (payment.method !== null || payment.account !== null))
-                        ? ''
-                        : (payment.direction === 'REFUND' ? '-' : '') + payment.amount;
+                    const amountDisplay = formatSalesSettlementInputDisplay(payment, draft.businessType);
                     const isLastRow = idx === paymentRows.length - 1;
                     const salespersonFixedPayment = p.caps.lockRetailCustomer
                       && paymentMethods.length === 1
@@ -756,7 +753,7 @@ export function SalesEditableHeaderMetaV2(p: {
                     const amountInput = (
                       <div className={`sales-pay-amt sales-pay-amt--standalone${!amountDisplay.trim() ? ' is-empty' : ''}${p.busy ? ' is-disabled' : ''}`}>
                         <span className="sales-pay-prefix" aria-hidden="true">{isReturn ? '实退 ¥' : '实收 ¥'}</span>
-                        <input type="text" inputMode="decimal" aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`} className="sales-pay-amt-input sales-pay-amt-input--strong" placeholder={isReturn ? '请填实退' : '请填实收'} disabled={p.busy} value={amountDisplay} onFocus={e => e.currentTarget.select()} onChange={e => { p.onClearFieldError('settlement'); m.updateSignedSettlement(payment?.key ?? null, e.target.value); }} />
+                        <input type="text" inputMode="decimal" aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`} className={`sales-pay-amt-input sales-pay-amt-input--strong${amountDisplay.startsWith('-') ? ' is-negative' : ''}`} placeholder={isReturn ? '请填实退' : '请填实收'} disabled={p.busy} value={amountDisplay} onFocus={e => e.currentTarget.select()} onChange={e => { p.onClearFieldError('settlement'); m.updateSignedSettlement(payment?.key ?? null, e.target.value); }} />
                       </div>
                     );
 

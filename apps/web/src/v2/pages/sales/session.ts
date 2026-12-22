@@ -52,6 +52,7 @@ import {
   isExplicitZeroSettlementRow,
   isNonRetailCustomer,
   normalizeSalesQtyInput,
+  normalizeSalesSettlementInput,
   parseTolerantYuanToMinor,
   parseYuanToMinor,
   resolveSalesRowPriceDisplay,
@@ -1143,10 +1144,8 @@ export class V2SalesMatrixSession {
     if (this.#state.disposed) return false;
     this.#touchedDefaults.add('settlement');
     this.#manualSettlementTouched = true;
-    const neg = raw.startsWith('-');
-    const val = neg ? raw.slice(1) : raw;
-    const direction: 'RECEIVE' | 'REFUND' = neg ? 'REFUND' : 'RECEIVE';
     const draft = this.#state.draft;
+    const { direction, amount: val } = normalizeSalesSettlementInput(raw, draft.businessType);
     if (key === null) {
       const nextKey = `local-settlement-${++this.#nextSettlement}`;
       this.#manualSettlementKeys.add(nextKey);

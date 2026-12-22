@@ -306,7 +306,7 @@ export function validateSalesMatrixDraftForSave(
   const allSettlementsEmpty = draft.settlements.length === 0 || draft.settlements.every(s => !s.method && !s.account && s.amount.trim() === '');
   const isZeroNet = money !== null && money.netDueMinor === 0n;
   const hasSettlementErr = draft.settlements.some(s => {
-    if (!s.method && !s.account && s.amount.trim() === '' && s.direction === 'RECEIVE') return false;
+    if (!s.method && !s.account && s.amount.trim() === '' && (s.direction === 'RECEIVE' || draft.businessType === 'RETURN')) return false;
     if (isZeroNet && s.amount.trim() === '') return false;
     if (isExplicitZeroSettlementRow(s)) return requiresSalespersonPayment;
     return !s.method || !s.account || parseYuanToMinor(s.amount) === null;

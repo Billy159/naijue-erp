@@ -134,6 +134,7 @@
 .sales-pay-currency { font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); user-select: none; flex-shrink: 0; }
 .sales-pay-prefix { font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-semibold); color: var(--nj-color-primary); user-select: none; white-space: nowrap; flex-shrink: 0; }
 .sales-pay-amt-input { width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--nj-color-text); font-size: var(--nj-font-size-body); font-family: inherit; font-variant-numeric: tabular-nums; text-align: right; outline: none; }
+.sales-pay-amt-input.is-negative { color: var(--nj-color-error-text); }
 .sales-pay-amt-input--strong { font-weight: var(--nj-font-weight-bold); }
 .sales-pay-amt-input--strong::placeholder { color: var(--nj-color-primary-hover); font-weight: var(--nj-font-weight-medium); }
 .sales-pay-amt-input::placeholder { color: var(--nj-color-text-muted); }
