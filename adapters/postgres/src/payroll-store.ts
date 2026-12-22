@@ -202,11 +202,16 @@ export class PostgresPayrollStore implements PayrollStorePort {
               if (Number(rKey) < 2) continue;
               const row = cd[rKey];
               if (!row) continue;
-              for (const cKey of clearCols) {
+              for (const cKey of Object.keys(row)) {
                 const cell = row[cKey];
                 if (!cell) continue;
-                if (cell.f) cell.v = "";
-                else delete row[cKey];
+                if (clearCols.has(cKey)) {
+                  if (cell.f) cell.v = "";
+                  else delete row[cKey];
+                } else if (cell.f) {
+                  // 清空所有公式格的旧月缓存值，让前端立刻按清空后的新月数字重算
+                  cell.v = "";
+                }
               }
             }
           }
@@ -280,6 +285,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
       return {
         store,
         sheet,
+        isNewStore: !sheet.id && (!sheet.workbook_json || Object.keys(sheet.workbook_json as object).length === 0),
         yoyAnomalies,
         salesCheck: { startDate, endDate, erpSalesMinor, tableSalesMinor, diffMinor: tableSalesMinor - erpSalesMinor },
         questions,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Drawer, Input, Message, Modal, Table, Tabs } from '@arco-design/web-react';
+import { Drawer, Input, Message, Modal, Table, Tabs } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
-import { UiButton } from '../../ui/index.ts';
+import { UiButton, UiCellLink } from '../../ui/index.ts';
 import { FinanceKpiStrip } from './finance-v2-shared.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { inferWarehouseCity, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
@@ -240,10 +240,8 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
             fixed: 'right' as const,
             render: (_, r) => {
               const x = r as SplitRow;
-              return (
-                <Button
-                  size="mini"
-                  disabled={!UUID_RE.test(x.employeeId)}
+              return UUID_RE.test(x.employeeId) ? (
+                <UiCellLink
                   onClick={() => {
                     setEditRow(x);
                     setPub6385(String(x.public6385Minor / 100));
@@ -252,7 +250,9 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
                   }}
                 >
                   调整对公
-                </Button>
+                </UiCellLink>
+              ) : (
+                <span style={{ color: 'var(--nj-color-text-muted)' }}>—</span>
               );
             },
           },

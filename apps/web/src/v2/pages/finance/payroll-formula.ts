@@ -387,3 +387,17 @@ export function shiftFormulaRow(formula: string, fromRow1Based: number, toRow1Ba
     return m;
   });
 }
+
+/** Shift column references in a formula when inserting (+1) or deleting (-1) a column at `atColIdx` (0-based). */
+export function shiftFormulaCol(formula: string, atColIdx: number, delta: 1 | -1): string {
+  return formula.replace(/(?<![A-Za-z0-9_!])(\$?)([A-Z]{1,3})(\$?\d+)(?![A-Za-z0-9_(])/g, (m, absCol, letters, rowPart) => {
+    const ci = letterToColIndex(letters);
+    if (delta === 1 && ci >= atColIdx) {
+      return `${absCol}${colIndexToLetter(ci + 1)}${rowPart}`;
+    }
+    if (delta === -1 && ci > atColIdx) {
+      return `${absCol}${colIndexToLetter(ci - 1)}${rowPart}`;
+    }
+    return m;
+  });
+}

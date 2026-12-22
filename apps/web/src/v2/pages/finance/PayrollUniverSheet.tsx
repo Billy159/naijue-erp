@@ -13,6 +13,7 @@ import {
   colIndexToLetter,
   parseCellRef,
   recalculateMatrix,
+  shiftFormulaCol,
   shiftFormulaRow,
   toCellRef,
   type CellMatrix,
@@ -241,6 +242,16 @@ function formatCompactHeader(raw: string): { short: string; full: string } {
   return { short: s || full, full };
 }
 
+function groupAccentClass(title: string): string {
+  if (title.includes('实发') || title.includes('实付')) return 'grp-net';
+  if (title.includes('基础') || title.includes('薪资')) return 'grp-base';
+  if (title.includes('社保')) return 'grp-social';
+  if (title.includes('销售')) return 'grp-sales';
+  if (title.includes('考核') || title.includes('提成') || title.includes('计时')) return 'grp-comm';
+  if (title.includes('加班') || title.includes('报销') || title.includes('其他')) return 'grp-other';
+  return '';
+}
+
 function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse') {
   const base =
     workbookJson && typeof workbookJson === 'object' && Object.keys(workbookJson as object).length > 0
@@ -259,16 +270,23 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
   ({ workbookJson, readOnly = false, kind = 'mall', questions = [], yoyAnomalies = [], onCellSelected, onAddQuestion, onResolveQuestion }, ref) => {
     const parsed = useMemo(() => parseInitialWorkbook(workbookJson, kind), [workbookJson, kind]);
     const [matrix, setMatrix] = useState<CellMatrix>(parsed.matrix);
+    const [merges, setMerges] = useState<MergeRange[]>(parsed.merges);
     const [, setUndoStack] = useState<CellMatrix[]>([]);
     const [, setRedoStack] = useState<CellMatrix[]>([]);
     const [anchor, setAnchor] = useState<{ r: number; c: number }>({ r: 2, c: 0 });
     const [focus, setFocus] = useState<{ r: number; c: number }>({ r: 2, c: 0 });
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState('');
+    const [hideEmptyCols, setHideEmptyCols] = useState(true);
     const [hoverQ, setHoverQ] = useState<{ q: SheetQuestionItem; rowLabel: string; colLabel: string; x: number; y: number } | null>(null);
     const [qPop, setQPop] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
     const [qDraft, setQDraft] = useState('');
     const [qResDraft, setQResDraft] = useState('');
+    const [ctxMenu, setCtxMenu] = useState<
+      | { kind: 'row'; r: number; x: number; y: number }
+      | { kind: 'col'; c: number; x: number; y: number; renaming?: boolean; nameDraft?: string }
+      | null
+    >(null);
     const dragRowRef = useRef<number | null>(null);
     const [dragOverRow, setDragOverRow] = useState<number | null>(null);
     const hoverTimerRef = useRef<number | null>(null);
@@ -279,6 +297,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
 
     useEffect(() => {
       setMatrix(parsed.matrix);
+      setMerges(parsed.merges);
       setUndoStack([]);
       setRedoStack([]);
       setAnchor({ r: 2, c: 0 });
@@ -286,6 +305,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       setEditing(false);
       setDraft('');
       setQPop(null);
+      setCtxMenu(null);
     }, [parsed]);
 
     const selectedRefCb = useRef(onCellSelected);
@@ -328,37 +348,51 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       return { bodyRows: rowsList, totalRowIdx: foundTotal, rowCount: totalRows, colCount: maxC + 1, netColIdx: netC };
     }, [matrix]);
 
-    // 保留所有有效列（仅过滤既无表头又无数据的纯占位空列）
-    const visibleCols = useMemo(() => {
+    // 默认折叠当月全空的可选列，点「展开全列」随时一键展开；底层公式和导出完全保留
+    const { visibleCols, hiddenColCount } = useMemo(() => {
       const r0 = matrix['0'] ?? {};
       const r1 = matrix['1'] ?? {};
-      const kept: number[] = [];
+      const CORE_RE = /(姓名|营业员|月份|天数|底薪|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|实发|实付|总工时|时薪|计时)/;
+      const validCols: number[] = [];
       for (let c = 0; c < colCount; c++) {
         const hasHdr = Boolean(String(r0[String(c)]?.v ?? '').trim() || String(r1[String(c)]?.v ?? '').trim());
         let hasData = false;
-        if (!hasHdr) {
-          for (const r of bodyRows) {
-            if (r < 2) continue;
-            const v = matrix[String(r)]?.[String(c)]?.v;
-            if (v !== undefined && v !== null && v !== '' && Number(v) !== 0) { hasData = true; break; }
-          }
+        for (const r of bodyRows) {
+          if (r < 2) continue;
+          const v = matrix[String(r)]?.[String(c)]?.v;
+          if (v !== undefined && v !== null && v !== '' && Number(v) !== 0) { hasData = true; break; }
         }
-        if (c === 0 || c === netColIdx || hasHdr || hasData) kept.push(c);
+        if (c === 0 || c === netColIdx || hasHdr || hasData) validCols.push(c);
       }
-      return kept;
-    }, [colCount, matrix, bodyRows, netColIdx]);
+      if (!hideEmptyCols || validCols.length <= 10) {
+        return { visibleCols: validCols, hiddenColCount: 0 };
+      }
+      const kept: number[] = [];
+      for (const c of validCols) {
+        const label = `${String(r0[String(c)]?.v ?? '')} ${String(r1[String(c)]?.v ?? '')}`.trim();
+        let hasData = false;
+        for (const r of bodyRows) {
+          if (r < 2) continue;
+          const v = matrix[String(r)]?.[String(c)]?.v;
+          if (v !== undefined && v !== null && v !== '' && Number(v) !== 0) { hasData = true; break; }
+        }
+        if (c === 0 || c === netColIdx || hasData || CORE_RE.test(label)) kept.push(c);
+      }
+      return { visibleCols: kept, hiddenColCount: validCols.length - kept.length };
+    }, [colCount, hideEmptyCols, matrix, bodyRows, netColIdx]);
 
     const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
 
-    const { mergeStart, mergeCovered } = useMemo(() => {
+    const { mergeStart, mergeCovered, groupStarts } = useMemo(() => {
       const start = new Map<string, { rowSpan: number; colSpan: number }>();
       const covered = new Set<string>();
-      for (const m of parsed.merges) {
+      const gStarts = new Set<number>();
+      for (const m of merges) {
         if (m.startRow === 0 && m.endRow === 0) {
-          // 按当前可见列重新计算一级模块横向合并，避免隐藏空列后错位
           const visInGroup = visibleCols.filter(c => c >= m.startColumn && c <= m.endColumn);
           if (visInGroup.length === 0) continue;
           const firstC = visInGroup[0]!;
+          gStarts.add(firstC);
           start.set(`0:${firstC}`, { rowSpan: 1, colSpan: visInGroup.length });
           for (let i = 1; i < visInGroup.length; i++) covered.add(`0:${visInGroup[i]!}`);
           continue;
@@ -373,7 +407,6 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           }
         }
       }
-      // 单层列（第 1 行有标题、第 2 行为空且未横向合并）自动上下合并居中
       const r0 = matrix['0'] ?? {};
       const r1 = matrix['1'] ?? {};
       for (const c of visibleCols) {
@@ -387,8 +420,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           covered.add(k1);
         }
       }
-      return { mergeStart: start, mergeCovered: covered };
-    }, [parsed.merges, matrix, visibleCols]);
+      return { mergeStart: start, mergeCovered: covered, groupStarts: gStarts };
+    }, [merges, matrix, visibleCols]);
 
     const openQuestionByRef = useMemo(() => {
       const map = new Map<string, SheetQuestionItem>();
@@ -463,7 +496,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               rowCount,
               columnCount: colCount,
               cellData: finalMatrix,
-              mergeData: parsed.merges,
+              mergeData: merges,
             },
           },
         };
@@ -472,6 +505,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       focusCell(cellRefStr: string) {
         const pt = parseCellRef(cellRefStr);
         if (!pt) return;
+        if (!visibleSet.has(pt.col)) setHideEmptyCols(false);
         setAnchor({ r: pt.row, c: pt.col });
         setFocus({ r: pt.row, c: pt.col });
         requestAnimationFrame(() => {
@@ -480,7 +514,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           gridWrapRef.current?.focus({ preventScroll: true });
         });
       },
-    }), [matrix, parsed, rowCount, colCount, kind]);
+    }), [matrix, merges, parsed, rowCount, colCount, kind, visibleSet]);
 
     // Row actions: add / delete / move up / move down
     const addEmployeeRow = () => {
@@ -528,6 +562,105 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       pushMatrix(next);
       setAnchor({ r: insertAt, c: 0 });
       setFocus({ r: insertAt, c: 0 });
+    };
+
+    const insertRowAt = (insertAt: number) => {
+      if (readOnly || insertAt < 2) return;
+      const next: CellMatrix = {};
+      for (const [rk, row] of Object.entries(matrix)) {
+        const rn = Number(rk);
+        const dest = rn >= insertAt ? rn + 1 : rn;
+        next[String(dest)] = {};
+        for (const [ck, cell] of Object.entries(row)) {
+          const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
+          if (copied.f && rn >= insertAt) {
+            copied.f = shiftFormulaRow(copied.f, rn + 1, dest + 1);
+          }
+          next[String(dest)]![ck] = copied;
+        }
+      }
+      const tplRowIdx = insertAt - 1 >= 2 ? insertAt - 1 : 2;
+      const newRow: Record<string, SheetCell> = {};
+      if (matrix[String(tplRowIdx)]) {
+        for (const [ck, cell] of Object.entries(matrix[String(tplRowIdx)]!)) {
+          if (cell.f) {
+            newRow[ck] = { f: shiftFormulaRow(cell.f, tplRowIdx + 1, insertAt + 1), v: '', ...(cell.s ? { s: { ...cell.s } } : {}) };
+          } else if (cell.s) {
+            newRow[ck] = { v: '', s: { ...cell.s } };
+          }
+        }
+      }
+      next[String(insertAt)] = newRow;
+      pushMatrix(next);
+      setAnchor({ r: insertAt, c: 0 });
+      setFocus({ r: insertAt, c: 0 });
+    };
+
+    const insertColAt = (atCol: number, label = '新增列') => {
+      if (readOnly || atCol <= 0) return;
+      const next: CellMatrix = {};
+      for (const [rk, row] of Object.entries(matrix)) {
+        const outRow: Record<string, SheetCell> = {};
+        for (const [ck, cell] of Object.entries(row)) {
+          const ci = Number(ck);
+          const destC = ci >= atCol ? ci + 1 : ci;
+          const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
+          if (copied.f) copied.f = shiftFormulaCol(copied.f, atCol, 1);
+          outRow[String(destC)] = copied;
+        }
+        next[rk] = outRow;
+      }
+      if (!next['0']) next['0'] = {};
+      if (!next['1']) next['1'] = {};
+      next['0'][String(atCol)] = { v: '其他费用', s: { bl: 1 } };
+      next['1'][String(atCol)] = { v: label, s: { bl: 1 } };
+      setMerges(prev =>
+        prev.map(m => {
+          if (m.endColumn < atCol) return m;
+          if (m.startColumn >= atCol) return { ...m, startColumn: m.startColumn + 1, endColumn: m.endColumn + 1 };
+          return { ...m, endColumn: m.endColumn + 1 };
+        }),
+      );
+      setHideEmptyCols(false);
+      pushMatrix(next);
+    };
+
+    const deleteColAt = (atCol: number) => {
+      if (readOnly || atCol <= 0 || atCol === netColIdx) return;
+      const next: CellMatrix = {};
+      for (const [rk, row] of Object.entries(matrix)) {
+        const outRow: Record<string, SheetCell> = {};
+        for (const [ck, cell] of Object.entries(row)) {
+          const ci = Number(ck);
+          if (ci === atCol) continue;
+          const destC = ci > atCol ? ci - 1 : ci;
+          const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
+          if (copied.f) copied.f = shiftFormulaCol(copied.f, atCol, -1);
+          outRow[String(destC)] = copied;
+        }
+        next[rk] = outRow;
+      }
+      setMerges(prev =>
+        prev
+          .map(m => {
+            if (m.endColumn < atCol) return m;
+            if (m.startColumn > atCol) return { ...m, startColumn: m.startColumn - 1, endColumn: m.endColumn - 1 };
+            return { ...m, endColumn: m.endColumn - 1 };
+          })
+          .filter(m => m.endColumn >= m.startColumn),
+      );
+      pushMatrix(next);
+    };
+
+    const renameColAt = (atCol: number, newName: string) => {
+      const trimmed = newName.trim();
+      if (!trimmed) return;
+      const next = cloneMatrix(matrix);
+      const hasR1 = Boolean(String(next['1']?.[String(atCol)]?.v ?? '').trim());
+      const targetRow = hasR1 ? '1' : '0';
+      if (!next[targetRow]) next[targetRow] = {};
+      next[targetRow]![String(atCol)] = { ...(next[targetRow]![String(atCol)] ?? {}), v: trimmed };
+      pushMatrix(next);
     };
 
     const deleteRowAt = (target: number) => {
@@ -788,13 +921,12 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const key = `${r}:${c}`;
         if (mergeCovered.has(key)) continue;
         const span = mergeStart.get(key);
-        // 若一级表头被隐藏首列，从该组原始首列读取标题文字和底色
+        // 若一级表头被隐藏首列，从该组原始首列读取标题文字
         let cell = row[String(c)];
         if (r === 0 && (!cell || !cell.v)) {
-          const grp = parsed.merges.find(m => m.startRow === 0 && m.endRow === 0 && c >= m.startColumn && c <= m.endColumn);
+          const grp = merges.find(m => m.startRow === 0 && m.endRow === 0 && c >= m.startColumn && c <= m.endColumn);
           if (grp) cell = row[String(grp.startColumn)] ?? cell;
         }
-        const bg = cell?.s?.bg?.rgb;
         const bold = cell?.s?.bl === 1 || isTotalRow;
         const isNet = c === netColIdx;
         const isActive = anchor.r === r && anchor.c === c;
@@ -810,8 +942,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const isNeg = !isHeader && Number.isFinite(numVal) && numVal < 0;
         const isFormula = !isHeader && Boolean(cell?.f);
         const TagName = isHeader ? 'th' : 'td';
+        const grpAccent = r === 0 ? groupAccentClass(String(cell?.v ?? '')) : '';
+        const isGrpSep = groupStarts.has(c) && c > 0;
         const cellTitle = isHeader
-          ? (headerFmt!.full && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined)
+          ? (headerFmt!.full && headerFmt!.full !== headerFmt!.short ? `${headerFmt!.full}（右键可插入/重命名/删除列）` : '右键可插入/重命名/删除列')
           : (cell?.f ? `${displayText}  (${cell.f})` : undefined);
         const needsExpand = draft.startsWith('=') || draft.length > 8;
         const isNearRight = visibleCols.indexOf(c) >= visibleCols.length - 3;
@@ -823,7 +957,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             rowSpan={span?.rowSpan}
             colSpan={span?.colSpan}
             title={cellTitle}
-            onMouseDown={e => handleCellMouseDown(r, c, e)}
+            onMouseDown={e => {
+              setCtxMenu(null);
+              handleCellMouseDown(r, c, e);
+            }}
             onMouseEnter={e => {
               handleCellMouseEnter(r, c);
               if (qItem && !editing) {
@@ -846,9 +983,15 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             }}
             onDoubleClick={() => startEdit(r, c)}
             onContextMenu={e => {
-              if (readOnly || isHeader) return;
+              if (readOnly) return;
               e.preventDefault();
               setHoverQ(null);
+              if (isHeader) {
+                setQPop(null);
+                setCtxMenu({ kind: 'col', c, x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 180) });
+                return;
+              }
+              setCtxMenu(null);
               setAnchor({ r, c });
               setFocus({ r, c });
               setQDraft('');
@@ -858,6 +1001,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             className={[
               c === 0 ? 'is-sticky-left' : '',
               isNet ? 'is-sticky-right is-net-col' : '',
+              grpAccent,
+              isGrpSep ? 'is-grp-sep' : '',
               !isHeader && (typeof cell?.v === 'number' || isFormula) ? 'is-num' : '',
               isFormula ? 'is-formula' : '',
               isNeg ? 'is-neg' : '',
@@ -866,10 +1011,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               qItem ? 'has-question' : '',
               isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
             ].filter(Boolean).join(' ')}
-            style={{
-              ...(bg ? { backgroundColor: bg } : {}),
-              ...(bold ? { fontWeight: 600 } : {}),
-            }}
+            style={bold ? { fontWeight: 600 } : undefined}
           >
             {isCellEditing ? (
               <>
@@ -946,9 +1088,9 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         >
           <th
             className={`payroll-row-num ${anchor.r === r || rowSelected ? 'is-row-active' : ''}`}
-            title={canDragRow ? '拖动排序 · 点击选整行' : '点击选整行'}
+            title={canDragRow ? '按住拖动排序 · 点击选整行 · 右键插行/删行' : ''}
             onMouseDown={e => {
-              if ((e.target as HTMLElement).closest('.payroll-row-del')) return;
+              setCtxMenu(null);
               if (editing) commitDraft(draft, anchor.r, anchor.c);
               if (e.shiftKey) {
                 setFocus({ r, c: colCount - 1 });
@@ -958,25 +1100,14 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               }
               gridWrapRef.current?.focus({ preventScroll: true });
             }}
+            onContextMenu={e => {
+              if (!canDragRow) return;
+              e.preventDefault();
+              setQPop(null);
+              setCtxMenu({ kind: 'row', r, x: Math.min(e.clientX, window.innerWidth - 180), y: Math.min(e.clientY, window.innerHeight - 150) });
+            }}
           >
-            {canDragRow ? (
-              <span className="payroll-row-ctrl">
-                <span className="payroll-drag-grip" aria-hidden="true">⋮⋮</span>
-                <button
-                  type="button"
-                  className="payroll-row-del"
-                  title="删除该行"
-                  onClick={e => {
-                    e.stopPropagation();
-                    deleteRowAt(r);
-                  }}
-                >
-                  ×
-                </button>
-              </span>
-            ) : (
-              isHeader ? '' : ''
-            )}
+            {canDragRow ? <span className="payroll-drag-grip" aria-hidden="true">⋮⋮</span> : ''}
           </th>
           {cells}
         </tr>
@@ -1021,6 +1152,11 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               style={{ flex: 1, minWidth: 160 }}
             />
             <div className="payroll-row-ops">
+              {colCount > 10 && (
+                <UiButton type="default" onClick={() => setHideEmptyCols(v => !v)}>
+                  {hideEmptyCols ? `展开全列${hiddenColCount > 0 ? ` (+${hiddenColCount})` : ''}` : '收起空列'}
+                </UiButton>
+              )}
               <UiButton type="default" onClick={addEmployeeRow}>+ 添加员工</UiButton>
             </div>
           </div>
@@ -1032,6 +1168,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           tabIndex={0}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
+          onClick={() => { if (ctxMenu) setCtxMenu(null); }}
           aria-label="工资电子表格"
         >
           <table className="payroll-grid-table">
@@ -1041,6 +1178,56 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             )}
           </table>
         </div>
+
+        {ctxMenu && (
+          <div className="payroll-ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onClick={e => e.stopPropagation()}>
+            {ctxMenu.kind === 'row' ? (
+              <>
+                <button type="button" onClick={() => { insertRowAt(ctxMenu.r); setCtxMenu(null); }}>在上方插入一行</button>
+                <button type="button" onClick={() => { insertRowAt(ctxMenu.r + 1); setCtxMenu(null); }}>在下方插入一行</button>
+                <div className="payroll-ctx-sep" />
+                <button type="button" className="is-danger" onClick={() => { deleteRowAt(ctxMenu.r); setCtxMenu(null); }}>删除该行</button>
+              </>
+            ) : ctxMenu.renaming ? (
+              <div style={{ padding: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <Input
+                  size="small"
+                  autoFocus
+                  value={ctxMenu.nameDraft ?? ''}
+                  onChange={v => setCtxMenu(prev => (prev && prev.kind === 'col' ? { ...prev, nameDraft: v } : prev))}
+                  onPressEnter={() => {
+                    renameColAt(ctxMenu.c, ctxMenu.nameDraft ?? '');
+                    setCtxMenu(null);
+                  }}
+                />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                  <Button size="mini" onClick={() => setCtxMenu(null)}>取消</Button>
+                  <Button size="mini" type="primary" onClick={() => { renameColAt(ctxMenu.c, ctxMenu.nameDraft ?? ''); setCtxMenu(null); }}>确定</Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {ctxMenu.c > 0 && <button type="button" onClick={() => { insertColAt(ctxMenu.c, '新增项'); setCtxMenu(null); }}>在左侧插入一列</button>}
+                <button type="button" onClick={() => { insertColAt(ctxMenu.c + 1, '新增项'); setCtxMenu(null); }}>在右侧插入一列</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cur = String(matrix['1']?.[String(ctxMenu.c)]?.v ?? matrix['0']?.[String(ctxMenu.c)]?.v ?? '');
+                    setCtxMenu({ ...ctxMenu, renaming: true, nameDraft: cur });
+                  }}
+                >
+                  重命名此列
+                </button>
+                {ctxMenu.c > 0 && ctxMenu.c !== netColIdx && (
+                  <>
+                    <div className="payroll-ctx-sep" />
+                    <button type="button" className="is-danger" onClick={() => { deleteColAt(ctxMenu.c); setCtxMenu(null); }}>删除此列</button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         {hoverQ && !qPop && (
           <div

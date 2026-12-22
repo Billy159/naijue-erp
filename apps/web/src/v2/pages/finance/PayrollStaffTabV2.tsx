@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Drawer, Input, Message, Modal, Select, Switch, Table } from '@arco-design/web-react';
+import { Drawer, Input, Message, Modal, Select, Switch, Table } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
-import { UiButton } from '../../ui/index.ts';
+import { UiButton, UiCellLink } from '../../ui/index.ts';
 
 interface EmployeeRow {
   id?: string;
@@ -170,9 +170,9 @@ export function PayrollStaffTabV2({
             title: '操作',
             width: 148,
             render: (_, r) => (
-              <div style={{ display: 'flex', gap: 6 }}>
-                <Button size="mini" onClick={() => setEditing({ ...(r as EmployeeRow) })}>编辑</Button>
-                <Button size="mini" onClick={() => void openHistory(r as EmployeeRow)}>历史工资</Button>
+              <div style={{ display: 'flex', gap: 12 }}>
+                <UiCellLink onClick={() => setEditing({ ...(r as EmployeeRow) })}>编辑</UiCellLink>
+                <UiCellLink onClick={() => void openHistory(r as EmployeeRow)}>历史工资</UiCellLink>
               </div>
             ),
           },
