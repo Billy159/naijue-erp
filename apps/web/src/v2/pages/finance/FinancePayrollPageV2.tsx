@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, DatePicker, Drawer, Input, Message, Modal, Select, Table, Tabs, Tag } from '@arco-design/web-react';
+import { Button, DatePicker, Drawer, Dropdown, Input, Menu, Message, Modal, Select, Table, Tag } from '@arco-design/web-react';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
 import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle } from './PayrollUniverSheet.tsx';
@@ -110,6 +110,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const [version, setVersion] = useState(0);
   const [sheetData, setSheetData] = useState<SheetRes>({});
   const [tab, setTab] = useState('sheet');
+  const [railSearch, setRailSearch] = useState('');
   const [cellRef, setCellRef] = useState('A1');
 
   // 历史对照抽屉
@@ -308,10 +309,21 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const currentWh = boot.warehouse?.find(x => x.id === selectedId);
   const sc = sheetData.salesCheck;
 
+  const railQ = railSearch.trim().toLowerCase();
+  const filteredOpenStores = useMemo(
+    () => (railQ ? openStores.filter(s => s.name.toLowerCase().includes(railQ)) : openStores),
+    [openStores, railQ],
+  );
+  const filteredActiveWh = useMemo(
+    () => (railQ ? activeWh.filter(w => w.name.toLowerCase().includes(railQ)) : activeWh),
+    [activeWh, railQ],
+  );
+  const openQuestionCount = (sheetData.questions ?? []).filter(q => q.status === 'OPEN').length;
+
   return (
     <main className="payroll-page">
-      <header className="payroll-head">
-        <div className="payroll-head-left">
+      <header className="payroll-topbar">
+        <div className="payroll-topbar-left">
           <h1>工资管理</h1>
           <div className="fin-v2-period-stepper">
             <button type="button" className="fin-v2-step-btn fin-v2-step-btn--prev" onClick={() => { userPickedMonthRef.current = true; setMonth(m => shiftMonth(m, -1)); }}>‹</button>
@@ -325,130 +337,154 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   setMonth(v);
                 }
               }}
-              style={{ width: 128 }}
+              style={{ width: 118 }}
             />
             <button type="button" className="fin-v2-step-btn fin-v2-step-btn--next" onClick={() => { userPickedMonthRef.current = true; setMonth(m => shiftMonth(m, 1)); }}>›</button>
           </div>
+          <nav className="payroll-seg-tabs" aria-label="工资管理视图">
+            {([['sheet', '算工资'], ['summary', '汇总发薪'], ['staff', '员工管理']] as const).map(([k, lbl]) => (
+              <button key={k} type="button" className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)}>
+                {lbl}
+              </button>
+            ))}
+          </nav>
         </div>
-        <Button onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>
-          导出原结构 Excel
-        </Button>
+
+        <div className="payroll-topbar-right">
+          {tab === 'sheet' && (
+            <>
+              {(sheetData.yoyAnomalies?.length ?? 0) > 0 && (
+                <Tag color="red">同比异常：{sheetData.yoyAnomalies!.map(a => `${a.employeeName}(${a.percent > 0 ? '+' : ''}${a.percent.toFixed(0)}%)`).join('、')}</Tag>
+              )}
+              <Button size="small" onClick={() => setQuestionOpen(true)}>
+                疑问{openQuestionCount > 0 ? ` (${openQuestionCount})` : ''}
+              </Button>
+              {isMall && <Button size="small" onClick={() => void loadHistory(shiftMonth(month, -1))}>历史对照</Button>}
+              <Dropdown
+                trigger="click"
+                droplist={
+                  <Menu>
+                    {isMall && <Menu.Item key="settings" onClick={openSettings}>门店工资设置</Menu.Item>}
+                    {isMall && <Menu.Item key="tpl" onClick={() => void saveSheet(true).catch(e => Message.error(String(e)))}>存为以后月份模板</Menu.Item>}
+                    <Menu.Item key="export" onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>导出原结构 Excel</Menu.Item>
+                  </Menu>
+                }
+              >
+                <Button size="small">更多 ▾</Button>
+              </Dropdown>
+              <Button size="small" type="primary" onClick={() => void saveSheet(false).catch(e => Message.error(String(e)))}>保存</Button>
+            </>
+          )}
+          {tab !== 'sheet' && (
+            <Button size="small" onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>
+              导出原结构 Excel
+            </Button>
+          )}
+        </div>
       </header>
 
-      <Tabs activeTab={tab} onChange={setTab}>
-        <Tabs.TabPane key="sheet" title="算工资">
-          <div className="payroll-layout">
-            <aside className="payroll-list">
-              <h3>在营门店 ({openStores.length})</h3>
-              {openStores.map(s => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={isMall && selectedId === s.id ? 'is-active' : ''}
-                  onClick={() => { setIsMall(true); setSelectedId(s.id); }}
-                >
-                  <span className="payroll-list-name" title={s.name}>{s.name}</span>
-                  <small className="payroll-list-meta">
-                    {(s.open_questions ?? 0) > 0 && <Tag color="orangered" size="small">{s.open_questions}</Tag>}
-                    <span>{Number(s.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(s.paid_minor)}` : '—'}</span>
-                  </small>
-                </button>
-              ))}
-              {closedStores.length > 0 && (
-                <details>
-                  <summary>已关闭门店 ({closedStores.length})</summary>
-                  {closedStores.map(s => (
-                    <button key={s.id} type="button" className={isMall && selectedId === s.id ? 'is-active' : ''} onClick={() => { setIsMall(true); setSelectedId(s.id); }}>
-                      <span>{s.name}</span>
-                    </button>
-                  ))}
-                </details>
-              )}
-              <h3>仓库 / 公司 ({activeWh.length})</h3>
-              {activeWh.map(w => (
-                <button
-                  key={w.id}
-                  type="button"
-                  className={!isMall && selectedId === w.id ? 'is-active' : ''}
-                  onClick={() => { setIsMall(false); setSelectedId(w.id); }}
-                >
-                  <span className="payroll-list-name" title={w.name}>
-                    {w.name}
-                    <em className="payroll-wh-kind">{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em>
-                  </span>
-                  <small className="payroll-list-meta">
-                    <span>{Number(w.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(w.paid_minor)}` : '—'}</span>
-                  </small>
-                </button>
-              ))}
-              {resignedWh.length > 0 && (
-                <details>
-                  <summary>已离职人员 ({resignedWh.length})</summary>
-                  {resignedWh.map(w => (
-                    <button
-                      key={w.id}
-                      type="button"
-                      className={!isMall && selectedId === w.id ? 'is-active' : ''}
-                      onClick={() => { setIsMall(false); setSelectedId(w.id); }}
-                    >
-                      <span className="payroll-list-name" title={w.name}>
-                        {w.name}
-                        <em className="payroll-wh-kind">{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em>
-                      </span>
-                    </button>
-                  ))}
-                </details>
-              )}
-            </aside>
+      {tab === 'sheet' && (
+        <div className="payroll-layout">
+          <aside className="payroll-list">
+            <Input
+              size="small"
+              allowClear
+              placeholder="搜门店 / 人员"
+              value={railSearch}
+              onChange={setRailSearch}
+              style={{ marginBottom: 6 }}
+            />
+            <h3>在营门店 ({filteredOpenStores.length})</h3>
+            {filteredOpenStores.map(s => (
+              <button
+                key={s.id}
+                type="button"
+                className={isMall && selectedId === s.id ? 'is-active' : ''}
+                onClick={() => { setIsMall(true); setSelectedId(s.id); }}
+              >
+                <span className="payroll-list-name" title={s.name}>{s.name}</span>
+                <small className="payroll-list-meta">
+                  {(s.open_questions ?? 0) > 0 && <Tag color="orangered" size="small">{s.open_questions}</Tag>}
+                  <span>{Number(s.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(s.paid_minor)}` : '—'}</span>
+                </small>
+              </button>
+            ))}
+            {closedStores.length > 0 && !railQ && (
+              <details>
+                <summary>已关闭门店 ({closedStores.length})</summary>
+                {closedStores.map(s => (
+                  <button key={s.id} type="button" className={isMall && selectedId === s.id ? 'is-active' : ''} onClick={() => { setIsMall(true); setSelectedId(s.id); }}>
+                    <span className="payroll-list-name" title={s.name}>{s.name}</span>
+                  </button>
+                ))}
+              </details>
+            )}
+            <h3>仓库 / 公司 ({filteredActiveWh.length})</h3>
+            {filteredActiveWh.map(w => (
+              <button
+                key={w.id}
+                type="button"
+                className={!isMall && selectedId === w.id ? 'is-active' : ''}
+                onClick={() => { setIsMall(false); setSelectedId(w.id); }}
+              >
+                <span className="payroll-list-name" title={w.name}>
+                  {w.name}
+                  <em className="payroll-wh-kind">{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em>
+                </span>
+                <small className="payroll-list-meta">
+                  <span>{Number(w.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(w.paid_minor)}` : '—'}</span>
+                </small>
+              </button>
+            ))}
+            {resignedWh.length > 0 && !railQ && (
+              <details>
+                <summary>已离职人员 ({resignedWh.length})</summary>
+                {resignedWh.map(w => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={!isMall && selectedId === w.id ? 'is-active' : ''}
+                    onClick={() => { setIsMall(false); setSelectedId(w.id); }}
+                  >
+                    <span className="payroll-list-name" title={w.name}>
+                      {w.name}
+                      <em className="payroll-wh-kind">{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em>
+                    </span>
+                  </button>
+                ))}
+              </details>
+            )}
+          </aside>
 
-            <section className="payroll-work">
-              <div className="payroll-toolbar">
-                <strong>{isMall ? (currentStore?.name ?? '请选择门店') : (currentWh?.name ?? '仓库人员')}</strong>
-                {isMall && <Button size="small" onClick={openSettings}>设置</Button>}
-                <Button size="small" type="primary" onClick={() => void saveSheet(false).catch(e => Message.error(String(e)))}>保存</Button>
-                {isMall && <Button size="small" onClick={() => void saveSheet(true).catch(e => Message.error(String(e)))}>存为模板</Button>}
-                <Button size="small" onClick={() => setQuestionOpen(true)}>
-                  疑问 ({(sheetData.questions ?? []).filter(q => q.status === 'OPEN').length})
-                </Button>
-                {isMall && <Button size="small" onClick={() => void loadHistory(shiftMonth(month, -1))}>历史对照</Button>}
-                {(sheetData.yoyAnomalies?.length ?? 0) > 0 && (
-                  <Tag color="red">同比异常：{sheetData.yoyAnomalies!.map(a => `${a.employeeName}(${a.percent > 0 ? '+' : ''}${a.percent.toFixed(0)}%)`).join('、')}</Tag>
-                )}
+          <section className="payroll-work">
+            <PayrollUniverSheet
+              ref={sheetRef}
+              workbookJson={workbook}
+              kind={isMall ? 'mall' : 'warehouse'}
+              questions={sheetData.questions}
+              yoyAnomalies={sheetData.yoyAnomalies}
+              onCellSelected={handleCellSelected}
+              onAddQuestion={addQuestionForCell}
+              onResolveQuestion={resolveQuestionById}
+            />
+
+            {isMall && sc && (
+              <div className="payroll-sales-check">
+                <span><strong>{currentStore?.name}</strong> · 销货单实销（{sc.startDate} ~ {sc.endDate}）：<strong>¥{fmtYuan(sc.erpSalesMinor)}</strong></span>
+                <span>本表实际销售：<strong>¥{fmtYuan(sc.tableSalesMinor)}</strong></span>
+                <span style={{ color: sc.diffMinor === 0 ? 'var(--nj-color-success-text)' : 'var(--nj-color-error-text)', fontWeight: 600 }}>
+                  {sc.diffMinor === 0 ? '✓ 全厅总额已对平' : `差额 ${sc.diffMinor > 0 ? '+' : ''}¥${fmtYuan(sc.diffMinor)}`}
+                </span>
+                <Button size="mini" onClick={() => void openSalesDetail()}>看销货明细</Button>
               </div>
+            )}
+          </section>
+        </div>
+      )}
 
-              <PayrollUniverSheet
-                ref={sheetRef}
-                workbookJson={workbook}
-                kind={isMall ? 'mall' : 'warehouse'}
-                questions={sheetData.questions}
-                yoyAnomalies={sheetData.yoyAnomalies}
-                onCellSelected={handleCellSelected}
-                onAddQuestion={addQuestionForCell}
-                onResolveQuestion={resolveQuestionById}
-              />
+      {tab === 'summary' && <PayrollSummaryTabV2 client={client} month={month} />}
 
-              {isMall && sc && (
-                <div className="payroll-sales-check">
-                  <span>销货单实销（{sc.startDate} ~ {sc.endDate}）：<strong>¥{fmtYuan(sc.erpSalesMinor)}</strong></span>
-                  <span>本表实际销售合计：<strong>¥{fmtYuan(sc.tableSalesMinor)}</strong></span>
-                  <span style={{ color: sc.diffMinor === 0 ? 'var(--nj-color-success-text)' : 'var(--nj-color-error-text)', fontWeight: 600 }}>
-                    {sc.diffMinor === 0 ? '✓ 全厅总额已对平' : `差额 ${sc.diffMinor > 0 ? '+' : ''}¥${fmtYuan(sc.diffMinor)}`}
-                  </span>
-                  <Button size="mini" onClick={() => void openSalesDetail()}>看销货明细</Button>
-                </div>
-              )}
-            </section>
-          </div>
-        </Tabs.TabPane>
-
-        <Tabs.TabPane key="summary" title="汇总发薪">
-          <PayrollSummaryTabV2 client={client} month={month} />
-        </Tabs.TabPane>
-
-        <Tabs.TabPane key="staff" title="员工管理">
-          <PayrollStaffTabV2 client={client} stores={boot.stores ?? []} />
-        </Tabs.TabPane>
-      </Tabs>
+      {tab === 'staff' && <PayrollStaffTabV2 client={client} stores={openStores} />}
 
       <Drawer title={`${currentStore?.name ?? ''} · 历史对照`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null} width="78%" unmountOnExit>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>

@@ -164,11 +164,11 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     <section className="payroll-summary">
       <div className="payroll-summary-bar">
         <div className="payroll-kpis">
-          <div><span>总应付</span><strong>¥{money(totals.payableMinor)}</strong></div>
-          <div><span>对公 6385</span><strong>¥{money(totals.public6385Minor)}</strong></div>
-          <div><span>对公 5733</span><strong>¥{money(totals.public5733Minor)}</strong></div>
-          <div><span>工行 4203</span><strong>¥{money(totals.private4203Minor)}</strong></div>
-          <div><span>其余对私(含8547/6877)</span><strong>¥{money(totals.otherPrivateCombinedMinor)}</strong></div>
+          <div><span>总应付 ({rows.length}人)</span><strong>¥{moneyInt(totals.payableMinor)}</strong></div>
+          <div><span>对公 6385</span><strong>¥{moneyInt(totals.public6385Minor)}</strong></div>
+          <div><span>对公 5733</span><strong>¥{moneyInt(totals.public5733Minor)}</strong></div>
+          <div><span>工行 4203</span><strong>¥{moneyInt(totals.private4203Minor)}</strong></div>
+          <div><span>其余对私</span><strong>¥{moneyInt(totals.otherPrivateCombinedMinor)}</strong></div>
         </div>
         <div className="payroll-summary-actions">
           <Input
@@ -210,16 +210,16 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
           </Table.Summary.Row>
         )}
         columns={[
-          { title: '门店', dataIndex: 'storeNamesSummary', width: 132 },
-          { title: '姓名', dataIndex: 'employeeName', width: 74 },
-          { title: '月份', width: 60, align: 'center' as const, render: () => shortYm },
-          { title: '应付工资', width: 84, align: 'right' as const, render: (_, r) => <strong>{moneyInt((r as SplitRow).payableMinor)}</strong> },
-          { title: '对公6385', width: 80, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).public6385Minor) },
-          { title: '对公5733', width: 80, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).public5733Minor) },
-          { title: '工行4203', width: 82, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).private4203Minor) },
+          { title: '门店', dataIndex: 'storeNamesSummary', width: 136 },
+          { title: '姓名', dataIndex: 'employeeName', width: 76 },
+          { title: '月份', width: 68, align: 'center' as const, render: () => shortYm },
+          { title: '应付工资', width: 92, align: 'right' as const, render: (_, r) => <strong>{moneyInt((r as SplitRow).payableMinor)}</strong> },
+          { title: '对公6385', width: 90, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).public6385Minor) },
+          { title: '对公5733', width: 90, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).public5733Minor) },
+          { title: '工行4203', width: 92, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).private4203Minor) },
           {
             title: '其余对私',
-            width: 80,
+            width: 90,
             align: 'right' as const,
             render: (_, r) => {
               const x = r as SplitRow;
@@ -227,10 +227,10 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
             },
           },
           { title: '付款账户', dataIndex: 'payAccountLabel', width: 112 },
-          { title: '备注（收款卡号）', dataIndex: 'bankRemark', width: 170 },
+          { title: '备注（收款卡号）', dataIndex: 'bankRemark', width: 190 },
           {
             title: '操作',
-            width: 82,
+            width: 84,
             fixed: 'right' as const,
             render: (_, r) => {
               const x = r as SplitRow;

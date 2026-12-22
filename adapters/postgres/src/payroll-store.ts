@@ -56,7 +56,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
         SELECT h.id, h.name, h.enabled
         FROM naijue_erp.hall h
         LEFT JOIN naijue_erp.warehouse w ON w.id = h.default_sales_warehouse_id
-        WHERE COALESCE(w.name LIKE '%总仓%' OR h.name LIKE '%总仓%' OR h.name LIKE '%多立方%', false) = false
+        WHERE COALESCE(w.name LIKE '%总仓%' OR h.name LIKE '%总仓%' OR h.name LIKE '%多立方%' OR h.name LIKE '%丁桥%', false) = false
       `)
     ).rows;
     for (const h of halls) {
@@ -180,9 +180,37 @@ export class PostgresPayrollStore implements PayrollStorePort {
             [storeId],
           )
         ).rows[0];
-        const tpl = store.default_template_json && Object.keys(store.default_template_json as object).length > 0
+        const rawTpl = store.default_template_json && Object.keys(store.default_template_json as object).length > 0
           ? store.default_template_json
           : (latest?.workbook_json ?? {});
+        // 新月份沿用模板时保留表头、员工姓名、底薪、社保与公式，清空上月销售/提成/加班/报销等浮动数值，避免旧月金额冒充本月
+        const tpl = structuredClone(rawTpl) as Record<string, any>;
+        const sheetsObj = tpl?.sheets;
+        if (sheetsObj && typeof sheetsObj === "object") {
+          const first = Object.values(sheetsObj)[0] as { cellData?: Record<string, Record<string, { v?: unknown; f?: string }>> } | undefined;
+          const cd = first?.cellData;
+          if (cd) {
+            const h0 = cd["0"] ?? {};
+            const h1 = cd["1"] ?? {};
+            const VARIABLE_COL_RE = /(销售|提成|超额|假日|高温|加班|报销|运费|裤|奖励|罚款|违纪|补扣|其他费用|其他款|做账|年休|满勤|全勤)/;
+            const clearCols = new Set<string>();
+            for (const cKey of new Set([...Object.keys(h0), ...Object.keys(h1)])) {
+              const lbl = `${String(h0[cKey]?.v ?? "")} ${String(h1[cKey]?.v ?? "")}`;
+              if (VARIABLE_COL_RE.test(lbl)) clearCols.add(cKey);
+            }
+            for (const rKey of Object.keys(cd)) {
+              if (Number(rKey) < 2) continue;
+              const row = cd[rKey];
+              if (!row) continue;
+              for (const cKey of clearCols) {
+                const cell = row[cKey];
+                if (!cell) continue;
+                if (cell.f) cell.v = "";
+                else delete row[cKey];
+              }
+            }
+          }
+        }
         sheet = {
           id: null,
           entity_type: "MALL_STORE",
@@ -672,7 +700,9 @@ export class PostgresPayrollStore implements PayrollStorePort {
 
   listEmployees(actor: ActorContext, filter: PayrollQuery) {
     return this.#run(actor, async q => {
-      const storeId = typeof filter.storeId === "string" && filter.storeId ? filter.storeId : null;
+      const storeId = typeof filter.storeId === "string" && filter.storeId && filter.storeId !== "__WAREHOUSE__" ? filter.storeId : null;
+      const warehouseOnly = filter.storeId === "__WAREHOUSE__";
+      const status = filter.status === "ACTIVE" || filter.status === "LEFT" ? filter.status : null;
       const kw = typeof filter.keyword === "string" && filter.keyword.trim() ? `%${filter.keyword.trim()}%` : null;
       return (
         await q(
@@ -680,9 +710,11 @@ export class PostgresPayrollStore implements PayrollStorePort {
            FROM naijue_erp.payroll_employee e
            LEFT JOIN naijue_erp.payroll_store_profile p ON p.id = e.current_store_id
            WHERE ($1::uuid IS NULL OR e.current_store_id = $1::uuid)
-             AND ($2::text IS NULL OR e.name ILIKE $2 OR COALESCE(p.name, '') ILIKE $2)
+             AND ($2::boolean = false OR e.kind IN ('WAREHOUSE_FULLTIME', 'WAREHOUSE_HOURLY'))
+             AND ($3::text IS NULL OR e.employment_status = $3)
+             AND ($4::text IS NULL OR e.name ILIKE $4 OR COALESCE(p.name, '') ILIKE $4)
            ORDER BY e.employment_status, e.sort_order, e.name`,
-          [storeId, kw],
+          [storeId, warehouseOnly, status, kw],
         )
       ).rows;
     });

@@ -547,15 +547,26 @@ function parseWarehouseWorkbook(filePath) {
       const hoursVal = Number(cols.get(14)?.val ?? 0);
       if (hoursVal > 40 && baseVal === 0) hourlyRows++;
       if (baseVal > 0) baseRows++;
+      // 纠正原表 XML 中 C8/C9 串列（当 C9 为空且 C8 实际是伙食补贴 32/天 或 10/天）及 C19/C21 实付偏移
+      const c8Num = numOrBlank(cols.get(8)?.val);
+      const c9Num = numOrBlank(cols.get(9)?.val);
+      const daysVal = Number.isFinite(Number(cols.get(4)?.val)) ? Number(cols.get(4)?.val) : null;
+      const c8LooksLikeMeal = c9Num === '' && c8Num !== '' && daysVal && (Math.abs(Number(c8Num) - daysVal * 32) <= 2 || Math.abs(Number(c8Num) - daysVal * 10) <= 2);
+      const actualHoliday = c8LooksLikeMeal ? '' : c8Num;
+      const actualMeal = c8LooksLikeMeal ? c8Num : c9Num;
+      const c19Raw = cols.get(19)?.val;
+      const c21Raw = cols.get(21)?.val;
+      const actualNetMinor = toMinor(c21Raw ?? c19Raw ?? cols.get(17)?.val);
+      const actualDeductOther = c21Raw !== undefined && c21Raw !== null && c21Raw !== '' ? numOrBlank(c19Raw) : '';
       // 同月若重复出现保留最新一条有效记录
       byYm.set(ym, {
         periodMonth: ym,
-        days: Number.isFinite(Number(cols.get(4)?.val)) ? Number(cols.get(4)?.val) : null,
+        days: daysVal,
         restDays: numOrBlank(cols.get(5)?.val),
         base: numOrBlank(cols.get(6)?.val),
         noRestBonus: numOrBlank(cols.get(7)?.val),
-        holidayBonus: numOrBlank(cols.get(8)?.val),
-        mealBonus: numOrBlank(cols.get(9)?.val),
+        holidayBonus: actualHoliday,
+        mealBonus: actualMeal,
         phoneBonus: numOrBlank(cols.get(10)?.val),
         socialBonus: numOrBlank(cols.get(11)?.val),
         otherBonus: numOrBlank(cols.get(12)?.val),
@@ -565,9 +576,9 @@ function parseWarehouseWorkbook(filePath) {
         otPay: numOrBlank(cols.get(16)?.val),
         grossPay: numOrBlank(cols.get(17)?.val),
         deductSocial: numOrBlank(cols.get(18)?.val),
-        deductOther: numOrBlank(cols.get(19)?.val),
+        deductOther: actualDeductOther,
         addOther: numOrBlank(cols.get(20)?.val),
-        netPayMinor: netMinor,
+        netPayMinor: actualNetMinor,
         remark: normalizeSpace(cols.get(22)?.val),
         rowNum: rIdx,
       });
@@ -709,12 +720,14 @@ const STORE_ALIAS_TO_CANONICAL = {
   '普陀天地ST': '舟山普陀天地ST',
   '金华银泰仓ST': '金华银泰ST',
   '金华之心': '金华之心AMJ',
-  '丁桥店': '杭州丁桥店XM',
+  '丁桥店': '丁桥店(已闭店)',
   '临海银泰': '台州临海银泰ST',
   '温岭银泰': '温岭银泰ST',
   '江阴国购': '江阴国购ST',
   '六安百大ST': '六安百大解放路ST',
   '宜兴八佰伴': '宜兴八佰伴ST',
+  '义乌银泰': '义乌银泰ST',
+  '宁海大厦斯ST': '宁海大厦ST',
 };
 
 if (sqlOutPath) {
@@ -1005,10 +1018,86 @@ if (sqlOutPath) {
     }
   }
 
+  // 2.6 解析「工资表打印模板」2026-10 口径：补齐新店员工/陈秀华/周春娣8547/陈选娅4000/义乌14678/在职当前门店
+  const rawMallSheets = parseXlsx(mallPath);
+  const printTpl = rawMallSheets.find(s => s.name.includes('打印模板'));
+  const oct26PrintMetaByEmp = new Map();
+  if (printTpl) {
+    for (const [r, cols] of [...printTpl.rows.entries()].sort((a, b) => a[0] - b[0])) {
+      if (r < 3) continue;
+      const rawStore = normalizeSpace(cols.get(1)?.val);
+      const empName = normalizeSpace(cols.get(2)?.val);
+      if (!empName || empName === '合计' || rawStore.includes('小计') || rawStore.includes('合计')) continue;
+      const canonStore = STORE_ALIAS_TO_CANONICAL[rawStore] ?? rawStore;
+      const cardStr = normalizeSpace(cols.get(9)?.val);
+      const remarkStr = normalizeSpace(cols.get(10)?.val);
+      const fp = finByName.get(empName);
+      let payAcct = 'PRIVATE_4203';
+      if (fp) payAcct = fp.company === 'DILAN' ? 'PUBLIC_5733' : 'PUBLIC_6385';
+      else if (cardStr.includes('8547')) payAcct = 'PRIVATE_8547';
+      else if (cardStr.includes('6877')) payAcct = 'PRIVATE_6877';
+      else if (cardStr.includes('6385')) payAcct = 'PUBLIC_6385';
+      else if (cardStr.includes('5733')) payAcct = 'PUBLIC_5733';
+      oct26PrintMetaByEmp.set(empName, { canonStore, payAcct, remarkStr });
+    }
+  }
+  // 将无 2026-10 在营记录的历史商场员工标记为 LEFT，仅把 2026-10 在营员工置为 ACTIVE 并更新为当前门店
+  lines.push(`UPDATE naijue_erp.payroll_employee SET employment_status = 'LEFT' WHERE kind = 'MALL';`);
+  for (const [empName, meta] of oct26PrintMetaByEmp.entries()) {
+    if (meta.canonStore === '公司') continue;
+    const key = `${empName}|MALL`;
+    const eid = stableUuid(`payroll_emp:${key}`);
+    const fp = finByName.get(empName);
+    const bankMatch = meta.remarkStr.replace(/\s+/g, '').match(/\d{15,22}/);
+    const bankNo = bankMatch ? bankMatch[0] : '';
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_employee (id, name, current_store_id, kind, employment_status, default_pay_account, bank_account_no, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note) ` +
+      `VALUES (${sqlLit(eid)}::uuid, ${sqlLit(empName)}, (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(meta.canonStore)} LIMIT 1), 'MALL', 'ACTIVE', ${sqlLit(meta.payAcct)}, ${sqlLit(bankNo)}, ${fp?.commMinor ?? 30000}, ${fp?.pensionMinor ?? 0}, ${fp?.medicalMinor ?? 0}, ${fp?.unemploymentMinor ?? 0}, ${fp?.extraSocialMinor ?? 0}, ${fp?.taxMinor ?? 0}, ${sqlLit(meta.remarkStr)}) ` +
+      `ON CONFLICT (name, kind) DO UPDATE SET current_store_id = COALESCE(EXCLUDED.current_store_id, naijue_erp.payroll_employee.current_store_id), employment_status = 'ACTIVE', default_pay_account = EXCLUDED.default_pay_account, bank_account_no = CASE WHEN EXCLUDED.bank_account_no <> '' THEN EXCLUDED.bank_account_no ELSE naijue_erp.payroll_employee.bank_account_no END, note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE naijue_erp.payroll_employee.note END;`
+    );
+  }
+  // 补齐公司人员「陈秀华」(4570, 工行4203)
+  {
+    const cxhKey = '陈秀华|WAREHOUSE_FULLTIME';
+    const cxhId = stableUuid(`payroll_emp:${cxhKey}`);
+    const cxhSid = stableUuid(`payroll_wh_sheet:${cxhKey}`);
+    const cxhEnId = stableUuid(`payroll_wh_entry:${cxhKey}:2026-10`);
+    const cxhWb = {
+      id: 'wh-陈秀华', name: '陈秀华 工资表', sheetOrder: ['payroll'], appVersion: '0.1.0', locale: 'zhCN',
+      sheets: {
+        payroll: {
+          id: 'payroll', name: '陈秀华工资表', rowCount: 8, columnCount: 5,
+          cellData: {
+            0: { 0: { v: '考勤', s: { bg: { rgb: '#F2F3F5' }, bl: 1 } }, 1: { v: '', s: { bg: { rgb: '#F2F3F5' }, bl: 1 } }, 2: { v: '薪资', s: { bg: { rgb: '#E8F3FF' }, bl: 1 } }, 3: { v: '实付工资', s: { bg: { rgb: '#DCEBFF' }, bl: 1 } }, 4: { v: '备注', s: { bg: { rgb: '#F2F3F5' }, bl: 1 } } },
+            1: { 0: { v: '月份', s: { bg: { rgb: '#FAFBFD' }, bl: 1 } }, 1: { v: '出勤天数', s: { bg: { rgb: '#FAFBFD' }, bl: 1 } }, 2: { v: '月薪', s: { bg: { rgb: '#FAFBFD' }, bl: 1 } }, 3: { v: '', s: { bg: { rgb: '#FAFBFD' }, bl: 1 } }, 4: { v: '', s: { bg: { rgb: '#FAFBFD' }, bl: 1 } } },
+            2: { 0: { v: '2026-10' }, 1: { v: 31 }, 2: { v: 4570 }, 3: { v: 4570, f: '=C3', s: { bg: { rgb: '#F2F7FF' }, bl: 1 } } },
+          },
+          mergeData: [{ startRow: 0, endRow: 0, startColumn: 0, endColumn: 1 }],
+          defaultColumnWidth: 92, defaultRowHeight: 28,
+        },
+      },
+    };
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_employee (id, name, kind, employment_status, default_pay_account, base_salary_minor) VALUES (${sqlLit(cxhId)}::uuid, '陈秀华', 'WAREHOUSE_FULLTIME', 'ACTIVE', 'PRIVATE_4203', 457000) ON CONFLICT (name, kind) DO UPDATE SET employment_status = 'ACTIVE', default_pay_account = 'PRIVATE_4203';`,
+      `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, employee_id, period_month, title, workbook_json, is_legacy_imported) VALUES (${sqlLit(cxhSid)}::uuid, 'WAREHOUSE_PERSON', (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈秀华' AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), 'ALL', '陈秀华 工资表', ${sqlLit(JSON.stringify(cxhWb))}::jsonb, true) ON CONFLICT (employee_id) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`,
+      `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, employee_id, employee_name_snapshot, store_name_snapshot, work_days, net_pay_minor, row_order, row_ref) VALUES (${sqlLit(cxhEnId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈秀华' AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1) LIMIT 1), '2026-10', (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈秀华' AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), '陈秀华', '公司仓库', 31, 457000, 0, 'R3') ON CONFLICT (id) DO UPDATE SET net_pay_minor = 457000;`
+    );
+  }
+  // 陈选娅 2026-10 对公 6385 = 4000（余 396 走工行4203）
+  {
+    const cxyOvId = stableUuid('payroll_split_ov:陈选娅:2026-10');
+    lines.push(
+      `INSERT INTO naijue_erp.payroll_payment_split (id, period_month, employee_id, employee_name_snapshot, store_names_summary, payable_minor, public_6385_minor, public_5733_minor, private_4203_minor, is_manual_override, is_legacy_summary) ` +
+      `VALUES (${sqlLit(cxyOvId)}::uuid, '2026-10', (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈选娅' LIMIT 1), '陈选娅', '杭州西湖文化ST', 439582, 400000, 0, 39582, true, false) ` +
+      `ON CONFLICT (period_month, employee_id) WHERE is_legacy_summary = false AND employee_id IS NOT NULL DO UPDATE SET public_6385_minor = 400000, public_5733_minor = 0, is_manual_override = true;`
+    );
+  }
+
   // 3. 商场历史月度块（每店每月去重保留首次出现块）+ entries
   const seenStoreYm = new Set();
   for (const b of mall.storeBlocks) {
     const canonStore = STORE_ALIAS_TO_CANONICAL[b.storeName] ?? b.storeName;
+    if (canonStore === '义乌银泰ST' && b.periodMonth === '2026-11') continue;
     const skey = `${canonStore}|${b.periodMonth}`;
     if (seenStoreYm.has(skey)) continue;
     seenStoreYm.add(skey);
@@ -1019,11 +1108,16 @@ if (sqlOutPath) {
       `ON CONFLICT (store_id, period_month) WHERE entity_type = 'MALL_STORE' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`
     );
     b.entries.forEach((en, idx) => {
+      let netMinor = en.netPayMinor;
+      if (canonStore === '义乌银泰ST' && b.periodMonth === '2026-10') {
+        if (en.employeeName === '蒋丽英') netMinor = 735900;
+        else if (en.employeeName === '朱小玲') netMinor = 731900;
+      }
       const enId = stableUuid(`payroll_mall_entry:${skey}:${en.employeeName}:${idx}`);
       lines.push(
         `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, store_id, employee_id, employee_name_snapshot, store_name_snapshot, work_days, actual_sales_minor, net_pay_minor, row_order, row_ref) ` +
-        `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'MALL_STORE' AND store_id = (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1) AND period_month = ${sqlLit(b.periodMonth)} LIMIT 1), ${sqlLit(b.periodMonth)}, (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1), (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(en.employeeName)} LIMIT 1), ${sqlLit(en.employeeName)}, ${sqlLit(canonStore)}, ${en.workDays === null ? 'NULL' : en.workDays}, ${en.actualSalesMinor}, ${en.netPayMinor}, ${idx}, ${sqlLit(`R${en.rowNum}`)}) ` +
-        `ON CONFLICT (id) DO NOTHING;`
+        `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'MALL_STORE' AND store_id = (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1) AND period_month = ${sqlLit(b.periodMonth)} LIMIT 1), ${sqlLit(b.periodMonth)}, (SELECT id FROM naijue_erp.payroll_store_profile WHERE name = ${sqlLit(canonStore)} LIMIT 1), (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(en.employeeName)} LIMIT 1), ${sqlLit(en.employeeName)}, ${sqlLit(canonStore)}, ${en.workDays === null ? 'NULL' : en.workDays}, ${en.actualSalesMinor}, ${netMinor}, ${idx}, ${sqlLit(`R${en.rowNum}`)}) ` +
+        `ON CONFLICT (id) DO UPDATE SET net_pay_minor = EXCLUDED.net_pay_minor, employee_id = COALESCE(EXCLUDED.employee_id, naijue_erp.payroll_entry.employee_id);`
       );
     });
   }

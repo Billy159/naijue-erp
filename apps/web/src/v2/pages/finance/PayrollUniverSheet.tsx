@@ -264,10 +264,13 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const [focus, setFocus] = useState<{ r: number; c: number }>({ r: 2, c: 0 });
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState('');
-    const [hideEmptyCols, setHideEmptyCols] = useState(true);
+    const [hoverQ, setHoverQ] = useState<{ q: SheetQuestionItem; rowLabel: string; colLabel: string; x: number; y: number } | null>(null);
     const [qPop, setQPop] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
     const [qDraft, setQDraft] = useState('');
     const [qResDraft, setQResDraft] = useState('');
+    const dragRowRef = useRef<number | null>(null);
+    const [dragOverRow, setDragOverRow] = useState<number | null>(null);
+    const hoverTimerRef = useRef<number | null>(null);
     const draggingRef = useRef(false);
     const gridWrapRef = useRef<HTMLDivElement>(null);
     const inlineInputRef = useRef<HTMLInputElement>(null);
@@ -324,36 +327,25 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       return { bodyRows: rowsList, totalRowIdx: foundTotal, rowCount: totalRows, colCount: maxC + 1, netColIdx: netC };
     }, [matrix]);
 
-    // 计算当前视图可见列：开启「隐藏空列」时收起全空且非核心的可选列，以及无表头无数据的占位空列
-    const { visibleCols, hiddenColCount } = useMemo(() => {
-      const allCols = Array.from({ length: colCount }, (_, c) => c);
-      if (!hideEmptyCols || colCount <= 10) {
-        return { visibleCols: allCols, hiddenColCount: 0 };
-      }
+    // 保留所有有效列（仅过滤既无表头又无数据的纯占位空列）
+    const visibleCols = useMemo(() => {
       const r0 = matrix['0'] ?? {};
       const r1 = matrix['1'] ?? {};
-      const CORE_RE = /(姓名|营业员|月份|天数|底薪|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|实发|实付|总工时|时薪|计时)/;
       const kept: number[] = [];
-      for (const c of allCols) {
-        const h0 = String(r0[String(c)]?.v ?? '').trim();
-        const h1 = String(r1[String(c)]?.v ?? '').trim();
-        const label = `${h0} ${h1}`.trim();
+      for (let c = 0; c < colCount; c++) {
+        const hasHdr = Boolean(String(r0[String(c)]?.v ?? '').trim() || String(r1[String(c)]?.v ?? '').trim());
         let hasData = false;
-        for (const r of bodyRows) {
-          if (r < 2) continue;
-          const v = matrix[String(r)]?.[String(c)]?.v;
-          if (v !== undefined && v !== null && v !== '' && Number(v) !== 0) {
-            hasData = true;
-            break;
+        if (!hasHdr) {
+          for (const r of bodyRows) {
+            if (r < 2) continue;
+            const v = matrix[String(r)]?.[String(c)]?.v;
+            if (v !== undefined && v !== null && v !== '' && Number(v) !== 0) { hasData = true; break; }
           }
         }
-        // 永远保留第 0 列、实发列、有非零数据的列、或核心基础列；无标题无数据的纯占位列隐藏
-        if (c === 0 || c === netColIdx || hasData || (label && CORE_RE.test(label))) {
-          kept.push(c);
-        }
+        if (c === 0 || c === netColIdx || hasHdr || hasData) kept.push(c);
       }
-      return { visibleCols: kept, hiddenColCount: colCount - kept.length };
-    }, [colCount, hideEmptyCols, matrix, bodyRows, netColIdx]);
+      return kept;
+    }, [colCount, matrix, bodyRows, netColIdx]);
 
     const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
 
@@ -479,7 +471,6 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       focusCell(cellRefStr: string) {
         const pt = parseCellRef(cellRefStr);
         if (!pt) return;
-        if (!visibleSet.has(pt.col)) setHideEmptyCols(false);
         setAnchor({ r: pt.row, c: pt.col });
         setFocus({ r: pt.row, c: pt.col });
         requestAnimationFrame(() => {
@@ -488,7 +479,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           gridWrapRef.current?.focus({ preventScroll: true });
         });
       },
-    }), [matrix, parsed, rowCount, colCount, kind, visibleSet]);
+    }), [matrix, parsed, rowCount, colCount, kind]);
 
     // Row actions: add / delete / move up / move down
     const addEmployeeRow = () => {
@@ -538,9 +529,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       setFocus({ r: insertAt, c: 0 });
     };
 
-    const deleteCurrentRow = () => {
-      if (readOnly || anchor.r < 2) return;
-      const target = anchor.r;
+    const deleteRowAt = (target: number) => {
+      if (readOnly || target < 2 || target === totalRowIdx) return;
       const next: CellMatrix = {};
       for (const [rk, row] of Object.entries(matrix)) {
         const rn = Number(rk);
@@ -558,29 +548,31 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       pushMatrix(next);
     };
 
-    const moveCurrentRow = (delta: -1 | 1) => {
-      if (readOnly || anchor.r < 2) return;
-      const fromR = anchor.r;
-      const toR = fromR + delta;
-      if (toR < 2) return;
+    const reorderRow = (fromR: number, toR: number) => {
+      if (readOnly || fromR < 2 || toR < 2 || fromR === toR || fromR === totalRowIdx || toR === totalRowIdx) return;
+      const dataRows = bodyRows.filter(r => r >= 2 && r !== totalRowIdx);
+      const fromIdx = dataRows.indexOf(fromR);
+      const toIdx = dataRows.indexOf(toR);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const reordered = [...dataRows];
+      const [moved] = reordered.splice(fromIdx, 1);
+      reordered.splice(toIdx, 0, moved!);
       const next = cloneMatrix(matrix);
-      const rowA = next[String(fromR)] ?? {};
-      const rowB = next[String(toR)] ?? {};
-      const rebind = (row: Record<string, SheetCell>, oldR: number, newR: number) => {
-        const out: Record<string, SheetCell> = {};
-        for (const [ck, cell] of Object.entries(row)) {
-          out[ck] = {
+      reordered.forEach((origR, idx) => {
+        const destR = idx + 2;
+        const origRow = matrix[String(origR)] ?? {};
+        const rebuilt: Record<string, SheetCell> = {};
+        for (const [ck, cell] of Object.entries(origRow)) {
+          rebuilt[ck] = {
             ...cell,
-            ...(cell.f ? { f: shiftFormulaRow(cell.f, oldR + 1, newR + 1) } : {}),
+            ...(cell.f ? { f: shiftFormulaRow(cell.f, origR + 1, destR + 1) } : {}),
           };
         }
-        return out;
-      };
-      next[String(toR)] = rebind(rowA, fromR, toR);
-      next[String(fromR)] = rebind(rowB, toR, fromR);
+        next[String(destR)] = rebuilt;
+      });
       pushMatrix(next);
-      setAnchor({ r: toR, c: anchor.c });
-      setFocus({ r: toR, c: anchor.c });
+      setAnchor({ r: toR, c: 0 });
+      setFocus({ r: toR, c: 0 });
     };
 
     const undo = useCallback(() => {
@@ -818,7 +810,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const TagName = isHeader ? 'th' : 'td';
         const cellTitle = isHeader
           ? (headerFmt!.full && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined)
-          : (qItem ? `疑问：${qItem.question_note}（右键处理）` : cell?.f ? `${displayText}  (${cell.f})` : undefined);
+          : (cell?.f ? `${displayText}  (${cell.f})` : undefined);
         const needsExpand = draft.startsWith('=') || draft.length > 8;
         const isNearRight = visibleCols.indexOf(c) >= visibleCols.length - 3;
 
@@ -830,11 +822,31 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             colSpan={span?.colSpan}
             title={cellTitle}
             onMouseDown={e => handleCellMouseDown(r, c, e)}
-            onMouseEnter={() => handleCellMouseEnter(r, c)}
+            onMouseEnter={e => {
+              handleCellMouseEnter(r, c);
+              if (qItem && !editing) {
+                if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                const ctx = getRowColContext(r, c);
+                setHoverQ({
+                  q: qItem,
+                  rowLabel: ctx.rowLabel,
+                  colLabel: ctx.colLabel,
+                  x: Math.min(Math.max(12, rect.left), window.innerWidth - 290),
+                  y: Math.max(12, rect.top - 8),
+                });
+              }
+            }}
+            onMouseLeave={() => {
+              if (qItem) {
+                hoverTimerRef.current = window.setTimeout(() => setHoverQ(null), 180);
+              }
+            }}
             onDoubleClick={() => startEdit(r, c)}
             onContextMenu={e => {
               if (readOnly || isHeader) return;
               e.preventDefault();
+              setHoverQ(null);
               setAnchor({ r, c });
               setFocus({ r, c });
               setQDraft('');
@@ -902,16 +914,39 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       }
 
       const rowSelected = r >= selBounds.r0 && r <= selBounds.r1 && selBounds.c0 === 0 && selBounds.c1 === colCount - 1;
+      const canDragRow = !readOnly && !isHeader && !isTotalRow;
       return (
         <tr
           key={r}
-          className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''}`.trim()}
+          draggable={canDragRow}
+          onDragStart={e => {
+            if (!canDragRow) return;
+            dragRowRef.current = r;
+            e.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragOver={e => {
+            if (!canDragRow || dragRowRef.current === null) return;
+            e.preventDefault();
+            if (dragOverRow !== r) setDragOverRow(r);
+          }}
+          onDrop={e => {
+            if (!canDragRow || dragRowRef.current === null) return;
+            e.preventDefault();
+            reorderRow(dragRowRef.current, r);
+            dragRowRef.current = null;
+            setDragOverRow(null);
+          }}
+          onDragEnd={() => {
+            dragRowRef.current = null;
+            setDragOverRow(null);
+          }}
+          className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''} ${dragOverRow === r ? 'is-drag-over' : ''}`.trim()}
         >
           <th
             className={`payroll-row-num ${anchor.r === r || rowSelected ? 'is-row-active' : ''}`}
-            title="点击选中整行"
+            title={canDragRow ? '拖动排序 · 点击选整行' : '点击选整行'}
             onMouseDown={e => {
-              e.preventDefault();
+              if ((e.target as HTMLElement).closest('.payroll-row-del')) return;
               if (editing) commitDraft(draft, anchor.r, anchor.c);
               if (e.shiftKey) {
                 setFocus({ r, c: colCount - 1 });
@@ -922,7 +957,24 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               gridWrapRef.current?.focus({ preventScroll: true });
             }}
           >
-            {r + 1}
+            {canDragRow ? (
+              <span className="payroll-row-ctrl">
+                <span className="payroll-drag-grip" aria-hidden="true">⋮⋮</span>
+                <button
+                  type="button"
+                  className="payroll-row-del"
+                  title="删除该行"
+                  onClick={e => {
+                    e.stopPropagation();
+                    deleteRowAt(r);
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ) : (
+              isHeader ? '' : ''
+            )}
           </th>
           {cells}
         </tr>
@@ -967,15 +1019,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               }}
             />
             <div className="payroll-row-ops">
-              {colCount > 10 && (
-                <Button size="mini" type={hideEmptyCols ? 'outline' : 'secondary'} onClick={() => setHideEmptyCols(v => !v)}>
-                  {hideEmptyCols ? `展开全列${hiddenColCount > 0 ? ` (+${hiddenColCount})` : ''}` : '隐藏空列'}
-                </Button>
-              )}
-              <Button size="mini" onClick={addEmployeeRow}>+ 加行</Button>
-              <Button size="mini" disabled={anchor.r < 2 || anchor.r === totalRowIdx} onClick={() => moveCurrentRow(-1)}>上移</Button>
-              <Button size="mini" disabled={anchor.r < 2 || anchor.r === totalRowIdx} onClick={() => moveCurrentRow(1)}>下移</Button>
-              <Button size="mini" status="danger" disabled={anchor.r < 2 || anchor.r === totalRowIdx} onClick={deleteCurrentRow}>删行</Button>
+              <Button size="mini" onClick={addEmployeeRow}>+ 添加员工</Button>
             </div>
           </div>
         )}
@@ -989,47 +1033,37 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           aria-label="工资电子表格"
         >
           <table className="payroll-grid-table">
-            <thead>
-              <tr className="payroll-col-letters">
-                <th
-                  className="payroll-row-num-hd"
-                  title="点击全选数据区"
-                  onMouseDown={e => {
-                    e.preventDefault();
-                    if (editing) commitDraft(draft, anchor.r, anchor.c);
-                    setAnchor({ r: 2, c: 0 });
-                    setFocus({ r: Math.max(2, rowCount - 1), c: colCount - 1 });
-                    gridWrapRef.current?.focus({ preventScroll: true });
-                  }}
-                />
-                {visibleCols.map(c => (
-                  <th
-                    key={c}
-                    title="点击选中整列"
-                    onMouseDown={e => {
-                      e.preventDefault();
-                      if (editing) commitDraft(draft, anchor.r, anchor.c);
-                      if (e.shiftKey) {
-                        setFocus({ r: Math.max(2, rowCount - 1), c });
-                      } else {
-                        setAnchor({ r: 2, c });
-                        setFocus({ r: Math.max(2, rowCount - 1), c });
-                      }
-                      gridWrapRef.current?.focus({ preventScroll: true });
-                    }}
-                    className={`${c === 0 ? 'is-sticky-left' : ''} ${c === netColIdx ? 'is-sticky-right' : ''} ${anchor.c === c ? 'is-col-active' : ''}`.trim()}
-                  >
-                    {colIndexToLetter(c)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
             <tbody>{bodyRows.map(r => renderGridRow(r))}</tbody>
             {totalRowIdx >= 0 && (
               <tfoot className="payroll-grid-tfoot">{renderGridRow(totalRowIdx)}</tfoot>
             )}
           </table>
         </div>
+
+        {hoverQ && !qPop && (
+          <div
+            className="payroll-q-bubble"
+            style={{ left: hoverQ.x, top: hoverQ.y }}
+            onMouseEnter={() => { if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current); }}
+            onMouseLeave={() => setHoverQ(null)}
+          >
+            <div className="payroll-q-bubble-title">
+              <strong>{hoverQ.rowLabel} · {hoverQ.colLabel}</strong>
+              <Button
+                size="mini"
+                type="primary"
+                onClick={() => {
+                  const qid = hoverQ.q.id;
+                  setHoverQ(null);
+                  void onResolveQuestion?.(qid, '');
+                }}
+              >
+                标记已解决
+              </Button>
+            </div>
+            <div className="payroll-q-bubble-note">{hoverQ.q.question_note}</div>
+          </div>
+        )}
 
         {qPop && (() => {
           const ctx = getRowColContext(qPop.r, qPop.c);

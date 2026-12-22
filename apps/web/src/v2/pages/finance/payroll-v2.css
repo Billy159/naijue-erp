@@ -3,77 +3,107 @@
   min-width: 0;
   width: 100%;
   max-width: 100%;
+  height: 100vh;
+  max-height: 100vh;
   box-sizing: border-box;
-  overflow-x: hidden;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  padding: var(--nj-space-12) var(--nj-page-inset) var(--nj-space-16);
   background: var(--nj-color-surface);
   font-variant-numeric: tabular-nums;
 }
-.payroll-page .arco-tabs,
-.payroll-page .arco-tabs-content,
-.payroll-page .arco-tabs-content-inner,
-.payroll-page .arco-tabs-pane,
-.payroll-summary {
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-.payroll-head {
+
+/* 单层通透顶栏 */
+.payroll-topbar {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--nj-space-12);
-  padding-bottom: var(--nj-space-10);
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px var(--nj-page-inset);
+  border-bottom: 1px solid var(--nj-color-border);
+  background: var(--nj-color-surface);
 }
-.payroll-head-left {
+.payroll-topbar-left {
   display: flex;
   align-items: center;
-  gap: var(--nj-space-14);
+  gap: 14px;
+  min-width: 0;
 }
-.payroll-head h1 {
+.payroll-topbar-left h1 {
   margin: 0;
-  font-size: var(--nj-font-size-title);
-  font-weight: var(--nj-font-weight-semibold);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--nj-color-text);
+  white-space: nowrap;
+}
+.payroll-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.payroll-seg-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 6px;
+  background: #f2f3f5;
+  gap: 2px;
+}
+.payroll-seg-tabs button {
+  border: none;
+  background: transparent;
+  padding: 4px 12px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--nj-color-text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.payroll-seg-tabs button:hover {
   color: var(--nj-color-text);
 }
+.payroll-seg-tabs button.is-active {
+  background: #ffffff;
+  color: var(--nj-color-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* 算工资双栏工作台（去框套框，满屏通透） */
 .payroll-layout {
-  display: flex;
-  gap: var(--nj-space-12);
+  flex: 1 1 0%;
+  min-height: 0;
   width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  height: calc(100vh - 156px);
-  min-height: 520px;
+  display: flex;
+  overflow: hidden;
 }
 .payroll-list {
   width: 224px;
   flex-shrink: 0;
   overflow-y: auto;
-  border: 1px solid var(--nj-color-border);
-  border-radius: var(--nj-radius-group);
-  padding: var(--nj-space-6);
-  background: var(--nj-color-surface-header);
+  border-right: 1px solid var(--nj-color-border);
+  padding: 10px 8px;
+  background: #fafbfd;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 .payroll-list h3 {
-  margin: var(--nj-space-6) var(--nj-space-4) var(--nj-space-4);
-  font-size: var(--nj-font-size-small);
+  margin: 8px 6px 4px;
+  font-size: 11px;
+  font-weight: 600;
   color: var(--nj-color-text-muted);
 }
 .payroll-list details {
-  margin-top: var(--nj-space-6);
+  margin-top: 6px;
 }
 .payroll-list summary {
   cursor: pointer;
   padding: 4px 6px;
-  font-size: var(--nj-font-size-small);
+  font-size: 12px;
   color: var(--nj-color-text-muted);
 }
 .payroll-list button {
@@ -81,11 +111,11 @@
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: var(--nj-space-6);
+  gap: 6px;
   width: 100%;
   padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: var(--nj-radius-nav);
+  border-radius: 5px;
   background: transparent;
   color: var(--nj-color-text);
   font-size: 13px;
@@ -107,13 +137,13 @@
   color: var(--nj-color-text-muted);
 }
 .payroll-list button:hover {
-  background: var(--nj-color-fill-hover);
+  background: #eef1f6;
 }
 .payroll-list button.is-active {
   background: var(--nj-color-primary-soft);
   border-color: var(--nj-color-primary-border);
   color: var(--nj-color-primary);
-  font-weight: var(--nj-font-weight-semibold);
+  font-weight: 600;
 }
 .payroll-list button small,
 .payroll-list-meta {
@@ -124,51 +154,41 @@
   align-items: center;
   gap: 4px;
 }
+
 .payroll-work {
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
-  align-self: flex-start;
-  max-height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--nj-color-border);
-  border-radius: var(--nj-radius-group);
   overflow: hidden;
-  background: var(--nj-color-surface);
-}
-.payroll-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--nj-space-8);
-  padding: var(--nj-space-8) var(--nj-space-12);
-  border-bottom: 1px solid var(--nj-color-border);
-  background: var(--nj-color-surface-header);
+  background: #ffffff;
 }
 .payroll-sheet-shell {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
+  max-height: calc(100vh - 102px);
   width: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 .payroll-fx-bar {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--nj-color-border);
-  background: var(--nj-color-surface);
+  background: #ffffff;
 }
 .payroll-fx-ref {
-  min-width: 44px;
+  min-width: 40px;
   text-align: center;
   font-size: 12px;
   font-weight: 600;
   color: var(--nj-color-text-secondary);
-  background: var(--nj-color-surface-header);
-  border: 1px solid var(--nj-color-border);
+  background: #f2f3f5;
   border-radius: 4px;
   padding: 2px 6px;
 }
@@ -182,14 +202,14 @@
 .payroll-fx-input {
   flex: 1;
   min-width: 120px;
-  height: 26px;
+  height: 28px;
   padding: 0 8px;
   border: 1px solid var(--nj-color-border);
   border-radius: 4px;
   font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--nj-color-text);
-  background: var(--nj-color-surface);
+  background: #ffffff;
   outline: none;
 }
 .payroll-fx-input:focus {
@@ -198,17 +218,18 @@
 .payroll-row-ops {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
 }
+
+/* 电子表格主体 */
 .payroll-grid-wrap {
   flex: 0 1 auto;
-  max-height: calc(100vh - 286px);
-  min-height: 160px;
+  max-height: calc(100vh - 168px);
   width: 100%;
   overflow: auto;
   outline: none;
-  background: var(--nj-color-surface);
+  background: #ffffff;
 }
 .payroll-grid-table {
   border-collapse: separate;
@@ -221,12 +242,12 @@
 }
 .payroll-grid-table th,
 .payroll-grid-table td {
-  border-right: 1px solid #cfd5df;
-  border-bottom: 1px solid #cfd5df;
+  border-right: 1px solid #d4d9e2;
+  border-bottom: 1px solid #d4d9e2;
   padding: 4px 8px;
-  height: 29px;
-  min-width: 74px;
-  max-width: 140px;
+  height: 31px;
+  min-width: 76px;
+  max-width: 148px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -236,55 +257,69 @@
   position: relative;
 }
 .payroll-grid-table tr.is-header-row th {
-  border-right: 1px solid #bcc4d0;
-  border-bottom: 1px solid #bcc4d0;
+  border-right: 1px solid #c2c9d4;
+  border-bottom: 1px solid #c2c9d4;
 }
-.payroll-col-letters th {
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  height: 22px;
-  padding: 2px 6px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--nj-color-text-muted);
-  background: #f2f4f8;
-  border-bottom: 1px solid #bcc4d0;
-  text-align: center;
-}
-.payroll-col-letters th.is-col-active {
-  background: #e8f3ff;
-  color: var(--nj-color-primary);
-  font-weight: 600;
-}
-.payroll-grid-table th.payroll-row-num-hd,
 .payroll-grid-table th.payroll-row-num {
   position: sticky;
   left: 0;
   z-index: 12;
-  min-width: 34px !important;
-  width: 34px;
-  max-width: 34px !important;
-  padding: 2px 4px !important;
+  min-width: 38px !important;
+  width: 38px;
+  max-width: 38px !important;
+  padding: 0 2px !important;
   text-align: center;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--nj-color-text-muted);
-  background: #f2f4f8 !important;
-  border-right: 1px solid #bcc4d0;
+  background: #f7f8fa !important;
+  border-right: 1px solid #c2c9d4;
+  cursor: grab;
 }
-.payroll-grid-table th.payroll-row-num-hd,
 .payroll-grid-table tr.is-header-row th.payroll-row-num {
   z-index: 15 !important;
+  cursor: default;
 }
 .payroll-grid-table th.payroll-row-num.is-row-active {
   background: #e8f3ff !important;
-  color: var(--nj-color-primary);
-  font-weight: 600;
+}
+.payroll-row-ctrl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+.payroll-drag-grip {
+  font-size: 12px;
+  color: #a9aeb8;
+  letter-spacing: -1px;
+}
+.payroll-row-del {
+  display: none;
+  position: absolute;
+  inset: 2px;
+  border: none;
+  border-radius: 3px;
+  background: #ffece8;
+  color: #cb2634;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.payroll-grid-table tr:hover .payroll-drag-grip {
+  opacity: 0;
+}
+.payroll-grid-table tr:hover .payroll-row-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.payroll-grid-table tr.is-drag-over td,
+.payroll-grid-table tr.is-drag-over th {
+  border-top: 2px solid var(--nj-color-primary);
 }
 .payroll-grid-table tr.is-header-r0 th {
   position: sticky;
-  top: 22px;
+  top: 0;
   z-index: 5;
   text-align: center;
   font-size: 12px;
@@ -293,18 +328,15 @@
 }
 .payroll-grid-table tr.is-header-r1 th {
   position: sticky;
-  top: 50px;
+  top: 28px;
   z-index: 5;
   text-align: center;
   font-size: 12px;
   font-weight: 600;
-  white-space: normal;
-  line-height: 1.25;
-  min-width: 76px;
-  max-width: 112px;
-  height: auto;
-  min-height: 32px;
-  padding: 5px 6px;
+  white-space: nowrap;
+  min-width: 78px;
+  height: 32px;
+  padding: 4px 8px;
 }
 .payroll-grid-tfoot {
   position: sticky;
@@ -322,15 +354,14 @@
 }
 .payroll-grid-table .is-sticky-left {
   position: sticky;
-  left: 34px;
+  left: 38px;
   z-index: 10;
   min-width: 82px;
   background: #ffffff;
   border-right: 1.5px solid #b8c2d0;
   box-shadow: 2px 0 4px rgba(0, 0, 0, 0.04);
 }
-.payroll-grid-table tr.is-header-row .is-sticky-left,
-.payroll-col-letters .is-sticky-left {
+.payroll-grid-table tr.is-header-row .is-sticky-left {
   z-index: 14;
 }
 .payroll-grid-table .is-sticky-right {
@@ -342,8 +373,7 @@
   border-left: 1.5px solid #b8c2d0;
   box-shadow: -2px 0 4px rgba(0, 0, 0, 0.05);
 }
-.payroll-grid-table tr.is-header-row .is-sticky-right,
-.payroll-col-letters .is-sticky-right {
+.payroll-grid-table tr.is-header-row .is-sticky-right {
   z-index: 14;
 }
 .payroll-grid-table td.is-num {
@@ -378,14 +408,10 @@
   z-index: 16;
   overflow: visible;
 }
-.payroll-grid-table td.has-question::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  border-style: solid;
-  border-width: 0 8px 8px 0;
-  border-color: transparent #ff7d00 transparent transparent;
+/* 疑问格子：柔和暖橙高亮（不用生硬角标，鼠标悬停直接弹气泡） */
+.payroll-grid-table td.has-question {
+  background: #fff7e8 !important;
+  box-shadow: inset 0 0 0 1px #ff9a2e;
 }
 .payroll-cell-spacer {
   visibility: hidden;
@@ -415,9 +441,40 @@
   left: auto;
   right: -1px;
 }
+
+/* 疑问悬浮气泡 + 右键气泡 */
+.payroll-q-bubble {
+  position: fixed;
+  transform: translateY(-100%);
+  z-index: 1060;
+  width: 272px;
+  background: #ffffff;
+  border: 1px solid #ffba6b;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.payroll-q-bubble-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--nj-color-text);
+}
+.payroll-q-bubble-note {
+  color: #8c4a00;
+  background: #fff7e8;
+  border-radius: 4px;
+  padding: 6px 8px;
+  line-height: 1.45;
+  word-break: break-word;
+}
 .payroll-q-popover {
   position: fixed;
-  z-index: 1050;
+  z-index: 1060;
   width: 300px;
   background: #ffffff;
   border: 1px solid #c9cdd4;
@@ -478,46 +535,54 @@
   justify-content: flex-end;
   gap: 6px;
 }
-.payroll-grid-table th.payroll-row-num,
-.payroll-grid-table th.payroll-row-num-hd,
-.payroll-col-letters th {
-  cursor: pointer;
-}
+
+/* 销货单核对条紧跟表格下方 */
 .payroll-sales-check {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--nj-space-14);
-  padding: var(--nj-space-8) var(--nj-space-12);
+  gap: 14px;
+  padding: 8px 14px;
   border-top: 1px solid var(--nj-color-border);
-  background: var(--nj-color-surface-header);
-  font-size: var(--nj-font-size-small);
+  border-bottom: 1px solid var(--nj-color-border);
+  background: #fafbfd;
+  font-size: 12px;
   color: var(--nj-color-text-secondary);
+}
+
+/* 汇总发薪（支持完整纵向滚动，表头强制单行不折字） */
+.payroll-summary {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px var(--nj-page-inset) 24px;
+  box-sizing: border-box;
 }
 .payroll-summary-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--nj-space-12);
-  margin-bottom: var(--nj-space-12);
-  padding: var(--nj-space-10) var(--nj-space-12);
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
   border: 1px solid var(--nj-color-border);
-  border-radius: var(--nj-radius-group);
-  background: var(--nj-color-surface-header);
+  border-radius: 6px;
+  background: #fafbfd;
 }
 .payroll-kpis {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--nj-space-20);
+  gap: 22px;
 }
 .payroll-kpis > div {
   display: flex;
   flex-direction: column;
 }
 .payroll-kpis span {
-  font-size: var(--nj-font-size-small);
+  font-size: 12px;
   color: var(--nj-color-text-muted);
 }
 .payroll-kpis strong {
@@ -528,26 +593,50 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--nj-space-8);
+  gap: 8px;
 }
-.payroll-summary-table .arco-table-th,
-.payroll-summary-table .arco-table-td {
-  padding: 5px 8px !important;
+.payroll-summary-table .arco-table-th {
+  white-space: nowrap !important;
+  padding: 7px 8px !important;
   font-size: 13px;
-  border-color: #cfd5df !important;
+  border-color: #d4d9e2 !important;
+}
+.payroll-summary-table .arco-table-td {
+  padding: 6px 8px !important;
+  font-size: 13px;
+  border-color: #d4d9e2 !important;
 }
 .payroll-summary-total-row td {
   background: #f2f5fa !important;
   font-weight: 600;
   border-top: 2px solid #b8c2d0 !important;
 }
+
+/* 员工管理（支持完整纵向滚动） */
+.payroll-staff {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px var(--nj-page-inset) 24px;
+  box-sizing: border-box;
+}
+.payroll-staff-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+/* 历史只读对照表 */
 .payroll-ro-wrap {
   width: 100%;
   max-height: calc(100vh - 150px);
   overflow: auto;
-  border: 1px solid var(--nj-color-border);
-  border-radius: var(--nj-radius-control);
-  background: var(--nj-color-surface);
+  border: 1px solid #c2c9d4;
+  border-radius: 6px;
+  background: #ffffff;
 }
 .payroll-ro-table {
   border-collapse: collapse;
@@ -558,7 +647,7 @@
 }
 .payroll-ro-table th,
 .payroll-ro-table td {
-  border: 1px solid #cfd5df;
+  border: 1px solid #d4d9e2;
   padding: 6px 8px;
   white-space: nowrap;
   color: var(--nj-color-text);
@@ -574,7 +663,7 @@
   position: sticky;
   left: 0;
   z-index: 2;
-  background: var(--nj-color-surface);
+  background: #ffffff;
 }
 .payroll-ro-table tr.is-header-row .is-sticky-col {
   z-index: 3;
@@ -584,7 +673,7 @@
   text-align: center;
   color: var(--nj-color-text-muted);
   border: 1px dashed var(--nj-color-border);
-  border-radius: var(--nj-radius-control);
+  border-radius: 6px;
 }
 
 @media print {
@@ -593,12 +682,15 @@
     margin: 10mm;
   }
   .nj-sidebar,
-  .payroll-head,
-  .arco-tabs-header-nav,
+  .payroll-topbar,
   .payroll-summary-actions {
     display: none !important;
   }
-  .payroll-page {
+  .payroll-page,
+  .payroll-summary {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
     padding: 0 !important;
   }
 }

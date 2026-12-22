@@ -48,13 +48,20 @@ export function PayrollStaffTabV2({
 }) {
   const [rows, setRows] = useState<EmployeeRow[]>([]);
   const [keyword, setKeyword] = useState('');
+  const [storeFilter, setStoreFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'LEFT' | 'ALL'>('ACTIVE');
   const [editing, setEditing] = useState<EmployeeRow | null>(null);
   const [history, setHistory] = useState<{ entries?: Record<string, unknown>[]; totalNetMinor?: number } | null>(null);
   const [historyName, setHistoryName] = useState('');
 
   const load = useCallback(
-    () => client.post<EmployeeRow[]>('employees/query', { keyword }),
-    [client, keyword],
+    () =>
+      client.post<EmployeeRow[]>('employees/query', {
+        keyword,
+        ...(storeFilter ? { storeId: storeFilter } : {}),
+        ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}),
+      }),
+    [client, keyword, storeFilter, statusFilter],
   );
 
   useEffect(() => {
@@ -113,26 +120,54 @@ export function PayrollStaffTabV2({
 
   return (
     <section className="payroll-staff">
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12, gap: 10 }}>
-        <Input.Search placeholder="搜索姓名或门店" value={keyword} onChange={setKeyword} style={{ width: 240 }} />
-        <Button type="primary" onClick={() => setEditing({ name: '', kind: 'MALL', default_pay_account: 'PRIVATE_4203' })}>
+      <div className="payroll-staff-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Select
+            allowClear
+            placeholder="按门店筛选"
+            {...(storeFilter ? { value: storeFilter } : {})}
+            onChange={v => setStoreFilter(v ?? '')}
+            style={{ width: 170 }}
+            options={[
+              { label: '公司 / 仓库', value: '__WAREHOUSE__' },
+              ...stores.map(s => ({ label: s.name, value: s.id })),
+            ]}
+          />
+          <Select
+            value={statusFilter}
+            onChange={v => setStatusFilter(v)}
+            style={{ width: 100 }}
+            options={[
+              { label: '在职', value: 'ACTIVE' },
+              { label: '已离职', value: 'LEFT' },
+              { label: '全部', value: 'ALL' },
+            ]}
+          />
+          <Input.Search placeholder="搜索姓名或门店" value={keyword} onChange={setKeyword} style={{ width: 200 }} />
+          <span style={{ fontSize: 12, color: 'var(--nj-color-text-muted)' }}>共 {rows.length} 人</span>
+        </div>
+        <Button type="primary" size="small" onClick={() => setEditing({ name: '', kind: 'MALL', default_pay_account: 'PRIVATE_4203' })}>
           + 新增员工
         </Button>
       </div>
 
       <Table
         size="small"
+        border={{ wrapper: true, cell: true }}
+        pagination={{ pageSize: 30, sizeCanChange: false }}
         data={rows}
         rowKey="id"
         columns={[
-          { title: '姓名', dataIndex: 'name' },
-          { title: '类型', render: (_, r) => KINDS.find(k => k.value === (r as EmployeeRow).kind)?.label ?? '' },
-          { title: '当前门店', render: (_, r) => (r as EmployeeRow).store_name || '—' },
-          { title: '默认付款账户', render: (_, r) => PAY_ACCOUNTS.find(a => a.value === (r as EmployeeRow).default_pay_account)?.label ?? (r as EmployeeRow).default_pay_account },
+          { title: '姓名', dataIndex: 'name', width: 100 },
+          { title: '当前门店', width: 160, render: (_, r) => {
+            const e = r as EmployeeRow;
+            return e.store_name || (e.kind !== 'MALL' ? '公司仓库' : '—');
+          } },
+          { title: '付款账户', width: 130, render: (_, r) => PAY_ACCOUNTS.find(a => a.value === (r as EmployeeRow).default_pay_account)?.label ?? (r as EmployeeRow).default_pay_account },
           { title: '收款卡号', dataIndex: 'bank_account_no' },
-          { title: '退休', render: (_, r) => ((r as EmployeeRow).is_retired ? '是' : '否') },
           {
             title: '操作',
+            width: 148,
             render: (_, r) => (
               <div style={{ display: 'flex', gap: 6 }}>
                 <Button size="mini" onClick={() => setEditing({ ...(r as EmployeeRow) })}>编辑</Button>
@@ -167,7 +202,7 @@ export function PayrollStaffTabV2({
         </div>
       </Modal>
 
-      <Drawer title={`${historyName} · 历史工资`} visible={!!history} onCancel={() => setHistory(null)} width={700}>
+      <Drawer title={`${historyName} · 历史工资`} visible={!!history} onCancel={() => setHistory(null)} footer={null} width={700}>
         <h3 style={{ marginBottom: 12 }}>
           历史累计实发：¥{((history?.totalNetMinor ?? 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
         </h3>
