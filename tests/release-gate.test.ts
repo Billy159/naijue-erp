@@ -178,6 +178,7 @@ function createFixture(): Fixture {
   );
   fs.writeFileSync(path.join(migrationsDir, "0038_user_account_must_change_password.sql"), "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 38;\nCOMMIT;\n");
   fs.writeFileSync(path.join(migrationsDir, "0039_payroll_system.sql"), "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 39;\nCOMMIT;\n");
+  fs.writeFileSync(path.join(migrationsDir, "0040_salesperson_incoming_transfer_ignore_negative_stock.sql"), "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 40;\nCOMMIT;\n");
   git(repoDir, ["add", "."]);
   git(repoDir, ["commit", "-m", "chore: initial main"]);
   git(repoDir, ["push", "-u", "origin", "main"]);

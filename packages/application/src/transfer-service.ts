@@ -3,7 +3,6 @@ import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.t
 import { businessDate, entityId } from '../../domain/src/values.ts';
 import { applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
-import { isSalespersonOnly } from "../../domain/src/roles.ts";
 import { planDocumentInventoryTransition } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentInventoryPriorEvidence } from "../../domain/src/document-inventory-effects.ts";
 import { planTransferEffects } from "../../domain/src/inventory.ts";
@@ -155,20 +154,22 @@ export function createTransferService(dependencies: TransferDependencies): {
         await assertPostingCoverage(tx, effects);
         if (command.action === "APPROVE") {
           await references.assertLockedBalances?.(tx, command.action, next);
-          const disallowNegativeStock = currentIdentity !== undefined
-            ? isSalespersonOnly(currentIdentity)
+          const isSalespersonActor = currentIdentity !== undefined
+            ? currentIdentity.role === "SALESPERSON"
             : command.actor.role === "SALESPERSON";
-          await assertApprovalNegativeStockPolicy(
-            tx,
-            effects,
-            command.confirmNegativeStock === true,
-            disallowNegativeStock
-              ? {
-                disallowNegativeStock: true,
-                disallowMessage: "调出仓库存不足，营业员无法进行负库存审核，请联系仓库人员或管理员处理",
-              }
-              : undefined,
-          );
+          const actorHallId = currentIdentity !== undefined ? currentIdentity.hallId : command.actor.hallId;
+          const toWarehouse = isSalespersonActor && actorHallId !== null
+            ? await tx.getWarehouseFact(next.header.toWarehouseId)
+            : undefined;
+          const skipNegativeStockForIncomingHallSalesperson =
+            isSalespersonActor && actorHallId !== null && toWarehouse?.hallId === actorHallId;
+          if (!skipNegativeStockForIncomingHallSalesperson) {
+            await assertApprovalNegativeStockPolicy(
+              tx,
+              effects,
+              command.confirmNegativeStock === true,
+            );
+          }
         }
         requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
         for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
