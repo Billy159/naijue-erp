@@ -79,6 +79,9 @@
   color: var(--nj-color-text-muted);
   user-select: none;
 }
+.payroll-fx-input-wrap { flex: 1; min-width: 180px; height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--nj-color-border); border-radius: 4px; background: #fff; box-sizing: border-box; }
+.payroll-fx-input-wrap:focus-within, .payroll-fx-input-wrap.is-focused { border-color: var(--nj-color-primary); box-shadow: 0 0 0 2px rgba(22, 93, 255, .12); }
+.payroll-fx-native-input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 13px; color: var(--nj-color-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .payroll-row-ops {
   display: inline-flex;
   align-items: center;
