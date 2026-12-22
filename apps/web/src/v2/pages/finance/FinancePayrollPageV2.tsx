@@ -4,7 +4,7 @@ import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiButton, UiCellLink, UiPageHeader } from '../../ui/index.ts';
 import { FinanceMonthPickerV2, FinanceTabs } from './finance-v2-shared.tsx';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
-import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle } from './PayrollUniverSheet.tsx';
+import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle, type SeniorityHintItem } from './PayrollUniverSheet.tsx';
 import { PayrollSummaryTabV2 } from './PayrollSummaryTabV2.tsx';
 import { PayrollStaffTabV2 } from './PayrollStaffTabV2.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
@@ -68,6 +68,7 @@ interface SheetRes {
   questions?: QuestionRow[];
   salesCheck?: SalesCheck;
   yoyAnomalies?: Array<{ employeeName: string; currentNetMinor: number; lastYearNetMinor: number; percent: number }>;
+  seniorityHints?: SeniorityHintItem[];
 }
 
 interface SalesDetailRes {
@@ -700,6 +701,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   kind={isMall ? 'mall' : 'warehouse'}
                   questions={sheetData.questions}
                   yoyAnomalies={sheetData.yoyAnomalies}
+                  seniorityHints={sheetData.seniorityHints}
                   onCellSelected={handleCellSelected}
                   onSheetChange={scheduleAutoSave}
                   onAddQuestion={addQuestionForCell}

@@ -1,76 +1,21 @@
-import {
-  forwardRef,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@arco-design/web-react';
 import { UiButton } from '../../ui/index.ts';
-import {
-  colIndexToLetter,
-  extractFormulaRefColors,
-  formatCompactHeader,
-  FORMULA_FUNCS,
-  groupAccentClass,
-  parseCellRef,
-  recalculateMatrix,
-  shiftFormulaCol,
-  shiftFormulaOffset,
-  shiftFormulaRow,
-  toCellRef,
-  type CellMatrix,
-  type SheetCell,
-} from './payroll-formula.ts';
+import { colIndexToLetter, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, parseCellRef, recalculateMatrix, shiftFormulaCol, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type SheetCell } from './payroll-formula.ts';
 
-export interface PayrollEntry {
-  employeeNameSnapshot: string;
-  workDays: number | null;
-  actualSalesMinor: number;
-  netPayMinor: number;
-  [key: string]: unknown;
-}
-
-export interface PayrollUniverSheetHandle {
-  getSnapshotAndEntries(): { workbook: Record<string, unknown>; entries: PayrollEntry[] };
-  focusCell(cellRef: string): void;
-}
-
-export interface SheetQuestionItem {
-  id: string;
-  cell_ref: string;
-  question_note: string;
-  status: 'OPEN' | 'RESOLVED';
-  resolution_note?: string;
-}
-
+export interface PayrollEntry { employeeNameSnapshot: string; workDays: number | null; actualSalesMinor: number; netPayMinor: number; [key: string]: unknown; }
+export interface PayrollUniverSheetHandle { getSnapshotAndEntries(): { workbook: Record<string, unknown>; entries: PayrollEntry[] }; focusCell(cellRef: string): void; }
+export interface SheetQuestionItem { id: string; cell_ref: string; question_note: string; status: 'OPEN' | 'RESOLVED'; resolution_note?: string; }
+export interface SeniorityHintItem { employeeName: string; currentAmount: number; monthsAtCurrent: number; currentSince: string; stepYuan: number; capYuan: number; suggestedAmount: number | null; segments: Array<{ amount: number; from: string; to: string; months: number }>; }
 export interface PayrollUniverSheetProps {
-  workbookJson?: unknown;
-  readOnly?: boolean;
-  kind?: 'mall' | 'warehouse';
-  questions?: SheetQuestionItem[] | undefined;
-  yoyAnomalies?: Array<{ employeeName: string; percent: number }> | undefined;
-  onCellSelected?: ((cellRef: string) => void) | undefined;
-  onSheetChange?: (() => void) | undefined;
+  workbookJson?: unknown; readOnly?: boolean; kind?: 'mall' | 'warehouse'; questions?: SheetQuestionItem[] | undefined;
+  yoyAnomalies?: Array<{ employeeName: string; percent: number }> | undefined; seniorityHints?: SeniorityHintItem[] | undefined;
+  onCellSelected?: ((cellRef: string) => void) | undefined; onSheetChange?: (() => void) | undefined;
   onAddQuestion?: ((input: { cellRef: string; rowLabel: string; colLabel: string; note: string }) => Promise<void>) | undefined;
   onResolveQuestion?: ((questionId: string, resolutionNote: string) => Promise<void>) | undefined;
 }
-
 type MergeRange = { startRow: number; endRow: number; startColumn: number; endColumn: number };
-type SheetSnapshot = {
-  id?: string;
-  name?: string;
-  rowCount?: number;
-  columnCount?: number;
-  cellData?: CellMatrix;
-  mergeData?: MergeRange[];
-  defaultColumnWidth?: number;
-  defaultRowHeight?: number;
-  freeze?: Record<string, number>;
-  rowData?: Record<string, unknown>;
-};
+type SheetSnapshot = { id?: string; name?: string; rowCount?: number; columnCount?: number; cellData?: CellMatrix; mergeData?: MergeRange[]; defaultColumnWidth?: number; defaultRowHeight?: number; freeze?: Record<string, number>; rowData?: Record<string, unknown>; };
 
 const MALL_GROUPS: readonly [string, string, readonly string[]][] = [
   ['基本信息', '#F2F3F5', ['姓名', '上班天数']],
@@ -96,8 +41,7 @@ const WH_GROUPS: readonly [string, string, readonly string[]][] = [
 
 export function makePayrollWorkbook(kind: 'mall' | 'warehouse' = 'mall'): Record<string, unknown> {
   const groups = kind === 'mall' ? MALL_GROUPS : WH_GROUPS;
-  const cellData: CellMatrix = { '0': {}, '1': {} };
-  const mergeData: MergeRange[] = [];
+  const cellData: CellMatrix = { '0': {}, '1': {} }, mergeData: MergeRange[] = [];
   let col = 0;
   for (const [gName, bg, subs] of groups) {
     const startCol = col;
@@ -106,42 +50,18 @@ export function makePayrollWorkbook(kind: 'mall' | 'warehouse' = 'mall'): Record
       cellData['1']![String(col)] = { v: sub, s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } };
       col++;
     }
-    if (subs.length > 1) {
-      mergeData.push({ startRow: 0, endRow: 0, startColumn: startCol, endColumn: col - 1 });
-    }
+    if (subs.length > 1) mergeData.push({ startRow: 0, endRow: 0, startColumn: startCol, endColumn: col - 1 });
   }
-  const sheet: SheetSnapshot = {
-    id: 'payroll',
-    name: kind === 'mall' ? '门店工资表' : '仓库个人工资表',
-    rowCount: 20,
-    columnCount: col,
-    cellData,
-    defaultColumnWidth: 88,
-    defaultRowHeight: 28,
-    freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 },
-    mergeData,
-  };
-  return {
-    id: 'payroll-workbook',
-    name: '工资表',
-    sheetOrder: ['payroll'],
-    appVersion: '0.1.0',
-    locale: 'zhCN',
-    sheets: { payroll: sheet },
-  };
+  const sheet: SheetSnapshot = { id: 'payroll', name: kind === 'mall' ? '门店工资表' : '仓库个人工资表', rowCount: 20, columnCount: col, cellData, defaultColumnWidth: 88, defaultRowHeight: 28, freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 }, mergeData };
+  return { id: 'payroll-workbook', name: '工资表', sheetOrder: ['payroll'], appVersion: '0.1.0', locale: 'zhCN', sheets: { payroll: sheet } };
 }
-
 export const defaultMallWorkbook = () => makePayrollWorkbook('mall');
 export const defaultWarehouseWorkbook = () => makePayrollWorkbook('warehouse');
 
 function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehouse'): PayrollEntry[] {
-  const headerRow1 = cellData['1'] ?? {};
-  const headerRow0 = cellData['0'] ?? {};
-  let daysCol = 1;
-  let salesCol = -1;
-  let netCol = -1;
-  const colKeys = new Set([...Object.keys(headerRow0), ...Object.keys(headerRow1)]);
-  for (const cKey of colKeys) {
+  const headerRow1 = cellData['1'] ?? {}, headerRow0 = cellData['0'] ?? {};
+  let daysCol = 1, salesCol = -1, netCol = -1;
+  for (const cKey of new Set([...Object.keys(headerRow0), ...Object.keys(headerRow1)])) {
     const label = `${String(headerRow0[cKey]?.v ?? '')} ${String(headerRow1[cKey]?.v ?? '')}`.trim();
     const ci = Number(cKey);
     if (!Number.isFinite(ci)) continue;
@@ -149,11 +69,9 @@ function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehous
     if (label.includes('实际销售')) salesCol = ci;
     if (label.includes('实发') || label.includes('实付')) netCol = ci;
   }
-
   const JUNK_NAME_RE = /^(底薪|养老社保|社保|销售奖励|福利费|加班工资|其他工资|垫付费用|其他奖励|活动\/裤边|合计|小计|备注|说明|招聘)/;
   const out: PayrollEntry[] = [];
-  const rowKeys = Object.keys(cellData).map(Number).filter(r => Number.isFinite(r) && r >= 2).sort((a, b) => a - b);
-  for (const r of rowKeys) {
+  for (const r of Object.keys(cellData).map(Number).filter(r => Number.isFinite(r) && r >= 2).sort((a, b) => a - b)) {
     const row = cellData[String(r)];
     if (!row) continue;
     const name = String(row['0']?.v ?? '').trim();
@@ -163,15 +81,7 @@ function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehous
     const daysNum = daysRaw !== undefined && daysRaw !== '' && Number.isFinite(Number(daysRaw)) ? Number(daysRaw) : null;
     const salesNum = salesCol >= 0 ? Number(row[String(salesCol)]?.v ?? 0) : 0;
     const netNum = netCol >= 0 ? Number(row[String(netCol)]?.v ?? 0) : 0;
-    out.push({
-      employeeNameSnapshot: name,
-      workDays: daysNum,
-      actualSalesMinor: Number.isFinite(salesNum) ? Math.round(salesNum * 100) : 0,
-      netPayMinor: Number.isFinite(netNum) ? Math.ceil(Math.round(netNum * 100) / 100) * 100 : 0,
-      rowOrder: out.length,
-      rowRef: `R${r + 1}`,
-      ...(kind === 'warehouse' ? { periodMonth: name } : {}),
-    });
+    out.push({ employeeNameSnapshot: name, workDays: daysNum, actualSalesMinor: Number.isFinite(salesNum) ? Math.round(salesNum * 100) : 0, netPayMinor: Number.isFinite(netNum) ? Math.ceil(Math.round(netNum * 100) / 100) * 100 : 0, rowOrder: out.length, rowRef: `R${r + 1}`, ...(kind === 'warehouse' ? { periodMonth: name } : {}) });
   }
   return out;
 }
@@ -180,9 +90,7 @@ function cloneMatrix(m: CellMatrix): CellMatrix {
   const out: CellMatrix = {};
   for (const [rk, row] of Object.entries(m)) {
     out[rk] = {};
-    for (const [ck, cell] of Object.entries(row)) {
-      out[rk]![ck] = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
-    }
+    for (const [ck, cell] of Object.entries(row)) out[rk]![ck] = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
   }
   return out;
 }
@@ -190,13 +98,9 @@ function cloneMatrix(m: CellMatrix): CellMatrix {
 function parseInputCell(raw: string, prevStyle?: SheetCell['s']): SheetCell | null {
   const trimmed = raw.trim();
   if (trimmed === '') return null;
-  if (trimmed.startsWith('=')) {
-    return { f: trimmed, v: '', ...(prevStyle ? { s: prevStyle } : {}) };
-  }
+  if (trimmed.startsWith('=')) return { f: trimmed, v: '', ...(prevStyle ? { s: prevStyle } : {}) };
   const num = Number(trimmed);
-  if (trimmed !== '' && !Number.isNaN(num) && /^-?\d+(\.\d+)?$/.test(trimmed)) {
-    return { v: num, ...(prevStyle ? { s: prevStyle } : {}) };
-  }
+  if (trimmed !== '' && !Number.isNaN(num) && /^-?\d+(\.\d+)?$/.test(trimmed)) return { v: num, ...(prevStyle ? { s: prevStyle } : {}) };
   return { v: raw, ...(prevStyle ? { s: prevStyle } : {}) };
 }
 
@@ -204,9 +108,7 @@ function formatDisplayVal(v: unknown, isNetCol: boolean): string {
   if (v === undefined || v === null || v === '') return '';
   if (typeof v === 'number') {
     if (!Number.isFinite(v)) return '';
-    if (isNetCol) return String(Math.ceil(Math.round(v * 100) / 100));
-    const rounded = Math.round(v * 100) / 100;
-    return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+    return isNetCol ? String(Math.ceil(Math.round(v * 100) / 100)) : String(Math.round(v * 100) / 100);
   }
   return String(v);
 }
@@ -226,7 +128,7 @@ function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse')
 }
 
 export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUniverSheetProps>(
-  ({ workbookJson, readOnly = false, kind = 'mall', questions = [], yoyAnomalies = [], onCellSelected, onSheetChange, onAddQuestion, onResolveQuestion }, ref) => {
+  ({ workbookJson, readOnly = false, kind = 'mall', questions = [], yoyAnomalies = [], seniorityHints = [], onCellSelected, onSheetChange, onAddQuestion, onResolveQuestion }, ref) => {
     const parsed = useMemo(() => parseInitialWorkbook(workbookJson, kind), [workbookJson, kind]);
     const [matrix, setMatrix] = useState<CellMatrix>(parsed.matrix);
     const [merges, setMerges] = useState<MergeRange[]>(parsed.merges);
@@ -245,6 +147,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const [fillTarget, setFillTarget] = useState<{ r: number; c: number } | null>(null);
     const [hideEmptyCols, setHideEmptyCols] = useState(true);
     const [hoverQ, setHoverQ] = useState<{ q: SheetQuestionItem; rowLabel: string; colLabel: string; x: number; y: number } | null>(null);
+    const [hoverS, setHoverS] = useState<{ hint: SeniorityHintItem; r: number; c: number; x: number; y: number } | null>(null);
+    const seniorityByEmp = useMemo(() => new Map(seniorityHints.map(h => [h.employeeName, h])), [seniorityHints]);
     const [qPop, setQPop] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
     const [qDraft, setQDraft] = useState('');
     const [qResDraft, setQResDraft] = useState('');
@@ -271,6 +175,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       setEditing(false);
       setDraft('');
       setQPop(null);
+      setHoverS(null);
       setCtxMenu(null);
     }, [parsed]);
 
@@ -280,10 +185,11 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       selectedRefCb.current?.(toCellRef(anchor.r, anchor.c));
     }, [anchor]);
 
-    const { bodyRows, totalRowIdx, rowCount, colCount, netColIdx } = useMemo(() => {
+    const { bodyRows, totalRowIdx, rowCount, colCount, netColIdx, seniorityColIdx } = useMemo(() => {
       const rNums = Object.keys(matrix).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
       let maxC = 10;
       let netC = -1;
+      let senC = -1;
       let foundTotal = -1;
       for (const rk of Object.keys(matrix)) {
         const row = matrix[rk];
@@ -299,6 +205,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           if (rk === '0' || rk === '1') {
             const lbl = String(row[ck]?.v ?? '');
             if (lbl.includes('实发') || lbl.includes('实付')) netC = ci;
+            if (lbl.includes('工龄')) senC = ci;
           }
         }
       }
@@ -311,7 +218,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         if (r !== foundTotal) rowsList.push(r);
       }
       const totalRows = Math.max(lastDataR + 1, foundTotal + 1, 3);
-      return { bodyRows: rowsList, totalRowIdx: foundTotal, rowCount: totalRows, colCount: maxC + 1, netColIdx: netC };
+      return { bodyRows: rowsList, totalRowIdx: foundTotal, rowCount: totalRows, colCount: maxC + 1, netColIdx: netC, seniorityColIdx: senC };
     }, [matrix]);
 
     // 默认折叠当月全空的可选列，点「展开全列」随时一键展开；底层公式和导出完全保留
@@ -342,10 +249,11 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           const v = matrix[String(r)]?.[String(c)]?.v;
           if (v !== undefined && v !== null && v !== '' && Number(v) !== 0) { hasData = true; break; }
         }
-        if (c === 0 || c === netColIdx || hasData || CORE_RE.test(label)) kept.push(c);
+        const hasSenDue = c === seniorityColIdx && seniorityHints.some(h => h.suggestedAmount !== null);
+        if (c === 0 || c === netColIdx || hasData || hasSenDue || CORE_RE.test(label)) kept.push(c);
       }
       return { visibleCols: kept, hiddenColCount: validCols.length - kept.length };
-    }, [colCount, hideEmptyCols, matrix, bodyRows, netColIdx]);
+    }, [colCount, hideEmptyCols, matrix, bodyRows, netColIdx, seniorityColIdx, seniorityHints]);
 
     const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
 
@@ -1138,6 +1046,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const isCellEditing = editing && isActive;
         const refStr = toCellRef(r, c);
         const qItem = openQuestionByRef.get(refStr);
+        const sHint = !isHeader && !isTotalRow && c === seniorityColIdx ? seniorityByEmp.get(empName) : undefined;
+        const isSeniorityDue = Boolean(sHint?.suggestedAmount != null && (Number(cell?.v) || 0) < sHint.suggestedAmount);
         const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
         const displayText = isHeader
           ? headerFmt!.short
@@ -1190,6 +1100,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               handleCellMouseEnter(r, c);
               if (qItem && !editing) {
                 if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+                setHoverS(null);
                 const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                 const ctx = getRowColContext(r, c);
                 const flipUp = rect.bottom + 88 > window.innerHeight;
@@ -1200,11 +1111,25 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                   x: Math.min(Math.max(12, rect.left), window.innerWidth - 240),
                   y: flipUp ? Math.max(12, rect.top - 74) : rect.bottom + 6,
                 });
+              } else if (sHint && !editing) {
+                if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+                setHoverQ(null);
+                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                const flipUp = rect.bottom + 140 > window.innerHeight;
+                setHoverS({
+                  hint: sHint,
+                  r,
+                  c,
+                  x: Math.min(Math.max(12, rect.left), window.innerWidth - 280),
+                  y: flipUp ? Math.max(12, rect.top - 126) : rect.bottom + 6,
+                });
               }
             }}
             onMouseLeave={() => {
               if (qItem) {
                 hoverTimerRef.current = window.setTimeout(() => setHoverQ(null), 180);
+              } else if (sHint) {
+                hoverTimerRef.current = window.setTimeout(() => setHoverS(null), 200);
               }
             }}
             onDoubleClick={() => startEdit(r, c)}
@@ -1238,6 +1163,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               fillDragRef.current && fillTarget && r >= Math.min(fillDragRef.current.r0, fillTarget.r) && r <= Math.max(fillDragRef.current.r1, fillTarget.r) && c >= Math.min(fillDragRef.current.c0, fillTarget.c) && c <= Math.max(fillDragRef.current.c1, fillTarget.c) ? 'is-fill-preview' : '',
               fref !== undefined ? `is-fref-${fref.color}` : '',
               qItem ? 'has-question' : '',
+              isSeniorityDue ? 'has-seniority-due' : '',
               isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
             ].filter(Boolean).join(' ')}
             style={{
@@ -1598,89 +1524,58 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         )}
 
         {hoverQ && !qPop && (
-          <div
-            className="payroll-q-bubble"
-            style={{ left: hoverQ.x, top: hoverQ.y }}
-            onMouseEnter={() => { if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current); }}
-            onMouseLeave={() => setHoverQ(null)}
-          >
-            <div className="payroll-q-bubble-title">
-              <span className="payroll-q-badge">有疑问</span>
-              <span className="payroll-q-loc">{hoverQ.rowLabel} · {hoverQ.colLabel}</span>
-            </div>
+          <div className="payroll-q-bubble" style={{ left: hoverQ.x, top: hoverQ.y }} onMouseEnter={() => { if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current); }} onMouseLeave={() => setHoverQ(null)}>
+            <div className="payroll-q-bubble-title"><span className="payroll-q-badge">有疑问</span><span className="payroll-q-loc">{hoverQ.rowLabel} · {hoverQ.colLabel}</span></div>
             <div className="payroll-q-bubble-note">{hoverQ.q.question_note}</div>
             <div className="payroll-q-bubble-foot">
-              <button
-                type="button"
-                className="payroll-q-resolve-link"
-                onClick={() => {
-                  const qid = hoverQ.q.id;
-                  setHoverQ(null);
-                  void onResolveQuestion?.(qid, '');
-                }}
-              >
-                ✓ 标为已解决
-              </button>
+              <button type="button" className="payroll-q-resolve-link" onClick={() => { const qid = hoverQ.q.id; setHoverQ(null); void onResolveQuestion?.(qid, ''); }}>✓ 标为已解决</button>
             </div>
           </div>
         )}
 
+        {hoverS && !hoverQ && !qPop && (() => {
+          const h = hoverS.hint, liveVal = Number(matrix[String(hoverS.r)]?.[String(hoverS.c)]?.v ?? 0) || 0;
+          const due = h.suggestedAmount !== null && liveVal < h.suggestedAmount;
+          return (
+            <div className="payroll-q-bubble is-seniority" style={{ left: hoverS.x, top: hoverS.y }} onMouseEnter={() => { if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current); }} onMouseLeave={() => setHoverS(null)}>
+              <div className="payroll-q-bubble-title"><span className={`payroll-s-badge${due ? ' is-due' : ''}`}>{due ? `满${h.monthsAtCurrent}个月` : '工龄记录'}</span><span className="payroll-q-loc">{h.employeeName}</span></div>
+              <div className="payroll-q-bubble-note">
+                <div>当前 <strong>¥{h.currentAmount}</strong>：已拿 {h.monthsAtCurrent} 个月（{h.currentSince} 起）</div>
+                {h.segments.slice(1).map((seg, idx) => (<div key={idx} className="payroll-s-meta">上段 ¥{seg.amount}：{seg.from}~{seg.to}（{seg.months}个月）</div>))}
+                <div className="payroll-s-meta">标准：满1年 +¥{h.stepYuan}，封顶 ¥{h.capYuan}</div>
+              </div>
+              {due && !readOnly && (
+                <div className="payroll-q-bubble-foot">
+                  <button type="button" className="payroll-q-resolve-link" onClick={() => { const target = String(h.suggestedAmount), { r, c } = hoverS; setHoverS(null); commitDraft(target, r, c); }}>↑ 一键调为 ¥{h.suggestedAmount}</button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {qPop && (() => {
-          const ctx = getRowColContext(qPop.r, qPop.c);
-          const refStr = toCellRef(qPop.r, qPop.c);
-          const existingQ = openQuestionByRef.get(refStr);
+          const ctx = getRowColContext(qPop.r, qPop.c), refStr = toCellRef(qPop.r, qPop.c), existingQ = openQuestionByRef.get(refStr);
           return (
             <div className="payroll-q-popover" style={{ left: qPop.x, top: qPop.y }}>
               <div className="payroll-q-pop-head">
-                <strong>{ctx.rowLabel} · {ctx.colLabel}</strong>
-                <span>({refStr} = {ctx.valText})</span>
+                <strong>{ctx.rowLabel} · {ctx.colLabel}</strong><span>({refStr} = {ctx.valText})</span>
                 <button type="button" className="payroll-q-pop-close" onClick={() => setQPop(null)}>×</button>
               </div>
               {existingQ ? (
                 <div className="payroll-q-pop-body">
                   <div className="payroll-q-pop-existing">当前疑问：{existingQ.question_note}</div>
-                  <input
-                    className="payroll-fx-input"
-                    placeholder="可选：填写解决说明（如已核对排班）"
-                    value={qResDraft}
-                    onChange={e => setQResDraft(e.target.value)}
-                  />
+                  <input className="payroll-fx-input" placeholder="可选：填写解决说明（如已核对排班）" value={qResDraft} onChange={e => setQResDraft(e.target.value)} />
                   <div className="payroll-q-pop-actions">
                     <Button size="mini" onClick={() => setQPop(null)}>关闭</Button>
-                    <Button
-                      size="mini"
-                      type="primary"
-                      onClick={() => {
-                        void onResolveQuestion?.(existingQ.id, qResDraft).then(() => setQPop(null));
-                      }}
-                    >
-                      标记已解决
-                    </Button>
+                    <Button size="mini" type="primary" onClick={() => { void onResolveQuestion?.(existingQ.id, qResDraft).then(() => setQPop(null)); }}>标记已解决</Button>
                   </div>
                 </div>
               ) : (
                 <div className="payroll-q-pop-body">
-                  <textarea
-                    rows={2}
-                    className="payroll-q-pop-textarea"
-                    placeholder="写下拿不准的原因或核对备注…"
-                    value={qDraft}
-                    autoFocus
-                    onChange={e => setQDraft(e.target.value)}
-                  />
+                  <textarea rows={2} className="payroll-q-pop-textarea" placeholder="写下拿不准的原因或核对备注…" value={qDraft} autoFocus onChange={e => setQDraft(e.target.value)} />
                   <div className="payroll-q-pop-actions">
                     <Button size="mini" onClick={() => setQPop(null)}>取消</Button>
-                    <Button
-                      size="mini"
-                      type="primary"
-                      disabled={!qDraft.trim()}
-                      onClick={() => {
-                        void onAddQuestion?.({ cellRef: refStr, rowLabel: ctx.rowLabel, colLabel: ctx.colLabel, note: qDraft.trim() })
-                          .then(() => setQPop(null));
-                      }}
-                    >
-                      标记疑问
-                    </Button>
+                    <Button size="mini" type="primary" disabled={!qDraft.trim()} onClick={() => { void onAddQuestion?.({ cellRef: refStr, rowLabel: ctx.rowLabel, colLabel: ctx.colLabel, note: qDraft.trim() }).then(() => setQPop(null)); }}>标记疑问</Button>
                   </div>
                 </div>
               )}
@@ -1692,99 +1587,4 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
   },
 );
 
-export function PayrollReadOnlyGrid({ workbookJson }: { workbookJson?: unknown }) {
-  const wb = (workbookJson ?? {}) as { sheets?: Record<string, SheetSnapshot> };
-  const firstSheet = wb.sheets ? Object.values(wb.sheets)[0] : undefined;
-  const rawData = firstSheet?.cellData;
-  if (!rawData || Object.keys(rawData).length === 0) {
-    return <div className="payroll-ro-empty">该月份暂无历史工资记录</div>;
-  }
-  const cellData = recalculateMatrix(rawData);
-
-  const rowNums = Object.keys(cellData).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
-  let maxCol = 0;
-  let netColIdx = -1;
-  for (const r of rowNums) {
-    const row = cellData[String(r)];
-    if (!row) continue;
-    for (const cKey of Object.keys(row)) {
-      const ci = Number(cKey);
-      if (Number.isFinite(ci) && ci > maxCol) maxCol = ci;
-      if (r <= 1) {
-        const lbl = String(row[cKey]?.v ?? '');
-        if (lbl.includes('实发') || lbl.includes('实付')) netColIdx = ci;
-      }
-    }
-  }
-  const colCount = maxCol + 1;
-  const merges = firstSheet.mergeData ?? [];
-  const mergeStart = new Map<string, { rowSpan: number; colSpan: number }>();
-  const mergeCovered = new Set<string>();
-  for (const m of merges) {
-    mergeStart.set(`${m.startRow}:${m.startColumn}`, {
-      rowSpan: m.endRow - m.startRow + 1,
-      colSpan: m.endColumn - m.startColumn + 1,
-    });
-    for (let r = m.startRow; r <= m.endRow; r++) {
-      for (let c = m.startColumn; c <= m.endColumn; c++) {
-        if (r !== m.startRow || c !== m.startColumn) mergeCovered.add(`${r}:${c}`);
-      }
-    }
-  }
-  const r0 = cellData['0'] ?? {};
-  const r1 = cellData['1'] ?? {};
-  for (let c = 0; c < colCount; c++) {
-    const k0 = `0:${c}`;
-    const k1 = `1:${c}`;
-    if (mergeStart.has(k0) || mergeCovered.has(k0) || mergeStart.has(k1) || mergeCovered.has(k1)) continue;
-    const v0 = String(r0[String(c)]?.v ?? '').trim();
-    const v1 = String(r1[String(c)]?.v ?? '').trim();
-    if (v0 && !v1) {
-      mergeStart.set(k0, { rowSpan: 2, colSpan: 1 });
-      mergeCovered.add(k1);
-    }
-  }
-
-  return (
-    <div className="payroll-ro-wrap" aria-label="历史工资只读表">
-      <table className="payroll-ro-table">
-        <tbody>
-          {rowNums.map(r => {
-            const row = cellData[String(r)] ?? {};
-            const isHeader = r <= 1;
-            const cells = [];
-            for (let c = 0; c < colCount; c++) {
-              const key = `${r}:${c}`;
-              if (mergeCovered.has(key)) continue;
-              const span = mergeStart.get(key);
-              const cell = row[String(c)];
-              const bg = cell?.s?.bg?.rgb;
-              const bold = cell?.s?.bl === 1;
-              const isNet = c === netColIdx;
-              const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
-              const text = isHeader ? headerFmt!.short : formatDisplayVal(cell?.v, isNet);
-              const isNum = !isHeader && text !== '' && !Number.isNaN(Number(text));
-              const TagName = isHeader ? 'th' : 'td';
-              cells.push(
-                <TagName
-                  key={c}
-                  rowSpan={span?.rowSpan}
-                  colSpan={span?.colSpan}
-                  title={isHeader && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined}
-                  className={`${c === 0 ? 'is-sticky-col' : ''} ${isNum ? 'is-num' : ''}`.trim()}
-                  style={{
-                    ...(bg ? { backgroundColor: bg } : {}),
-                    ...(bold ? { fontWeight: 600 } : {}),
-                  }}
-                >
-                  {text}
-                </TagName>,
-              );
-            }
-            return <tr key={r} className={isHeader ? 'is-header-row' : ''}>{cells}</tr>;
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+export { PayrollReadOnlyGrid } from './PayrollReadOnlyGrid.tsx';

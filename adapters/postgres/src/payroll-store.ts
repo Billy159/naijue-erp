@@ -4,6 +4,7 @@ import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import {
   computeFinanceExportRows,
   computePaymentSplits,
+  computeSeniorityHints,
   computeYoyAnomaly,
   resolveSettlementDateRange,
 } from "../../../packages/domain/src/payroll.ts";
@@ -322,12 +323,46 @@ export class PostgresPayrollStore implements PayrollStorePort {
         : [];
 
       const verifiedMonths = Array.isArray(sheet.verified_months) ? sheet.verified_months.map(String) : [];
+      let seniorityHints: ReturnType<typeof computeSeniorityHints> = [];
+      type Cd = Record<string, Record<string, { v?: unknown }>>;
+      const firstCd = (wb: unknown): Cd | undefined => { const s = (wb as { sheets?: Record<string, { cellData?: Cd }> } | null)?.sheets; return s ? Object.values(s)[0]?.cellData : undefined; };
+      const findSenCol = (cd: Cd) => {
+        const r0 = cd["0"] ?? {}, r1 = cd["1"] ?? {};
+        for (const ck of new Set([...Object.keys(r1), ...Object.keys(r0)])) {
+          const lbl = `${String(r0[ck]?.v ?? "")} ${String(r1[ck]?.v ?? "")}`.trim();
+          if (lbl.includes("工龄")) return { colKey: ck, headerText: lbl };
+        }
+        return null;
+      };
+      const curCd = firstCd(sheet.workbook_json);
+      const curSen = curCd ? findSenCol(curCd) : null;
+      if (curCd && curSen) {
+        const empNames = Object.keys(curCd).filter(rk => Number(rk) >= 2).map(rk => String(curCd[rk]?.["0"]?.v ?? "").trim()).filter(nm => nm && !/^(合计|总计|小计)/.test(nm));
+        if (empNames.length > 0) {
+          const histSheets = (await q(`SELECT period_month, workbook_json FROM naijue_erp.payroll_sheet WHERE entity_type = 'MALL_STORE' AND store_id = $1::uuid AND period_month < $2 ORDER BY period_month ASC`, [storeId, periodMonth])).rows;
+          const histRows: Array<{ periodMonth: string; employeeName: string; amount: number }> = [];
+          for (const hs of histSheets) {
+            const hCd = firstCd(hs.workbook_json);
+            if (!hCd) continue;
+            const hSen = findSenCol(hCd);
+            for (const rk of Object.keys(hCd)) {
+              if (Number(rk) < 2) continue;
+              const nm = String(hCd[rk]?.["0"]?.v ?? "").trim();
+              if (!nm || /^(合计|总计|小计)/.test(nm)) continue;
+              const num = Number((hSen ? hCd[rk]?.[hSen.colKey]?.v : 0) ?? 0);
+              histRows.push({ periodMonth: String(hs.period_month), employeeName: nm, amount: Number.isFinite(num) ? num : 0 });
+            }
+          }
+          seniorityHints = computeSeniorityHints(curSen.headerText, periodMonth, empNames, histRows);
+        }
+      }
       return {
         store,
         sheet,
         isVerified: verifiedMonths.includes(periodMonth),
         isNewStore: !sheet.id && (!sheet.workbook_json || Object.keys(sheet.workbook_json as object).length === 0),
         yoyAnomalies,
+        seniorityHints,
         salesCheck: { startDate, endDate, erpSalesMinor, tableSalesMinor, diffMinor: tableSalesMinor - erpSalesMinor },
         questions,
       };
