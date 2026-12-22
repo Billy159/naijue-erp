@@ -318,7 +318,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const { visibleCols, hiddenColCount } = useMemo(() => {
       const r0 = matrix['0'] ?? {};
       const r1 = matrix['1'] ?? {};
-      const CORE_RE = /(姓名|营业员|月份|天数|底薪|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|报销|其他|奖励|违纪|实发|实付|总工时|时薪|计时)/;
+      const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|报销|实发|实付|总工时|时薪|计时)/;
       const validCols: number[] = [];
       for (let c = 0; c < colCount; c++) {
         const hasHdr = Boolean(String(r0[String(c)]?.v ?? '').trim() || String(r1[String(c)]?.v ?? '').trim());
