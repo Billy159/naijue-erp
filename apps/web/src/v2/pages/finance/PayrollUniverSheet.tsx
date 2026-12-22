@@ -1156,14 +1156,25 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
 
         const fref = !isHeader ? formulaRefColors.get(`${r}:${c}`) : undefined;
         const FREF_COLORS = ['#165dff', '#f53f3f', '#722ed1', '#00b42a', '#ff7d00'];
-        const frefShadow = fref
-          ? [
-              fref.top ? `inset 0 1.5px 0 0 ${FREF_COLORS[fref.color]}` : '',
-              fref.bottom ? `inset 0 -1.5px 0 0 ${FREF_COLORS[fref.color]}` : '',
-              fref.left ? `inset 1.5px 0 0 0 ${FREF_COLORS[fref.color]}` : '',
-              fref.right ? `inset -1.5px 0 0 0 ${FREF_COLORS[fref.color]}` : '',
-            ].filter(Boolean).join(', ')
-          : '';
+        const isMultiSel = selBounds.r1 > selBounds.r0 || selBounds.c1 > selBounds.c0;
+        const selVisCols = inSel && isMultiSel ? visibleCols.filter(vc => vc >= selBounds.c0 && vc <= selBounds.c1) : [];
+        const selFirstC = selVisCols.length > 0 ? selVisCols[0]! : selBounds.c0;
+        const selLastC = selVisCols.length > 0 ? selVisCols[selVisCols.length - 1]! : selBounds.c1;
+        const boxShadows: string[] = [];
+        if (fref) {
+          if (fref.top) boxShadows.push(`inset 0 1.5px 0 0 ${FREF_COLORS[fref.color]}`);
+          if (fref.bottom) boxShadows.push(`inset 0 -1.5px 0 0 ${FREF_COLORS[fref.color]}`);
+          if (fref.left) boxShadows.push(`inset 1.5px 0 0 0 ${FREF_COLORS[fref.color]}`);
+          if (fref.right) boxShadows.push(`inset -1.5px 0 0 0 ${FREF_COLORS[fref.color]}`);
+        } else if (inSel && isMultiSel && !isHeader) {
+          if (r === selBounds.r0) boxShadows.push('inset 0 2px 0 0 #165dff');
+          if (r === selBounds.r1) boxShadows.push('inset 0 -2px 0 0 #165dff');
+          if (c === selFirstC) boxShadows.push('inset 2px 0 0 0 #165dff');
+          if (c === selLastC) boxShadows.push('inset -2px 0 0 0 #165dff');
+          if (!isActive) boxShadows.push('inset 0 0 0 100px rgba(22, 93, 255, 0.08)');
+        }
+        const cellBoxShadow = boxShadows.join(', ');
+        const isFillCorner = !readOnly && !isHeader && !editing && r === selBounds.r1 && c === selLastC;
         cells.push(
           <TagName
             key={c}
@@ -1221,15 +1232,19 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               !isHeader && (typeof cell?.v === 'number' || isFormula) ? 'is-num' : '',
               isFormula ? 'is-formula' : '',
               isNeg ? 'is-neg' : '',
-              inSel ? 'is-selected' : '',
-              isActive ? 'is-active-cell' : '',
+              inSel && !isMultiSel ? 'is-selected' : '',
+              isActive && (!isMultiSel || isCellEditing) ? 'is-active-cell' : '',
               copiedBox && r >= copiedBox.r0 && r <= copiedBox.r1 && c >= copiedBox.c0 && c <= copiedBox.c1 ? 'is-copied-cell' : '',
               fillDragRef.current && fillTarget && r >= Math.min(fillDragRef.current.r0, fillTarget.r) && r <= Math.max(fillDragRef.current.r1, fillTarget.r) && c >= Math.min(fillDragRef.current.c0, fillTarget.c) && c <= Math.max(fillDragRef.current.c1, fillTarget.c) ? 'is-fill-preview' : '',
               fref !== undefined ? `is-fref-${fref.color}` : '',
               qItem ? 'has-question' : '',
               isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
             ].filter(Boolean).join(' ')}
-            style={{ ...(bold ? { fontWeight: 600 } : {}), ...(frefShadow ? { boxShadow: frefShadow } : {}) }}
+            style={{
+              ...(bold ? { fontWeight: 600 } : {}),
+              ...(cellBoxShadow ? { boxShadow: cellBoxShadow } : {}),
+              ...(isFillCorner ? { overflow: 'visible', zIndex: 4 } : {}),
+            }}
           >
             {isCellEditing && !(isNet && draft.startsWith('=')) ? (
               <>
@@ -1293,7 +1308,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             ) : (
               displayText
             )}
-            {!readOnly && !isHeader && !editing && r === selBounds.r1 && c === selBounds.c1 && (
+            {isFillCorner && (
               <span
                 className="payroll-fill-handle"
                 title="按住拖动可向上/下/左/右自动填充公式或数值"
