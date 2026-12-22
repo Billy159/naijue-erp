@@ -48,6 +48,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0037_salesperson_allow_gift_approve.sql"
   "adapters/postgres/migrations/0038_user_account_must_change_password.sql"
   "adapters/postgres/migrations/0039_payroll_system.sql"
+  "adapters/postgres/migrations/0040_salesperson_incoming_transfer_ignore_negative_stock.sql"
 )
 
 remote() {

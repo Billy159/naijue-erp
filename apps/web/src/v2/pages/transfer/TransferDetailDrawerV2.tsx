@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Message } from '@arco-design/web-react';
-import { effectiveOperationalRole, isSalespersonOnly } from '../../../../../../packages/domain/src/roles.ts';
+import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
 import { entityId, quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { transferProposalLineIdentity, transferProposalRowKey } from '../../../current-form/transfer-proposal.ts';
@@ -314,12 +314,16 @@ export function TransferDetailDrawerV2(p: {
       return skuIds.length > 0 ? { warehouseId: whId, skuIds, key: `${whId}:${skuIds.join(',')}` } : null;
     }
     if (data && data.document.header.status === 'DRAFT') {
+      const isIncomingHallSalesperson = effectiveOperationalRole(principal) === 'SALESPERSON'
+        && principal.hallId !== null
+        && data.references.toHallId === principal.hallId;
+      if (isIncomingHallSalesperson) return null;
       const whId = data.document.header.fromWarehouseId;
       const skuIds = [...new Set(data.document.lines.map(l => l.skuId))].sort();
       return skuIds.length > 0 ? { warehouseId: whId, skuIds, key: `${whId}:${skuIds.join(',')}` } : null;
     }
     return null;
-  }, [p.visible, activeProposal, activeProposalSnap.draft.from?.id, activeProposalSnap.draft.lines, activeProposalSnap.pendingRows, data]);
+  }, [p.visible, activeProposal, activeProposalSnap.draft.from?.id, activeProposalSnap.draft.lines, activeProposalSnap.pendingRows, data, principal]);
 
   useEffect(() => {
     if (!stockLookupTarget || !scope.active) {
@@ -390,7 +394,7 @@ export function TransferDetailDrawerV2(p: {
         if (after < 0n) {
           (result[entry.rowKey] ??= {})[entry.sizeId] = {
             text: `当前库存 ${curStr} 件`,
-            tone: (stockSnap.allowNegativeStock && !isSalespersonOnly(principal)) ? 'warning' : 'danger',
+            tone: stockSnap.allowNegativeStock ? 'warning' : 'danger',
             title: `${entry.sizeName} 当前库存 ${curStr} 件，审核后预计 ${after.toString()} 件`,
           };
         }
@@ -417,7 +421,7 @@ export function TransferDetailDrawerV2(p: {
             if (after < 0n) {
               (result[row.key] ??= {})[member.sizeId] = {
                 text: `当前库存 ${curStr} 件`,
-                tone: (stockSnap.allowNegativeStock && !isSalespersonOnly(principal)) ? 'warning' : 'danger',
+                tone: stockSnap.allowNegativeStock ? 'warning' : 'danger',
                 title: `${member.name} 当前库存 ${curStr} 件，审核后预计 ${after.toString()} 件`,
               };
             }
@@ -1380,9 +1384,7 @@ export function TransferDetailDrawerV2(p: {
         <p className="td-confirm-lead">
           {negativeStockModal?.allowNegativeStock
             ? <>「<strong>{negativeStockModal.warehouseName}</strong>」共 <strong>{negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，请核对后确认：</>
-            : isSalespersonOnly(principal)
-              ? <>「<strong>{negativeStockModal?.warehouseName ?? '当前调出仓'}</strong>」库存不足，营业员不可负库存审核，请联系仓库人员或管理员处理：</>
-              : <>「<strong>{negativeStockModal?.warehouseName ?? '当前调出仓'}</strong>」不允许负库存审核，调拨单已存为草稿，请补货或调整数量：</>}
+            : <>「<strong>{negativeStockModal?.warehouseName ?? '当前调出仓'}</strong>」不允许负库存审核，调拨单已存为草稿，请补货或调整数量：</>}
         </p>
         <div className="td-confirm-table-wrap">
           <table className="td-confirm-table">

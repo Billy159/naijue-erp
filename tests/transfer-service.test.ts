@@ -272,3 +272,50 @@ test('salesperson transfer SAVE requires own-hall fromWarehouse while APPROVE st
  const approved=await f.service.execute({actor:sp,action:'APPROVE',requestKey:'sp-approve-in',expectedVersion:created.version,transferId:ids.transfer});
  assert.equal(approved.status,'APPROVED');
 });
+
+test('SYNTHETIC transfer negative-stock policy: incoming hall salesperson approves directly without negative-stock block while warehouse still enforces policy',async()=>{
+  const base=fixture();
+  base.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.otherHall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
+  base.store.seedWarehouse({id:ids.toWarehouse,hallId:ids.hall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
+  let allowNegativeStock=false;
+  const wrappedUow={
+    transaction:<T>(work:(tx:Parameters<Parameters<typeof base.store.transaction>[0]>[0])=>Promise<T>)=>
+      base.store.transaction(tx=>work({...tx,getWarehouseAllowNegativeStock:async()=>allowNegativeStock})),
+  };
+  const { createTransferService }=await import('../packages/application/src/transfer-service.ts');
+  const svc=createTransferService({...base.dependencies,unitOfWork:wrappedUow});
+
+  // 1) Warehouse creates transfer from zero-stock source warehouse into salesperson's hall
+  const created=await svc.execute({...save(),actor:warehouseActor,requestKey:'neg-wh-save'});
+  assert.equal(created.status,'DRAFT');
+
+  // 2) Warehouse actor is blocked when source hall disallows negative stock
+  await assert.rejects(
+    svc.execute({actor:warehouseActor,action:'APPROVE',requestKey:'neg-wh-block',expectedVersion:created.version,transferId:ids.transfer}),
+    {code:'INSUFFICIENT_STOCK'},
+  );
+
+  // 3) Incoming-hall salesperson approves directly without negative-stock block or secondary confirmation
+  const spApproved=await svc.execute({actor,action:'APPROVE',requestKey:'neg-sp-approve',expectedVersion:created.version,transferId:ids.transfer});
+  assert.equal(spApproved.status,'APPROVED');
+  assert.equal(base.balance(ids.fromWarehouse),-2n);
+  assert.equal(base.balance(ids.toWarehouse),2n);
+
+  // 4) After warehouse unapproves and source hall enables allowNegativeStock, warehouse still needs confirmNegativeStock
+  const unapproved=await svc.execute({actor:warehouseActor,action:'UNAPPROVE',requestKey:'neg-wh-unapprove',expectedVersion:spApproved.version,transferId:ids.transfer});
+  allowNegativeStock=true;
+  await assert.rejects(
+    svc.execute({actor:warehouseActor,action:'APPROVE',requestKey:'neg-wh-need-confirm',expectedVersion:unapproved.version,transferId:ids.transfer}),
+    {code:'NEGATIVE_STOCK_CONFIRMATION_REQUIRED'},
+  );
+  const whConfirmed=await svc.execute({actor:warehouseActor,action:'APPROVE',requestKey:'neg-wh-confirm',expectedVersion:unapproved.version,transferId:ids.transfer,confirmNegativeStock:true});
+  assert.equal(whConfirmed.status,'APPROVED');
+
+  // 5) Disabled source warehouse still blocks even incoming-hall salesperson
+  const unapproved2=await svc.execute({actor:warehouseActor,action:'UNAPPROVE',requestKey:'neg-wh-unapprove-2',expectedVersion:whConfirmed.version,transferId:ids.transfer});
+  base.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.otherHall,enabled:false,hallEnabled:true,hasNonzeroInventory:true});
+  await assert.rejects(
+    svc.execute({actor,action:'APPROVE',requestKey:'neg-sp-disabled-src',expectedVersion:unapproved2.version,transferId:ids.transfer}),
+    {code:'WAREHOUSE_UNAVAILABLE'},
+  );
+});

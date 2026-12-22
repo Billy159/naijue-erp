@@ -74,7 +74,7 @@ const SECTIONS: readonly SectionSpec[] = [
     id: 'sec-transfer', nav: '4. 调拨单', num: '4', title: '调拨单（门店互调货 / 退总仓 / 收货审核）',
     desc: '门店互调货或退回「杭州多立方」总仓，统一在左侧「库存管理 → 调拨单」操作。',
     steps: [
-      { tag: '查看与收货审核', title: '查调入/调出列表，收到调入本店的货清点后直接审核', shots: [byId('08')], bullets: [<><strong>① 点「+ 新增调拨单」</strong>做新单；<strong>② 按日期/仓库筛选</strong>历史单；<strong>③ 收到总仓或他店调入本店的货</strong>，点开单据核对件数尺码无误后直接点<strong>「审核」</strong>确认收货（若调出仓库存不足将自动拦截，联系仓库人员或管理员处理）。</>] },
+      { tag: '查看与收货审核', title: '查调入/调出列表，收到调入本店的货清点后直接审核', shots: [byId('08')], bullets: [<><strong>① 点「+ 新增调拨单」</strong>做新单；<strong>② 按日期/仓库筛选</strong>历史单；<strong>③ 收到总仓或他店调入本店的货</strong>，点开单据核对件数尺码无误后直接点<strong>「审核」</strong>确认收货（收货审核不受调出仓负库存限制）。</>] },
       { tag: '新建调拨', title: '选仓、扫码或手填尺码、看精修图核对、点「保存」', shots: [byId('09')], bullets: [<><strong>① 选出库仓（本店）与入库仓（他店或杭州多立方总仓）</strong>；<strong>② 点「扫码录入」扫吊牌或搜款号填各尺码件数</strong>（点款号可随时看精修图核对）；<strong>③ 点「保存」</strong>，等待收货门店或总仓清点审核即可。</>] },
     ],
   },
