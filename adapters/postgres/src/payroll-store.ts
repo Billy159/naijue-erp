@@ -200,16 +200,16 @@ export class PostgresPayrollStore implements PayrollStorePort {
             const h1 = cd["1"] ?? {};
             const VARIABLE_COL_RE = /(销售|提成|超额|假日|高温|加班|报销|运费|裤|奖励|罚款|违纪|补扣|其他费用|其他款|年休)/;
             const FIXED_COL_RE = /(意外险|做账|全勤|无休|餐补|交通|通讯|话费|工龄|店长|岗位|会员奖励)/;
-            const COMM_COL_RE = /(提成|超额)/;
+            const NET_COL_RE = /(实发|实付)/;
             const clearCols = new Set<string>();
-            const commCols = new Set<string>();
+            const netCols = new Set<string>();
             let maxColIdx = 0;
             for (const cKey of new Set([...Object.keys(h0), ...Object.keys(h1)])) {
               const ci = Number(cKey);
               if (Number.isFinite(ci) && ci > maxColIdx) maxColIdx = ci;
               const lbl = `${String(h0[cKey]?.v ?? "")} ${String(h1[cKey]?.v ?? "")}`;
               if (VARIABLE_COL_RE.test(lbl) && !FIXED_COL_RE.test(lbl)) clearCols.add(cKey);
-              if (COMM_COL_RE.test(lbl)) commCols.add(cKey);
+              if (NET_COL_RE.test(lbl)) netCols.add(cKey);
             }
             const colLetter = (ci: number) => {
               let n = ci + 1;
@@ -239,7 +239,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
               for (const cKey of Object.keys(row)) {
                 const cell = row[cKey];
                 if (!cell) continue;
-                if (cell.f && commCols.has(cKey) && !/^=\s*ROUND(?:UP|DOWN)?\s*\(/i.test(cell.f)) {
+                if (cell.f && netCols.has(cKey) && !/^=\s*ROUND(?:UP|DOWN)?\s*\(/i.test(cell.f)) {
                   cell.f = `=ROUNDUP(${cell.f.replace(/^=\s*/, "")},0)`;
                   cell.v = "";
                   continue;
