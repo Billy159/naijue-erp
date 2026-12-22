@@ -199,10 +199,16 @@ export class PostgresPayrollStore implements PayrollStorePort {
             const h0 = cd["0"] ?? {};
             const h1 = cd["1"] ?? {};
             const VARIABLE_COL_RE = /(销售|提成|超额|假日|高温|加班|报销|运费|裤|奖励|罚款|违纪|补扣|其他费用|其他款|做账|年休|满勤|全勤)/;
+            const COMM_COL_RE = /(提成|超额)/;
             const clearCols = new Set<string>();
+            const commCols = new Set<string>();
+            let maxColIdx = 0;
             for (const cKey of new Set([...Object.keys(h0), ...Object.keys(h1)])) {
+              const ci = Number(cKey);
+              if (Number.isFinite(ci) && ci > maxColIdx) maxColIdx = ci;
               const lbl = `${String(h0[cKey]?.v ?? "")} ${String(h1[cKey]?.v ?? "")}`;
               if (VARIABLE_COL_RE.test(lbl)) clearCols.add(cKey);
+              if (COMM_COL_RE.test(lbl)) commCols.add(cKey);
             }
             const colLetter = (ci: number) => {
               let n = ci + 1;
@@ -220,17 +226,21 @@ export class PostgresPayrollStore implements PayrollStorePort {
               const row = cd[rKey];
               if (!row) continue;
               const isTotal = String(row["0"]?.v ?? "").trim().startsWith("合计");
+              if (isTotal && rn > 2) {
+                for (let ci = 2; ci <= maxColIdx; ci++) {
+                  const ck = String(ci);
+                  const colL = colLetter(ci);
+                  const prev = row[ck] as ({ v?: unknown; f?: string; s?: unknown } | undefined);
+                  row[ck] = { f: `=SUM(${colL}3:${colL}${rn})`, v: "", ...(prev?.s ? { s: prev.s } : {}) } as { v?: unknown; f?: string };
+                }
+                continue;
+              }
               for (const cKey of Object.keys(row)) {
                 const cell = row[cKey];
                 if (!cell) continue;
-                if (isTotal && Number(cKey) >= 1) {
-                  if (cell.f) {
-                    cell.v = "";
-                  } else if (typeof cell.v === "number" && rn > 2) {
-                    const colL = colLetter(Number(cKey));
-                    cell.f = `=SUM(${colL}3:${colL}${rn})`;
-                    cell.v = "";
-                  }
+                if (cell.f && commCols.has(cKey) && !/^=\s*ROUND(?:UP|DOWN)?\s*\(/i.test(cell.f)) {
+                  cell.f = `=ROUNDUP(${cell.f.replace(/^=\s*/, "")},0)`;
+                  cell.v = "";
                   continue;
                 }
                 if (clearCols.has(cKey)) {
