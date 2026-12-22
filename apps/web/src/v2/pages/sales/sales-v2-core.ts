@@ -232,6 +232,35 @@ export function normalizeSalesQtyInput(raw: string, businessType: 'SALE' | 'RETU
   return trimmed;
 }
 
+const ZERO_ONLY_AMOUNT_RE = /^(?:0+(?:\.0*)?|\.0*)$/;
+
+/** In RETURN mode, positive inputs auto-normalize to REFUND and bare "-" clears cleanly. */
+export function normalizeSalesSettlementInput(
+  raw: string,
+  businessType: 'SALE' | 'RETURN' | 'EXCHANGE',
+): { readonly direction: 'RECEIVE' | 'REFUND'; readonly amount: string } {
+  if (businessType === 'RETURN') {
+    const trimmed = raw.trim();
+    const unsigned = trimmed === '' || trimmed === '-' ? '' : trimmed.replace(/^[+-]+/, '');
+    return { direction: 'REFUND', amount: unsigned };
+  }
+  const neg = raw.startsWith('-');
+  return { direction: neg ? 'REFUND' : 'RECEIVE', amount: neg ? raw.slice(1) : raw };
+}
+
+export function formatSalesSettlementInputDisplay(
+  payment: { readonly direction: 'RECEIVE' | 'REFUND'; readonly amount: string; readonly method: unknown; readonly account: unknown } | null | undefined,
+  businessType: 'SALE' | 'RETURN' | 'EXCHANGE',
+): string {
+  if (!payment) return '';
+  if (businessType === 'RETURN') {
+    if (payment.amount === '') return '';
+    return payment.direction === 'REFUND' && !ZERO_ONLY_AMOUNT_RE.test(payment.amount.trim()) ? `-${payment.amount}` : payment.amount;
+  }
+  if (payment.amount === '' && (payment.method !== null || payment.account !== null)) return '';
+  return (payment.direction === 'REFUND' ? '-' : '') + payment.amount;
+}
+
 export interface SalesMatrixPricingFields {
   readonly product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice' | 'minimumPrice' | 'code' | 'name'>;
   readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
@@ -641,7 +670,7 @@ export function computeSalesMatrixMoney(params: {
 
   let settledMinor: bigint | null = 0n;
   for (const row of params.settlements) {
-    if (!row.method && !row.account && row.amount.trim() === '' && row.direction === 'RECEIVE') {
+    if (!row.method && !row.account && row.amount.trim() === '' && (row.direction === 'RECEIVE' || params.businessType === 'RETURN')) {
       continue;
     }
     if (isExplicitZeroSettlementRow(row)) {
@@ -758,7 +787,7 @@ export function computeSalesMatrixLiveSummary(params: {
 
   let settledMinor: bigint | null = 0n;
   for (const row of params.settlements) {
-    if (!row.method && !row.account && row.amount.trim() === '' && row.direction === 'RECEIVE') {
+    if (!row.method && !row.account && row.amount.trim() === '' && (row.direction === 'RECEIVE' || params.businessType === 'RETURN')) {
       continue;
     }
     if (isExplicitZeroSettlementRow(row)) {
