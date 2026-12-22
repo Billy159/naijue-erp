@@ -388,6 +388,75 @@ export function shiftFormulaRow(formula: string, fromRow1Based: number, toRow1Ba
   });
 }
 
+/** Shift relative cell references in a formula by (dr, dc) rows/cols, preserving $ absolute anchors. */
+export function shiftFormulaOffset(formula: string, dr: number, dc: number): string {
+  if (dr === 0 && dc === 0) return formula;
+  return formula.replace(/(?<![A-Za-z0-9_!])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (_m, absC, colL, absR, rowS) => {
+    const nextC = absC === '$' ? colL : colIndexToLetter(Math.max(0, letterToColIndex(colL) + dc));
+    const nextR = absR === '$' ? rowS : String(Math.max(1, Number(rowS) + dr));
+    return `${absC}${nextC}${absR}${nextR}`;
+  });
+}
+
+export const FORMULA_FUNCS: readonly { name: string; sig: string; desc: string }[] = [
+  { name: 'SUM', sig: 'SUM(数值1, 数值2, ...)', desc: '返回单元格区域中所有数值之和' },
+  { name: 'ROUND', sig: 'ROUND(数值, 小数位)', desc: '按指定位数四舍五入（填 0 取整）' },
+  { name: 'ROUNDUP', sig: 'ROUNDUP(数值, 小数位)', desc: '向上舍入到指定小数位' },
+  { name: 'ROUNDDOWN', sig: 'ROUNDDOWN(数值, 小数位)', desc: '向下舍入到指定小数位' },
+  { name: 'AVERAGE', sig: 'AVERAGE(数值1, 数值2, ...)', desc: '返回区域内数值的平均值' },
+  { name: 'IF', sig: 'IF(条件, 满足返回值, 否则返回值)', desc: '根据条件判断返回不同结果' },
+  { name: 'MAX', sig: 'MAX(数值1, 数值2, ...)', desc: '返回区域中的最大值' },
+  { name: 'MIN', sig: 'MIN(数值1, 数值2, ...)', desc: '返回区域中的最小值' },
+  { name: 'ABS', sig: 'ABS(数值)', desc: '返回数字的绝对值' },
+  { name: 'INT', sig: 'INT(数值)', desc: '向下取整为最接近的整数' },
+  { name: 'COUNT', sig: 'COUNT(区域)', desc: '统计包含数字的单元格个数' },
+];
+
+export function extractFormulaRefColors(formula: string): Map<string, number> {
+  const map = new Map<string, number>();
+  if (!formula.trim().startsWith('=')) return map;
+  const re = /(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?/gi;
+  let m: RegExpExecArray | null;
+  let colorIdx = 0;
+  while ((m = re.exec(formula)) !== null) {
+    const p1 = parseCellRef(m[1]!);
+    if (!p1) continue;
+    const p2 = m[2] ? parseCellRef(m[2]) : p1;
+    if (!p2) continue;
+    const ci = colorIdx++ % 5;
+    for (let r = Math.min(p1.row, p2.row); r <= Math.max(p1.row, p2.row); r++) {
+      for (let c = Math.min(p1.col, p2.col); c <= Math.max(p1.col, p2.col); c++) map.set(`${r}:${c}`, ci);
+    }
+  }
+  return map;
+}
+
+export function formatCompactHeader(raw: string): { short: string; full: string } {
+  const full = raw.replace(/\s+/g, ' ').trim();
+  if (!full) return { short: '', full: '' };
+  let s = full.replace(/[（(][^）)]*[）)]/g, '').replace(/\d+(?:\.\d+)?\s*元\s*\/\s*[月天班小时次]/g, '').replace(/\s+/g, ' ').trim();
+  const rewrites: Array<[RegExp, string]> = [
+    [/^营业员$/, '姓名'], [/^薪资合计$/, '基础+社保'], [/^基础薪资及社保合计$/, '基础+社保'], [/^垫付费用报销$/, '报销费用'],
+    [/^其他款$/, '其他费用'], [/^全勤\/无休\/其他补贴$/, '全勤/无休'], [/^餐补\/交通\/通讯\/化妆$/, '餐交通讯补'], [/^社保补贴\/社保个人部分扣款$/, '社保补/扣'],
+    [/^总销售指标$/, '销售指标'], [/^实际销售收入$/, '实际销售'], [/^基础指标内提成([\d.]+%?)$/, '基础提成$1'], [/^超额.*?按([\d.]+%?)提.*$/, '超额$1'],
+    [/^\d+[-–~]\d+%部分按([\d.]+%?)提.*$/, '超额$1'], [/^\d+%以上按([\d.]+%?)提.*$/, '超额$1'], [/^法定节假日上班补贴.*$/, '假日补贴'],
+    [/^一年后工龄补贴.*$/, '工龄奖'], [/^做账费及其他补贴$/, '做账补贴'], [/^活动\/裤边票\/修改$/, '活动/裤边'], [/^垫付运费和其他费用报销$/, '垫付报销'],
+    [/^违纪罚款\/处罚$/, '违纪扣款'], [/^意外险\s*包干报销$/, '意外险'],
+  ];
+  for (const [re, rep] of rewrites) s = s.replace(re, rep);
+  return { short: s || full, full };
+}
+
+export function groupAccentClass(title: string): string {
+  if (title.includes('实发') || title.includes('实付')) return 'grp-net';
+  if (title.includes('基础') || title.includes('薪资')) return 'grp-base';
+  if (title.includes('社保')) return 'grp-social';
+  if (title.includes('销售')) return 'grp-sales';
+  if (title.includes('考核') || title.includes('提成') || title.includes('计时')) return 'grp-comm';
+  if (/(加班|报销|其他|垫付|活动|裤边|运费)/.test(title)) return 'grp-other';
+  return '';
+}
+
 /** Shift column references in a formula when inserting (+1) or deleting (-1) a column at `atColIdx` (0-based). */
 export function shiftFormulaCol(formula: string, atColIdx: number, delta: 1 | -1): string {
   return formula.replace(/(?<![A-Za-z0-9_!])(\$?)([A-Z]{1,3})(\$?\d+)(?![A-Za-z0-9_(])/g, (m, absCol, letters, rowPart) => {

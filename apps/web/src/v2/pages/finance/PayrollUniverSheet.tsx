@@ -11,9 +11,14 @@ import { Button, Input } from '@arco-design/web-react';
 import { UiButton } from '../../ui/index.ts';
 import {
   colIndexToLetter,
+  extractFormulaRefColors,
+  formatCompactHeader,
+  FORMULA_FUNCS,
+  groupAccentClass,
   parseCellRef,
   recalculateMatrix,
   shiftFormulaCol,
+  shiftFormulaOffset,
   shiftFormulaRow,
   toCellRef,
   type CellMatrix,
@@ -66,46 +71,6 @@ type SheetSnapshot = {
   freeze?: Record<string, number>;
   rowData?: Record<string, unknown>;
 };
-
-const FORMULA_FUNCS: readonly { name: string; sig: string; desc: string }[] = [
-  { name: 'SUM', sig: 'SUM(数值1, 数值2, ...)', desc: '返回单元格区域中所有数值之和' },
-  { name: 'ROUND', sig: 'ROUND(数值, 小数位)', desc: '按指定位数四舍五入（填 0 取整）' },
-  { name: 'ROUNDUP', sig: 'ROUNDUP(数值, 小数位)', desc: '向上舍入到指定小数位' },
-  { name: 'ROUNDDOWN', sig: 'ROUNDDOWN(数值, 小数位)', desc: '向下舍入到指定小数位' },
-  { name: 'AVERAGE', sig: 'AVERAGE(数值1, 数值2, ...)', desc: '返回区域内数值的平均值' },
-  { name: 'IF', sig: 'IF(条件, 满足返回值, 否则返回值)', desc: '根据条件判断返回不同结果' },
-  { name: 'MAX', sig: 'MAX(数值1, 数值2, ...)', desc: '返回区域中的最大值' },
-  { name: 'MIN', sig: 'MIN(数值1, 数值2, ...)', desc: '返回区域中的最小值' },
-  { name: 'ABS', sig: 'ABS(数值)', desc: '返回数字的绝对值' },
-  { name: 'INT', sig: 'INT(数值)', desc: '向下取整为最接近的整数' },
-  { name: 'COUNT', sig: 'COUNT(区域)', desc: '统计包含数字的单元格个数' },
-];
-
-function extractFormulaRefColors(formula: string): Map<string, number> {
-  const map = new Map<string, number>();
-  if (!formula.trim().startsWith('=')) return map;
-  const re = /(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?/gi;
-  let m: RegExpExecArray | null;
-  let colorIdx = 0;
-  while ((m = re.exec(formula)) !== null) {
-    const p1 = parseCellRef(m[1]!);
-    if (!p1) continue;
-    const p2 = m[2] ? parseCellRef(m[2]) : p1;
-    if (!p2) continue;
-    const r0 = Math.min(p1.row, p2.row);
-    const r1 = Math.max(p1.row, p2.row);
-    const c0 = Math.min(p1.col, p2.col);
-    const c1 = Math.max(p1.col, p2.col);
-    const ci = colorIdx % 5;
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        map.set(`${r}:${c}`, ci);
-      }
-    }
-    colorIdx++;
-  }
-  return map;
-}
 
 const MALL_GROUPS: readonly [string, string, readonly string[]][] = [
   ['基本信息', '#F2F3F5', ['姓名', '上班天数']],
@@ -246,63 +211,6 @@ function formatDisplayVal(v: unknown, isNetCol: boolean): string {
   return String(v);
 }
 
-function formatCompactHeader(raw: string): { short: string; full: string } {
-  const full = raw.replace(/\s+/g, ' ').trim();
-  if (!full) return { short: '', full: '' };
-  let s = full
-    .replace(/[（(][^）)]*[）)]/g, '')
-    .replace(/\d+(?:\.\d+)?\s*元\s*\/\s*[月天班小时次]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const rewrites: Array<[RegExp, string]> = [
-    [/^营业员$/, '姓名'],
-    [/^薪资合计$/, '基础+社保'],
-    [/^基础薪资及社保合计$/, '基础+社保'],
-    [/^垫付费用报销$/, '报销费用'],
-    [/^其他款$/, '其他费用'],
-    [/^全勤\/无休\/其他补贴$/, '全勤/无休'],
-    [/^餐补\/交通\/通讯\/化妆$/, '餐交通讯补'],
-    [/^社保补贴\/社保个人部分扣款$/, '社保补/扣'],
-    [/^总销售指标$/, '销售指标'],
-    [/^实际销售收入$/, '实际销售'],
-    [/^基础指标内提成([\d.]+%?)$/, '基础提成$1'],
-    [/^超额.*?按([\d.]+%?)提.*$/, '超额$1'],
-    [/^\d+[-–~]\d+%部分按([\d.]+%?)提.*$/, '超额$1'],
-    [/^\d+%以上按([\d.]+%?)提.*$/, '超额$1'],
-    [/^法定节假日上班补贴.*$/, '假日补贴'],
-    [/^一年后工龄补贴.*$/, '工龄奖'],
-    [/^做账费及其他补贴$/, '做账补贴'],
-    [/^活动\/裤边票\/修改$/, '活动/裤边'],
-    [/^垫付运费和其他费用报销$/, '垫付报销'],
-    [/^违纪罚款\/处罚$/, '违纪扣款'],
-    [/^意外险\s*包干报销$/, '意外险'],
-  ];
-  for (const [re, rep] of rewrites) {
-    s = s.replace(re, rep);
-  }
-  return { short: s || full, full };
-}
-
-function groupAccentClass(title: string): string {
-  if (title.includes('实发') || title.includes('实付')) return 'grp-net';
-  if (title.includes('基础') || title.includes('薪资')) return 'grp-base';
-  if (title.includes('社保')) return 'grp-social';
-  if (title.includes('销售')) return 'grp-sales';
-  if (title.includes('考核') || title.includes('提成') || title.includes('计时')) return 'grp-comm';
-  if (
-    title.includes('加班') ||
-    title.includes('报销') ||
-    title.includes('其他') ||
-    title.includes('垫付') ||
-    title.includes('活动') ||
-    title.includes('裤边') ||
-    title.includes('运费')
-  ) {
-    return 'grp-other';
-  }
-  return '';
-}
-
 function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse') {
   const base =
     workbookJson && typeof workbookJson === 'object' && Object.keys(workbookJson as object).length > 0
@@ -331,6 +239,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const [fnIdx, setFnIdx] = useState(0);
     const [fnPos, setFnPos] = useState<{ x: number; y: number } | null>(null);
     const formulaPickRef = useRef<{ prefix: string; suffix: string; startR: number; startC: number } | null>(null);
+    const clipRef = useRef<{ r0: number; c0: number; r1: number; c1: number; cells: (SheetCell | null)[][]; plain: string } | null>(null);
+    const [copiedBox, setCopiedBox] = useState<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
+    const fillDragRef = useRef<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
+    const [fillTarget, setFillTarget] = useState<{ r: number; c: number } | null>(null);
     const [hideEmptyCols, setHideEmptyCols] = useState(true);
     const [hoverQ, setHoverQ] = useState<{ q: SheetQuestionItem; rowLabel: string; colLabel: string; x: number; y: number } | null>(null);
     const [qPop, setQPop] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
@@ -889,15 +801,34 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       if (meta && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'x')) {
         e.preventDefault();
         const lines: string[] = [];
+        const clipCells: (SheetCell | null)[][] = [];
         for (let r = selBounds.r0; r <= selBounds.r1; r++) {
           const cols: string[] = [];
+          const rowCells: (SheetCell | null)[] = [];
           for (let c = selBounds.c0; c <= selBounds.c1; c++) {
             const cell = matrix[String(r)]?.[String(c)];
             cols.push(cell?.v === undefined || cell?.v === null ? '' : String(cell.v));
+            rowCells.push(cell ? { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) } : null);
           }
           lines.push(cols.join('\t'));
+          clipCells.push(rowCells);
         }
-        void navigator.clipboard?.writeText(lines.join('\n')).catch(() => undefined);
+        const plain = lines.join('\n');
+        clipRef.current = { ...selBounds, cells: clipCells, plain };
+        setCopiedBox({ ...selBounds });
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(plain).catch(() => undefined);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = plain;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch { /* ignore */ }
+          document.body.removeChild(ta);
+          gridWrapRef.current?.focus({ preventScroll: true });
+        }
         if (e.key.toLowerCase() === 'x' && !readOnly) {
           const next = cloneMatrix(matrix);
           for (let r = selBounds.r0; r <= selBounds.r1; r++) {
@@ -907,6 +838,51 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           }
           pushMatrix(next);
         }
+        return;
+      }
+      if (meta && e.key.toLowerCase() === 'v' && !readOnly && clipRef.current) {
+        e.preventDefault();
+        pasteInternalClip(e.shiftKey);
+        return;
+      }
+      if (meta && (e.key.toLowerCase() === 'd' || e.key.toLowerCase() === 'r') && !readOnly) {
+        e.preventDefault();
+        const isDown = e.key.toLowerCase() === 'd';
+        const next = cloneMatrix(matrix);
+        if (isDown) {
+          const srcR = selBounds.r0 === selBounds.r1 ? Math.max(2, selBounds.r0 - 1) : selBounds.r0;
+          const endR = selBounds.r1;
+          for (let r = srcR + 1; r <= endR; r++) {
+            if (!next[String(r)]) next[String(r)] = {};
+            for (let c = selBounds.c0; c <= selBounds.c1; c++) {
+              const src = matrix[String(srcR)]?.[String(c)];
+              if (!src) delete next[String(r)]![String(c)];
+              else next[String(r)]![String(c)] = src.f ? { f: shiftFormulaOffset(src.f, r - srcR, 0), v: '', ...(src.s ? { s: { ...src.s } } : {}) } : { ...src, ...(src.s ? { s: { ...src.s } } : {}) };
+            }
+          }
+        } else {
+          const srcC = selBounds.c0 === selBounds.c1 ? Math.max(1, selBounds.c0 - 1) : selBounds.c0;
+          for (let r = selBounds.r0; r <= selBounds.r1; r++) {
+            if (!next[String(r)]) next[String(r)] = {};
+            for (let c = srcC + 1; c <= selBounds.c1; c++) {
+              const src = matrix[String(r)]?.[String(srcC)];
+              if (!src) delete next[String(r)]![String(c)];
+              else next[String(r)]![String(c)] = src.f ? { f: shiftFormulaOffset(src.f, 0, c - srcC), v: '', ...(src.s ? { s: { ...src.s } } : {}) } : { ...src, ...(src.s ? { s: { ...src.s } } : {}) };
+            }
+          }
+        }
+        pushMatrix(next);
+        return;
+      }
+      if (e.altKey && e.key === '=' && !readOnly && anchor.r > 2) {
+        e.preventDefault();
+        const colL = colIndexToLetter(anchor.c);
+        startEdit(anchor.r, anchor.c, `=SUM(${colL}3:${colL}${anchor.r})`);
+        return;
+      }
+      if (e.key === 'Escape' && copiedBox) {
+        setCopiedBox(null);
+        clipRef.current = null;
         return;
       }
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Tab') {
@@ -947,9 +923,74 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       }
     };
 
+    const pasteInternalClip = (valuesOnly = false) => {
+      const clip = clipRef.current;
+      if (!clip || readOnly) return;
+      const srcRows = clip.cells.length;
+      const srcCols = clip.cells[0]?.length ?? 0;
+      if (srcRows === 0 || srcCols === 0) return;
+      const tgtRows = Math.max(srcRows, selBounds.r1 - selBounds.r0 + 1);
+      const tgtCols = Math.max(srcCols, selBounds.c1 - selBounds.c0 + 1);
+      const next = cloneMatrix(matrix);
+      for (let dr = 0; dr < tgtRows; dr++) {
+        for (let dc = 0; dc < tgtCols; dc++) {
+          const r = selBounds.r0 + dr;
+          const c = selBounds.c0 + dc;
+          const sr = dr % srcRows;
+          const sc = dc % srcCols;
+          const src = clip.cells[sr]?.[sc] ?? null;
+          const rk = String(r);
+          const ck = String(c);
+          if (!next[rk]) next[rk] = {};
+          const prevStyle = next[rk]![ck]?.s;
+          if (!src) {
+            delete next[rk]![ck];
+          } else if (src.f && !valuesOnly) {
+            const shiftR = r - (clip.r0 + sr);
+            const shiftC = c - (clip.c0 + sc);
+            next[rk]![ck] = { f: shiftFormulaOffset(src.f, shiftR, shiftC), v: '', ...(prevStyle ? { s: prevStyle } : {}) };
+          } else {
+            next[rk]![ck] = { v: src.v ?? '', ...(prevStyle ? { s: prevStyle } : {}) };
+          }
+        }
+      }
+      pushMatrix(next);
+    };
+
+    const applyFillDrag = (src: { r0: number; c0: number; r1: number; c1: number }, tgt: { r: number; c: number }) => {
+      const next = cloneMatrix(matrix);
+      const rMin = Math.min(src.r0, tgt.r);
+      const rMax = Math.max(src.r1, tgt.r);
+      const cMin = Math.min(src.c0, tgt.c);
+      const cMax = Math.max(src.c1, tgt.c);
+      const srcH = src.r1 - src.r0 + 1;
+      const srcW = src.c1 - src.c0 + 1;
+      for (let r = rMin; r <= rMax; r++) {
+        if (!next[String(r)]) next[String(r)] = {};
+        for (let c = cMin; c <= cMax; c++) {
+          if (r >= src.r0 && r <= src.r1 && c >= src.c0 && c <= src.c1) continue;
+          const sr = src.r0 + (((r - src.r0) % srcH) + srcH) % srcH;
+          const sc = src.c0 + (((c - src.c0) % srcW) + srcW) % srcW;
+          const cell = matrix[String(sr)]?.[String(sc)];
+          const prevStyle = next[String(r)]![String(c)]?.s;
+          if (!cell) delete next[String(r)]![String(c)];
+          else if (cell.f) next[String(r)]![String(c)] = { f: shiftFormulaOffset(cell.f, r - sr, c - sc), v: '', ...(prevStyle ? { s: prevStyle } : {}) };
+          else next[String(r)]![String(c)] = { v: cell.v ?? '', ...(prevStyle ? { s: prevStyle } : {}) };
+        }
+      }
+      pushMatrix(next);
+      setAnchor({ r: rMin, c: cMin });
+      setFocus({ r: rMax, c: cMax });
+    };
+
     const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
       if (readOnly || editing) return;
       const text = e.clipboardData.getData('text/plain');
+      if (clipRef.current && (!text || text === clipRef.current.plain)) {
+        e.preventDefault();
+        pasteInternalClip(false);
+        return;
+      }
       if (!text) return;
       e.preventDefault();
       const rows = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
@@ -1035,6 +1076,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     };
 
     const handleCellMouseEnter = (r: number, c: number) => {
+      if (fillDragRef.current) {
+        setFillTarget({ r, c });
+        return;
+      }
       if (formulaPickRef.current) {
         if (r === anchor.r && c === anchor.c) return;
         const { prefix, suffix, startR, startC } = formulaPickRef.current;
@@ -1049,9 +1094,17 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       if (draggingRef.current) setFocus({ r, c });
     };
 
+    const fillTargetRef = useRef(fillTarget);
+    fillTargetRef.current = fillTarget;
+
     useEffect(() => {
       const up = () => {
         draggingRef.current = false;
+        if (fillDragRef.current && fillTargetRef.current) {
+          applyFillDrag(fillDragRef.current, fillTargetRef.current);
+        }
+        fillDragRef.current = null;
+        setFillTarget(null);
         if (formulaPickRef.current) {
           formulaPickRef.current = null;
           requestAnimationFrame(() => getActiveInput()?.focus());
@@ -1059,7 +1112,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       };
       window.addEventListener('mouseup', up);
       return () => window.removeEventListener('mouseup', up);
-    }, []);
+    }, [matrix]);
 
     const renderGridRow = (r: number) => {
       const row = matrix[String(r)] ?? {};
@@ -1161,6 +1214,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               isNeg ? 'is-neg' : '',
               inSel ? 'is-selected' : '',
               isActive ? 'is-active-cell' : '',
+              copiedBox && r >= copiedBox.r0 && r <= copiedBox.r1 && c >= copiedBox.c0 && c <= copiedBox.c1 ? 'is-copied-cell' : '',
+              fillDragRef.current && fillTarget && r >= Math.min(fillDragRef.current.r0, fillTarget.r) && r <= Math.max(fillDragRef.current.r1, fillTarget.r) && c >= Math.min(fillDragRef.current.c0, fillTarget.c) && c <= Math.max(fillDragRef.current.c1, fillTarget.c) ? 'is-fill-preview' : '',
               frefColor !== undefined ? `is-fref-${frefColor}` : '',
               qItem ? 'has-question' : '',
               isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
@@ -1228,6 +1283,18 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               </>
             ) : (
               displayText
+            )}
+            {!readOnly && !isHeader && !editing && r === selBounds.r1 && c === selBounds.c1 && (
+              <span
+                className="payroll-fill-handle"
+                title="按住拖动可向上/下/左/右自动填充公式或数值"
+                onMouseDown={e => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  fillDragRef.current = { ...selBounds };
+                  setFillTarget({ r, c });
+                }}
+              />
             )}
           </TagName>,
         );
@@ -1414,6 +1481,24 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             )}
           </table>
         </div>
+        {selBounds.r1 - selBounds.r0 + selBounds.c1 - selBounds.c0 > 0 && (() => {
+          let cnt = 0;
+          let sum = 0;
+          for (let r = selBounds.r0; r <= selBounds.r1; r++) {
+            for (let c = selBounds.c0; c <= selBounds.c1; c++) {
+              const v = matrix[String(r)]?.[String(c)]?.v;
+              if (typeof v === 'number' && Number.isFinite(v)) { cnt++; sum += v; }
+            }
+          }
+          if (cnt === 0) return null;
+          return (
+            <div className="payroll-sel-stats">
+              <span>已选数字 {cnt} 格</span>
+              <span>求和：<strong>{Math.round(sum * 100) / 100}</strong></span>
+              <span>平均：<strong>{Math.round((sum / cnt) * 100) / 100}</strong></span>
+            </div>
+          );
+        })()}
 
         {editing && fnPos && formulaSuggest.list.length > 0 && (
           <div className="payroll-fn-menu" style={{ left: fnPos.x, top: fnPos.y }}>
