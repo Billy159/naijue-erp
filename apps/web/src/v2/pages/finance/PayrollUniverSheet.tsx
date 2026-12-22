@@ -406,7 +406,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const { visibleCols, hiddenColCount } = useMemo(() => {
       const r0 = matrix['0'] ?? {};
       const r1 = matrix['1'] ?? {};
-      const CORE_RE = /(姓名|营业员|月份|天数|底薪|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|实发|实付|总工时|时薪|计时)/;
+      const CORE_RE = /(姓名|营业员|月份|天数|底薪|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|报销|其他|奖励|违纪|实发|实付|总工时|时薪|计时)/;
       const validCols: number[] = [];
       for (let c = 0; c < colCount; c++) {
         const hasHdr = Boolean(String(r0[String(c)]?.v ?? '').trim() || String(r1[String(c)]?.v ?? '').trim());
@@ -979,15 +979,23 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const activeFormulaVal = editing ? draft : getCellRaw(anchor.r, anchor.c);
 
     const handleCellMouseDown = (r: number, c: number, e: React.MouseEvent) => {
-      // 编辑公式时，点选/拖选其他单元格直接插到当前光标位置（如 I4 或 I4:O4）
+      // 编辑公式时，点选/拖选其他单元格按 Excel 习惯智能插入或替换当前光标前引用（Cmd/Ctrl 多选自动加逗号）
       if (editing && draft.trim().startsWith('=') && (r !== anchor.r || c !== anchor.c)) {
         e.preventDefault();
         const inp = inlineInputRef.current;
         const posStart = inp?.selectionStart ?? draft.length;
         const posEnd = inp?.selectionEnd ?? draft.length;
-        const prefix = draft.slice(0, posStart);
+        let prefix = draft.slice(0, posStart);
         const suffix = draft.slice(posEnd);
         const refStr = toCellRef(r, c);
+        const trailingRef = /(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)$/.exec(prefix);
+        if (trailingRef) {
+          if (e.metaKey || e.ctrlKey) {
+            prefix = `${prefix},`;
+          } else {
+            prefix = prefix.slice(0, prefix.length - trailingRef[1]!.length);
+          }
+        }
         formulaPickRef.current = { prefix, suffix, startR: r, startC: c };
         setDraft(`${prefix}${refStr}${suffix}`);
         const nextCaret = prefix.length + refStr.length;
@@ -1012,6 +1020,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
 
     const handleCellMouseEnter = (r: number, c: number) => {
       if (formulaPickRef.current) {
+        if (r === anchor.r && c === anchor.c) return;
         const { prefix, suffix, startR, startC } = formulaPickRef.current;
         const refPart = r === startR && c === startC ? toCellRef(startR, startC) : `${toCellRef(startR, startC)}:${toCellRef(r, c)}`;
         setDraft(`${prefix}${refPart}${suffix}`);
