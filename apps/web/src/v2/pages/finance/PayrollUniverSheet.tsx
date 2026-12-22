@@ -1198,12 +1198,6 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       return (
         <tr
           key={r}
-          draggable={canDragRow}
-          onDragStart={e => {
-            if (!canDragRow) return;
-            dragRowRef.current = r;
-            e.dataTransfer.effectAllowed = 'move';
-          }}
           onDragOver={e => {
             if (!canDragRow || dragRowRef.current === null) return;
             e.preventDefault();
@@ -1223,6 +1217,12 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''} ${dragOverRow === r ? 'is-drag-over' : ''}`.trim()}
         >
           <th
+            draggable={canDragRow}
+            onDragStart={e => {
+              if (!canDragRow) return;
+              dragRowRef.current = r;
+              e.dataTransfer.effectAllowed = 'move';
+            }}
             className={`payroll-row-num ${anchor.r === r || rowSelected ? 'is-row-active' : ''}`}
             title={canDragRow ? '按住拖动排序 · 点击选整行 · 右键插行/删行' : ''}
             onMouseDown={e => {
