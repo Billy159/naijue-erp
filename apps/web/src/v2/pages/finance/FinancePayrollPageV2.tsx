@@ -118,6 +118,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const versionRef = useRef(0);
   const [saveState, setSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle');
   const autoSaveTimerRef = useRef<number | null>(null);
+  const activeTargetRef = useRef({ selectedId, isMall, month });
+  activeTargetRef.current = { selectedId, isMall, month };
   const [sheetData, setSheetData] = useState<SheetRes>({});
   const [tab, setTab] = useState('sheet');
   const [railSearch, setRailSearch] = useState('');
@@ -175,10 +177,22 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   }, [reloadBoot]);
 
   const loadCurrentSheet = useCallback(async () => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     if (!selectedId) return;
+    const reqTarget = { selectedId, isMall, month };
     const path = isMall ? PAYROLL_ENDPOINTS.mallQuery : PAYROLL_ENDPOINTS.warehouseQuery;
     const body = isMall ? { storeId: selectedId, periodMonth: month } : { employeeId: selectedId };
     const r = await client.post<SheetRes>(path, body);
+    if (
+      activeTargetRef.current.selectedId !== reqTarget.selectedId ||
+      activeTargetRef.current.isMall !== reqTarget.isMall ||
+      activeTargetRef.current.month !== reqTarget.month
+    ) {
+      return;
+    }
     setSheetData(r);
     setForceBlankNewStore(false);
     setNewStoreTplSource('');
@@ -192,6 +206,12 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
 
   useEffect(() => {
     void loadCurrentSheet().catch(e => Message.error(String(e)));
+    return () => {
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
   }, [loadCurrentSheet]);
 
   const saveSheet = useCallback(async (saveAsTemplate = false, silent = false, isVerifiedOverride?: boolean): Promise<string | null> => {
@@ -199,8 +219,17 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
+    const reqTarget = { selectedId, isMall, month };
+    if (
+      !selectedId ||
+      activeTargetRef.current.selectedId !== reqTarget.selectedId ||
+      activeTargetRef.current.isMall !== reqTarget.isMall ||
+      activeTargetRef.current.month !== reqTarget.month
+    ) {
+      return null;
+    }
     const snap = sheetRef.current?.getSnapshotAndEntries();
-    if (!snap || !selectedId) {
+    if (!snap) {
       if (!silent) Message.error('电子表格尚未就绪');
       return null;
     }
@@ -213,48 +242,57 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           ? { storeId: selectedId, periodMonth: month, version: versionRef.current, workbookJson: snap.workbook, entries: snap.entries, saveAsTemplate, ...verifyPayload }
           : { employeeId: selectedId, version: versionRef.current, workbookJson: snap.workbook, entries: snap.entries, ...verifyPayload },
       );
-      versionRef.current = result.version;
-      setVersion(result.version);
-      const totalNetMinor = snap.entries.reduce((s, e) => s + (Number(e.netPayMinor) || 0), 0);
-      const totalSalesMinor = snap.entries.reduce((s, e) => s + (Number(e.actualSalesMinor) || 0), 0);
-      setSheetData(prev => {
-        const nextVerifiedMonths = new Set(prev.verifiedMonths ?? []);
-        if (isVerifiedOverride === true) nextVerifiedMonths.add(month);
-        else if (isVerifiedOverride === false) nextVerifiedMonths.delete(month);
-        return {
+      const isStillCurrent =
+        activeTargetRef.current.selectedId === reqTarget.selectedId &&
+        activeTargetRef.current.isMall === reqTarget.isMall &&
+        activeTargetRef.current.month === reqTarget.month;
+      const monthEntries = isMall ? snap.entries : snap.entries.filter(e => e.periodMonth === month);
+      const totalNetMinor = monthEntries.reduce((s, e) => s + (Number(e.netPayMinor) || 0), 0);
+      const totalSalesMinor = monthEntries.reduce((s, e) => s + (Number(e.actualSalesMinor) || 0), 0);
+      if (isStillCurrent) {
+        versionRef.current = result.version;
+        setVersion(result.version);
+        setSheetData(prev => {
+          const nextVerifiedMonths = new Set(prev.verifiedMonths ?? []);
+          if (isVerifiedOverride === true) nextVerifiedMonths.add(month);
+          else if (isVerifiedOverride === false) nextVerifiedMonths.delete(month);
+          return {
+            ...prev,
+            sheet: { ...prev.sheet, id: result.sheetId, version: result.version },
+            ...(isVerifiedOverride !== undefined ? { isVerified: isVerifiedOverride, verifiedMonths: [...nextVerifiedMonths] } : {}),
+            ...(prev.salesCheck
+              ? {
+                  salesCheck: {
+                    ...prev.salesCheck,
+                    tableSalesMinor: totalSalesMinor,
+                    diffMinor: totalSalesMinor - prev.salesCheck.erpSalesMinor,
+                  },
+                }
+              : {}),
+          };
+        });
+        setSaveState('saved');
+      }
+      if (activeTargetRef.current.month === reqTarget.month) {
+        setBoot(prev => ({
           ...prev,
-          sheet: { ...prev.sheet, id: result.sheetId, version: result.version },
-          ...(isVerifiedOverride !== undefined ? { isVerified: isVerifiedOverride, verifiedMonths: [...nextVerifiedMonths] } : {}),
-          ...(prev.salesCheck
+          ...(isMall
             ? {
-                salesCheck: {
-                  ...prev.salesCheck,
-                  tableSalesMinor: totalSalesMinor,
-                  diffMinor: totalSalesMinor - prev.salesCheck.erpSalesMinor,
-                },
+                stores: (prev.stores ?? []).map(s =>
+                  s.id === selectedId
+                    ? { ...s, paid_minor: totalNetMinor, ...(isVerifiedOverride !== undefined ? { is_verified: isVerifiedOverride } : {}) }
+                    : s,
+                ),
               }
-            : {}),
-        };
-      });
-      setBoot(prev => ({
-        ...prev,
-        ...(isMall
-          ? {
-              stores: (prev.stores ?? []).map(s =>
-                s.id === selectedId
-                  ? { ...s, paid_minor: totalNetMinor, ...(isVerifiedOverride !== undefined ? { is_verified: isVerifiedOverride } : {}) }
-                  : s,
-              ),
-            }
-          : {
-              warehouse: (prev.warehouse ?? []).map(w =>
-                w.id === selectedId
-                  ? { ...w, paid_minor: totalNetMinor, ...(isVerifiedOverride !== undefined ? { is_verified: isVerifiedOverride } : {}) }
-                  : w,
-              ),
-            }),
-      }));
-      setSaveState('saved');
+            : {
+                warehouse: (prev.warehouse ?? []).map(w =>
+                  w.id === selectedId
+                    ? { ...w, paid_minor: totalNetMinor, ...(isVerifiedOverride !== undefined ? { is_verified: isVerifiedOverride } : {}) }
+                    : w,
+                ),
+              }),
+        }));
+      }
       if (!silent) {
         if (saveAsTemplate) Message.success('已保存并更新门店模板');
         else if (isVerifiedOverride === true) Message.success('已标记本月核对完成');
@@ -263,11 +301,35 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       }
       return result.sheetId;
     } catch (e) {
-      setSaveState('error');
+      if (
+        activeTargetRef.current.selectedId === reqTarget.selectedId &&
+        activeTargetRef.current.isMall === reqTarget.isMall &&
+        activeTargetRef.current.month === reqTarget.month
+      ) {
+        setSaveState('error');
+      }
       if (!silent) Message.error(String(e));
       return null;
     }
   }, [client, isMall, month, selectedId]);
+
+  const switchTarget = useCallback(async (nextIsMall: boolean, nextId: string) => {
+    if (nextIsMall === isMall && nextId === selectedId) return;
+    if (autoSaveTimerRef.current) {
+      await saveSheet(false, true);
+    }
+    setIsMall(nextIsMall);
+    setSelectedId(nextId);
+  }, [isMall, selectedId, saveSheet]);
+
+  const switchMonth = useCallback(async (nextMonth: string) => {
+    if (nextMonth === month) return;
+    if (autoSaveTimerRef.current) {
+      await saveSheet(false, true);
+    }
+    userPickedMonthRef.current = true;
+    setMonth(nextMonth);
+  }, [month, saveSheet]);
 
   const scheduleAutoSave = useCallback(() => {
     setSaveState('pending');
@@ -454,8 +516,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           <FinanceMonthPickerV2
             value={month}
             onChange={v => {
-              userPickedMonthRef.current = true;
-              setMonth(v);
+              void switchMonth(v);
             }}
           />
         </div>
@@ -485,7 +546,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                     key={s.id}
                     type="button"
                     className={isMall && selectedId === s.id ? 'is-active' : ''}
-                    onClick={() => { setIsMall(true); setSelectedId(s.id); }}
+                    onClick={() => { void switchTarget(true, s.id); }}
                   >
                     <span className="payroll-list-name" title={s.name}>{s.name}</span>
                     <small className="payroll-list-meta">
@@ -499,7 +560,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   <details>
                     <summary>已关闭门店 ({closedStores.length})</summary>
                     {closedStores.map(s => (
-                      <button key={s.id} type="button" className={isMall && selectedId === s.id ? 'is-active' : ''} onClick={() => { setIsMall(true); setSelectedId(s.id); }}>
+                      <button key={s.id} type="button" className={isMall && selectedId === s.id ? 'is-active' : ''} onClick={() => { void switchTarget(true, s.id); }}>
                         <span className="payroll-list-name" title={s.name}>{s.name}</span>
                       </button>
                     ))}
@@ -514,7 +575,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                     key={w.id}
                     type="button"
                     className={!isMall && selectedId === w.id ? 'is-active' : ''}
-                    onClick={() => { setIsMall(false); setSelectedId(w.id); }}
+                    onClick={() => { void switchTarget(false, w.id); }}
                   >
                     <span className="payroll-list-name" title={w.name}>
                       {w.name}
@@ -534,7 +595,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                         key={w.id}
                         type="button"
                         className={!isMall && selectedId === w.id ? 'is-active' : ''}
-                        onClick={() => { setIsMall(false); setSelectedId(w.id); }}
+                        onClick={() => { void switchTarget(false, w.id); }}
                       >
                         <span className="payroll-list-name" title={w.name}>
                           {w.name}
