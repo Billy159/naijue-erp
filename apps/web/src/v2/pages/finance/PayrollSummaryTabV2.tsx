@@ -28,6 +28,12 @@ interface SummaryRes {
   splits: SplitRow[];
   totals: Record<string, number>;
   printRows?: SplitRow[];
+  progress?: {
+    verifiedMallCount: number;
+    totalOpenMallCount: number;
+    verifiedWhCount: number;
+    totalActiveWhCount: number;
+  };
 }
 
 interface FinanceRow {
@@ -174,6 +180,23 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
           { key: 'otherPriv', label: '其余对私', value: `¥${moneyInt(totals.otherPrivateCombinedMinor)}` },
         ]}
       />
+      {summary.progress && (
+        <div className="payroll-summary-progress">
+          <span>
+            本月核对进度：在营门店 <strong>{summary.progress.verifiedMallCount} / {summary.progress.totalOpenMallCount}</strong> 家，
+            仓库人员 <strong>{summary.progress.verifiedWhCount} / {summary.progress.totalActiveWhCount}</strong> 人
+          </span>
+          {summary.progress.verifiedMallCount < summary.progress.totalOpenMallCount ||
+          summary.progress.verifiedWhCount < summary.progress.totalActiveWhCount ? (
+            <span className="is-pending">
+              （还有 {summary.progress.totalOpenMallCount - summary.progress.verifiedMallCount} 家门店、
+              {summary.progress.totalActiveWhCount - summary.progress.verifiedWhCount} 位仓库人员未点「核对完成」）
+            </span>
+          ) : (
+            <span className="is-done">✓ 本月全部已核对完成</span>
+          )}
+        </div>
+      )}
       <div className="payroll-summary-bar">
         <div className="payroll-summary-actions">
           <Input

@@ -90,8 +90,11 @@ export class PostgresPayrollStore implements PayrollStorePort {
         await q(
           `SELECT p.id, p.hall_id, p.store_code, p.name, p.status, p.cycle_type, p.cycle_start_day, p.cycle_end_day, p.days_mode, p.sort_order,
                   COALESCE(pe.paid_minor, 0)::bigint AS paid_minor,
-                  COALESCE(pq.open_questions, 0)::int AS open_questions
+                  COALESCE(pq.open_questions, 0)::int AS open_questions,
+                  COALESCE(ps.verified_months ? $1, false) AS is_verified
            FROM naijue_erp.payroll_store_profile p
+           LEFT JOIN naijue_erp.payroll_sheet ps
+             ON ps.entity_type = 'MALL_STORE' AND ps.store_id = p.id AND ps.period_month = $1
            LEFT JOIN (
              SELECT store_id, SUM(net_pay_minor) AS paid_minor
              FROM naijue_erp.payroll_entry
@@ -114,8 +117,11 @@ export class PostgresPayrollStore implements PayrollStorePort {
         await q(
           `SELECT e.id, e.name, e.kind, e.employment_status, e.default_pay_account,
                   COALESCE(pe.paid_minor, 0)::bigint AS paid_minor,
-                  COALESCE(pq.open_questions, 0)::int AS open_questions
+                  COALESCE(pq.open_questions, 0)::int AS open_questions,
+                  COALESCE(ps.verified_months ? $1, false) AS is_verified
            FROM naijue_erp.payroll_employee e
+           LEFT JOIN naijue_erp.payroll_sheet ps
+             ON ps.entity_type = 'WAREHOUSE_PERSON' AND ps.employee_id = e.id
            LEFT JOIN (
              SELECT employee_id, SUM(net_pay_minor) AS paid_minor
              FROM naijue_erp.payroll_entry
@@ -164,7 +170,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
 
       let sheet = (
         await q(
-          `SELECT id, entity_type, store_id, period_month, title, workbook_json, column_meta_json, version
+          `SELECT id, entity_type, store_id, period_month, title, workbook_json, column_meta_json, version, verified_months
            FROM naijue_erp.payroll_sheet
            WHERE entity_type = 'MALL_STORE' AND store_id = $1::uuid AND period_month = $2`,
           [storeId, periodMonth],
@@ -282,9 +288,11 @@ export class PostgresPayrollStore implements PayrollStorePort {
           ).rows
         : [];
 
+      const verifiedMonths = Array.isArray(sheet.verified_months) ? sheet.verified_months.map(String) : [];
       return {
         store,
         sheet,
+        isVerified: verifiedMonths.includes(periodMonth),
         isNewStore: !sheet.id && (!sheet.workbook_json || Object.keys(sheet.workbook_json as object).length === 0),
         yoyAnomalies,
         salesCheck: { startDate, endDate, erpSalesMinor, tableSalesMinor, diffMinor: tableSalesMinor - erpSalesMinor },
@@ -303,7 +311,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
       if (!employee) throw new DomainError("PAYROLL_NOT_FOUND", "未找到该仓库人员");
       let sheet = (
         await q(
-          `SELECT id, entity_type, employee_id, period_month, title, workbook_json, column_meta_json, version
+          `SELECT id, entity_type, employee_id, period_month, title, workbook_json, column_meta_json, version, verified_months
            FROM naijue_erp.payroll_sheet
            WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = $1::uuid`,
           [employeeId],
@@ -319,6 +327,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
           workbook_json: {},
           column_meta_json: [],
           version: 0,
+          verified_months: [],
         };
       }
       const questions = sheet.id
@@ -330,7 +339,8 @@ export class PostgresPayrollStore implements PayrollStorePort {
             )
           ).rows
         : [];
-      return { employee, sheet, questions };
+      const verifiedMonths = Array.isArray(sheet.verified_months) ? sheet.verified_months.map(String) : [];
+      return { employee, sheet, verifiedMonths, questions };
     });
   }
 
@@ -352,11 +362,22 @@ export class PostgresPayrollStore implements PayrollStorePort {
       const existing = (
         await q(
           entityType === "MALL_STORE"
-            ? `SELECT id, version FROM naijue_erp.payroll_sheet WHERE entity_type = 'MALL_STORE' AND store_id = $1::uuid AND period_month = $2 FOR UPDATE`
-            : `SELECT id, version FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = $1::uuid FOR UPDATE`,
+            ? `SELECT id, version, verified_months FROM naijue_erp.payroll_sheet WHERE entity_type = 'MALL_STORE' AND store_id = $1::uuid AND period_month = $2 FOR UPDATE`
+            : `SELECT id, version, verified_months FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = $1::uuid FOR UPDATE`,
           entityType === "MALL_STORE" ? [storeId, periodMonth] : [employeeId],
         )
       ).rows[0];
+
+      const prevVerified: string[] = Array.isArray(existing?.verified_months) ? existing.verified_months.map(String) : [];
+      const verifiedSet = new Set(prevVerified);
+      const targetYm = typeof input.verifiedMonth === "string" && PERIOD_RE.test(input.verifiedMonth)
+        ? input.verifiedMonth
+        : (PERIOD_RE.test(periodMonth) ? periodMonth : null);
+      if (typeof input.isVerified === "boolean" && targetYm) {
+        if (input.isVerified) verifiedSet.add(targetYm);
+        else verifiedSet.delete(targetYm);
+      }
+      const nextVerifiedMonths = [...verifiedSet].sort();
 
       let sheetId: string;
       let nextVersion: number;
@@ -368,9 +389,9 @@ export class PostgresPayrollStore implements PayrollStorePort {
         nextVersion = Number(existing.version) + 1;
         await q(
           `UPDATE naijue_erp.payroll_sheet
-           SET workbook_json = $2::jsonb, column_meta_json = $3::jsonb, version = $4, updated_by_account_id = $5::uuid, updated_at = now()
+           SET workbook_json = $2::jsonb, column_meta_json = $3::jsonb, version = $4, verified_months = $5::jsonb, updated_by_account_id = $6::uuid, updated_at = now()
            WHERE id = $1::uuid`,
-          [sheetId, JSON.stringify(workbookJson), JSON.stringify(columnMeta), nextVersion, accountId],
+          [sheetId, JSON.stringify(workbookJson), JSON.stringify(columnMeta), nextVersion, JSON.stringify(nextVerifiedMonths), accountId],
         );
       } else {
         sheetId = randomUUID();
@@ -384,9 +405,9 @@ export class PostgresPayrollStore implements PayrollStorePort {
           title = `${emp?.name ?? "仓库"} 工资表`;
         }
         await q(
-          `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, store_id, employee_id, period_month, title, workbook_json, column_meta_json, version, updated_by_account_id)
-           VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5, $6, $7::jsonb, $8::jsonb, 1, $9::uuid)`,
-          [sheetId, entityType, storeId, employeeId, periodMonth, title, JSON.stringify(workbookJson), JSON.stringify(columnMeta), accountId],
+          `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, store_id, employee_id, period_month, title, workbook_json, column_meta_json, version, verified_months, updated_by_account_id)
+           VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5, $6, $7::jsonb, $8::jsonb, 1, $9::jsonb, $10::uuid)`,
+          [sheetId, entityType, storeId, employeeId, periodMonth, title, JSON.stringify(workbookJson), JSON.stringify(columnMeta), JSON.stringify(nextVerifiedMonths), accountId],
         );
       }
 
@@ -601,7 +622,41 @@ export class PostgresPayrollStore implements PayrollStorePort {
         }),
         { payableMinor: 0, public6385Minor: 0, public5733Minor: 0, private4203Minor: 0, private8547Minor: 0, private6877Minor: 0, otherPrivateMinor: 0 },
       );
-      return { periodMonth, config, splits, totals, printRows: splits };
+      const mallProg = (
+        await q(
+          `SELECT COUNT(*)::int AS total_open,
+                  COUNT(*) FILTER (WHERE COALESCE(ps.verified_months ? $1, false))::int AS verified_open
+           FROM naijue_erp.payroll_store_profile p
+           LEFT JOIN naijue_erp.payroll_sheet ps
+             ON ps.entity_type = 'MALL_STORE' AND ps.store_id = p.id AND ps.period_month = $1
+           WHERE p.status = 'OPEN'`,
+          [periodMonth],
+        )
+      ).rows[0];
+      const whProg = (
+        await q(
+          `SELECT COUNT(*)::int AS total_active,
+                  COUNT(*) FILTER (WHERE COALESCE(ps.verified_months ? $1, false))::int AS verified_active
+           FROM naijue_erp.payroll_employee e
+           LEFT JOIN naijue_erp.payroll_sheet ps
+             ON ps.entity_type = 'WAREHOUSE_PERSON' AND ps.employee_id = e.id
+           WHERE e.kind IN ('WAREHOUSE_FULLTIME', 'WAREHOUSE_HOURLY') AND e.employment_status = 'ACTIVE'`,
+          [periodMonth],
+        )
+      ).rows[0];
+      return {
+        periodMonth,
+        config,
+        splits,
+        totals,
+        printRows: splits,
+        progress: {
+          verifiedMallCount: Number(mallProg?.verified_open ?? 0),
+          totalOpenMallCount: Number(mallProg?.total_open ?? 0),
+          verifiedWhCount: Number(whProg?.verified_active ?? 0),
+          totalActiveWhCount: Number(whProg?.total_active ?? 0),
+        },
+      };
     });
   }
 

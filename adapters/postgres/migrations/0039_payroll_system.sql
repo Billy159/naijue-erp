@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS naijue_erp.payroll_sheet (
   workbook_json jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(workbook_json) = 'object'),
   column_meta_json jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(column_meta_json) = 'array'),
   is_legacy_imported boolean NOT NULL DEFAULT false,
+  verified_months jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(verified_months) = 'array'),
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   updated_by_account_id uuid REFERENCES naijue_erp.user_account(id),
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -91,6 +92,8 @@ CREATE TABLE IF NOT EXISTS naijue_erp.payroll_sheet (
     (entity_type = 'WAREHOUSE_PERSON' AND employee_id IS NOT NULL AND store_id IS NULL AND period_month = 'ALL')
   )
 );
+ALTER TABLE naijue_erp.payroll_sheet
+  ADD COLUMN IF NOT EXISTS verified_months jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE UNIQUE INDEX IF NOT EXISTS payroll_sheet_mall_uidx
   ON naijue_erp.payroll_sheet (store_id, period_month)

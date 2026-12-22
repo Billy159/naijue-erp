@@ -21,6 +21,7 @@ interface StoreRow {
   cycle_start_day?: number;
   cycle_end_day?: number;
   days_mode?: 'NATURAL_DAYS' | 'MANUAL';
+  is_verified?: boolean;
 }
 
 interface WhRow {
@@ -30,6 +31,7 @@ interface WhRow {
   employment_status?: 'ACTIVE' | 'LEFT';
   paid_minor?: string | number;
   open_questions?: number;
+  is_verified?: boolean;
 }
 
 interface BootstrapRes {
@@ -60,6 +62,8 @@ interface QuestionRow {
 interface SheetRes {
   store?: StoreRow;
   sheet?: { id?: string | null; version?: number; workbook_json?: unknown };
+  isVerified?: boolean;
+  verifiedMonths?: string[];
   isNewStore?: boolean;
   questions?: QuestionRow[];
   salesCheck?: SalesCheck;
@@ -190,7 +194,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     void loadCurrentSheet().catch(e => Message.error(String(e)));
   }, [loadCurrentSheet]);
 
-  const saveSheet = useCallback(async (saveAsTemplate = false, silent = false): Promise<string | null> => {
+  const saveSheet = useCallback(async (saveAsTemplate = false, silent = false, isVerifiedOverride?: boolean): Promise<string | null> => {
     if (autoSaveTimerRef.current) {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
@@ -202,37 +206,61 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     }
     setSaveState('saving');
     try {
+      const verifyPayload = isVerifiedOverride !== undefined ? { isVerified: isVerifiedOverride, verifiedMonth: month } : {};
       const result = await client.post<{ sheetId: string; version: number }>(
         isMall ? PAYROLL_ENDPOINTS.mallSave : PAYROLL_ENDPOINTS.warehouseSave,
         isMall
-          ? { storeId: selectedId, periodMonth: month, version: versionRef.current, workbookJson: snap.workbook, entries: snap.entries, saveAsTemplate }
-          : { employeeId: selectedId, version: versionRef.current, workbookJson: snap.workbook, entries: snap.entries },
+          ? { storeId: selectedId, periodMonth: month, version: versionRef.current, workbookJson: snap.workbook, entries: snap.entries, saveAsTemplate, ...verifyPayload }
+          : { employeeId: selectedId, version: versionRef.current, workbookJson: snap.workbook, entries: snap.entries, ...verifyPayload },
       );
       versionRef.current = result.version;
       setVersion(result.version);
       const totalNetMinor = snap.entries.reduce((s, e) => s + (Number(e.netPayMinor) || 0), 0);
       const totalSalesMinor = snap.entries.reduce((s, e) => s + (Number(e.actualSalesMinor) || 0), 0);
-      setSheetData(prev => ({
-        ...prev,
-        sheet: { ...prev.sheet, id: result.sheetId, version: result.version },
-        ...(prev.salesCheck
-          ? {
-              salesCheck: {
-                ...prev.salesCheck,
-                tableSalesMinor: totalSalesMinor,
-                diffMinor: totalSalesMinor - prev.salesCheck.erpSalesMinor,
-              },
-            }
-          : {}),
-      }));
+      setSheetData(prev => {
+        const nextVerifiedMonths = new Set(prev.verifiedMonths ?? []);
+        if (isVerifiedOverride === true) nextVerifiedMonths.add(month);
+        else if (isVerifiedOverride === false) nextVerifiedMonths.delete(month);
+        return {
+          ...prev,
+          sheet: { ...prev.sheet, id: result.sheetId, version: result.version },
+          ...(isVerifiedOverride !== undefined ? { isVerified: isVerifiedOverride, verifiedMonths: [...nextVerifiedMonths] } : {}),
+          ...(prev.salesCheck
+            ? {
+                salesCheck: {
+                  ...prev.salesCheck,
+                  tableSalesMinor: totalSalesMinor,
+                  diffMinor: totalSalesMinor - prev.salesCheck.erpSalesMinor,
+                },
+              }
+            : {}),
+        };
+      });
       setBoot(prev => ({
         ...prev,
         ...(isMall
-          ? { stores: (prev.stores ?? []).map(s => (s.id === selectedId ? { ...s, paid_minor: totalNetMinor } : s)) }
-          : { warehouse: (prev.warehouse ?? []).map(w => (w.id === selectedId ? { ...w, paid_minor: totalNetMinor } : w)) }),
+          ? {
+              stores: (prev.stores ?? []).map(s =>
+                s.id === selectedId
+                  ? { ...s, paid_minor: totalNetMinor, ...(isVerifiedOverride !== undefined ? { is_verified: isVerifiedOverride } : {}) }
+                  : s,
+              ),
+            }
+          : {
+              warehouse: (prev.warehouse ?? []).map(w =>
+                w.id === selectedId
+                  ? { ...w, paid_minor: totalNetMinor, ...(isVerifiedOverride !== undefined ? { is_verified: isVerifiedOverride } : {}) }
+                  : w,
+              ),
+            }),
       }));
       setSaveState('saved');
-      if (!silent) Message.success(saveAsTemplate ? '已保存并更新门店模板' : '已保存');
+      if (!silent) {
+        if (saveAsTemplate) Message.success('已保存并更新门店模板');
+        else if (isVerifiedOverride === true) Message.success('已标记本月核对完成');
+        else if (isVerifiedOverride === false) Message.info('已取消核对完成标记');
+        else Message.success('已保存');
+      }
       return result.sheetId;
     } catch (e) {
       setSaveState('error');
@@ -378,6 +406,11 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     [activeWh, railQ],
   );
   const openQuestionCount = (sheetData.questions ?? []).filter(q => q.status === 'OPEN').length;
+  const currentVerified = isMall
+    ? Boolean(sheetData.isVerified ?? currentStore?.is_verified)
+    : Boolean(sheetData.verifiedMonths?.includes(month) ?? currentWh?.is_verified);
+  const verifiedStoreCount = openStores.filter(s => s.is_verified).length;
+  const verifiedWhCount = activeWh.filter(w => w.is_verified).length;
 
   const applyTemplateForNewStore = async () => {
     if (!selectedId || !newStoreTplSource) return;
@@ -443,7 +476,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 <button type="button" className="payroll-rail-toggle" title="收起门店栏，扩大表格视野" onClick={() => setRailCollapsed(true)}>‹</button>
               </div>
               <div className="payroll-rail-scroll">
-                <h3>在营门店 ({filteredOpenStores.length})</h3>
+                <h3>
+                  在营门店 ({filteredOpenStores.length})
+                  {verifiedStoreCount > 0 && <span className="payroll-rail-prog">已核 {verifiedStoreCount}/{openStores.length}</span>}
+                </h3>
                 {filteredOpenStores.map(s => (
                   <button
                     key={s.id}
@@ -454,6 +490,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                     <span className="payroll-list-name" title={s.name}>{s.name}</span>
                     <small className="payroll-list-meta">
                       {(s.open_questions ?? 0) > 0 && <Tag color="red" size="small">{s.open_questions}</Tag>}
+                      {s.is_verified && <span className="payroll-verified-check" title="本月已核对完成">✓</span>}
                       <span>{Number(s.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(s.paid_minor)}` : '—'}</span>
                     </small>
                   </button>
@@ -468,7 +505,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                     ))}
                   </details>
                 )}
-                <h3>仓库 / 公司 ({filteredActiveWh.length})</h3>
+                <h3>
+                  仓库 / 公司 ({filteredActiveWh.length})
+                  {verifiedWhCount > 0 && <span className="payroll-rail-prog">已核 {verifiedWhCount}/{activeWh.length}</span>}
+                </h3>
                 {filteredActiveWh.map(w => (
                   <button
                     key={w.id}
@@ -481,6 +521,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                       <em className="payroll-wh-kind">{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em>
                     </span>
                     <small className="payroll-list-meta">
+                      {w.is_verified && <span className="payroll-verified-check" title="本月已核对完成">✓</span>}
                       <span>{Number(w.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(w.paid_minor)}` : '—'}</span>
                     </small>
                   </button>
@@ -546,6 +587,15 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                     <UiButton type="default">更多 ▾</UiButton>
                   </span>
                 </Dropdown>
+                {currentVerified ? (
+                  <UiButton type="default" className="payroll-verified-btn" onClick={() => void saveSheet(false, false, false)}>
+                    ✓ 已核完
+                  </UiButton>
+                ) : (
+                  <UiButton type="primary" onClick={() => void saveSheet(false, false, true)}>
+                    ✓ 核对完成
+                  </UiButton>
+                )}
               </div>
             </div>
 
