@@ -154,21 +154,23 @@ export function createTransferService(dependencies: TransferDependencies): {
         await assertPostingCoverage(tx, effects);
         if (command.action === "APPROVE") {
           await references.assertLockedBalances?.(tx, command.action, next);
-          const isSalespersonActor = currentIdentity !== undefined
-            ? currentIdentity.role === "SALESPERSON"
-            : command.actor.role === "SALESPERSON";
-          const actorHallId = currentIdentity !== undefined ? currentIdentity.hallId : command.actor.hallId;
-          const toWarehouse = isSalespersonActor && actorHallId !== null
-            ? await tx.getWarehouseFact(next.header.toWarehouseId)
-            : undefined;
-          const skipNegativeStockForIncomingHallSalesperson =
-            isSalespersonActor && actorHallId !== null && toWarehouse?.hallId === actorHallId;
-          if (!skipNegativeStockForIncomingHallSalesperson) {
-            await assertApprovalNegativeStockPolicy(
-              tx,
-              effects,
-              command.confirmNegativeStock === true,
-            );
+          if (typeof tx.getWarehouseAllowNegativeStock === "function") {
+            const isSalespersonActor = currentIdentity !== undefined
+              ? currentIdentity.role === "SALESPERSON"
+              : command.actor.role === "SALESPERSON";
+            const actorHallId = currentIdentity !== undefined ? currentIdentity.hallId : command.actor.hallId;
+            const toWarehouse = isSalespersonActor && actorHallId !== null
+              ? await tx.getWarehouseFact(next.header.toWarehouseId)
+              : undefined;
+            const skipNegativeStockForIncomingHallSalesperson =
+              isSalespersonActor && actorHallId !== null && toWarehouse?.hallId === actorHallId;
+            if (!skipNegativeStockForIncomingHallSalesperson) {
+              await assertApprovalNegativeStockPolicy(
+                tx,
+                effects,
+                command.confirmNegativeStock === true,
+              );
+            }
           }
         }
         requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
