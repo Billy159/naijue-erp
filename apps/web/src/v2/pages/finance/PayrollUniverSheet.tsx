@@ -998,17 +998,22 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         let prefix = draft.slice(0, posStart);
         const suffix = draft.slice(posEnd);
         const refStr = toCellRef(r, c);
-        const trailingRef = /(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)$/.exec(prefix);
+        const trailingRef = /(\$?[A-Z]{1,3}\$?\d+)(?::\$?[A-Z]{1,3}\$?\d+)?$/.exec(prefix);
+        let insertedRef = refStr;
         if (trailingRef) {
-          if (e.metaKey || e.ctrlKey) {
+          if (e.shiftKey) {
+            const startRef = trailingRef[1]!;
+            prefix = prefix.slice(0, prefix.length - trailingRef[0].length);
+            insertedRef = startRef.toUpperCase() === refStr.toUpperCase() ? startRef : `${startRef}:${refStr}`;
+          } else if (e.metaKey || e.ctrlKey) {
             prefix = `${prefix},`;
           } else {
-            prefix = prefix.slice(0, prefix.length - trailingRef[1]!.length);
+            prefix = prefix.slice(0, prefix.length - trailingRef[0].length);
           }
         }
         formulaPickRef.current = { prefix, suffix, startR: r, startC: c };
-        setDraft(`${prefix}${refStr}${suffix}`);
-        const nextCaret = prefix.length + refStr.length;
+        setDraft(`${prefix}${insertedRef}${suffix}`);
+        const nextCaret = prefix.length + insertedRef.length;
         requestAnimationFrame(() => {
           const activeInp = getActiveInput();
           activeInp?.focus();
