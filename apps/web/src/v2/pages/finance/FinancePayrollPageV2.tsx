@@ -348,34 +348,11 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
         className="fin-v2-header-tabbed"
         title="工资管理"
         actions={
-          tab === 'sheet' ? (
-            <>
-              <UiButton type="default" onClick={() => setQuestionOpen(true)}>
-                疑问{openQuestionCount > 0 ? ` (${openQuestionCount})` : ''}
-              </UiButton>
-              {isMall && <UiButton type="default" onClick={() => void loadHistory(shiftMonth(month, -1))}>历史对照</UiButton>}
-              <Dropdown
-                trigger="click"
-                position="br"
-                droplist={
-                  <Menu>
-                    {isMall && <Menu.Item key="settings" onClick={openSettings}>门店工资设置</Menu.Item>}
-                    {isMall && <Menu.Item key="tpl" onClick={() => void saveSheet(true).catch(e => Message.error(String(e)))}>存为以后月份模板</Menu.Item>}
-                    <Menu.Item key="export" onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>导出原结构 Excel</Menu.Item>
-                  </Menu>
-                }
-              >
-                <span style={{ display: 'inline-flex' }}>
-                  <UiButton type="default">更多 ▾</UiButton>
-                </span>
-              </Dropdown>
-              <UiButton type="primary" onClick={() => void saveSheet(false).catch(e => Message.error(String(e)))}>保存本月</UiButton>
-            </>
-          ) : (
+          tab !== 'sheet' ? (
             <UiButton type="default" onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>
               导出原结构 Excel
             </UiButton>
-          )
+          ) : undefined
         }
       />
 
@@ -491,15 +468,28 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   <Tag size="small" color="red">同比异常：{sheetData.yoyAnomalies!.map(a => `${a.employeeName}(${a.percent > 0 ? '+' : ''}${a.percent.toFixed(0)}%)`).join('、')}</Tag>
                 )}
               </div>
-              {isMall && sc && (
-                <div className="payroll-work-strip-right">
-                  <span>销货单（{sc.startDate.slice(5)}~{sc.endDate.slice(5)}）：<strong>¥{fmtYuan(sc.erpSalesMinor)}</strong></span>
-                  <span style={{ color: sc.diffMinor === 0 ? 'var(--nj-color-success-text)' : 'var(--nj-color-error-text)', fontWeight: 600 }}>
-                    {sc.diffMinor === 0 ? '✓ 已对平' : `差额 ${sc.diffMinor > 0 ? '+' : ''}¥${fmtYuan(sc.diffMinor)}`}
+              <div className="payroll-work-strip-right">
+                <UiButton type="default" onClick={() => setQuestionOpen(true)}>
+                  疑问{openQuestionCount > 0 ? ` (${openQuestionCount})` : ''}
+                </UiButton>
+                {isMall && <UiButton type="default" onClick={() => void loadHistory(shiftMonth(month, -1))}>历史对照</UiButton>}
+                <Dropdown
+                  trigger="click"
+                  position="br"
+                  droplist={
+                    <Menu>
+                      {isMall && <Menu.Item key="settings" onClick={openSettings}>门店工资设置</Menu.Item>}
+                      {isMall && <Menu.Item key="tpl" onClick={() => void saveSheet(true).catch(e => Message.error(String(e)))}>存为以后月份模板</Menu.Item>}
+                      <Menu.Item key="export" onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>导出原结构 Excel</Menu.Item>
+                    </Menu>
+                  }
+                >
+                  <span style={{ display: 'inline-flex' }}>
+                    <UiButton type="default">更多 ▾</UiButton>
                   </span>
-                  <UiCellLink onClick={() => void openSalesDetail()}>看明细</UiCellLink>
-                </div>
-              )}
+                </Dropdown>
+                <UiButton type="primary" onClick={() => void saveSheet(false).catch(e => Message.error(String(e)))}>保存本月</UiButton>
+              </div>
             </div>
 
             {isMall && sheetData.isNewStore && !forceBlankNewStore ? (
@@ -523,16 +513,30 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 </div>
               </div>
             ) : (
-              <PayrollUniverSheet
-                ref={sheetRef}
-                workbookJson={workbook}
-                kind={isMall ? 'mall' : 'warehouse'}
-                questions={sheetData.questions}
-                yoyAnomalies={sheetData.yoyAnomalies}
-                onCellSelected={handleCellSelected}
-                onAddQuestion={addQuestionForCell}
-                onResolveQuestion={resolveQuestionById}
-              />
+              <>
+                <PayrollUniverSheet
+                  ref={sheetRef}
+                  workbookJson={workbook}
+                  kind={isMall ? 'mall' : 'warehouse'}
+                  questions={sheetData.questions}
+                  yoyAnomalies={sheetData.yoyAnomalies}
+                  onCellSelected={handleCellSelected}
+                  onAddQuestion={addQuestionForCell}
+                  onResolveQuestion={resolveQuestionById}
+                />
+                {isMall && sc && (
+                  <div className="payroll-sales-footer">
+                    <span>销货单实销（{sc.startDate.slice(5)} ~ {sc.endDate.slice(5)}）：<strong>¥{fmtYuan(sc.erpSalesMinor)}</strong></span>
+                    <span className="payroll-sales-sep">·</span>
+                    <span>本表实际销售：<strong>¥{fmtYuan(sc.tableSalesMinor)}</strong></span>
+                    <span className="payroll-sales-sep">·</span>
+                    <span style={{ color: sc.diffMinor === 0 ? 'var(--nj-color-success-text)' : 'var(--nj-color-error-text)', fontWeight: 600 }}>
+                      {sc.diffMinor === 0 ? '✓ 已对平' : `差额 ${sc.diffMinor > 0 ? '+' : ''}¥${fmtYuan(sc.diffMinor)}`}
+                    </span>
+                    <UiCellLink onClick={() => void openSalesDetail()}>看销货明细</UiCellLink>
+                  </div>
+                )}
+              </>
             )}
           </section>
         </div>

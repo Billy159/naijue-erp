@@ -967,12 +967,13 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                 if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
                 const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                 const ctx = getRowColContext(r, c);
+                const flipUp = rect.bottom + 88 > window.innerHeight;
                 setHoverQ({
                   q: qItem,
                   rowLabel: ctx.rowLabel,
                   colLabel: ctx.colLabel,
-                  x: Math.min(Math.max(12, rect.left), window.innerWidth - 290),
-                  y: Math.max(12, rect.top - 8),
+                  x: Math.min(Math.max(12, rect.left), window.innerWidth - 240),
+                  y: flipUp ? Math.max(12, rect.top - 74) : rect.bottom + 6,
                 });
               }
             }}
@@ -1172,7 +1173,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           aria-label="工资电子表格"
         >
           <table className="payroll-grid-table">
-            <tbody>{bodyRows.map(r => renderGridRow(r))}</tbody>
+            <thead className="payroll-grid-thead">
+              {bodyRows.filter(r => r <= 1).map(r => renderGridRow(r))}
+            </thead>
+            <tbody>{bodyRows.filter(r => r > 1).map(r => renderGridRow(r))}</tbody>
             {totalRowIdx >= 0 && (
               <tfoot className="payroll-grid-tfoot">{renderGridRow(totalRowIdx)}</tfoot>
             )}
@@ -1237,10 +1241,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             onMouseLeave={() => setHoverQ(null)}
           >
             <div className="payroll-q-bubble-title">
-              <strong>{hoverQ.rowLabel} · {hoverQ.colLabel}</strong>
-              <Button
-                size="mini"
-                type="primary"
+              <span>{hoverQ.rowLabel} · {hoverQ.colLabel}</span>
+              <button
+                type="button"
+                className="payroll-q-resolve-link"
                 onClick={() => {
                   const qid = hoverQ.q.id;
                   setHoverQ(null);
@@ -1248,7 +1252,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                 }}
               >
                 标记已解决
-              </Button>
+              </button>
             </div>
             <div className="payroll-q-bubble-note">{hoverQ.q.question_note}</div>
           </div>
