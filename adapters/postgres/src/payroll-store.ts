@@ -198,7 +198,8 @@ export class PostgresPayrollStore implements PayrollStorePort {
           if (cd) {
             const h0 = cd["0"] ?? {};
             const h1 = cd["1"] ?? {};
-            const VARIABLE_COL_RE = /(销售|提成|超额|假日|高温|加班|报销|运费|裤|奖励|罚款|违纪|补扣|其他费用|其他款|做账|年休|满勤|全勤)/;
+            const VARIABLE_COL_RE = /(销售|提成|超额|假日|高温|加班|报销|运费|裤|奖励|罚款|违纪|补扣|其他费用|其他款|年休)/;
+            const FIXED_COL_RE = /(意外险|做账|全勤|无休|餐补|交通|通讯|话费|工龄|店长|岗位|会员奖励)/;
             const COMM_COL_RE = /(提成|超额)/;
             const clearCols = new Set<string>();
             const commCols = new Set<string>();
@@ -207,7 +208,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
               const ci = Number(cKey);
               if (Number.isFinite(ci) && ci > maxColIdx) maxColIdx = ci;
               const lbl = `${String(h0[cKey]?.v ?? "")} ${String(h1[cKey]?.v ?? "")}`;
-              if (VARIABLE_COL_RE.test(lbl)) clearCols.add(cKey);
+              if (VARIABLE_COL_RE.test(lbl) && !FIXED_COL_RE.test(lbl)) clearCols.add(cKey);
               if (COMM_COL_RE.test(lbl)) commCols.add(cKey);
             }
             const colLetter = (ci: number) => {
