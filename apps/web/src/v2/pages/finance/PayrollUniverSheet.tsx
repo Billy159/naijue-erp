@@ -167,7 +167,7 @@ function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehous
       employeeNameSnapshot: name,
       workDays: daysNum,
       actualSalesMinor: Number.isFinite(salesNum) ? Math.round(salesNum * 100) : 0,
-      netPayMinor: Number.isFinite(netNum) ? Math.round(netNum * 100) : 0,
+      netPayMinor: Number.isFinite(netNum) ? Math.round(netNum) * 100 : 0,
       rowOrder: out.length,
       rowRef: `R${r + 1}`,
       ...(kind === 'warehouse' ? { periodMonth: name } : {}),

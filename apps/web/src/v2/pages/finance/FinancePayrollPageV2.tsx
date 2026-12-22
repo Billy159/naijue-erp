@@ -81,6 +81,8 @@ interface SalesDetailRes {
 
 const fmtYuan = (minor: unknown): string =>
   ((Number(minor) || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtYuanInt = (minor: unknown): string =>
+  Math.round((Number(minor) || 0) / 100).toLocaleString('zh-CN');
 
 function shiftMonth(ym: string, delta: number): string {
   const [y, m] = ym.split('-').map(Number);
@@ -550,7 +552,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   >
                     <span className="payroll-list-name" title={s.name}>{s.name}</span>
                     <small className="payroll-list-meta">
-                      <span>{Number(s.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(s.paid_minor)}` : '—'}</span>
+                      <span>{Number(s.paid_minor ?? 0) !== 0 ? `¥${fmtYuanInt(s.paid_minor)}` : '—'}</span>
                       {s.is_verified && <span className="payroll-verified-check" title="本月已核对完成">✓</span>}
                       {(s.open_questions ?? 0) > 0 && <Tag color="red" size="small">{s.open_questions}</Tag>}
                     </small>
@@ -582,7 +584,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                       <em className="payroll-wh-kind">{w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em>
                     </span>
                     <small className="payroll-list-meta">
-                      <span>{Number(w.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(w.paid_minor)}` : '—'}</span>
+                      <span>{Number(w.paid_minor ?? 0) !== 0 ? `¥${fmtYuanInt(w.paid_minor)}` : '—'}</span>
                       {w.is_verified && <span className="payroll-verified-check" title="本月已核对完成">✓</span>}
                       {(w.open_questions ?? 0) > 0 && <Tag color="red" size="small">{w.open_questions}</Tag>}
                     </small>
