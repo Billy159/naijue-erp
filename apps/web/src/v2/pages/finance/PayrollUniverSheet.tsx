@@ -167,7 +167,7 @@ function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehous
       employeeNameSnapshot: name,
       workDays: daysNum,
       actualSalesMinor: Number.isFinite(salesNum) ? Math.round(salesNum * 100) : 0,
-      netPayMinor: Number.isFinite(netNum) ? Math.round(netNum) * 100 : 0,
+      netPayMinor: Number.isFinite(netNum) ? Math.ceil(Math.round(netNum * 100) / 100) * 100 : 0,
       rowOrder: out.length,
       rowRef: `R${r + 1}`,
       ...(kind === 'warehouse' ? { periodMonth: name } : {}),
@@ -204,7 +204,7 @@ function formatDisplayVal(v: unknown, isNetCol: boolean): string {
   if (v === undefined || v === null || v === '') return '';
   if (typeof v === 'number') {
     if (!Number.isFinite(v)) return '';
-    if (isNetCol) return String(Math.round(v));
+    if (isNetCol) return String(Math.ceil(Math.round(v * 100) / 100));
     const rounded = Math.round(v * 100) / 100;
     return Number.isInteger(rounded) ? String(rounded) : String(rounded);
   }
