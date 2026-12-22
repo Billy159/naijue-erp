@@ -412,8 +412,10 @@ export const FORMULA_FUNCS: readonly { name: string; sig: string; desc: string }
   { name: 'COUNT', sig: 'COUNT(区域)', desc: '统计包含数字的单元格个数' },
 ];
 
-export function extractFormulaRefColors(formula: string): Map<string, number> {
-  const map = new Map<string, number>();
+export type FormulaRefHighlight = { color: number; top: boolean; bottom: boolean; left: boolean; right: boolean };
+
+export function extractFormulaRefColors(formula: string, visibleCols?: readonly number[]): Map<string, FormulaRefHighlight> {
+  const map = new Map<string, FormulaRefHighlight>();
   if (!formula.trim().startsWith('=')) return map;
   const re = /(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?/gi;
   let m: RegExpExecArray | null;
@@ -424,8 +426,17 @@ export function extractFormulaRefColors(formula: string): Map<string, number> {
     const p2 = m[2] ? parseCellRef(m[2]) : p1;
     if (!p2) continue;
     const ci = colorIdx++ % 5;
-    for (let r = Math.min(p1.row, p2.row); r <= Math.max(p1.row, p2.row); r++) {
-      for (let c = Math.min(p1.col, p2.col); c <= Math.max(p1.col, p2.col); c++) map.set(`${r}:${c}`, ci);
+    const r0 = Math.min(p1.row, p2.row);
+    const r1 = Math.max(p1.row, p2.row);
+    const c0 = Math.min(p1.col, p2.col);
+    const c1 = Math.max(p1.col, p2.col);
+    const visInRange = visibleCols ? visibleCols.filter(c => c >= c0 && c <= c1) : [];
+    const firstC = visInRange.length > 0 ? visInRange[0]! : c0;
+    const lastC = visInRange.length > 0 ? visInRange[visInRange.length - 1]! : c1;
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        map.set(`${r}:${c}`, { color: ci, top: r === r0, bottom: r === r1, left: c === firstC, right: c === lastC });
+      }
     }
   }
   return map;

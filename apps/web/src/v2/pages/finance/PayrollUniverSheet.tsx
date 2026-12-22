@@ -486,8 +486,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     }, [editing, draft]);
 
     const formulaRefColors = useMemo(
-      () => (editing && draft.trim().startsWith('=') ? extractFormulaRefColors(draft) : new Map<string, number>()),
-      [editing, draft],
+      () => (editing && draft.trim().startsWith('=') ? extractFormulaRefColors(draft, visibleCols) : new Map()),
+      [editing, draft, visibleCols],
     );
 
     const applyFormulaFunc = useCallback((fnName: string) => {
@@ -1154,7 +1154,16 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const needsExpand = draft.startsWith('=') || draft.length > 8;
         const isNearRight = visibleCols.indexOf(c) >= visibleCols.length - 3;
 
-        const frefColor = !isHeader ? formulaRefColors.get(`${r}:${c}`) : undefined;
+        const fref = !isHeader ? formulaRefColors.get(`${r}:${c}`) : undefined;
+        const FREF_COLORS = ['#165dff', '#f53f3f', '#722ed1', '#00b42a', '#ff7d00'];
+        const frefShadow = fref
+          ? [
+              fref.top ? `inset 0 1.5px 0 0 ${FREF_COLORS[fref.color]}` : '',
+              fref.bottom ? `inset 0 -1.5px 0 0 ${FREF_COLORS[fref.color]}` : '',
+              fref.left ? `inset 1.5px 0 0 0 ${FREF_COLORS[fref.color]}` : '',
+              fref.right ? `inset -1.5px 0 0 0 ${FREF_COLORS[fref.color]}` : '',
+            ].filter(Boolean).join(', ')
+          : '';
         cells.push(
           <TagName
             key={c}
@@ -1216,11 +1225,11 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               isActive ? 'is-active-cell' : '',
               copiedBox && r >= copiedBox.r0 && r <= copiedBox.r1 && c >= copiedBox.c0 && c <= copiedBox.c1 ? 'is-copied-cell' : '',
               fillDragRef.current && fillTarget && r >= Math.min(fillDragRef.current.r0, fillTarget.r) && r <= Math.max(fillDragRef.current.r1, fillTarget.r) && c >= Math.min(fillDragRef.current.c0, fillTarget.c) && c <= Math.max(fillDragRef.current.c1, fillTarget.c) ? 'is-fill-preview' : '',
-              frefColor !== undefined ? `is-fref-${frefColor}` : '',
+              fref !== undefined ? `is-fref-${fref.color}` : '',
               qItem ? 'has-question' : '',
               isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
             ].filter(Boolean).join(' ')}
-            style={bold ? { fontWeight: 600 } : undefined}
+            style={{ ...(bold ? { fontWeight: 600 } : {}), ...(frefShadow ? { boxShadow: frefShadow } : {}) }}
           >
             {isCellEditing && !(isNet && draft.startsWith('=')) ? (
               <>
