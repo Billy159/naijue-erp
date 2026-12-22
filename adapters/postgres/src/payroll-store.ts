@@ -147,7 +147,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
              (SELECT period_month FROM naijue_erp.payroll_entry
               WHERE net_pay_minor > 0
               GROUP BY period_month
-              HAVING COUNT(*) >= 5
+              HAVING COUNT(*) >= 1
               ORDER BY period_month DESC LIMIT 1),
              (SELECT MAX(period_month) FROM naijue_erp.payroll_entry)
            ) AS latest_month`,
