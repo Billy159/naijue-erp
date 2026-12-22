@@ -48,6 +48,7 @@ export interface PayrollUniverSheetProps {
   questions?: SheetQuestionItem[] | undefined;
   yoyAnomalies?: Array<{ employeeName: string; percent: number }> | undefined;
   onCellSelected?: ((cellRef: string) => void) | undefined;
+  onSheetChange?: (() => void) | undefined;
   onAddQuestion?: ((input: { cellRef: string; rowLabel: string; colLabel: string; note: string }) => Promise<void>) | undefined;
   onResolveQuestion?: ((questionId: string, resolutionNote: string) => Promise<void>) | undefined;
 }
@@ -248,7 +249,17 @@ function groupAccentClass(title: string): string {
   if (title.includes('社保')) return 'grp-social';
   if (title.includes('销售')) return 'grp-sales';
   if (title.includes('考核') || title.includes('提成') || title.includes('计时')) return 'grp-comm';
-  if (title.includes('加班') || title.includes('报销') || title.includes('其他')) return 'grp-other';
+  if (
+    title.includes('加班') ||
+    title.includes('报销') ||
+    title.includes('其他') ||
+    title.includes('垫付') ||
+    title.includes('活动') ||
+    title.includes('裤边') ||
+    title.includes('运费')
+  ) {
+    return 'grp-other';
+  }
   return '';
 }
 
@@ -267,7 +278,7 @@ function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse')
 }
 
 export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUniverSheetProps>(
-  ({ workbookJson, readOnly = false, kind = 'mall', questions = [], yoyAnomalies = [], onCellSelected, onAddQuestion, onResolveQuestion }, ref) => {
+  ({ workbookJson, readOnly = false, kind = 'mall', questions = [], yoyAnomalies = [], onCellSelected, onSheetChange, onAddQuestion, onResolveQuestion }, ref) => {
     const parsed = useMemo(() => parseInitialWorkbook(workbookJson, kind), [workbookJson, kind]);
     const [matrix, setMatrix] = useState<CellMatrix>(parsed.matrix);
     const [merges, setMerges] = useState<MergeRange[]>(parsed.merges);
@@ -433,6 +444,9 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
 
     const anomalyNames = useMemo(() => new Set(yoyAnomalies.map(a => a.employeeName)), [yoyAnomalies]);
 
+    const onSheetChangeRef = useRef(onSheetChange);
+    onSheetChangeRef.current = onSheetChange;
+
     const pushMatrix = useCallback((nextRaw: CellMatrix) => {
       const next = recalculateMatrix(nextRaw);
       setMatrix(prev => {
@@ -440,6 +454,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         setRedoStack([]);
         return next;
       });
+      onSheetChangeRef.current?.();
     }, []);
 
     const getCellRaw = useCallback((r: number, c: number): string => {
@@ -1241,7 +1256,11 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             onMouseLeave={() => setHoverQ(null)}
           >
             <div className="payroll-q-bubble-title">
-              <span>{hoverQ.rowLabel} · {hoverQ.colLabel}</span>
+              <span className="payroll-q-badge">有疑问</span>
+              <span className="payroll-q-loc">{hoverQ.rowLabel} · {hoverQ.colLabel}</span>
+            </div>
+            <div className="payroll-q-bubble-note">{hoverQ.q.question_note}</div>
+            <div className="payroll-q-bubble-foot">
               <button
                 type="button"
                 className="payroll-q-resolve-link"
@@ -1251,10 +1270,9 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                   void onResolveQuestion?.(qid, '');
                 }}
               >
-                标记已解决
+                ✓ 标为已解决
               </button>
             </div>
-            <div className="payroll-q-bubble-note">{hoverQ.q.question_note}</div>
           </div>
         )}
 

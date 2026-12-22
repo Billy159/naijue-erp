@@ -110,7 +110,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const [selectedId, setSelectedId] = useState('');
   const [isMall, setIsMall] = useState(true);
   const [workbook, setWorkbook] = useState<unknown>(undefined);
-  const [version, setVersion] = useState(0);
+  const [, setVersion] = useState(0);
+  const versionRef = useRef(0);
+  const [saveState, setSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle');
+  const autoSaveTimerRef = useRef<number | null>(null);
   const [sheetData, setSheetData] = useState<SheetRes>({});
   const [tab, setTab] = useState('sheet');
   const [railSearch, setRailSearch] = useState('');
@@ -177,31 +180,79 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     setNewStoreTplSource('');
     const wb = r.sheet?.workbook_json;
     setWorkbook(wb && typeof wb === 'object' && Object.keys(wb as object).length > 0 ? wb : undefined);
-    setVersion(r.sheet?.version ?? 0);
+    const nextVer = r.sheet?.version ?? 0;
+    setVersion(nextVer);
+    versionRef.current = nextVer;
+    setSaveState('idle');
   }, [client, selectedId, isMall, month]);
 
   useEffect(() => {
     void loadCurrentSheet().catch(e => Message.error(String(e)));
   }, [loadCurrentSheet]);
 
-  const saveSheet = async (saveAsTemplate = false): Promise<string | null> => {
+  const saveSheet = useCallback(async (saveAsTemplate = false, silent = false): Promise<string | null> => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     const snap = sheetRef.current?.getSnapshotAndEntries();
     if (!snap || !selectedId) {
-      Message.error('电子表格尚未就绪');
+      if (!silent) Message.error('电子表格尚未就绪');
       return null;
     }
-    const result = await client.post<{ sheetId: string; version: number }>(
-      isMall ? PAYROLL_ENDPOINTS.mallSave : PAYROLL_ENDPOINTS.warehouseSave,
-      isMall
-        ? { storeId: selectedId, periodMonth: month, version, workbookJson: snap.workbook, entries: snap.entries, saveAsTemplate }
-        : { employeeId: selectedId, version, workbookJson: snap.workbook, entries: snap.entries },
-    );
-    setVersion(result.version);
-    setSheetData(prev => ({ ...prev, sheet: { ...prev.sheet, id: result.sheetId, version: result.version } }));
-    await reloadBoot();
-    Message.success(saveAsTemplate ? '已保存并更新门店模板' : '工资表已保存');
-    return result.sheetId;
-  };
+    setSaveState('saving');
+    try {
+      const result = await client.post<{ sheetId: string; version: number }>(
+        isMall ? PAYROLL_ENDPOINTS.mallSave : PAYROLL_ENDPOINTS.warehouseSave,
+        isMall
+          ? { storeId: selectedId, periodMonth: month, version: versionRef.current, workbookJson: snap.workbook, entries: snap.entries, saveAsTemplate }
+          : { employeeId: selectedId, version: versionRef.current, workbookJson: snap.workbook, entries: snap.entries },
+      );
+      versionRef.current = result.version;
+      setVersion(result.version);
+      const totalNetMinor = snap.entries.reduce((s, e) => s + (Number(e.netPayMinor) || 0), 0);
+      const totalSalesMinor = snap.entries.reduce((s, e) => s + (Number(e.actualSalesMinor) || 0), 0);
+      setSheetData(prev => ({
+        ...prev,
+        sheet: { ...prev.sheet, id: result.sheetId, version: result.version },
+        ...(prev.salesCheck
+          ? {
+              salesCheck: {
+                ...prev.salesCheck,
+                tableSalesMinor: totalSalesMinor,
+                diffMinor: totalSalesMinor - prev.salesCheck.erpSalesMinor,
+              },
+            }
+          : {}),
+      }));
+      setBoot(prev => ({
+        ...prev,
+        ...(isMall
+          ? { stores: (prev.stores ?? []).map(s => (s.id === selectedId ? { ...s, paid_minor: totalNetMinor } : s)) }
+          : { warehouse: (prev.warehouse ?? []).map(w => (w.id === selectedId ? { ...w, paid_minor: totalNetMinor } : w)) }),
+      }));
+      setSaveState('saved');
+      if (!silent) Message.success(saveAsTemplate ? '已保存并更新门店模板' : '已保存');
+      return result.sheetId;
+    } catch (e) {
+      setSaveState('error');
+      if (!silent) Message.error(String(e));
+      return null;
+    }
+  }, [client, isMall, month, selectedId]);
+
+  const scheduleAutoSave = useCallback(() => {
+    setSaveState('pending');
+    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void saveSheet(false, true);
+    }, 800);
+  }, [saveSheet]);
+
+  useEffect(() => () => {
+    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+  }, []);
 
   const openSettings = () => {
     const st = boot.stores?.find(x => x.id === selectedId);
@@ -402,7 +453,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   >
                     <span className="payroll-list-name" title={s.name}>{s.name}</span>
                     <small className="payroll-list-meta">
-                      {(s.open_questions ?? 0) > 0 && <Tag color="orangered" size="small">{s.open_questions}</Tag>}
+                      {(s.open_questions ?? 0) > 0 && <Tag color="red" size="small">{s.open_questions}</Tag>}
                       <span>{Number(s.paid_minor ?? 0) !== 0 ? `¥${fmtYuan(s.paid_minor)}` : '—'}</span>
                     </small>
                   </button>
@@ -463,7 +514,14 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   <UiButton type="default" onClick={() => setRailCollapsed(false)}>☰ 门店列表</UiButton>
                 )}
                 <strong className="payroll-store-title">{isMall ? (currentStore?.name ?? '请选择门店') : (currentWh?.name ?? '仓库人员')}</strong>
-                {isMall && !sheetData.sheet?.id && <Tag size="small" color="arcoblue">本月未保存</Tag>}
+                {saveState === 'saving' && <span className="payroll-save-status">自动保存中…</span>}
+                {saveState === 'pending' && <span className="payroll-save-status">待保存…</span>}
+                {saveState === 'saved' && <span className="payroll-save-status is-saved">✓ 已自动保存</span>}
+                {saveState === 'error' && (
+                  <button type="button" className="payroll-save-status is-error" onClick={() => void saveSheet(false, false)}>
+                    保存失败，点此重试
+                  </button>
+                )}
                 {(sheetData.yoyAnomalies?.length ?? 0) > 0 && (
                   <Tag size="small" color="red">同比异常：{sheetData.yoyAnomalies!.map(a => `${a.employeeName}(${a.percent > 0 ? '+' : ''}${a.percent.toFixed(0)}%)`).join('、')}</Tag>
                 )}
@@ -479,7 +537,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   droplist={
                     <Menu>
                       {isMall && <Menu.Item key="settings" onClick={openSettings}>门店工资设置</Menu.Item>}
-                      {isMall && <Menu.Item key="tpl" onClick={() => void saveSheet(true).catch(e => Message.error(String(e)))}>存为以后月份模板</Menu.Item>}
+                      {isMall && <Menu.Item key="tpl" onClick={() => void saveSheet(true, false)}>存为以后月份模板</Menu.Item>}
                       <Menu.Item key="export" onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>导出原结构 Excel</Menu.Item>
                     </Menu>
                   }
@@ -488,7 +546,6 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                     <UiButton type="default">更多 ▾</UiButton>
                   </span>
                 </Dropdown>
-                <UiButton type="primary" onClick={() => void saveSheet(false).catch(e => Message.error(String(e)))}>保存本月</UiButton>
               </div>
             </div>
 
@@ -521,6 +578,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   questions={sheetData.questions}
                   yoyAnomalies={sheetData.yoyAnomalies}
                   onCellSelected={handleCellSelected}
+                  onSheetChange={scheduleAutoSave}
                   onAddQuestion={addQuestionForCell}
                   onResolveQuestion={resolveQuestionById}
                 />
