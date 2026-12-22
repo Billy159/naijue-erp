@@ -1,0 +1,866 @@
+import { randomUUID } from "node:crypto";
+import { DomainError } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
+import {
+  computeFinanceExportRows,
+  computePaymentSplits,
+  computeYoyAnomaly,
+  resolveSettlementDateRange,
+} from "../../../packages/domain/src/payroll.ts";
+import type { ActorContext } from "../../../packages/application/src/ports.ts";
+import type { PayrollQuery, PayrollSheetInput, PayrollStorePort } from "../../../packages/application/src/payroll-ports.ts";
+import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
+import { runReadCommittedTransaction, type PgPool, type PgQuery } from "./pg-transactions.ts";
+
+const PERIOD_RE = /^20\d{2}-(0[1-9]|1[0-2])$/;
+
+function toMinorFromYuan(v: unknown): number {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? Math.round(n * 100) : 0;
+}
+
+function toIntMinor(v: unknown): number {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? Math.trunc(n) : 0;
+}
+
+function lastYearPeriod(ym: string): string {
+  const [y, m] = ym.split("-");
+  return `${Number(y) - 1}-${m}`;
+}
+
+export class PostgresPayrollStore implements PayrollStorePort {
+  readonly #pool: PgPool;
+
+  constructor(pool: PgPool) {
+    this.#pool = pool;
+  }
+
+  #run<T>(actor: ActorContext, work: (q: PgQuery, accountId: string) => Promise<T>): Promise<T> {
+    return runReadCommittedTransaction(this.#pool, async q => {
+      const id = await loadActiveAccountIdentitySnapshot(q, actor.accountId, {
+        tag: "payroll:identity",
+        requireStaffId: false,
+        forbiddenMessage: "仅管理员或财务可访问工资管理",
+      });
+      if (!hasAnyStaffRole({ role: id.primaryRole, roles: id.roles }, "ADMIN", "FINANCE")) {
+        throw new DomainError("FORBIDDEN", "仅管理员或财务可访问工资管理");
+      }
+      return work(q, id.accountId);
+    });
+  }
+
+  async #syncHalls(q: PgQuery): Promise<void> {
+    const halls = (
+      await q(`
+        SELECT h.id, h.name, h.enabled
+        FROM naijue_erp.hall h
+        LEFT JOIN naijue_erp.warehouse w ON w.id = h.default_sales_warehouse_id
+        WHERE COALESCE(w.name LIKE '%总仓%' OR h.name LIKE '%总仓%' OR h.name LIKE '%多立方%' OR h.name LIKE '%丁桥%', false) = false
+      `)
+    ).rows;
+    for (const h of halls) {
+      const id = String(h.id);
+      const name = String(h.name);
+      const status = h.enabled ? "OPEN" : "CLOSED";
+      const code = `HALL_${id.replaceAll("-", "").slice(0, 12)}`;
+      await q(
+        `INSERT INTO naijue_erp.payroll_store_profile (id, hall_id, store_code, name, status, sort_order)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, 100)
+         ON CONFLICT (hall_id) DO UPDATE SET name = EXCLUDED.name, status = EXCLUDED.status, updated_at = now()`,
+        [randomUUID(), id, code, name, status],
+      );
+    }
+  }
+
+  async #getConfig(q: PgQuery): Promise<{ publicCapMinor: number; yoyThresholdPct: number; yoyThresholdMinor: number }> {
+    const row = (await q(`SELECT public_cap_minor, yoy_threshold_pct, yoy_threshold_minor FROM naijue_erp.payroll_config WHERE id = 1`)).rows[0];
+    return {
+      publicCapMinor: toIntMinor(row?.public_cap_minor ?? 446200),
+      yoyThresholdPct: Number(row?.yoy_threshold_pct ?? 25),
+      yoyThresholdMinor: toIntMinor(row?.yoy_threshold_minor ?? 50000),
+    };
+  }
+
+  getBootstrap(actor: ActorContext, periodMonth: string) {
+    return this.#run(actor, async q => {
+      await this.#syncHalls(q);
+      const config = await this.#getConfig(q);
+      const stores = (
+        await q(
+          `SELECT p.id, p.hall_id, p.store_code, p.name, p.status, p.cycle_type, p.cycle_start_day, p.cycle_end_day, p.days_mode, p.sort_order,
+                  COALESCE(pe.paid_minor, 0)::bigint AS paid_minor,
+                  COALESCE(pq.open_questions, 0)::int AS open_questions,
+                  COALESCE(ps.verified_months ? $1, false) AS is_verified
+           FROM naijue_erp.payroll_store_profile p
+           LEFT JOIN naijue_erp.payroll_sheet ps
+             ON ps.entity_type = 'MALL_STORE' AND ps.store_id = p.id AND ps.period_month = $1
+           LEFT JOIN (
+             SELECT store_id, SUM(net_pay_minor) AS paid_minor
+             FROM naijue_erp.payroll_entry
+             WHERE period_month = $1 AND store_id IS NOT NULL
+             GROUP BY store_id
+           ) pe ON pe.store_id = p.id
+           LEFT JOIN (
+             SELECT s.store_id, COUNT(q.id) AS open_questions
+             FROM naijue_erp.payroll_sheet s
+             JOIN naijue_erp.payroll_cell_question q ON q.sheet_id = s.id AND q.status = 'OPEN'
+             WHERE s.entity_type = 'MALL_STORE' AND s.period_month = $1
+             GROUP BY s.store_id
+           ) pq ON pq.store_id = p.id
+           ORDER BY CASE WHEN p.status = 'OPEN' THEN 0 ELSE 1 END, p.sort_order, p.name`,
+          [periodMonth],
+        )
+      ).rows;
+
+      const warehouse = (
+        await q(
+          `SELECT e.id, e.name, e.kind, e.employment_status, e.default_pay_account,
+                  COALESCE(pe.paid_minor, 0)::bigint AS paid_minor,
+                  COALESCE(pq.open_questions, 0)::int AS open_questions,
+                  COALESCE(ps.verified_months ? $1, false) AS is_verified
+           FROM naijue_erp.payroll_employee e
+           LEFT JOIN naijue_erp.payroll_sheet ps
+             ON ps.entity_type = 'WAREHOUSE_PERSON' AND ps.employee_id = e.id
+           LEFT JOIN (
+             SELECT employee_id, SUM(net_pay_minor) AS paid_minor
+             FROM naijue_erp.payroll_entry
+             WHERE period_month = $1 AND store_id IS NULL AND employee_id IS NOT NULL
+             GROUP BY employee_id
+           ) pe ON pe.employee_id = e.id
+           LEFT JOIN (
+             SELECT s.employee_id, COUNT(q.id) AS open_questions
+             FROM naijue_erp.payroll_sheet s
+             JOIN naijue_erp.payroll_cell_question q ON q.sheet_id = s.id AND q.status = 'OPEN'
+             WHERE s.entity_type = 'WAREHOUSE_PERSON'
+             GROUP BY s.employee_id
+           ) pq ON pq.employee_id = e.id
+           WHERE e.kind IN ('WAREHOUSE_FULLTIME', 'WAREHOUSE_HOURLY')
+           ORDER BY CASE WHEN e.employment_status = 'ACTIVE' THEN 0 ELSE 1 END, e.kind, e.sort_order, e.name`,
+          [periodMonth],
+        )
+      ).rows;
+
+      const latestRow = (
+        await q(
+          `SELECT COALESCE(
+             (SELECT period_month FROM naijue_erp.payroll_entry
+              WHERE net_pay_minor > 0
+              GROUP BY period_month
+              HAVING COUNT(*) >= 5
+              ORDER BY period_month DESC LIMIT 1),
+             (SELECT MAX(period_month) FROM naijue_erp.payroll_entry)
+           ) AS latest_month`,
+        )
+      ).rows[0];
+      const latestPeriodMonth = latestRow?.latest_month ? String(latestRow.latest_month) : periodMonth;
+
+      return { periodMonth, latestPeriodMonth, config, stores, warehouse };
+    });
+  }
+
+  getMallSheet(actor: ActorContext, storeId: string, periodMonth: string) {
+    if (!PERIOD_RE.test(periodMonth)) {
+      throw new DomainError("INVALID_INPUT", "月份格式应为 YYYY-MM");
+    }
+    return this.#run(actor, async q => {
+      const store = (await q(`SELECT * FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [storeId])).rows[0];
+      if (!store) throw new DomainError("PAYROLL_NOT_FOUND", "未找到对应门店");
+      const config = await this.#getConfig(q);
+
+      let sheet = (
+        await q(
+          `SELECT id, entity_type, store_id, period_month, title, workbook_json, column_meta_json, version, verified_months
+           FROM naijue_erp.payroll_sheet
+           WHERE entity_type = 'MALL_STORE' AND store_id = $1::uuid AND period_month = $2`,
+          [storeId, periodMonth],
+        )
+      ).rows[0] ?? null;
+
+      if (!sheet) {
+        const latest = (
+          await q(
+            `SELECT workbook_json, column_meta_json FROM naijue_erp.payroll_sheet
+             WHERE entity_type = 'MALL_STORE' AND store_id = $1::uuid
+             ORDER BY period_month DESC LIMIT 1`,
+            [storeId],
+          )
+        ).rows[0];
+        const rawTpl = store.default_template_json && Object.keys(store.default_template_json as object).length > 0
+          ? store.default_template_json
+          : (latest?.workbook_json ?? {});
+        // 新月份沿用模板时保留表头、员工姓名、底薪、社保与公式，清空上月销售/提成/加班/报销等浮动数值，避免旧月金额冒充本月
+        const tpl = structuredClone(rawTpl) as Record<string, any>;
+        const sheetsObj = tpl?.sheets;
+        if (sheetsObj && typeof sheetsObj === "object") {
+          const first = Object.values(sheetsObj)[0] as { cellData?: Record<string, Record<string, { v?: unknown; f?: string }>> } | undefined;
+          const cd = first?.cellData;
+          if (cd) {
+            const h0 = cd["0"] ?? {};
+            const h1 = cd["1"] ?? {};
+            const VARIABLE_COL_RE = /(销售|提成|超额|假日|高温|加班|报销|运费|裤|奖励|罚款|违纪|补扣|其他费用|其他款|做账|年休|满勤|全勤)/;
+            const clearCols = new Set<string>();
+            for (const cKey of new Set([...Object.keys(h0), ...Object.keys(h1)])) {
+              const lbl = `${String(h0[cKey]?.v ?? "")} ${String(h1[cKey]?.v ?? "")}`;
+              if (VARIABLE_COL_RE.test(lbl)) clearCols.add(cKey);
+            }
+            for (const rKey of Object.keys(cd)) {
+              if (Number(rKey) < 2) continue;
+              const row = cd[rKey];
+              if (!row) continue;
+              for (const cKey of Object.keys(row)) {
+                const cell = row[cKey];
+                if (!cell) continue;
+                if (clearCols.has(cKey)) {
+                  if (cell.f) cell.v = "";
+                  else delete row[cKey];
+                } else if (cell.f) {
+                  // 清空所有公式格的旧月缓存值，让前端立刻按清空后的新月数字重算
+                  cell.v = "";
+                }
+              }
+            }
+          }
+        }
+        sheet = {
+          id: null,
+          entity_type: "MALL_STORE",
+          store_id: storeId,
+          period_month: periodMonth,
+          title: `${store.name} ${periodMonth}`,
+          workbook_json: tpl,
+          column_meta_json: latest?.column_meta_json ?? [],
+          version: 0,
+        };
+      }
+
+      const curEntries = sheet.id
+        ? (await q(`SELECT employee_id, employee_name_snapshot, actual_sales_minor, net_pay_minor FROM naijue_erp.payroll_entry WHERE sheet_id = $1::uuid ORDER BY row_order`, [sheet.id])).rows
+        : [];
+      const lyEntries = (
+        await q(
+          `SELECT employee_name_snapshot, SUM(net_pay_minor)::bigint AS net_pay_minor
+           FROM naijue_erp.payroll_entry
+           WHERE store_id = $1::uuid AND period_month = $2
+           GROUP BY employee_name_snapshot`,
+          [storeId, lastYearPeriod(periodMonth)],
+        )
+      ).rows;
+      const lyMap = new Map(lyEntries.map(r => [String(r.employee_name_snapshot), toIntMinor(r.net_pay_minor)]));
+      const yoyAnomalies = curEntries
+        .map(r => {
+          const name = String(r.employee_name_snapshot);
+          const cur = toIntMinor(r.net_pay_minor);
+          const ly = lyMap.get(name) ?? null;
+          const res = computeYoyAnomaly(cur, ly, config.yoyThresholdPct, config.yoyThresholdMinor);
+          return { employeeName: name, currentNetMinor: cur, lastYearNetMinor: ly, ...res };
+        })
+        .filter(x => x.anomalous);
+
+      const { startDate, endDate } = resolveSettlementDateRange(
+        periodMonth,
+        (store.cycle_type === "CUSTOM_DAY_RANGE" ? "CUSTOM_DAY_RANGE" : "NATURAL_MONTH"),
+        Number(store.cycle_start_day ?? 1),
+        Number(store.cycle_end_day ?? 31),
+      );
+      let erpSalesMinor = 0;
+      if (store.hall_id) {
+        const sRow = (
+          await q(
+            `SELECT COALESCE(SUM(net_due), 0)::text AS net_total
+             FROM naijue_erp.sales_header
+             WHERE status = 'APPROVED' AND hall_id = $1::uuid AND business_date BETWEEN $2::date AND $3::date`,
+            [store.hall_id, startDate, endDate],
+          )
+        ).rows[0];
+        erpSalesMinor = toMinorFromYuan(sRow?.net_total ?? 0);
+      }
+      const tableSalesMinor = curEntries.reduce((acc, r) => acc + toIntMinor(r.actual_sales_minor), 0);
+      const questions = sheet.id
+        ? (
+            await q(
+              `SELECT id, sheet_id, period_month, cell_ref, row_label, col_label, question_note, status, resolution_note, created_at, resolved_at
+               FROM naijue_erp.payroll_cell_question
+               WHERE sheet_id = $1::uuid
+               ORDER BY CASE WHEN status = 'OPEN' THEN 0 ELSE 1 END, created_at DESC`,
+              [sheet.id],
+            )
+          ).rows
+        : [];
+
+      const verifiedMonths = Array.isArray(sheet.verified_months) ? sheet.verified_months.map(String) : [];
+      return {
+        store,
+        sheet,
+        isVerified: verifiedMonths.includes(periodMonth),
+        isNewStore: !sheet.id && (!sheet.workbook_json || Object.keys(sheet.workbook_json as object).length === 0),
+        yoyAnomalies,
+        salesCheck: { startDate, endDate, erpSalesMinor, tableSalesMinor, diffMinor: tableSalesMinor - erpSalesMinor },
+        questions,
+      };
+    });
+  }
+
+  saveMallSheet(actor: ActorContext, storeId: string, periodMonth: string, input: PayrollSheetInput) {
+    return this.#saveSheet(actor, "MALL_STORE", storeId, null, periodMonth, input);
+  }
+
+  getWarehouseSheet(actor: ActorContext, employeeId: string) {
+    return this.#run(actor, async q => {
+      const employee = (await q(`SELECT * FROM naijue_erp.payroll_employee WHERE id = $1::uuid`, [employeeId])).rows[0];
+      if (!employee) throw new DomainError("PAYROLL_NOT_FOUND", "未找到该仓库人员");
+      let sheet = (
+        await q(
+          `SELECT id, entity_type, employee_id, period_month, title, workbook_json, column_meta_json, version, verified_months
+           FROM naijue_erp.payroll_sheet
+           WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = $1::uuid`,
+          [employeeId],
+        )
+      ).rows[0] ?? null;
+      if (!sheet) {
+        sheet = {
+          id: null,
+          entity_type: "WAREHOUSE_PERSON",
+          employee_id: employeeId,
+          period_month: "ALL",
+          title: `${employee.name} 工资表`,
+          workbook_json: {},
+          column_meta_json: [],
+          version: 0,
+          verified_months: [],
+        };
+      }
+      const questions = sheet.id
+        ? (
+            await q(
+              `SELECT id, sheet_id, period_month, cell_ref, row_label, col_label, question_note, status, resolution_note, created_at, resolved_at
+               FROM naijue_erp.payroll_cell_question WHERE sheet_id = $1::uuid ORDER BY created_at DESC`,
+              [sheet.id],
+            )
+          ).rows
+        : [];
+      const verifiedMonths = Array.isArray(sheet.verified_months) ? sheet.verified_months.map(String) : [];
+      return { employee, sheet, verifiedMonths, questions };
+    });
+  }
+
+  saveWarehouseSheet(actor: ActorContext, employeeId: string, input: PayrollSheetInput) {
+    return this.#saveSheet(actor, "WAREHOUSE_PERSON", null, employeeId, "ALL", input);
+  }
+
+  #saveSheet(
+    actor: ActorContext,
+    entityType: "MALL_STORE" | "WAREHOUSE_PERSON",
+    storeId: string | null,
+    employeeId: string | null,
+    periodMonth: string,
+    input: PayrollSheetInput & { readonly workbookJson?: unknown },
+  ) {
+    return this.#run(actor, async (q, accountId) => {
+      const workbookJson = (input.workbookJson ?? input.workbook ?? {}) as Record<string, unknown>;
+      const columnMeta = Array.isArray(input.columnMeta) ? input.columnMeta : [];
+      const existing = (
+        await q(
+          entityType === "MALL_STORE"
+            ? `SELECT id, version, verified_months FROM naijue_erp.payroll_sheet WHERE entity_type = 'MALL_STORE' AND store_id = $1::uuid AND period_month = $2 FOR UPDATE`
+            : `SELECT id, version, verified_months FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = $1::uuid FOR UPDATE`,
+          entityType === "MALL_STORE" ? [storeId, periodMonth] : [employeeId],
+        )
+      ).rows[0];
+
+      const prevVerified: string[] = Array.isArray(existing?.verified_months) ? existing.verified_months.map(String) : [];
+      const verifiedSet = new Set(prevVerified);
+      const targetYm = typeof input.verifiedMonth === "string" && PERIOD_RE.test(input.verifiedMonth)
+        ? input.verifiedMonth
+        : (PERIOD_RE.test(periodMonth) ? periodMonth : null);
+      if (typeof input.isVerified === "boolean" && targetYm) {
+        if (input.isVerified) verifiedSet.add(targetYm);
+        else verifiedSet.delete(targetYm);
+      }
+      const nextVerifiedMonths = [...verifiedSet].sort();
+
+      let sheetId: string;
+      let nextVersion: number;
+      if (existing) {
+        if (input.version !== undefined && Number(existing.version) !== Number(input.version)) {
+          throw new DomainError("VERSION_CONFLICT", "工资表已被其他人更新，请刷新后重试");
+        }
+        sheetId = String(existing.id);
+        nextVersion = Number(existing.version) + 1;
+        await q(
+          `UPDATE naijue_erp.payroll_sheet
+           SET workbook_json = $2::jsonb, column_meta_json = $3::jsonb, version = $4, verified_months = $5::jsonb, updated_by_account_id = $6::uuid, updated_at = now()
+           WHERE id = $1::uuid`,
+          [sheetId, JSON.stringify(workbookJson), JSON.stringify(columnMeta), nextVersion, JSON.stringify(nextVerifiedMonths), accountId],
+        );
+      } else {
+        sheetId = randomUUID();
+        nextVersion = 1;
+        let title = "";
+        if (entityType === "MALL_STORE" && storeId) {
+          const st = (await q(`SELECT name FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [storeId])).rows[0];
+          title = `${st?.name ?? "门店"} ${periodMonth}`;
+        } else if (employeeId) {
+          const emp = (await q(`SELECT name FROM naijue_erp.payroll_employee WHERE id = $1::uuid`, [employeeId])).rows[0];
+          title = `${emp?.name ?? "仓库"} 工资表`;
+        }
+        await q(
+          `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, store_id, employee_id, period_month, title, workbook_json, column_meta_json, version, verified_months, updated_by_account_id)
+           VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5, $6, $7::jsonb, $8::jsonb, 1, $9::jsonb, $10::uuid)`,
+          [sheetId, entityType, storeId, employeeId, periodMonth, title, JSON.stringify(workbookJson), JSON.stringify(columnMeta), JSON.stringify(nextVerifiedMonths), accountId],
+        );
+      }
+
+      if (entityType === "MALL_STORE" && storeId && input.saveAsTemplate) {
+        await q(
+          `UPDATE naijue_erp.payroll_store_profile SET default_template_json = $2::jsonb, updated_by_account_id = $3::uuid, updated_at = now() WHERE id = $1::uuid`,
+          [storeId, JSON.stringify(workbookJson), accountId],
+        );
+      }
+
+      // 同步落库 payroll_entry（优先使用前端抽取的 input.entries）
+      const entries = Array.isArray(input.entries) ? input.entries : [];
+      await q(`DELETE FROM naijue_erp.payroll_entry WHERE sheet_id = $1::uuid`, [sheetId]);
+
+      let storeNameSnap = "";
+      if (storeId) {
+        const st = (await q(`SELECT name FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [storeId])).rows[0];
+        storeNameSnap = String(st?.name ?? "");
+      }
+      let whEmpNameSnap = "";
+      if (employeeId) {
+        const emp = (await q(`SELECT name FROM naijue_erp.payroll_employee WHERE id = $1::uuid`, [employeeId])).rows[0];
+        whEmpNameSnap = String(emp?.name ?? "");
+      }
+
+      const empRows = (await q(`SELECT id, name, kind FROM naijue_erp.payroll_employee`)).rows;
+      const empByName = new Map(empRows.map(e => [String(e.name).trim(), String(e.id)]));
+
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i]!;
+        const entryPeriod = entityType === "WAREHOUSE_PERSON" ? String(e.periodMonth ?? "").trim() : periodMonth;
+        if (!PERIOD_RE.test(entryPeriod)) continue;
+        const empName = entityType === "WAREHOUSE_PERSON"
+          ? whEmpNameSnap
+          : String(e.employeeNameSnapshot ?? e.employeeName ?? "").trim();
+        if (!empName) continue;
+        const resolvedEmpId = entityType === "WAREHOUSE_PERSON" ? employeeId : (empByName.get(empName) ?? null);
+        const workDays = e.workDays !== undefined && e.workDays !== null && Number.isFinite(Number(e.workDays)) ? Number(e.workDays) : null;
+        await q(
+          `INSERT INTO naijue_erp.payroll_entry
+           (id, sheet_id, period_month, store_id, employee_id, employee_name_snapshot, store_name_snapshot, work_days, actual_sales_minor, net_pay_minor, row_order, row_ref)
+           VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            randomUUID(),
+            sheetId,
+            entryPeriod,
+            storeId,
+            resolvedEmpId,
+            empName,
+            storeNameSnap || "公司仓库",
+            workDays,
+            toIntMinor(e.actualSalesMinor),
+            toIntMinor(e.netPayMinor),
+            i,
+            String(e.rowRef ?? `R${i + 3}`),
+          ],
+        );
+      }
+
+      return { sheetId, version: nextVersion, savedEntries: entries.length };
+    });
+  }
+
+  getHallSalesDetail(actor: ActorContext, storeId: string, periodMonth: string) {
+    return this.#run(actor, async q => {
+      const store = (await q(`SELECT id, hall_id, name, cycle_type, cycle_start_day, cycle_end_day FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [storeId])).rows[0];
+      if (!store) throw new DomainError("PAYROLL_NOT_FOUND", "未找到门店");
+      const { startDate, endDate } = resolveSettlementDateRange(
+        periodMonth,
+        (store.cycle_type === "CUSTOM_DAY_RANGE" ? "CUSTOM_DAY_RANGE" : "NATURAL_MONTH"),
+        Number(store.cycle_start_day ?? 1),
+        Number(store.cycle_end_day ?? 31),
+      );
+      if (!store.hall_id) return { storeName: store.name, startDate, endDate, totalNetMinor: 0, byDay: [], byStaff: [] };
+
+      const byDay = (
+        await q(
+          `SELECT to_char(business_date, 'YYYY-MM-DD') AS business_date,
+                  COUNT(*)::int AS doc_count,
+                  COALESCE(SUM(net_due), 0)::text AS net_amount
+           FROM naijue_erp.sales_header
+           WHERE status = 'APPROVED' AND hall_id = $1::uuid AND business_date BETWEEN $2::date AND $3::date
+           GROUP BY business_date
+           ORDER BY business_date DESC`,
+          [store.hall_id, startDate, endDate],
+        )
+      ).rows.map(r => ({ businessDate: String(r.business_date), docCount: Number(r.doc_count), netMinor: toMinorFromYuan(r.net_amount) }));
+
+      const byStaff = (
+        await q(
+          `SELECT COALESCE(st.name, '未指定开单人') AS staff_name,
+                  COUNT(*)::int AS doc_count,
+                  COALESCE(SUM(h.net_due), 0)::text AS net_amount
+           FROM naijue_erp.sales_header h
+           LEFT JOIN naijue_erp.staff st ON st.id = COALESCE(h.salesperson_id, h.responsible_staff_id, h.created_by_staff_id)
+           WHERE h.status = 'APPROVED' AND h.hall_id = $1::uuid AND h.business_date BETWEEN $2::date AND $3::date
+           GROUP BY COALESCE(st.name, '未指定开单人')
+           ORDER BY SUM(h.net_due) DESC`,
+          [store.hall_id, startDate, endDate],
+        )
+      ).rows.map(r => ({ staffName: String(r.staff_name), docCount: Number(r.doc_count), netMinor: toMinorFromYuan(r.net_amount) }));
+
+      const totalNetMinor = byDay.reduce((a, b) => a + b.netMinor, 0);
+      return { storeName: store.name, startDate, endDate, totalNetMinor, byDay, byStaff };
+    });
+  }
+
+  updateStoreSettings(actor: ActorContext, storeId: string, input: PayrollQuery) {
+    return this.#run(actor, async (q, accountId) => {
+      if (typeof input.copyTemplateFromStoreId === "string" && input.copyTemplateFromStoreId) {
+        const src = (await q(`SELECT default_template_json FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [input.copyTemplateFromStoreId])).rows[0];
+        if (src?.default_template_json) {
+          await q(
+            `UPDATE naijue_erp.payroll_store_profile SET default_template_json = $2::jsonb, updated_by_account_id = $3::uuid, updated_at = now() WHERE id = $1::uuid`,
+            [storeId, JSON.stringify(src.default_template_json), accountId],
+          );
+        }
+      }
+      await q(
+        `UPDATE naijue_erp.payroll_store_profile
+         SET cycle_type = COALESCE($2, cycle_type),
+             cycle_start_day = COALESCE($3::smallint, cycle_start_day),
+             cycle_end_day = COALESCE($4::smallint, cycle_end_day),
+             days_mode = COALESCE($5, days_mode),
+             updated_by_account_id = $6::uuid,
+             updated_at = now()
+         WHERE id = $1::uuid`,
+        [storeId, input.cycleType ?? null, input.cycleStartDay ?? null, input.cycleEndDay ?? null, input.daysMode ?? null, accountId],
+      );
+      return { ok: true };
+    });
+  }
+
+  upsertQuestion(actor: ActorContext, input: PayrollQuery) {
+    return this.#run(actor, async (q, accountId) => {
+      if (typeof input.id === "string" && input.id) {
+        await q(
+          `UPDATE naijue_erp.payroll_cell_question SET question_note = $2 WHERE id = $1::uuid`,
+          [input.id, String(input.questionNote ?? "")],
+        );
+        return { id: input.id };
+      }
+      const id = randomUUID();
+      await q(
+        `INSERT INTO naijue_erp.payroll_cell_question (id, sheet_id, period_month, cell_ref, row_label, col_label, question_note, status, created_by_account_id)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, 'OPEN', $8::uuid)`,
+        [
+          id,
+          input.sheetId,
+          input.periodMonth ?? null,
+          String(input.cellRef ?? "A1"),
+          String(input.rowLabel ?? ""),
+          String(input.colLabel ?? ""),
+          String(input.questionNote ?? ""),
+          accountId,
+        ],
+      );
+      return { id };
+    });
+  }
+
+  resolveQuestion(actor: ActorContext, questionId: string, resolutionNote: string) {
+    return this.#run(actor, async (q, accountId) => {
+      await q(
+        `UPDATE naijue_erp.payroll_cell_question
+         SET status = 'RESOLVED', resolution_note = $2, resolved_by_account_id = $3::uuid, resolved_at = now()
+         WHERE id = $1::uuid`,
+        [questionId, String(resolutionNote ?? ""), accountId],
+      );
+      return { ok: true };
+    });
+  }
+
+  async #computeMonthSplits(q: PgQuery, periodMonth: string) {
+    const config = await this.#getConfig(q);
+    const entries = (
+      await q(
+        `SELECT * FROM naijue_erp.payroll_entry
+         WHERE period_month = $1
+           AND net_pay_minor <> 0
+           AND employee_name_snapshot !~ '^(底薪|养老社保|社保|销售奖励|福利费|加班工资|其他工资|垫付费用|其他奖励|活动/裤边|合计|小计|备注|说明|招聘)'
+         ORDER BY store_name_snapshot, row_order`,
+        [periodMonth],
+      )
+    ).rows;
+    const employees = (await q(`SELECT * FROM naijue_erp.payroll_employee`)).rows;
+    const rawOverrides = (
+      await q(`SELECT employee_id, public_6385_minor, public_5733_minor, bank_remark FROM naijue_erp.payroll_payment_split WHERE period_month = $1 AND is_legacy_summary = false AND is_manual_override = true`, [periodMonth])
+    ).rows;
+    const overrides = rawOverrides.map(o => ({
+      employeeId: String(o.employee_id),
+      public6385Minor: toIntMinor(o.public_6385_minor),
+      public5733Minor: toIntMinor(o.public_5733_minor),
+      bankRemark: String(o.bank_remark ?? ""),
+    }));
+    const splits = computePaymentSplits(entries as never, employees as never, config, overrides);
+    return { config, entries, employees, splits };
+  }
+
+  getMonthlySummary(actor: ActorContext, periodMonth: string) {
+    return this.#run(actor, async q => {
+      const { config, splits } = await this.#computeMonthSplits(q, periodMonth);
+      const totals = splits.reduce(
+        (acc, s) => ({
+          payableMinor: acc.payableMinor + s.payableMinor,
+          public6385Minor: acc.public6385Minor + s.public6385Minor,
+          public5733Minor: acc.public5733Minor + s.public5733Minor,
+          private4203Minor: acc.private4203Minor + s.private4203Minor,
+          private8547Minor: acc.private8547Minor + s.private8547Minor,
+          private6877Minor: acc.private6877Minor + s.private6877Minor,
+          otherPrivateMinor: acc.otherPrivateMinor + s.otherPrivateMinor,
+        }),
+        { payableMinor: 0, public6385Minor: 0, public5733Minor: 0, private4203Minor: 0, private8547Minor: 0, private6877Minor: 0, otherPrivateMinor: 0 },
+      );
+      const mallProg = (
+        await q(
+          `SELECT COUNT(*)::int AS total_open,
+                  COUNT(*) FILTER (WHERE COALESCE(ps.verified_months ? $1, false))::int AS verified_open
+           FROM naijue_erp.payroll_store_profile p
+           LEFT JOIN naijue_erp.payroll_sheet ps
+             ON ps.entity_type = 'MALL_STORE' AND ps.store_id = p.id AND ps.period_month = $1
+           WHERE p.status = 'OPEN'`,
+          [periodMonth],
+        )
+      ).rows[0];
+      const whProg = (
+        await q(
+          `SELECT COUNT(*)::int AS total_active,
+                  COUNT(*) FILTER (WHERE COALESCE(ps.verified_months ? $1, false))::int AS verified_active
+           FROM naijue_erp.payroll_employee e
+           LEFT JOIN naijue_erp.payroll_sheet ps
+             ON ps.entity_type = 'WAREHOUSE_PERSON' AND ps.employee_id = e.id
+           WHERE e.kind IN ('WAREHOUSE_FULLTIME', 'WAREHOUSE_HOURLY') AND e.employment_status = 'ACTIVE'`,
+          [periodMonth],
+        )
+      ).rows[0];
+      return {
+        periodMonth,
+        config,
+        splits,
+        totals,
+        printRows: splits,
+        progress: {
+          verifiedMallCount: Number(mallProg?.verified_open ?? 0),
+          totalOpenMallCount: Number(mallProg?.total_open ?? 0),
+          verifiedWhCount: Number(whProg?.verified_active ?? 0),
+          totalActiveWhCount: Number(whProg?.total_active ?? 0),
+        },
+      };
+    });
+  }
+
+  savePaymentOverride(actor: ActorContext, periodMonth: string, input: PayrollQuery) {
+    return this.#run(actor, async (q, accountId) => {
+      const empId = String(input.employeeId ?? "");
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(empId)) {
+        throw new DomainError("INVALID_INPUT", "该员工尚未在员工管理建档，请先建档后再单独调整对公金额");
+      }
+      const emp = (await q(`SELECT name, bank_account_no FROM naijue_erp.payroll_employee WHERE id = $1::uuid`, [empId])).rows[0];
+      const remark = input.bankRemark !== undefined ? String(input.bankRemark ?? "") : String(emp?.bank_account_no ?? "");
+      await q(
+        `INSERT INTO naijue_erp.payroll_payment_split
+         (id, period_month, employee_id, employee_name_snapshot, public_6385_minor, public_5733_minor, bank_remark, is_manual_override, is_legacy_summary, updated_by_account_id)
+         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, true, false, $8::uuid)
+         ON CONFLICT (period_month, employee_id) WHERE is_legacy_summary = false AND employee_id IS NOT NULL
+         DO UPDATE SET public_6385_minor = EXCLUDED.public_6385_minor, public_5733_minor = EXCLUDED.public_5733_minor, bank_remark = EXCLUDED.bank_remark, is_manual_override = true, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`,
+        [randomUUID(), periodMonth, empId, String(emp?.name ?? input.employeeName ?? ""), toIntMinor(input.public6385Minor), toIntMinor(input.public5733Minor), remark, accountId],
+      );
+      return { ok: true };
+    });
+  }
+
+  updateGlobalConfig(actor: ActorContext, input: PayrollQuery) {
+    return this.#run(actor, async (q, accountId) => {
+      await q(
+        `UPDATE naijue_erp.payroll_config
+         SET public_cap_minor = COALESCE($1::bigint, public_cap_minor),
+             yoy_threshold_pct = COALESCE($2::numeric, yoy_threshold_pct),
+             yoy_threshold_minor = COALESCE($3::bigint, yoy_threshold_minor),
+             updated_by_account_id = $4::uuid,
+             updated_at = now()
+         WHERE id = 1`,
+        [input.publicCapMinor ?? null, input.yoyThresholdPct ?? null, input.yoyThresholdMinor ?? null, accountId],
+      );
+      return this.#getConfig(q);
+    });
+  }
+
+  getFinanceExportPreview(actor: ActorContext, periodMonth: string) {
+    return this.#run(actor, async q => {
+      const { employees, splits } = await this.#computeMonthSplits(q, periodMonth);
+      const rawOv = (await q(`SELECT * FROM naijue_erp.payroll_finance_override WHERE period_month = $1`, [periodMonth])).rows;
+      const overrides = rawOv.map(r => ({
+        employeeId: String(r.employee_id),
+        commMinor: toIntMinor(r.comm_minor),
+        pensionMinor: toIntMinor(r.pension_minor),
+        medicalMinor: toIntMinor(r.medical_minor),
+        unemploymentMinor: toIntMinor(r.unemployment_minor),
+        extraSocialMinor: toIntMinor(r.extra_social_minor),
+        taxMinor: toIntMinor(r.tax_minor),
+        note: String(r.note ?? ""),
+      }));
+      const rows = computeFinanceExportRows(splits, employees as never, overrides);
+      return {
+        periodMonth,
+        dilan: rows.filter(r => r.companyEntity === "DILAN"),
+        naijue: rows.filter(r => r.companyEntity === "NAIJUE"),
+      };
+    });
+  }
+
+  saveFinanceOverride(actor: ActorContext, periodMonth: string, input: PayrollQuery) {
+    return this.#run(actor, async (q, accountId) => {
+      const empId = String(input.employeeId ?? "");
+      await q(
+        `INSERT INTO naijue_erp.payroll_finance_override
+         (id, period_month, employee_id, company_entity, comm_minor, pension_minor, medical_minor, unemployment_minor, extra_social_minor, tax_minor, note, updated_by_account_id)
+         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12::uuid)
+         ON CONFLICT (period_month, employee_id)
+         DO UPDATE SET comm_minor = EXCLUDED.comm_minor, pension_minor = EXCLUDED.pension_minor, medical_minor = EXCLUDED.medical_minor,
+                       unemployment_minor = EXCLUDED.unemployment_minor, extra_social_minor = EXCLUDED.extra_social_minor,
+                       tax_minor = EXCLUDED.tax_minor, note = EXCLUDED.note, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`,
+        [
+          randomUUID(),
+          periodMonth,
+          empId,
+          input.companyEntity === "DILAN" ? "DILAN" : "NAIJUE",
+          toIntMinor(input.commMinor),
+          toIntMinor(input.pensionMinor),
+          toIntMinor(input.medicalMinor),
+          toIntMinor(input.unemploymentMinor),
+          toIntMinor(input.extraSocialMinor),
+          toIntMinor(input.taxMinor),
+          String(input.note ?? ""),
+          accountId,
+        ],
+      );
+      if (input.applyToEmployeeDefault) {
+        await q(
+          `UPDATE naijue_erp.payroll_employee
+           SET default_comm_minor = $2, default_pension_minor = $3, default_medical_minor = $4,
+               default_unemployment_minor = $5, default_extra_social_minor = $6, default_tax_minor = $7,
+               updated_by_account_id = $8::uuid, updated_at = now()
+           WHERE id = $1::uuid`,
+          [empId, toIntMinor(input.commMinor), toIntMinor(input.pensionMinor), toIntMinor(input.medicalMinor), toIntMinor(input.unemploymentMinor), toIntMinor(input.extraSocialMinor), toIntMinor(input.taxMinor), accountId],
+        );
+      }
+      return { ok: true };
+    });
+  }
+
+  listEmployees(actor: ActorContext, filter: PayrollQuery) {
+    return this.#run(actor, async q => {
+      const storeId = typeof filter.storeId === "string" && filter.storeId && filter.storeId !== "__WAREHOUSE__" ? filter.storeId : null;
+      const warehouseOnly = filter.storeId === "__WAREHOUSE__";
+      const status = filter.status === "ACTIVE" || filter.status === "LEFT" ? filter.status : null;
+      const kw = typeof filter.keyword === "string" && filter.keyword.trim() ? `%${filter.keyword.trim()}%` : null;
+      return (
+        await q(
+          `SELECT e.*, p.name AS store_name
+           FROM naijue_erp.payroll_employee e
+           LEFT JOIN naijue_erp.payroll_store_profile p ON p.id = e.current_store_id
+           WHERE ($1::uuid IS NULL OR e.current_store_id = $1::uuid)
+             AND ($2::boolean = false OR e.kind IN ('WAREHOUSE_FULLTIME', 'WAREHOUSE_HOURLY'))
+             AND ($3::text IS NULL OR e.employment_status = $3)
+             AND ($4::text IS NULL OR e.name ILIKE $4 OR COALESCE(p.name, '') ILIKE $4)
+           ORDER BY e.employment_status, e.sort_order, e.name`,
+          [storeId, warehouseOnly, status, kw],
+        )
+      ).rows;
+    });
+  }
+
+  upsertEmployee(actor: ActorContext, input: PayrollQuery) {
+    return this.#run(actor, async (q, accountId) => {
+      const id = typeof input.id === "string" && input.id ? input.id : randomUUID();
+      await q(
+        `INSERT INTO naijue_erp.payroll_employee
+         (id, name, current_store_id, kind, employment_status, default_pay_account, bank_account_no, bank_name, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note, updated_by_account_id)
+         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::uuid)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name, current_store_id = EXCLUDED.current_store_id, kind = EXCLUDED.kind,
+           employment_status = EXCLUDED.employment_status, default_pay_account = EXCLUDED.default_pay_account,
+           bank_account_no = EXCLUDED.bank_account_no, bank_name = EXCLUDED.bank_name, id_card = EXCLUDED.id_card,
+           phone = EXCLUDED.phone, is_retired = EXCLUDED.is_retired, default_comm_minor = EXCLUDED.default_comm_minor,
+           default_pension_minor = EXCLUDED.default_pension_minor, default_medical_minor = EXCLUDED.default_medical_minor,
+           default_unemployment_minor = EXCLUDED.default_unemployment_minor, default_extra_social_minor = EXCLUDED.default_extra_social_minor,
+           default_tax_minor = EXCLUDED.default_tax_minor, note = EXCLUDED.note, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`,
+        [
+          id,
+          String(input.name ?? "").trim(),
+          input.currentStoreId || null,
+          String(input.kind ?? "MALL"),
+          String(input.employmentStatus ?? "ACTIVE"),
+          String(input.defaultPayAccount ?? "PRIVATE_4203"),
+          String(input.bankAccountNo ?? ""),
+          String(input.bankName ?? ""),
+          String(input.idCard ?? ""),
+          String(input.phone ?? ""),
+          Boolean(input.isRetired),
+          toIntMinor(input.defaultCommMinor ?? 30000),
+          toIntMinor(input.defaultPensionMinor),
+          toIntMinor(input.defaultMedicalMinor),
+          toIntMinor(input.defaultUnemploymentMinor),
+          toIntMinor(input.defaultExtraSocialMinor),
+          toIntMinor(input.defaultTaxMinor),
+          String(input.note ?? ""),
+          accountId,
+        ],
+      );
+      return { id };
+    });
+  }
+
+  getEmployeeHistory(actor: ActorContext, employeeId: string) {
+    return this.#run(actor, async q => {
+      const entries = (
+        await q(
+          `SELECT id, period_month, store_name_snapshot, work_days, actual_sales_minor, net_pay_minor
+           FROM naijue_erp.payroll_entry
+           WHERE employee_id = $1::uuid
+           ORDER BY period_month DESC, row_order ASC`,
+          [employeeId],
+        )
+      ).rows;
+      const totalNetMinor = entries.reduce((acc, r) => acc + toIntMinor(r.net_pay_minor), 0);
+      return { employeeId, totalNetMinor, entries };
+    });
+  }
+
+  getFullExportData(actor: ActorContext, periodMonth?: string) {
+    return this.#run(actor, async q => {
+      const rows = (
+        await q(
+          `SELECT s.id, s.title, s.period_month, COALESCE(p.name, e.name, '工资表') AS sheet_label,
+                  COALESCE(jsonb_agg(jsonb_build_object(
+                    '月份', en.period_month,
+                    '姓名', en.employee_name_snapshot,
+                    '上班天数', en.work_days,
+                    '实际销售', round(en.actual_sales_minor / 100.0, 2),
+                    '实发工资', round(en.net_pay_minor / 100.0, 2)
+                  ) ORDER BY en.row_order) FILTER (WHERE en.id IS NOT NULL), '[]'::jsonb) AS entries
+           FROM naijue_erp.payroll_sheet s
+           LEFT JOIN naijue_erp.payroll_store_profile p ON p.id = s.store_id
+           LEFT JOIN naijue_erp.payroll_employee e ON e.id = s.employee_id
+           LEFT JOIN naijue_erp.payroll_entry en ON en.sheet_id = s.id
+           WHERE ($1::text IS NULL OR s.period_month = $1 OR s.period_month = 'ALL')
+           GROUP BY s.id, p.name, e.name
+           ORDER BY sheet_label, s.period_month DESC`,
+          [periodMonth || null],
+        )
+      ).rows;
+      return rows;
+    });
+  }
+}

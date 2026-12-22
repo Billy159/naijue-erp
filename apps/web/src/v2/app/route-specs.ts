@@ -168,7 +168,7 @@ export const PRODUCTS_V2_ROUTE_SPECS = [
   makeProductSpec('barcode-schemes', '条码方案', p => p === 'barcode-schemes', parseBarcodeSchemesHash, formatBarcodeSchemesHash),
 ] as const;
 
-export type FinanceRouteKey = 'finance/bookkeeping' | 'finance/profit' | 'finance/reconciliation' | 'finance/accounts';
+export type FinanceRouteKey = 'finance/bookkeeping' | 'finance/profit' | 'finance/reconciliation' | 'finance/accounts' | 'finance/payroll';
 export type BookkeepingTab = 'expenses' | 'receipts' | 'transfers';
 export type BookkeepingDocKind = 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME' | 'ACCOUNT_TRANSFER';
 export interface BookkeepingRouteState { readonly tab: BookkeepingTab; readonly docId: string | null; readonly createKind: BookkeepingDocKind | null }
@@ -247,6 +247,7 @@ export const FINANCE_V2_ROUTE_SPECS: readonly (Omit<V2RouteDefinition<any, null>
   { key: 'finance/profit', label: '经营利润表', defaultHash: '#finance/profit', matchPath: p => p === 'finance/profit', parseHash: parseEmptyFinance, formatHash: () => '#finance/profit', canAccess: s => canAccessRoute('finance/profit', s), prompts: createFinanceRoutePrompts('经营利润表', '经营利润表'), component: null },
   { key: 'finance/reconciliation', label: '往来对账表', defaultHash: '#finance/reconciliation', matchPath: p => p === 'finance/reconciliation' || p.startsWith('finance/reconciliation/'), parseHash: parseReconciliationHash, formatHash: formatReconciliationHash, canAccess: s => canAccessRoute('finance/reconciliation', s), prompts: createFinanceRoutePrompts('往来对账表', '欠账单'), component: null },
   { key: 'finance/accounts', label: '资金余额与流水', defaultHash: '#finance/accounts', matchPath: p => p === 'finance/accounts' || p.startsWith('finance/accounts/'), parseHash: parseAccountsHash, formatHash: formatAccountsHash, canAccess: s => canAccessRoute('finance/accounts', s), prompts: createFinanceRoutePrompts('资金余额与流水', '资金流水'), component: null },
+  { key: 'finance/payroll', label: '工资管理', defaultHash: '#finance/payroll', matchPath: p => p === 'finance/payroll', parseHash: parseEmptyFinance, formatHash: () => '#finance/payroll', canAccess: s => canAccessRoute('finance/payroll', s), prompts: createFinanceRoutePrompts('工资管理', '工资表'), component: null },
 ];
 
 export interface StoresRouteState { readonly tab: StoreSettingsKind }

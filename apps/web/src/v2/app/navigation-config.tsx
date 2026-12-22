@@ -70,6 +70,7 @@ export const NAV_GROUPS: readonly NavGroupSpec[] = [
       { key: 'finance/profit', label: '经营利润表' },
       { key: 'finance/reconciliation', label: '往来对账表' },
       { key: 'finance/accounts', label: '资金余额与流水' },
+      { key: 'finance/payroll', label: '工资管理' },
     ],
   },
   {

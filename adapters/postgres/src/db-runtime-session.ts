@@ -21,6 +21,8 @@ export const REQUIRED_NAIJUE_TABLES: readonly string[] = Object.freeze([
   'hall_daily_unpriced_sales_summary', 'hall_sku_daily_sales_summary',
   'import_batch', 'import_record', 'inventory_balance', 'inventory_ledger', 'merchandise_state_touch',
   'operation_receipt', 'party_balance_summary', 'payment_account', 'payment_account_hall', 'payment_method',
+  'payroll_cell_question', 'payroll_config', 'payroll_employee', 'payroll_entry', 'payroll_finance_override',
+  'payroll_payment_split', 'payroll_sheet', 'payroll_store_profile',
   'product', 'product_category', 'product_hall_arrival_summary', 'product_image', 'purchase_header', 'purchase_line',
   'runtime_document_number_allocation', 'sales_header', 'sales_line', 'sales_performance_wecom_config',
   'sales_performance_wecom_log', 'sales_settlement', 'schema_migration', 'season', 'size',

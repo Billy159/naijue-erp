@@ -30,6 +30,7 @@ import { createCatalogBootstrapHttpPlugin } from "./catalog-bootstrap-http.ts";
 import { createProductColorPhotoHttpPlugin, createProductColorPhotoMediaUploadHandler } from "./product-color-photo-http.ts";
 import { registerSettingsRoutes } from "./routes/settings-routes.ts";
 import { registerFinanceRoutes } from "./routes/finance-routes.ts";
+import { registerPayrollRoutes } from "./routes/payroll-routes.ts";
 import { registerSalesPerformanceRoutes } from "./routes/sales-performance-routes.ts";
 import type {
   PostgresApplicationApi,
@@ -216,6 +217,7 @@ export async function createPostgresApplicationApi(
     registerSalesPerformanceRoutes(app, { pool, auth, appOrigin: authConfig.trustedOrigin, mvccCache });
     const transferDependencies = registerTransferRoutes(app, { pool, auth, authorization: policies.transfers, issuer, now: authConfig.now, documentCommands: options.documentCommands, mvccCache });
     registerFinanceRoutes(app, { pool, auth, now: authConfig.now, mvccCache });
+    registerPayrollRoutes(app, { pool, auth });
     registerPurchaseRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands, mvccCache });
     registerStocktakeRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands });
     registerLabelPrintingRoutes(app, { pool, auth, issuer, now: authConfig.now, mvccCache });
