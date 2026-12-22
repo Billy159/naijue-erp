@@ -204,13 +204,35 @@ export class PostgresPayrollStore implements PayrollStorePort {
               const lbl = `${String(h0[cKey]?.v ?? "")} ${String(h1[cKey]?.v ?? "")}`;
               if (VARIABLE_COL_RE.test(lbl)) clearCols.add(cKey);
             }
+            const colLetter = (ci: number) => {
+              let n = ci + 1;
+              let s = "";
+              while (n > 0) {
+                const rem = (n - 1) % 26;
+                s = String.fromCharCode(65 + rem) + s;
+                n = Math.floor((n - 1) / 26);
+              }
+              return s;
+            };
             for (const rKey of Object.keys(cd)) {
-              if (Number(rKey) < 2) continue;
+              const rn = Number(rKey);
+              if (rn < 2) continue;
               const row = cd[rKey];
               if (!row) continue;
+              const isTotal = String(row["0"]?.v ?? "").trim().startsWith("合计");
               for (const cKey of Object.keys(row)) {
                 const cell = row[cKey];
                 if (!cell) continue;
+                if (isTotal && Number(cKey) >= 1) {
+                  if (cell.f) {
+                    cell.v = "";
+                  } else if (typeof cell.v === "number" && rn > 2) {
+                    const colL = colLetter(Number(cKey));
+                    cell.f = `=SUM(${colL}3:${colL}${rn})`;
+                    cell.v = "";
+                  }
+                  continue;
+                }
                 if (clearCols.has(cKey)) {
                   if (cell.f) cell.v = "";
                   else delete row[cKey];
