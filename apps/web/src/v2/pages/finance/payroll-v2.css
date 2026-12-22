@@ -182,15 +182,13 @@
   border-bottom: 1px solid var(--nj-color-border);
   background: #ffffff;
 }
-.payroll-fx-ref {
-  min-width: 40px;
-  text-align: center;
+.payroll-fx-ctx {
   font-size: 12px;
   font-weight: 600;
   color: var(--nj-color-text-secondary);
-  background: #f2f3f5;
-  border-radius: 4px;
-  padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 0 4px;
 }
 .payroll-fx-icon {
   font-style: italic;
@@ -562,14 +560,10 @@
 .payroll-summary-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--nj-color-border);
-  border-radius: 6px;
-  background: #fafbfd;
+  gap: 10px;
+  margin: 10px 0 12px;
 }
 .payroll-kpis {
   display: flex;

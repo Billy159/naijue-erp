@@ -7,7 +7,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Button } from '@arco-design/web-react';
+import { Button, Input } from '@arco-design/web-react';
+import { UiButton } from '../../ui/index.ts';
 import {
   colIndexToLetter,
   parseCellRef,
@@ -731,7 +732,17 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       pushMatrix(next);
     };
 
-    const activeRefLabel = toCellRef(anchor.r, anchor.c);
+    const getRowColContext = (r: number, c: number) => {
+      const rowLabel = String(matrix[String(r)]?.['0']?.v ?? `第${r + 1}行`).trim() || `第${r + 1}行`;
+      const rawH1 = String(matrix['1']?.[String(c)]?.v ?? '').trim();
+      const rawH0 = String(matrix['0']?.[String(c)]?.v ?? '').trim();
+      const colLabel = formatCompactHeader(rawH1 || rawH0).short || colIndexToLetter(c);
+      const val = matrix[String(r)]?.[String(c)]?.v;
+      return { rowLabel, colLabel, valText: val === undefined || val === null || val === '' ? '空' : String(val) };
+    };
+
+    const activeCtx = getRowColContext(anchor.r, anchor.c);
+    const activeLabel = anchor.r >= 2 ? `${activeCtx.rowLabel} · ${activeCtx.colLabel}` : activeCtx.colLabel;
     const activeFormulaVal = editing ? draft : getCellRaw(anchor.r, anchor.c);
 
     const handleCellMouseDown = (r: number, c: number, e: React.MouseEvent) => {
@@ -765,15 +776,6 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       window.addEventListener('mouseup', up);
       return () => window.removeEventListener('mouseup', up);
     }, []);
-
-    const getRowColContext = (r: number, c: number) => {
-      const rowLabel = String(matrix[String(r)]?.['0']?.v ?? `第${r + 1}行`).trim() || `第${r + 1}行`;
-      const rawH1 = String(matrix['1']?.[String(c)]?.v ?? '').trim();
-      const rawH0 = String(matrix['0']?.[String(c)]?.v ?? '').trim();
-      const colLabel = formatCompactHeader(rawH1 || rawH0).short || colIndexToLetter(c);
-      const val = matrix[String(r)]?.[String(c)]?.v;
-      return { rowLabel, colLabel, valText: val === undefined || val === null || val === '' ? '空' : String(val) };
-    };
 
     const renderGridRow = (r: number) => {
       const row = matrix[String(r)] ?? {};
@@ -985,29 +987,28 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       <div className="payroll-sheet-shell">
         {!readOnly && (
           <div className="payroll-fx-bar">
-            <span className="payroll-fx-ref">{activeRefLabel}</span>
-            <span className="payroll-fx-icon">fx</span>
-            <input
-              ref={formulaInputRef}
-              className="payroll-fx-input"
+            <span className="payroll-fx-ctx" title={`单元格 ${toCellRef(anchor.r, anchor.c)}`}>{activeLabel}</span>
+            <Input
+              size="small"
+              prefix={<span className="payroll-fx-icon">fx</span>}
               value={activeFormulaVal}
-              placeholder="输入数值或公式（如 =SUM(C3:E3)，编辑公式时可直接点选其他单元格）"
+              placeholder="输入数值或公式（编辑公式时可直接点选其他单元格）"
               onFocus={() => {
                 if (!editing) {
                   setDraft(getCellRaw(anchor.r, anchor.c));
                   setEditing(true);
                 }
               }}
-              onChange={e => {
+              onChange={val => {
                 setEditing(true);
-                setDraft(e.target.value);
+                setDraft(val);
+              }}
+              onPressEnter={() => {
+                commitDraft(draft, anchor.r, anchor.c);
+                gridWrapRef.current?.focus();
               }}
               onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  commitDraft(draft, anchor.r, anchor.c);
-                  gridWrapRef.current?.focus();
-                } else if (e.key === 'Escape') {
+                if (e.key === 'Escape') {
                   setEditing(false);
                   gridWrapRef.current?.focus();
                 }
@@ -1017,9 +1018,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                   commitDraft(draft, anchor.r, anchor.c);
                 }
               }}
+              style={{ flex: 1, minWidth: 160 }}
             />
             <div className="payroll-row-ops">
-              <Button size="mini" onClick={addEmployeeRow}>+ 添加员工</Button>
+              <UiButton type="default" onClick={addEmployeeRow}>+ 添加员工</UiButton>
             </div>
           </div>
         )}

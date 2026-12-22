@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Drawer, Input, Message, Modal, Select, Switch, Table } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
+import { UiButton } from '../../ui/index.ts';
 
 interface EmployeeRow {
   id?: string;
@@ -146,9 +147,9 @@ export function PayrollStaffTabV2({
           <Input.Search placeholder="搜索姓名或门店" value={keyword} onChange={setKeyword} style={{ width: 200 }} />
           <span style={{ fontSize: 12, color: 'var(--nj-color-text-muted)' }}>共 {rows.length} 人</span>
         </div>
-        <Button type="primary" size="small" onClick={() => setEditing({ name: '', kind: 'MALL', default_pay_account: 'PRIVATE_4203' })}>
+        <UiButton type="primary" onClick={() => setEditing({ name: '', kind: 'MALL', default_pay_account: 'PRIVATE_4203' })}>
           + 新增员工
-        </Button>
+        </UiButton>
       </div>
 
       <Table

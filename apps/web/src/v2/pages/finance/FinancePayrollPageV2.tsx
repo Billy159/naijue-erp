@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, DatePicker, Drawer, Dropdown, Input, Menu, Message, Modal, Select, Table, Tag } from '@arco-design/web-react';
+import { Drawer, Dropdown, Input, Menu, Message, Modal, Select, Table, Tag } from '@arco-design/web-react';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
+import { UiButton, UiSegmented } from '../../ui/index.ts';
+import { FinanceMonthPickerV2 } from './finance-v2-shared.tsx';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
 import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle } from './PayrollUniverSheet.tsx';
 import { PayrollSummaryTabV2 } from './PayrollSummaryTabV2.tsx';
@@ -325,29 +327,23 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       <header className="payroll-topbar">
         <div className="payroll-topbar-left">
           <h1>工资管理</h1>
-          <div className="fin-v2-period-stepper">
-            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--prev" onClick={() => { userPickedMonthRef.current = true; setMonth(m => shiftMonth(m, -1)); }}>‹</button>
-            <DatePicker.MonthPicker
-              value={month}
-              format="YYYY-MM"
-              allowClear={false}
-              onChange={v => {
-                if (v) {
-                  userPickedMonthRef.current = true;
-                  setMonth(v);
-                }
-              }}
-              style={{ width: 118 }}
-            />
-            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--next" onClick={() => { userPickedMonthRef.current = true; setMonth(m => shiftMonth(m, 1)); }}>›</button>
-          </div>
-          <nav className="payroll-seg-tabs" aria-label="工资管理视图">
-            {([['sheet', '算工资'], ['summary', '汇总发薪'], ['staff', '员工管理']] as const).map(([k, lbl]) => (
-              <button key={k} type="button" className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)}>
-                {lbl}
-              </button>
-            ))}
-          </nav>
+          <FinanceMonthPickerV2
+            value={month}
+            onChange={v => {
+              userPickedMonthRef.current = true;
+              setMonth(v);
+            }}
+          />
+          <UiSegmented
+            ariaLabel="工资管理视图"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { value: 'sheet', label: '算工资' },
+              { value: 'summary', label: '汇总发薪' },
+              { value: 'staff', label: '员工管理' },
+            ]}
+          />
         </div>
 
         <div className="payroll-topbar-right">
@@ -356,10 +352,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
               {(sheetData.yoyAnomalies?.length ?? 0) > 0 && (
                 <Tag color="red">同比异常：{sheetData.yoyAnomalies!.map(a => `${a.employeeName}(${a.percent > 0 ? '+' : ''}${a.percent.toFixed(0)}%)`).join('、')}</Tag>
               )}
-              <Button size="small" onClick={() => setQuestionOpen(true)}>
+              <UiButton type="default" onClick={() => setQuestionOpen(true)}>
                 疑问{openQuestionCount > 0 ? ` (${openQuestionCount})` : ''}
-              </Button>
-              {isMall && <Button size="small" onClick={() => void loadHistory(shiftMonth(month, -1))}>历史对照</Button>}
+              </UiButton>
+              {isMall && <UiButton type="default" onClick={() => void loadHistory(shiftMonth(month, -1))}>历史对照</UiButton>}
               <Dropdown
                 trigger="click"
                 droplist={
@@ -370,15 +366,15 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   </Menu>
                 }
               >
-                <Button size="small">更多 ▾</Button>
+                <UiButton type="default">更多 ▾</UiButton>
               </Dropdown>
-              <Button size="small" type="primary" onClick={() => void saveSheet(false).catch(e => Message.error(String(e)))}>保存</Button>
+              <UiButton type="primary" onClick={() => void saveSheet(false).catch(e => Message.error(String(e)))}>保存</UiButton>
             </>
           )}
           {tab !== 'sheet' && (
-            <Button size="small" onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>
+            <UiButton type="default" onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>
               导出原结构 Excel
-            </Button>
+            </UiButton>
           )}
         </div>
       </header>
@@ -386,7 +382,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       {tab === 'sheet' && (
         <div className="payroll-layout">
           <aside className="payroll-list">
-            <Input
+            <Input.Search
               size="small"
               allowClear
               placeholder="搜门店 / 人员"
@@ -475,7 +471,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 <span style={{ color: sc.diffMinor === 0 ? 'var(--nj-color-success-text)' : 'var(--nj-color-error-text)', fontWeight: 600 }}>
                   {sc.diffMinor === 0 ? '✓ 全厅总额已对平' : `差额 ${sc.diffMinor > 0 ? '+' : ''}¥${fmtYuan(sc.diffMinor)}`}
                 </span>
-                <Button size="mini" onClick={() => void openSalesDetail()}>看销货明细</Button>
+                <UiButton type="default" onClick={() => void openSalesDetail()}>看销货明细</UiButton>
               </div>
             )}
           </section>
@@ -488,19 +484,9 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
 
       <Drawer title={`${currentStore?.name ?? ''} · 历史对照`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null} width="78%" unmountOnExit>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-          <div className="fin-v2-period-stepper">
-            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--prev" onClick={() => void loadHistory(shiftMonth(historyMonth, -1))}>‹</button>
-            <DatePicker.MonthPicker
-              value={historyMonth}
-              format="YYYY-MM"
-              allowClear={false}
-              onChange={v => { if (v) void loadHistory(v); }}
-              style={{ width: 128 }}
-            />
-            <button type="button" className="fin-v2-step-btn fin-v2-step-btn--next" onClick={() => void loadHistory(shiftMonth(historyMonth, 1))}>›</button>
-          </div>
-          <Button size="small" onClick={() => void loadHistory(shiftMonth(month, -1))}>上月 ({shiftMonth(month, -1)})</Button>
-          <Button size="small" onClick={() => void loadHistory(shiftMonth(month, -12))}>去年同月 ({shiftMonth(month, -12)})</Button>
+          <FinanceMonthPickerV2 value={historyMonth} onChange={v => void loadHistory(v)} />
+          <UiButton type="default" onClick={() => void loadHistory(shiftMonth(month, -1))}>上月 ({shiftMonth(month, -1)})</UiButton>
+          <UiButton type="default" onClick={() => void loadHistory(shiftMonth(month, -12))}>去年同月 ({shiftMonth(month, -12)})</UiButton>
         </div>
         {historyOpen && <PayrollReadOnlyGrid workbookJson={historyWorkbook} />}
       </Drawer>
@@ -551,7 +537,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
             给当前选中格 <strong>{cellRef}</strong> 记一条疑问（也可以直接在表格里右键任意单元格标记）
           </div>
           <Input.TextArea rows={2} placeholder="写下拿不准的原因或核对备注..." value={questionNote} onChange={setQuestionNote} style={{ marginBottom: 8 }} />
-          <Button size="small" type="primary" onClick={() => void createQuestion()}>新增疑问</Button>
+          <UiButton type="primary" onClick={() => void createQuestion()}>新增疑问</UiButton>
         </div>
         {(sheetData.questions ?? []).length === 0 ? (
           <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--nj-color-text-muted)' }}>当前表暂无疑问记录</div>
@@ -572,7 +558,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 {q.resolution_note && <div style={{ fontSize: 12, color: 'var(--nj-color-text-muted)', marginTop: 2 }}>解决说明：{q.resolution_note}</div>}
               </div>
               {q.status === 'OPEN' && (
-                <Button size="mini" onClick={() => { setResolvingId(q.id); setResolutionNote(''); }}>标记已解决</Button>
+                <UiButton type="default" onClick={() => { setResolvingId(q.id); setResolutionNote(''); }}>标记已解决</UiButton>
               )}
             </div>
           ))
@@ -580,8 +566,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
         {resolvingId && (
           <div style={{ marginTop: 10, padding: 10, background: 'var(--nj-color-surface-header)', borderRadius: 6 }}>
             <Input placeholder="可选填写解决说明（如：已核对排班）" value={resolutionNote} onChange={setResolutionNote} style={{ marginBottom: 8 }} />
-            <Button size="mini" type="primary" onClick={() => void submitResolve()}>确认已解决</Button>{' '}
-            <Button size="mini" onClick={() => setResolvingId(null)}>取消</Button>
+            <UiButton type="primary" onClick={() => void submitResolve()}>确认已解决</UiButton>{' '}
+            <UiButton type="default" onClick={() => setResolvingId(null)}>取消</UiButton>
           </div>
         )}
       </Drawer>

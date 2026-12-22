@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Drawer, Input, Message, Modal, Table, Tabs } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
+import { UiButton } from '../../ui/index.ts';
+import { FinanceKpiStrip } from './finance-v2-shared.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { inferWarehouseCity, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
@@ -162,27 +164,31 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
 
   return (
     <section className="payroll-summary">
+      <FinanceKpiStrip
+        columns={5}
+        items={[
+          { key: 'payable', label: `总应付 (${rows.length}人)`, value: `¥${moneyInt(totals.payableMinor)}` },
+          { key: 'pub6385', label: '对公 6385', value: `¥${moneyInt(totals.public6385Minor)}` },
+          { key: 'pub5733', label: '对公 5733', value: `¥${moneyInt(totals.public5733Minor)}` },
+          { key: 'priv4203', label: '工行 4203', value: `¥${moneyInt(totals.private4203Minor)}` },
+          { key: 'otherPriv', label: '其余对私', value: `¥${moneyInt(totals.otherPrivateCombinedMinor)}` },
+        ]}
+      />
       <div className="payroll-summary-bar">
-        <div className="payroll-kpis">
-          <div><span>总应付 ({rows.length}人)</span><strong>¥{moneyInt(totals.payableMinor)}</strong></div>
-          <div><span>对公 6385</span><strong>¥{moneyInt(totals.public6385Minor)}</strong></div>
-          <div><span>对公 5733</span><strong>¥{moneyInt(totals.public5733Minor)}</strong></div>
-          <div><span>工行 4203</span><strong>¥{moneyInt(totals.private4203Minor)}</strong></div>
-          <div><span>其余对私</span><strong>¥{moneyInt(totals.otherPrivateCombinedMinor)}</strong></div>
-        </div>
         <div className="payroll-summary-actions">
           <Input
+            size="small"
             prefix="对公上限(元)"
             value={limitYuan}
             onChange={setLimitYuan}
             onBlur={() => void saveGlobalCap()}
             style={{ width: 176 }}
           />
-          <Button onClick={() => window.print()}>打印工资表</Button>
-          <Button onClick={() => void showPreview()}>预览财务表</Button>
-          <Button type="primary" onClick={() => void client.download('finance', { periodMonth: month }).catch(e => Message.error(String(e)))}>
+          <UiButton type="default" onClick={() => window.print()}>打印工资表</UiButton>
+          <UiButton type="default" onClick={() => void showPreview()}>预览财务表</UiButton>
+          <UiButton type="primary" onClick={() => void client.download('finance', { periodMonth: month }).catch(e => Message.error(String(e)))}>
             导出财务工资表
-          </Button>
+          </UiButton>
         </div>
       </div>
 
