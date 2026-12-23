@@ -25,7 +25,7 @@ function makeOrder(over: Partial<ReplenishmentOrderDetailDto> = {}): Replenishme
     storeName: '金华银泰ST', authorName: '单莉莉', source: 'WECHAT', status: 'PENDING',
     note: '', totalQuantity: 1, categories: [{ categoryName: '毛衫', quantity: 1 }],
     printReadyAt: '2026-12-16T08:15:00.000Z', printStatus: 'PENDING', printedAt: null,
-    printCount: 0, canWithdraw: false, trackings: [], createdAt: '2026-12-16T08:05:00.000Z',
+    printCount: 0, canWithdraw: false, canEdit: false, trackings: [], createdAt: '2026-12-16T08:05:00.000Z', updatedAt: '2026-12-16T08:05:00.000Z',
     sourceWarehouseId: 'w-hq', sourceWarehouseName: '杭州多立方总仓', targetWarehouseId: 'w-jh',
     lines: [makeLine()],
     ...over,
@@ -127,8 +127,8 @@ test('listUnprinted paginates all unprinted pending orders (including withdrawab
     id: `id-${i}`, number: `BH-${i}`, businessDate: '2026-12-16', hallId: 'h1',
     storeName: '温岭店', authorName: '张三', source: 'WECHAT', status: 'PENDING',
     note: '', totalQuantity: 1, categories: [], printReadyAt: '2026-12-16T08:15:00.000Z',
-    printStatus: 'PENDING', printedAt: null, printCount: 0, canWithdraw: i === 0,
-    trackings: [], createdAt: '2026-12-16T08:05:00.000Z',
+    printStatus: 'PENDING', printedAt: null, printCount: 0, canWithdraw: i === 0, canEdit: i === 0,
+    trackings: [], createdAt: '2026-12-16T08:05:00.000Z', updatedAt: '2026-12-16T08:05:00.000Z',
   });
   const pages = [
     Array.from({ length: 200 }, (_, i) => mkSummary(i)),

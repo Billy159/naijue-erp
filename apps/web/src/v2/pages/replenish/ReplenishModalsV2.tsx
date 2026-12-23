@@ -21,7 +21,6 @@ import { UiAlertBar, UiButton, UiFilterInput, UiModal, UiSelect, UiStatusTag } f
 import { inferCourierLabel } from './model.ts';
 import { downloadQrPng, encodeQrMatrix } from './qr-code.ts';
 
-const BUFFER_CHOICES = [{ value: '10', label: '10 分钟（默认）' }, { value: '5', label: '5 分钟' }, { value: '2', label: '2 分钟' }, { value: '0', label: '不可撤回' }];
 function handleModalDenied(e: unknown, p: { readonly onClose: () => void; readonly denied?: (error: HttpQueryError) => void }, onReset?: () => void): boolean {
   if (!(e instanceof HttpQueryError) || (e.kind !== 'unauthenticated' && e.kind !== 'forbidden')) return false;
   onReset?.();
@@ -53,8 +52,8 @@ function OfflineQrSvg({ text }: { readonly text: string }) {
 
 export function ReplenishWithdrawConfirmModalV2(p: { target: { readonly id: string; readonly number: string; readonly storeName?: string } | null; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   return (
-    <UiModal visible={p.target !== null} title="撤回补货单" width={420} maskClosable={!p.busy} escToExit={!p.busy} onCancel={() => { if (!p.busy) p.onCancel(); }} footer={<><UiButton disabled={p.busy} onClick={p.onCancel}>先不撤回</UiButton><UiButton type="primary" status="danger" loading={p.busy} onClick={p.onConfirm}>确认撤回并重填</UiButton></>}>
-      <p className="rp-modal-copy">确定撤回补货单 <strong>{p.target?.number}</strong>{p.target?.storeName ? `（${p.target.storeName}）` : ''} 吗？撤回后原单将被删除，已填货品与备注会自动带回新建表单供你修改重提。</p>
+    <UiModal visible={p.target !== null} title="撤回补货单" width={420} maskClosable={!p.busy} escToExit={!p.busy} onCancel={() => { if (!p.busy) p.onCancel(); }} footer={<><UiButton disabled={p.busy} onClick={p.onCancel}>先不撤回</UiButton><UiButton type="primary" status="danger" loading={p.busy} onClick={p.onConfirm}>确认撤回</UiButton></>}>
+      <p className="rp-modal-copy">确定撤回补货单 <strong>{p.target?.number}</strong>{p.target?.storeName ? `（${p.target.storeName}）` : ''} 吗？撤回后原单将被取消；若只需调整货品、尺码或备注，请直接点「修改」。</p>
     </UiModal>
   );
 }
@@ -105,7 +104,6 @@ function PrintPreview(p: PrintProps & { orders: readonly ReplenishmentOrderDetai
   const batch = useRef<PrintBatch | null>(null);
   const html = useMemo(() => buildReplenishmentA4PrintHtml(orders, separate), [orders, separate]);
   const halls = new Set(orders.map(o => o.hallId)).size;
-  const bufferCount = orders.filter(o => o.canWithdraw).length;
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
   const activePrinter = resolveLocalPrinterName(printerName, bridge);
   const helperReady = bridge.connected && bridge.a4Ready === true;
@@ -319,7 +317,6 @@ function PrintPreview(p: PrintProps & { orders: readonly ReplenishmentOrderDetai
           </UiAlertBar>
         ) : null}
         {err && <UiAlertBar tone="danger" label="打印提示">{err}</UiAlertBar>}
-        {!!bufferCount && !pending && <UiAlertBar tone="warning" label="含可撤回单据">有 {bufferCount} 单仍在撤回期内，确认需求后可继续打印。</UiAlertBar>}
         <iframe key={String(separate)} title="配货单打印预览" srcDoc={html} className="rp-print-frame" />
       </div>
     </UiModal>
@@ -368,7 +365,6 @@ export function ReplenishShipModalV2(p: {
 
   if (!p.targets.length) return null;
   const ids = p.targets.map(t => t.id);
-  const hasBufferOrder = p.targets.some(t => t.canWithdraw);
   const completed = p.targets.filter(t => t.status === 'COMPLETED');
   const expectedStatus = completed.length === 0 ? 'PENDING' : completed.length === ids.length ? 'COMPLETED' : undefined;
 
@@ -413,9 +409,7 @@ export function ReplenishShipModalV2(p: {
       visible
       title={p.targets.length > 1 ? `批量填单号（共 ${p.targets.length} 单）` : isEdit ? '修改物流单号' : '填单号完成'}
       width={520}
-      maskClosable={!busy}
-      escToExit={!busy}
-      onCancel={() => { if (!busy) p.onClose(); }}
+      onCancel={p.onClose}
       footer={(
         <div className="rp-modal-footer-split">
           <UiButton disabled={busy} onClick={() => void commit([])}>无单号直接完成</UiButton>
@@ -430,7 +424,6 @@ export function ReplenishShipModalV2(p: {
     >
       <div className="rp-modal-stack">
         {err ? <UiAlertBar tone="danger" label="保存未完成">{err}</UiAlertBar> : null}
-        {hasBufferOrder ? <UiAlertBar tone="warning" label="含可撤回单据">所选单据中有刚提交、门店仍可撤回的补货单，请确认后再发货。</UiAlertBar> : null}
         {completed.length > 0 && <UiAlertBar tone="warning" label="覆盖已完成单据">
           保存后将替换以下单据的原单号，选择「无单号直接完成」会清空原单号。
           {completed.map(t => <div key={t.id}>{t.storeName} · {t.number}　{t.trackings.map(item => item.no).join('、') || '原无单号'}</div>)}
@@ -439,7 +432,6 @@ export function ReplenishShipModalV2(p: {
           {p.targets.map(t => (
             <div key={t.id} className="rp-modal-list-row">
               <span><strong className="rp-meta-value--mono">{t.number}</strong> · {t.storeName}（{t.authorName} · {t.totalQuantity}件）</span>
-              {t.canWithdraw ? <UiStatusTag tone="info" label="可撤回" /> : null}
             </div>
           ))}
         </div>
@@ -554,60 +546,24 @@ export function ReplenishSettingsModalV2(p: {
   visible: boolean;
   config: ReplenishmentConfigDto | null;
   onClose: () => void;
-  onSave: (patch: { bufferMinutes: number }) => Promise<void>;
   onNotify: (msg: string) => void;
   denied?: (error: HttpQueryError) => void;
 }) {
-  const [buffer, setBuffer] = useState('10');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-
-  useEffect(() => {
-    if (!p.config) return;
-    setBuffer(String(p.config.bufferMinutes));
-    setErr('');
-  }, [p.config, p.visible]);
-
   if (!p.visible || !p.config) return null;
 
   const fullUrl = `${window.location.origin}${p.config.publicPath}`;
-  const save = async () => {
-    setBusy(true);
-    setErr('');
-    try {
-      await p.onSave({ bufferMinutes: Number(buffer) });
-      p.onClose();
-    } catch (e) {
-      if (handleModalDenied(e, p)) return;
-      setErr(e instanceof Error ? e.message : '保存设置失败');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <UiModal
       visible
       title="补货表设置"
       width={560}
-      maskClosable={!busy}
-      escToExit={!busy}
-      onCancel={() => { if (!busy) p.onClose(); }}
-      footer={(
-        <>
-          <UiButton disabled={busy} onClick={p.onClose}>取消</UiButton>
-          <UiButton type="primary" loading={busy} onClick={() => void save()}>保存设置</UiButton>
-        </>
-      )}
+      maskClosable
+      escToExit
+      onCancel={p.onClose}
+      footer={<UiButton onClick={p.onClose}>关闭</UiButton>}
     >
       <div className="rp-modal-stack">
-        {err ? <UiAlertBar tone="danger" label="保存失败">{err}</UiAlertBar> : null}
-        <div className="rp-settings-section">
-            <div className="rp-meta-item">
-              <span className="rp-meta-label">提交后可撤回时间</span>
-              <UiSelect value={buffer} onChange={setBuffer} choices={BUFFER_CHOICES} showSearch={false} ariaLabel="提交后可撤回时间" />
-            </div>
-        </div>
         <div className="rp-settings-section">
           <div>
             <div className="rp-settings-title">门店微信免登录入口</div>

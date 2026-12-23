@@ -40,6 +40,7 @@ export function ReplenishCreateDrawerV2(p: {
   principal: AuthenticationPrincipal;
   caps: ReplenishRoleCapabilities;
   initialPrefill: ReplenishmentOrderDetailDto | null;
+  editOrder?: ReplenishmentOrderDetailDto | null;
   scope: ReadScope;
   client: ReplenishmentHttpClient;
   productReader: ProductReadOnlyReader;
@@ -48,21 +49,22 @@ export function ReplenishCreateDrawerV2(p: {
   onCreated: (order: ReplenishmentOrderDetailDto) => void;
   denied: (error: HttpQueryError) => void;
 }) {
+  const initialOrder = p.editOrder ?? p.initialPrefill;
   const accountId = p.principal.accountId;
   const hallId = p.principal.hallId ?? '';
-  const savedPending = useRef(p.initialPrefill ? null : loadErpPendingCreate(accountId)).current;
+  const savedPending = useRef(initialOrder ? null : loadErpPendingCreate(accountId)).current;
   const [store, setStore] = useState<ReplenishmentStoreOption | null>(null);
   const [staffError, setStaffError] = useState(false);
   const [staffRetry, setStaffRetry] = useState(0);
-  const [selectedName, setSelectedName] = useState(savedPending?.authorName ?? p.initialPrefill?.authorName ?? p.principal.staffName ?? '');
+  const [selectedName, setSelectedName] = useState(savedPending?.authorName ?? initialOrder?.authorName ?? p.principal.staffName ?? '');
   const staffChoices = useMemo(() => (store?.hallId === hallId ? store.staffNames ?? [] : [])
     .filter(name => name.trim()).map(name => ({ value: name, label: name })), [store, hallId]);
   const authorName = staffChoices.some(choice => choice.value === selectedName) ? selectedName : '';
   const canSubmit = p.caps.isSalesperson && Boolean(hallId && authorName) && (!savedPending || savedPending.hallId === hallId);
-  const [note, setNote] = useState(savedPending?.note ?? p.initialPrefill?.note ?? '');
+  const [note, setNote] = useState(savedPending?.note ?? initialOrder?.note ?? '');
   const [rows, setRows] = useState<ReplenishEditorRow[]>(() => savedPending?.rows ?? []);
   const [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {});
-  const [prefillLoading, setPrefillLoading] = useState(() => Boolean(p.initialPrefill?.lines.length));
+  const [prefillLoading, setPrefillLoading] = useState(() => Boolean(initialOrder?.lines.length));
   const [specSwitching, setSpecSwitching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
@@ -130,10 +132,10 @@ export function ReplenishCreateDrawerV2(p: {
   }, [rows, prefillLoading, p.client, p.scope]);
 
   useEffect(() => {
-    if (!p.initialPrefill?.lines.length) { setPrefillLoading(false); return; }
+    if (!initialOrder?.lines.length) { setPrefillLoading(false); return; }
     setPrefillLoading(true);
     const init: Record<string, number> = {}, baseMap = new Map<string, ReplenishEditorRow>();
-    for (const l of p.initialPrefill.lines) {
+    for (const l of initialOrder.lines) {
       init[l.skuId] = (init[l.skuId] ?? 0) + l.quantity;
       const k = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
       if (!baseMap.has(k)) baseMap.set(k, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, sizes: [] });
@@ -141,16 +143,16 @@ export function ReplenishCreateDrawerV2(p: {
       if (!row.sizes.some(s => s.skuId === l.skuId)) baseMap.set(k, { ...row, sizes: [...row.sizes, { skuId: l.skuId, sizeName: l.sizeName, stock: l.sourceStock ?? null }] });
     }
     setQtyBySku(init); setRows([...baseMap.values()]);
-    const codes = [...new Set(p.initialPrefill.lines.map(l => l.productCode))]; let cancelled = false;
+    const codes = [...new Set(initialOrder.lines.map(l => l.productCode))]; let cancelled = false;
     void Promise.allSettled(codes.map(c => p.client.searchProductStock(c, p.scope.signal, hallId))).then(rs => {
       if (p.scope.signal.aborted || cancelled) return;
       const skuCatalog = new Map<string, { pr: ReplenishmentProductStockDto; col: ReplenishmentProductStockColorDto }>();
       for (const r of rs) if (r.status === 'fulfilled') for (const pr of r.value.items) { productCacheRef.current.set(pr.productId, pr); for (const col of pr.colors) for (const s of col.sizes) skuCatalog.set(s.skuId, { pr, col }); }
       if (!skuCatalog.size) { setPrefillLoading(false); return; }
-      const initBySku = new Map(p.initialPrefill!.lines.map(l => [l.skuId, l]));
+      const initBySku = new Map(initialOrder!.lines.map(l => [l.skuId, l]));
       setRows(cur => {
         const curSkus = new Set(cur.flatMap(r => r.sizes.map(s => s.skuId))), rebuilt = new Map<string, ReplenishEditorRow>();
-        for (const l of p.initialPrefill!.lines) {
+        for (const l of initialOrder!.lines) {
           if (!curSkus.has(l.skuId)) continue;
           const hit = skuCatalog.get(l.skuId), same = hit && hit.pr.productId === l.productId && hit.col.colorName === l.colorName && hit.col.fitName === l.fitName && hit.col.sizes.some(s => s.skuId === l.skuId && s.sizeName === l.sizeName);
           if (same) {
@@ -175,7 +177,7 @@ export function ReplenishCreateDrawerV2(p: {
       setPrefillLoading(false); setCacheTick(t => t + 1);
     });
     return () => { cancelled = true; };
-  }, [p.initialPrefill, p.client, p.scope]);
+  }, [initialOrder, p.client, p.scope]);
 
   const refreshRowSpecs = useCallback((productId: string, productCode: string) => {
     if (formLocked) return;
@@ -440,6 +442,18 @@ export function ReplenishCreateDrawerV2(p: {
     for (const r of rows) for (const s of r.sizes) if (!specBySku.has(s.skuId)) specBySku.set(s.skuId, { expectedProductId: r.productId, expectedColorName: r.colorName, expectedFitName: r.fitName, expectedSizeName: s.sizeName });
     const items = Object.entries(qtyBySku).filter(([id, q]) => specBySku.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity, ...specBySku.get(skuId)! }));
     if (!items.length && !note.trim()) { setEntryErr('请至少填写一件补货商品或备注'); return; }
+    if (p.editOrder) {
+      setEntryErr(''); setNotice(null); setSubmitting(true);
+      try {
+        const { order } = await p.client.updateOrder(p.editOrder.id, { hallId, authorName: authorName.trim(), note, items, expectedUpdatedAt: p.editOrder.updatedAt });
+        p.onGuardStateChange?.({ dirty: false, writing: false });
+        p.onCreated(order);
+      } catch (e) {
+        if (e instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(e.kind)) p.denied(e);
+        else setNotice({ tone: 'danger', text: e instanceof Error ? e.message : '保存修改失败，请稍后重试。' });
+      } finally { setSubmitting(false); }
+      return;
+    }
     setEntryErr(''); setNotice(null); setSubmitting(true); setPendingSubmit(true);
     const reqKey = submitKeyRef.current;
     saveErpPendingCreate(accountId, { key: reqKey, hallId, authorName: authorName.trim(), note, rows, qtyBySku });
@@ -492,7 +506,7 @@ export function ReplenishCreateDrawerV2(p: {
     <>
       <UiDrawer
         visible
-        closeLabel="关闭新增补货单"
+        closeLabel={p.editOrder ? '关闭修改补货单' : '关闭新增补货单'}
         sidePanelWidth={380}
         bodyClassName="td-drawer-body"
         maskClosable={!submitting && !pendingSubmit && !isDirty}
@@ -500,15 +514,15 @@ export function ReplenishCreateDrawerV2(p: {
         sidePanel={viewProduct ? <ReplenishProductSidePanelV2 target={viewProduct} productReader={p.productReader} scope={p.scope} denied={p.denied} onClose={() => setViewProduct(null)} /> : undefined}
         title={
           <div className="td-head-left">
-            <span className="td-doc-no">新增补货单</span>
+            <span className="td-doc-no">{p.editOrder ? `修改补货单 · ${p.editOrder.number}` : '新增补货单'}</span>
             <UiStatusTag tone="warning" label="待处理" />
-            {p.initialPrefill ? <span className="td-save-state">· 已带回原单 {p.initialPrefill.number}</span> : isDirty ? <span className="td-save-state is-dirty">· 有未提交修改</span> : null}
+            {isDirty ? <span className="td-save-state is-dirty">· 有未提交修改</span> : null}
           </div>
         }
         extra={
           <div className="td-head-actions">
             <UiButton type="primary" loading={submitting} disabled={!canSubmit || specSwitching || prefillLoading} onClick={() => void submit()}>
-              {prefillLoading ? '加载原单中…' : specSwitching ? '切换规格中…' : submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : '提交补货单'}
+              {prefillLoading ? '加载原单中…' : specSwitching ? '切换规格中…' : submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : p.editOrder ? '保存修改' : '提交补货单'}
             </UiButton>
           </div>
         }
@@ -517,6 +531,7 @@ export function ReplenishCreateDrawerV2(p: {
             <div className="td-footer-left">
               <strong className="td-footer-total">共 {styleCount} 款 · 合计 {totalQty} 件</strong>
             </div>
+            {p.editOrder ? <UiButton type="primary" loading={submitting} disabled={!canSubmit || specSwitching || prefillLoading} onClick={() => void submit()}>保存修改</UiButton> : null}
             {(stockStatus.transferCount > 0 || stockStatus.overCount > 0) ? (
               <div className="td-footer-right rp-footer-hints">
                 {stockStatus.transferCount > 0 ? <span className="rp-footer-hint rp-footer-hint--transfer">有 {stockStatus.transferCount} 个尺码需外厅调货</span> : null}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Message } from '@arco-design/web-react';
 import type { ReplenishmentOrderDetailDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
@@ -7,7 +7,7 @@ import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../r
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiActionMenu, UiAlertBar, UiButton, UiCellLink, UiDrawer, UiSizeMatrix, UiStatusTag } from '../../ui/index.ts';
-import { addErpRetryWithdraw, buildDetailMatrixSections, collectDetailTransferRefs, formatBufferCountdown, removeErpRetryWithdraw, type ReplenishRoleCapabilities } from './model.ts';
+import { addErpRetryWithdraw, buildDetailMatrixSections, collectDetailTransferRefs, removeErpRetryWithdraw, type ReplenishRoleCapabilities } from './model.ts';
 import { ReplenishDeleteConfirmModalV2, ReplenishLogisticsModalV2, ReplenishPrintModalV2, ReplenishRevertConfirmModalV2, ReplenishShipModalV2, ReplenishWithdrawConfirmModalV2 } from './ReplenishModalsV2.tsx';
 import { ReplenishProductSidePanelV2, type ReplenishViewedProductTarget } from './ReplenishProductSidePanelV2.tsx';
 
@@ -85,7 +85,7 @@ export function ReplenishDetailDrawerV2(p: {
   onClose: () => void;
   onMutated: () => void;
   onRetrySync?: () => void;
-  onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void;
+  onEdit: (order: ReplenishmentOrderDetailDto) => void;
   denied: (error: HttpQueryError) => void;
 }) {
   const isSales = p.caps.isSalesperson;
@@ -94,7 +94,6 @@ export function ReplenishDetailDrawerV2(p: {
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [tick, setTick] = useState(0);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [viewProduct, setViewProduct] = useState<ReplenishViewedProductTarget | null>(null);
   const [shipOpen, setShipOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -103,7 +102,6 @@ export function ReplenishDetailDrawerV2(p: {
   const [revertConfirmOpen, setRevertConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
-  const clockSkewRetriesRef = useRef(0);
 
   useEffect(() => {
     setError('');
@@ -114,7 +112,6 @@ export function ReplenishDetailDrawerV2(p: {
       r => {
         if (!signal.aborted) {
           setOrder(r.order);
-          setNowMs(Date.now());
           setLoading(false);
         }
       },
@@ -130,25 +127,6 @@ export function ReplenishDetailDrawerV2(p: {
     return () => ctrl.abort();
   }, [p.orderId, p.scope, tick, p.client, p.denied]);
 
-  const needsCountdown = Boolean(order && order.status === 'PENDING' && order.printStatus === 'PENDING' && (order.canWithdraw || Date.parse(order.printReadyAt) > nowMs));
-  useEffect(() => {
-    if (!needsCountdown || !order) return;
-    const iv = window.setInterval(() => setNowMs(Date.now()), 1000);
-    const waitMs = Date.parse(order.printReadyAt) - Date.now() + 800;
-    let rt: number | undefined;
-    if (waitMs > 0 && waitMs < 3_600_000) {
-      clockSkewRetriesRef.current = 0;
-      rt = window.setTimeout(() => setTick(v => v + 1), waitMs);
-    } else if (waitMs <= 0 && order.canWithdraw && clockSkewRetriesRef.current < 6) {
-      clockSkewRetriesRef.current++;
-      rt = window.setTimeout(() => setTick(v => v + 1), 1500);
-    }
-    return () => {
-      window.clearInterval(iv);
-      if (rt !== undefined) window.clearTimeout(rt);
-    };
-  }, [needsCountdown, order?.id, order?.printReadyAt, order?.canWithdraw, tick]);
-
   const sections = useMemo(() => (order ? buildDetailMatrixSections(order.lines, !isSales) : []), [order, isSales]);
   const transferRefs = useMemo(() => (order && !isSales ? collectDetailTransferRefs(order.lines) : []), [order, isSales]);
   const styleCount = useMemo(() => (order ? new Set(order.lines.map(l => l.productId)).size : 0), [order]);
@@ -161,13 +139,14 @@ export function ReplenishDetailDrawerV2(p: {
     addErpRetryWithdraw(p.accountId, { id: order.id, number: order.number });
     p.onRetrySync?.();
     try {
-      const r = await p.client.withdrawOrder(order.id);
+      await p.client.withdrawOrder(order.id);
       removeErpRetryWithdraw(p.accountId, order.id);
       p.onRetrySync?.();
       setWithdrawConfirmOpen(false);
       p.onWritingChange?.(false);
       p.onMutated();
-      p.onWithdrawnToEdit(r.order);
+      Message.success(`已撤回补货单 ${order.number}`);
+      p.onClose();
     } catch (e) {
       if (e instanceof HttpQueryError && e.kind === 'unauthenticated') {
         p.denied(e);
@@ -224,9 +203,7 @@ export function ReplenishDetailDrawerV2(p: {
   };
 
   const isDone = order?.status === 'COMPLETED';
-  const countdown = order ? formatBufferCountdown(order.printReadyAt, nowMs) : { active: false, remainingMs: 0, shortText: '', longText: '' };
-  const canWithdraw = Boolean(order?.canWithdraw && countdown.active);
-  const hasAlerts = actionError || (isSales && canWithdraw);
+  const hasAlerts = Boolean(actionError);
 
   return (
     <>
@@ -242,18 +219,18 @@ export function ReplenishDetailDrawerV2(p: {
             <span className="td-doc-no">{order ? order.number : '补货单详情'}</span>
             {order ? (
               isDone ? <UiStatusTag tone="success" label="已完成" />
-                : order.printStatus === 'PENDING' && countdown.active ? <UiStatusTag tone="info" label={`可撤回 · 剩 ${countdown.shortText}`} />
-                  : <UiStatusTag tone="warning" label="待处理" />
+                : <UiStatusTag tone="warning" label="待处理" />
             ) : null}
           </div>
         )}
         extra={order ? (
           isSales ? (
-            canWithdraw ? (
+            order.canEdit ? (
               <div className="td-head-actions">
-                <UiButton status="danger" disabled={busyAction} onClick={() => setWithdrawConfirmOpen(true)}>撤回并重填</UiButton>
+                <UiButton status="danger" disabled={busyAction} onClick={() => setWithdrawConfirmOpen(true)}>撤回</UiButton>
+                <UiButton type="primary" disabled={busyAction} onClick={() => p.onEdit(order)}>修改</UiButton>
               </div>
-            ) : null
+            ) : order.status === 'PENDING' ? <span>仓库已打印，不可修改</span> : null
           ) : (
             <div className="td-head-actions">
               <UiButton onClick={() => setPrintOpen(true)}>打印配货单</UiButton>
@@ -327,11 +304,6 @@ export function ReplenishDetailDrawerV2(p: {
             {hasAlerts || transferRefs.length > 0 ? (
               <div className="td-alerts">
                 {actionError ? <UiAlertBar tone="danger" label="提示" onClose={() => setActionError('')}>{actionError}</UiAlertBar> : null}
-                {isSales && canWithdraw ? (
-                  <UiAlertBar tone="info" label="可撤回修改">
-                    还剩 {countdown.longText} 可撤回重填。
-                  </UiAlertBar>
-                ) : null}
                 {!isSales && transferRefs.length > 0 ? (
                   <UiAlertBar tone="info" label="外厅调货">
                     本单有 {transferRefs.length} 个尺码多立方总仓余量不足（下方矩阵已高亮标出），可在明细下方直接查看有货外厅。

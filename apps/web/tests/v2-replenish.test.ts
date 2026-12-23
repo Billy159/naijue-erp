@@ -290,7 +290,7 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(modalsSrc.includes('sendA4ToLocalPrintBridge') && !modalsSrc.includes('.print()'), 'print modal must send A4 jobs directly through local print bridge without browser native print');
   assert.ok(modalsSrc.includes('<UiButton className="rp-btn-compact" onClick={() => copyNo(r.trackingNo)}>复制</UiButton>'), 'logistics copy button must be a compact secondary button next to tracking number');
   assert.match(modalsSrc, /二维码/);
-  assert.match(modalsSrc, /提交后可撤回时间/);
+  assert.doesNotMatch(modalsSrc, /提交后可撤回时间|含可撤回单据/);
   assert.ok(modalsSrc.includes('<Tag') && modalsSrc.includes('<Timeline') && modalsSrc.includes('<UiFilterInput'), 'modals must use Arco Tag, Timeline, and V2 UiFilterInput');
   assert.ok(!modalsSrc.includes('rp-tracking-chip') && !modalsSrc.includes('rp-timeline'), 'modals must not keep hand-written tracking chips or timeline');
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(modalsSrc), 'ReplenishModalsV2.tsx must use --nj-* CSS variables without hardcoded hex colors');
@@ -341,7 +341,7 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.doesNotMatch(detailSrc, /单据日期|businessDate|转调拨单|DispatchHint|动销|近\s*90\s*天/);
   assert.ok(detailSrc.includes('Message.success') && detailSrc.includes('<UiActionMenu') && detailSrc.includes('td-skel-root') && detailSrc.includes('td-kbd-hint'), 'ReplenishDetailDrawerV2 must use floating toast, 更多 menu, Transfer skeleton, and footer metadata');
   assert.ok(!detailSrc.includes('rp-note-inline--highlight'), 'ReplenishDetailDrawerV2 must render 备注 as clean plain text without loud orange box');
-  assert.ok(!detailSrc.includes('缓冲中（') && detailSrc.includes('可撤回 · 剩'), 'detail must show remaining withdrawal time');
+  assert.ok(!detailSrc.includes('缓冲中（') && !detailSrc.includes('可撤回 · 剩') && detailSrc.includes('仓库已打印，不可修改'), 'detail must remove withdrawal countdown and show printed lock notice');
 
   // Prelaunch audit sweep guardrails: mobile CSS vars, dropdown anchoring/click, pending store, desktop 401/403 denied recovery
   assert.ok(!mobileCssSrc.includes('var(--nj-color-bg)') && !mobileCssSrc.includes('var(--nj-radius-panel)'), 'replenish-mobile.css must not reference undefined --nj-color-bg or --nj-radius-panel');
@@ -451,9 +451,13 @@ test('zero-framework mobile replenish app consumes HTML prefetch once, preserves
       totalQuantity: 2,
       categories: [{ categoryName: '外套', quantity: 2 }],
       printReadyAt: '2026-12-16T08:10:00.000Z',
+      printStatus: 'PENDING',
+      printedAt: null,
       canWithdraw: true,
+      canEdit: true,
       trackings: [],
       createdAt: '2026-12-16T08:00:00.000Z',
+      updatedAt: '2026-12-16T08:00:00.000Z',
     },
   ];
 
@@ -516,13 +520,23 @@ test('zero-framework mobile replenish app consumes HTML prefetch once, preserves
           totalQuantity: body.items.reduce((a, b) => a + b.quantity, 0),
           categories: [{ categoryName: '外套', quantity: 2 }],
           printReadyAt: '2026-12-16T08:20:00.000Z',
+          printStatus: 'PENDING',
+          printedAt: null,
           canWithdraw: true,
+          canEdit: true,
           trackings: [],
           createdAt: '2026-12-16T08:10:00.000Z',
+          updatedAt: '2026-12-16T08:10:00.000Z',
         },
         ...currentOrders,
       ];
       return makeResp({ order: currentOrders[0] }, 201);
+    }
+    if (url.includes('/orders/ord-2/update') && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as { hallId: string; authorName: string; note: string; expectedUpdatedAt?: string; items: { skuId: string; quantity: number }[] };
+      assert.equal(body.expectedUpdatedAt, '2026-12-16T08:10:00.000Z');
+      currentOrders = currentOrders.map(o => (o.id === 'ord-2' ? { ...o, note: body.note, updatedAt: '2026-12-16T08:12:00.000Z' } : o));
+      return makeResp({ order: currentOrders.find(o => o.id === 'ord-2') });
     }
     if (url.includes('/orders/ord-2/withdraw') && init?.method === 'POST') {
       currentOrders = currentOrders.filter(o => o.id !== 'ord-2');
@@ -616,15 +630,29 @@ test('zero-framework mobile replenish app consumes HTML prefetch once, preserves
     await new Promise(r => setTimeout(r, 30));
     assert.ok(root.textContent?.includes('170/M×2'));
 
-    // Withdraw via custom modal -> restores cart & note back to form
+    // Edit in place -> keeps same order number and calls /update with expectedUpdatedAt
+    const editLink = Array.from(root.querySelectorAll<HTMLButtonElement>('.mrp-link')).find(b => b.textContent === '修改')!;
+    editLink.click();
+    await new Promise(r => setTimeout(r, 40));
+    assert.ok(root.textContent?.includes('正在修改 BH20261216002'));
+    assert.equal(root.querySelector<HTMLTextAreaElement>('.mrp-textarea')!.value, '周四前发出');
+    const editNoteEl = root.querySelector<HTMLTextAreaElement>('.mrp-textarea')!;
+    editNoteEl.value = '改成周五前发出';
+    editNoteEl.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    assert.equal(submit().textContent, '保存修改');
+    submit().click();
+    await new Promise(r => setTimeout(r, 40));
+    assert.ok(fetchCalls.some(c => c.startsWith('POST ') && c.includes('/orders/ord-2/update')));
+    assert.ok(root.textContent?.includes('改成周五前发出'));
+
+    // Withdraw via custom modal -> cancels order and refreshes progress list
     const withdrawLink = Array.from(root.querySelectorAll<HTMLButtonElement>('.mrp-link--danger')).find(b => b.textContent === '撤回')!;
     withdrawLink.click();
     const confirmBtn = root.querySelector<HTMLButtonElement>('.mrp-modal-foot .mrp-btn--danger')!;
     assert.ok(confirmBtn.textContent?.includes('确认撤回'));
     confirmBtn.click();
     await new Promise(r => setTimeout(r, 40));
-    assert.ok(root.querySelector('.mrp-footer-total')?.textContent?.includes('共 1 款 · 合计 2 件'));
-    assert.equal(root.querySelector<HTMLTextAreaElement>('.mrp-textarea')!.value, '周四前发出');
+    assert.equal(root.querySelector('.mrp-body--list')?.textContent?.includes('BH20261216002'), false);
   } finally {
     app.destroy();
     Object.assign(globalThis, prevGlobals);

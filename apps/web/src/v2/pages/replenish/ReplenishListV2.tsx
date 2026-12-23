@@ -62,7 +62,7 @@ export function ReplenishListV2(p: {
   createdNotice?: { readonly order: ReplenishmentOrderDetailDto; readonly nonce: number } | null;
   onCreate: () => void;
   onOpenDetail: (id: string) => void;
-  onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void;
+  onEdit: (id: string) => void;
   onWritingChange?: (writing: boolean) => void;
   denied: (error: HttpQueryError) => void;
 }) {
@@ -259,8 +259,8 @@ export function ReplenishListV2(p: {
     if (withdrawing) return;
     setWithdrawing(true); p.onWritingChange?.(true); setRetryWithdraws(addErpRetryWithdraw(p.accountId, { id, number }));
     try {
-      const r = await p.client.withdrawOrder(id);
-      setRetryWithdraws(removeErpRetryWithdraw(p.accountId, id)); setWithdrawTarget(null); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order);
+      await p.client.withdrawOrder(id);
+      setRetryWithdraws(removeErpRetryWithdraw(p.accountId, id)); setWithdrawTarget(null); p.onWritingChange?.(false); Message.success(`已撤回补货单 ${number}`); loadList(appliedRef.current, pageRef.current, pageSizeRef.current);
     } catch (err) {
       if (err instanceof HttpQueryError && err.kind === 'unauthenticated') { p.denied(err); return; }
       if ((err instanceof ReplenishmentHttpError && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 408 && err.status !== 429) || (err instanceof HttpQueryError && err.kind === 'forbidden')) {
@@ -293,7 +293,6 @@ export function ReplenishListV2(p: {
       key: 'status', header: '状态',
       render: row => {
         if (row.status === 'COMPLETED') return <UiStatusTag tone="success" label="已完成" />;
-        if (row.canWithdraw) return <span title={`可撤回截止：${formatBeijingTime(row.printReadyAt)}`}><UiStatusTag tone="info" label="可撤回" /></span>;
         return <UiStatusTag tone="warning" label="待处理" />;
       },
     },
@@ -317,7 +316,7 @@ export function ReplenishListV2(p: {
       render: row => (
         <span className="rp-row-actions">
           <UiCellLink onClick={e => { e.stopPropagation(); p.onOpenDetail(row.id); }}>查看</UiCellLink>
-          {isSales ? (row.canWithdraw ? <UiCellLink status="danger" onClick={e => { e.stopPropagation(); setWithdrawTarget({ id: row.id, number: row.number, storeName: row.storeName }); }}>撤回</UiCellLink> : null)
+          {isSales ? (row.canEdit ? <><UiCellLink onClick={e => { e.stopPropagation(); p.onEdit(row.id); }}>修改</UiCellLink><UiCellLink status="danger" onClick={e => { e.stopPropagation(); setWithdrawTarget({ id: row.id, number: row.number, storeName: row.storeName }); }}>撤回</UiCellLink></> : null)
             : (<><UiCellLink onClick={e => { e.stopPropagation(); setShipTargets([row]); }}>{row.status === 'COMPLETED' ? '改单号' : '填单号'}</UiCellLink><UiCellLink onClick={e => { e.stopPropagation(); void preparePrint([row]); }}>打印</UiCellLink></>)}
         </span>
       ),
@@ -495,7 +494,7 @@ export function ReplenishListV2(p: {
       />
       <ReplenishShipModalV2 targets={shipTargets} denied={p.denied} onClose={() => setShipTargets([])} onConfirm={async (ids, tks, exp, expNos, expUpd) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos, expUpd); exitBatchMode(); Message.success(tks.length ? `已完成 ${ids.length} 张补货单发货` : `已无单号完成 ${ids.length} 张补货单`); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); }} />
       <ReplenishLogisticsModalV2 order={logisticsOrder} client={p.client} denied={p.denied} onClose={() => setLogisticsOrder(null)} onNotify={msg => Message.info(msg)} />
-      <ReplenishSettingsModalV2 visible={settingsOpen} config={config} denied={p.denied} onClose={() => setSettingsOpen(false)} onNotify={msg => Message.info(msg)} onSave={async ({ bufferMinutes }) => { setConfig((await p.client.updateConfig({ bufferMinutes }, p.scope.signal)).config); Message.success('补货表设置已保存'); }} />
+      <ReplenishSettingsModalV2 visible={settingsOpen} config={config} denied={p.denied} onClose={() => setSettingsOpen(false)} onNotify={msg => Message.info(msg)} />
       <ReplenishWithdrawConfirmModalV2 target={withdrawTarget} busy={withdrawing} onCancel={() => setWithdrawTarget(null)} onConfirm={() => { if (withdrawTarget) void executeWithdraw(withdrawTarget.id, withdrawTarget.number); }} />
     </UiListPage>
   );

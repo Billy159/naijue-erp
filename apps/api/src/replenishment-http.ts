@@ -181,6 +181,17 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       return store.listOrders({ startDate, endDate, unprintedOnly: q.unprintedOnly === "1", status: q.status === "PENDING" || q.status === "COMPLETED" ? q.status : "ALL", hallId, productId, keyword: q.keyword || null, page: parsePage(q.page), pageSize: parsePageSize(q.pageSize) }, a.role === "SALESPERSON" ? a.hallId : null);
     });
     app.get("/replenishment/detail/:id", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); const d = await store.getOrderDetail(id, a.role === "SALESPERSON" ? a.hallId : null); return d ? { order: d } : reply.code(404).send({ error: { code: "NOT_FOUND", message: "补货单不存在" } }); });
+    app.post("/replenishment/:id/update", async (req, reply) => {
+      const a = await reqActor(req, reply); if (!a) return;
+      if (a.role !== "SALESPERSON" || !a.hallId) throw new ReplenishmentError("FORBIDDEN", "仅门店营业员可修改补货单", 403);
+      const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效");
+      const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const hallId = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效");
+      if (hallId && hallId.toLowerCase() !== a.hallId.toLowerCase()) throw new ReplenishmentError("FORBIDDEN", "当前账号所属门店与原提交门店不一致", 403);
+      const expectedUpdatedAt = typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt.trim() ? b.expectedUpdatedAt.trim() : undefined;
+      if (expectedUpdatedAt && !Number.isFinite(Date.parse(expectedUpdatedAt))) throw new ReplenishmentError("INVALID_INPUT", "更新时间格式无效", 400);
+      return { order: await store.updateOrder(id, { hallId: a.hallId, authorName: requireAuthor(b.authorName), note: String(b.note ?? ""), items: parseItems(b.items), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}) }, a.hallId) };
+    });
     app.post("/replenishment/:id/withdraw", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); return { order: await store.withdrawOrder(id, a.role === "SALESPERSON" ? a.hallId : null) }; });
     app.post("/replenishment/:id/delete", async (req, reply) => { if (!(await reqWh(req, reply))) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); return { deleted: await store.deleteOrder(id) }; });
     app.post("/replenishment/ship", async (req, reply) => { const a = await reqWh(req, reply); if (!a) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const rawIds = Array.isArray(b.orderIds) ? b.orderIds : []; const orderIds = rawIds.map(x => reqUuid(x, "INVALID_ID", "补货单标识格式无效")); const exp = b.expectedStatus === "PENDING" || b.expectedStatus === "COMPLETED" ? b.expectedStatus : undefined; const expNos = Array.isArray(b.expectedTrackingNos) ? b.expectedTrackingNos.map(v => String(v ?? "").trim().toUpperCase()).filter(Boolean) : undefined; const expUpdById: Record<string, string> = {}; if (b.expectedUpdatedAtById && typeof b.expectedUpdatedAtById === "object") { for (const [k, v] of Object.entries(b.expectedUpdatedAtById as Record<string, unknown>)) { if (typeof v === "string" && v.trim()) expUpdById[reqUuid(k, "INVALID_ID", "补货单标识格式无效")] = v.trim(); } } else if (typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt.trim() && orderIds.length === 1 && orderIds[0]) { expUpdById[orderIds[0]] = b.expectedUpdatedAt.trim(); } return store.shipOrders(orderIds, parseTrackings(b.trackings), a.accountId, exp, expNos, Object.keys(expUpdById).length ? expUpdById : undefined); });
@@ -217,7 +228,7 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
           id: d.id, number: d.number, businessDate: d.businessDate, hallId: d.hallId, storeName: d.storeName,
           authorName: d.authorName, source: d.source, status: d.status, note: d.note,
           totalQuantity: d.totalQuantity, categories: d.categories, printReadyAt: d.printReadyAt,
-          canWithdraw: d.canWithdraw, trackings: d.trackings, createdAt: d.createdAt,
+          canWithdraw: d.canWithdraw, canEdit: d.canEdit, printStatus: d.printStatus, printedAt: d.printedAt, updatedAt: d.updatedAt, trackings: d.trackings, createdAt: d.createdAt,
           lines: d.lines.map(l => ({
             id: l.id, lineNo: l.lineNo, skuId: l.skuId, productId: l.productId, quantity: l.quantity,
             productCode: l.productCode, productName: l.productName, categoryName: l.categoryName,
@@ -227,7 +238,17 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       };
     });
     app.post("/replenishment/public/:token/orders", async (req, reply) => { if (!(await reqPub(req, reply, true))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>, h = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效"); if (!h) throw new ReplenishmentError("INVALID_STORE", "请选择所属门店", 400); return reply.code(201).send({ order: await store.createOrder({ hallId: h, authorName: requireAuthor(b.authorName), note: String(b.note ?? ""), source: "WECHAT", clientRequestKey: typeof b.clientRequestKey === "string" ? b.clientRequestKey : null, items: parseItems(b.items) }, null) }); });
-    app.post("/replenishment/public/:token/orders/:id/withdraw", async (req, reply) => { if (!(await reqPub(req, reply, true))) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>, h = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效"); if (!h) throw new ReplenishmentError("INVALID_STORE", "缺少所属营业厅信息，无法撤回", 400); return { order: await store.withdrawOrder(id, h, "WECHAT") }; });
+    app.post("/replenishment/public/:token/orders/:id/update", async (req, reply) => {
+      if (!(await reqPub(req, reply, true))) return;
+      const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效");
+      const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const h = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效");
+      if (!h) throw new ReplenishmentError("INVALID_STORE", "缺少所属营业厅信息", 400);
+      const expectedUpdatedAt = typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt.trim() ? b.expectedUpdatedAt.trim() : undefined;
+      if (expectedUpdatedAt && !Number.isFinite(Date.parse(expectedUpdatedAt))) throw new ReplenishmentError("INVALID_INPUT", "更新时间格式无效", 400);
+      return { order: await store.updateOrder(id, { hallId: h, authorName: requireAuthor(b.authorName), note: String(b.note ?? ""), items: parseItems(b.items), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}) }, h) };
+    });
+    app.post("/replenishment/public/:token/orders/:id/withdraw", async (req, reply) => { if (!(await reqPub(req, reply, true))) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>, h = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效"); if (!h) throw new ReplenishmentError("INVALID_STORE", "缺少所属营业厅信息，无法撤回", 400); return { order: await store.withdrawOrder(id, h) }; });
     app.get("/replenishment/public/:token/tracking/:trackingNo", async (req, reply) => { if (!(await reqPub(req, reply))) return; return resolveTracking(String((req.params as { trackingNo?: string }).trackingNo ?? "")); });
   };
 }
