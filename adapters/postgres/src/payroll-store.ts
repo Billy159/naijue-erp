@@ -716,11 +716,12 @@ export class PostgresPayrollStore implements PayrollStorePort {
           public6385Minor: acc.public6385Minor + s.public6385Minor,
           public5733Minor: acc.public5733Minor + s.public5733Minor,
           private4203Minor: acc.private4203Minor + s.private4203Minor,
+          private4861Minor: acc.private4861Minor + s.private4861Minor,
           private8547Minor: acc.private8547Minor + s.private8547Minor,
           private6877Minor: acc.private6877Minor + s.private6877Minor,
           otherPrivateMinor: acc.otherPrivateMinor + s.otherPrivateMinor,
         }),
-        { payableMinor: 0, public6385Minor: 0, public5733Minor: 0, private4203Minor: 0, private8547Minor: 0, private6877Minor: 0, otherPrivateMinor: 0 },
+        { payableMinor: 0, public6385Minor: 0, public5733Minor: 0, private4203Minor: 0, private4861Minor: 0, private8547Minor: 0, private6877Minor: 0, otherPrivateMinor: 0 },
       );
       const mallProg = (
         await q(
@@ -766,8 +767,8 @@ export class PostgresPayrollStore implements PayrollStorePort {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(empId)) {
         throw new DomainError("INVALID_INPUT", "该员工尚未在员工管理建档，请先建档后再单独调整对公金额");
       }
-      const emp = (await q(`SELECT name, bank_account_no FROM naijue_erp.payroll_employee WHERE id = $1::uuid`, [empId])).rows[0];
-      const remark = input.bankRemark !== undefined ? String(input.bankRemark ?? "") : String(emp?.bank_account_no ?? "");
+      const emp = (await q(`SELECT name, note FROM naijue_erp.payroll_employee WHERE id = $1::uuid`, [empId])).rows[0];
+      const remark = input.bankRemark !== undefined ? String(input.bankRemark ?? "") : String(emp?.note ?? "");
       await q(
         `INSERT INTO naijue_erp.payroll_payment_split
          (id, period_month, employee_id, employee_name_snapshot, public_6385_minor, public_5733_minor, bank_remark, is_manual_override, is_legacy_summary, updated_by_account_id)
@@ -867,13 +868,16 @@ export class PostgresPayrollStore implements PayrollStorePort {
       const kw = typeof filter.keyword === "string" && filter.keyword.trim() ? `%${filter.keyword.trim()}%` : null;
       return (
         await q(
-          `SELECT e.*, p.name AS store_name
+          `SELECT e.*, p.name AS store_name,
+                  (e.staff_id IS NOT NULL) AS staff_linked,
+                  EXISTS(SELECT 1 FROM naijue_erp.user_account ua WHERE ua.staff_id = e.staff_id) AS has_login_account
            FROM naijue_erp.payroll_employee e
            LEFT JOIN naijue_erp.payroll_store_profile p ON p.id = e.current_store_id
-           WHERE ($1::uuid IS NULL OR e.current_store_id = $1::uuid)
+           WHERE trim(e.name) <> '姓名'
+             AND ($1::uuid IS NULL OR e.current_store_id = $1::uuid)
              AND ($2::boolean = false OR e.kind IN ('WAREHOUSE_FULLTIME', 'WAREHOUSE_HOURLY'))
              AND ($3::text IS NULL OR e.employment_status = $3)
-             AND ($4::text IS NULL OR e.name ILIKE $4 OR COALESCE(p.name, '') ILIKE $4)
+             AND ($4::text IS NULL OR e.name ILIKE $4 OR COALESCE(p.name, '') ILIKE $4 OR COALESCE(e.bank_account_no, '') ILIKE $4)
            ORDER BY e.employment_status, e.sort_order, e.name`,
           [storeId, warehouseOnly, status, kw],
         )
@@ -886,11 +890,12 @@ export class PostgresPayrollStore implements PayrollStorePort {
       const id = typeof input.id === "string" && input.id ? input.id : randomUUID();
       await q(
         `INSERT INTO naijue_erp.payroll_employee
-         (id, name, current_store_id, kind, employment_status, default_pay_account, bank_account_no, bank_name, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note, updated_by_account_id)
-         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::uuid)
+         (id, name, current_store_id, kind, employment_status, default_pay_account, overflow_pay_account, bank_account_no, bank_name, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note, updated_by_account_id)
+         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::uuid)
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name, current_store_id = EXCLUDED.current_store_id, kind = EXCLUDED.kind,
            employment_status = EXCLUDED.employment_status, default_pay_account = EXCLUDED.default_pay_account,
+           overflow_pay_account = EXCLUDED.overflow_pay_account,
            bank_account_no = EXCLUDED.bank_account_no, bank_name = EXCLUDED.bank_name, id_card = EXCLUDED.id_card,
            phone = EXCLUDED.phone, is_retired = EXCLUDED.is_retired, default_comm_minor = EXCLUDED.default_comm_minor,
            default_pension_minor = EXCLUDED.default_pension_minor, default_medical_minor = EXCLUDED.default_medical_minor,
@@ -903,6 +908,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
           String(input.kind ?? "MALL"),
           String(input.employmentStatus ?? "ACTIVE"),
           String(input.defaultPayAccount ?? "PRIVATE_4203"),
+          String(input.overflowPayAccount ?? "PRIVATE_4203"),
           String(input.bankAccountNo ?? ""),
           String(input.bankName ?? ""),
           String(input.idCard ?? ""),
