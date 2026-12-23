@@ -148,7 +148,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const [copiedBox, setCopiedBox] = useState<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
     const fillDragRef = useRef<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
     const [fillTarget, setFillTarget] = useState<{ r: number; c: number } | null>(null);
-    const [hideEmptyCols, setHideEmptyCols] = useState(!highlightMonth);
+    const [hideEmptyCols, setHideEmptyCols] = useState(true);
     const [hoverQ, setHoverQ] = useState<{ q: SheetQuestionItem; rowLabel: string; colLabel: string; x: number; y: number } | null>(null);
     const [hoverS, setHoverS] = useState<{ hint: SeniorityHintItem; r: number; c: number; x: number; y: number } | null>(null);
     const seniorityByEmp = useMemo(() => new Map(seniorityHints.map(h => [h.employeeName, h])), [seniorityHints]);
@@ -1354,9 +1354,9 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               />
             </div>
             <div className="payroll-row-ops">
-              {colCount > 10 && (
+              {(hiddenColCount > 0 || !hideEmptyCols) && (
                 <UiButton type="default" onClick={() => setHideEmptyCols(v => !v)}>
-                  {hideEmptyCols ? `展开全列${hiddenColCount > 0 ? ` (+${hiddenColCount})` : ''}` : '收起空列'}
+                  {hideEmptyCols ? `展开全列 (+${hiddenColCount})` : '收起空列'}
                 </UiButton>
               )}
               {!hideAddRow && <UiButton type="default" onClick={addEmployeeRow}>+ 添加员工</UiButton>}

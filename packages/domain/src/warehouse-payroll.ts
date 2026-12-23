@@ -20,7 +20,7 @@ export function warehouseHeaderMerges(header: Value[], timesheet: boolean) {
 }
 export const adjustmentTotal = '=IF(COUNT(C3:C10)=0,"",SUM(C3:C10))';
 export function fixedBook(amounts: Map<string, number>) {
-  return warehouseBook('仓库固定薪资', [['姓名','固定薪资','调整','实付工资'],['','月薪','补扣',''],
+  return warehouseBook('仓库固定薪资', [['姓名','月薪','补扣','实付工资'],['','','',''],
     ...WAREHOUSE_FIXED_NAMES.map((name,i) => [name, amounts.get(name) ?? '', '', amounts.has(name) ? `=SUM(B${i+3}:C${i+3})` : '']),
     ['合计','=SUM(B3:B10)',adjustmentTotal,'=SUM(D3:D10)']]);
 }
