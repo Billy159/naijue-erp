@@ -9,7 +9,7 @@ interface SplitRow {
   employeeId: string; employeeName: string; storeNamesSummary?: string; payableMinor: number; public6385Minor: number; public5733Minor: number; private4203Minor: number;
   private4861Minor?: number; private8547Minor?: number; private6877Minor?: number; otherPrivateMinor: number; payAccountLabel?: string; bankRemark?: string; isManualOverride?: boolean;
 }
-interface SummaryRes {
+export interface SummaryRes {
   periodMonth: string; config?: { publicCapMinor?: number }; splits: SplitRow[]; totals: Record<string, number>; printRows?: SplitRow[];
   progress?: { verifiedMallCount: number; totalOpenMallCount: number; verifiedWhCount: number; totalActiveWhCount: number };
 }
@@ -36,14 +36,18 @@ function accountTone(label: string) {
   if (label.includes('4203') || label.includes('4861')) return 'success';
   return 'neutral';
 }
-export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClient; month: string }) {
-  const [summary, setSummary] = useState<SummaryRes>({ periodMonth: month, splits: [], totals: {} }); const [limitYuan, setLimitYuan] = useState('4462');
-  const [loadedLimitYuan, setLoadedLimitYuan] = useState('4462'); const [drafts, setDrafts] = useState<Record<string, { p6385?: string; p5733?: string; remark?: string }>>({});
+export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cache: { summaries: Map<string, SummaryRes>; revision: number }; invalidate: () => void; client: PayrollHttpClient; month: string }) {
+  const [cached] = useState(() => cache.summaries.get(month)), initialCap = String(Math.floor((cached?.config?.publicCapMinor ?? 446200) / 100));
+  const [summary, setSummary] = useState<SummaryRes>(cached ?? { periodMonth: month, splits: [], totals: {} }); const [limitYuan, setLimitYuan] = useState(initialCap);
+  const [loadedLimitYuan, setLoadedLimitYuan] = useState(initialCap); const [drafts, setDrafts] = useState<Record<string, { p6385?: string; p5733?: string; remark?: string }>>({});
   const load = useCallback(async (clearEmpId?: string) => {
-    const v = await client.post<SummaryRes>('monthly-summary/query', { periodMonth: month }); setSummary(v);
-    if (clearEmpId) { setDrafts(d => { const next = { ...d }; delete next[clearEmpId]; return next; }); } else { setDrafts({}); }
-    if (v.config?.publicCapMinor !== undefined) { const capStr = String(Math.floor(v.config.publicCapMinor / 100)); setLimitYuan(capStr); setLoadedLimitYuan(capStr); }
-  }, [client, month]);
+    const revision = cache.revision;
+    const v = await client.post<SummaryRes>('monthly-summary/query', { periodMonth: month });
+    if (revision !== cache.revision) return;
+    cache.summaries.set(month, v); setSummary(v);
+    if (clearEmpId) { setDrafts(d => { const next = { ...d }; delete next[clearEmpId]; return next; }); }
+    if (v.config?.publicCapMinor !== undefined) { const capStr = String(Math.floor(v.config.publicCapMinor / 100)); setLimitYuan(prev => prev === initialCap ? capStr : prev); setLoadedLimitYuan(capStr); }
+  }, [client, month, cache, initialCap]);
   useEffect(() => { void load().catch(e => Message.error(String(e))); }, [load]);
   const [account, setAccount] = useState<Account | ''>('');
   const scope = account ? accounts[account] : '全部账户';
@@ -70,7 +74,7 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     try {
       await client.post('global-config/save', { publicCapMinor: Math.round((Number(limitYuan) || 0) * 100) });
       setLoadedLimitYuan(limitYuan);
-      await load();
+      invalidate(); await load();
       Message.success('全局对公实发上限已更新');
     } catch (e) { Message.error(String(e)); }
   };
@@ -89,7 +93,7 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
       await client.post('payment-override/save', {
         periodMonth: month, employeeId: row.employeeId, employeeName: row.employeeName, public6385Minor: next6385, public5733Minor: next5733, bankRemark: rowDraft.remark,
       });
-      await load(row.employeeId);
+      invalidate(); await load(row.employeeId);
       Message.success('已保存');
     } catch (e) { Message.error(String(e)); }
   };

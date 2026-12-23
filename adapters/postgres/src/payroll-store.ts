@@ -66,24 +66,18 @@ export class PostgresPayrollStore implements PayrollStorePort {
     });
   }
 
+  #lastHallSyncAt = 0;
   async #syncHalls(q: PgQuery): Promise<void> {
-    const halls = (
-      await q(`
-        SELECT h.id, h.name, h.enabled
-        FROM naijue_erp.hall h
-        LEFT JOIN naijue_erp.warehouse w ON w.id = h.default_sales_warehouse_id
-        WHERE COALESCE(w.name LIKE '%总仓%' OR h.name LIKE '%总仓%' OR h.name LIKE '%多立方%' OR h.name LIKE '%丁桥%', false) = false
-      `)
-    ).rows;
-    for (const h of halls) {
-      const id = String(h.id);
-      const name = String(h.name);
-      const status = h.enabled ? "OPEN" : "CLOSED";
-      const code = `HALL_${id.replaceAll("-", "").slice(0, 12)}`;
-      await q(`INSERT INTO naijue_erp.payroll_store_profile (id, hall_id, store_code, name, status, sort_order)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, 100)
-         ON CONFLICT (hall_id) DO UPDATE SET name = EXCLUDED.name, status = EXCLUDED.status, updated_at = now()`, [randomUUID(), id, code, name, status]);
-    }
+    await q(`INSERT INTO naijue_erp.payroll_store_profile AS p (id, hall_id, store_code, name, status, sort_order)
+      SELECT gen_random_uuid(), h.id, 'HALL_' || left(replace(h.id::text, '-', ''), 12), h.name,
+             CASE WHEN h.enabled THEN 'OPEN' ELSE 'CLOSED' END, 100
+      FROM naijue_erp.hall h
+      LEFT JOIN naijue_erp.warehouse w ON w.id = h.default_sales_warehouse_id
+      WHERE NOT COALESCE(w.name LIKE '%总仓%' OR h.name LIKE '%总仓%' OR h.name LIKE '%多立方%' OR h.name LIKE '%丁桥%', false)
+        AND NOT EXISTS (SELECT FROM naijue_erp.payroll_store_profile old WHERE old.hall_id=h.id
+          AND old.name=h.name AND old.status=CASE WHEN h.enabled THEN 'OPEN' ELSE 'CLOSED' END)
+      ON CONFLICT (hall_id) DO UPDATE SET name = EXCLUDED.name, status = EXCLUDED.status, updated_at = now()
+      WHERE (p.name,p.status) IS DISTINCT FROM (EXCLUDED.name,EXCLUDED.status)`);
   }
 
   async #getConfig(q: PgQuery): Promise<{ publicCapMinor: number; yoyThresholdPct: number; yoyThresholdMinor: number }> {
@@ -95,9 +89,17 @@ export class PostgresPayrollStore implements PayrollStorePort {
     };
   }
 
-  getBootstrap(actor: ActorContext, periodMonth: string) {
-    return this.#run(actor, async q => {
-      await this.#syncHalls(q);
+  async getBootstrap(actor: ActorContext, periodMonth: string, autoLatest = false) {
+    const sync = Date.now() - this.#lastHallSyncAt >= 60_000;
+    const result = await this.#run(actor, async q => {
+      const row = (await q(`SELECT COALESCE(
+        (SELECT period_month FROM naijue_erp.payroll_entry WHERE net_pay_minor > 0 ORDER BY period_month DESC LIMIT 1),
+        (SELECT MAX(period_month) FROM naijue_erp.payroll_entry)) AS latest_month,
+        $2::boolean AND NOT EXISTS (SELECT FROM naijue_erp.payroll_entry WHERE period_month=$1 AND net_pay_minor <> 0) AS fallback`,
+        [periodMonth, autoLatest])).rows[0];
+      const latestPeriodMonth = String(row?.latest_month ?? periodMonth);
+      if (row?.fallback) periodMonth = latestPeriodMonth;
+      if (sync) await this.#syncHalls(q);
       const config = await this.#getConfig(q);
       const stores = (await q(`SELECT p.id, p.hall_id, p.store_code, p.name, p.status, p.cycle_type, p.cycle_start_day, p.cycle_end_day, p.days_mode, p.sort_order,
                   COALESCE(pe.paid_minor, 0)::bigint AS paid_minor,
@@ -122,32 +124,25 @@ export class PostgresPayrollStore implements PayrollStorePort {
            ORDER BY CASE WHEN p.status = 'OPEN' THEN 0 ELSE 1 END, p.sort_order, p.name`, [periodMonth])).rows;
 
       const warehouse = (await q(`SELECT e.id,e.name,e.kind,e.employment_status,e.default_pay_account,e.name=ANY($2::text[]) AS is_fixed_group,
-          COALESCE((SELECT SUM(net_pay_minor) FROM naijue_erp.payroll_entry WHERE employee_id=e.id AND store_id IS NULL AND period_month=$1),0) AS paid_minor,
-          (SELECT count(*)::int FROM naijue_erp.payroll_cell_question WHERE sheet_id=ps.id AND status='OPEN') AS open_questions,
+          COALESCE(pe.paid_minor,0) AS paid_minor, COALESCE(pq.open_questions,0) AS open_questions,
           COALESCE(ps.verified_months ? $1,false) AS is_verified
-         FROM naijue_erp.payroll_employee e LEFT JOIN LATERAL (
-           SELECT id,verified_months FROM naijue_erp.payroll_sheet WHERE employee_id=e.id AND entity_type='WAREHOUSE_PERSON'
-           AND period_month IN (left($1,4),'ALL') ORDER BY period_month LIMIT 1) ps ON true
+         FROM naijue_erp.payroll_employee e
+         LEFT JOIN (SELECT DISTINCT ON (employee_id) employee_id,id,verified_months FROM naijue_erp.payroll_sheet
+           WHERE entity_type='WAREHOUSE_PERSON' AND period_month IN (left($1,4),'ALL') ORDER BY employee_id,period_month) ps ON ps.employee_id=e.id
+         LEFT JOIN (SELECT employee_id,SUM(net_pay_minor) AS paid_minor FROM naijue_erp.payroll_entry
+           WHERE store_id IS NULL AND period_month=$1 GROUP BY employee_id) pe ON pe.employee_id=e.id
+         LEFT JOIN (SELECT sheet_id,count(*)::int AS open_questions FROM naijue_erp.payroll_cell_question
+           WHERE status='OPEN' GROUP BY sheet_id) pq ON pq.sheet_id=ps.id
          WHERE e.kind <> 'MALL' ORDER BY array_position($3::text[],e.name),e.sort_order,e.name`, [periodMonth,WAREHOUSE_FIXED_NAMES,WAREHOUSE_ACTIVE])).rows;
       const fixed = (await q(`SELECT verified_months ? $1 AS verified,
         (SELECT count(*)::int FROM naijue_erp.payroll_cell_question WHERE sheet_id=s.id AND status='OPEN') AS questions
         FROM naijue_erp.payroll_sheet s WHERE entity_type='WAREHOUSE_FIXED' AND period_month=$1`, [periodMonth])).rows[0];
       const warehouseFixed = { id: "__WAREHOUSE_FIXED__", name: "仓库固定薪资", count: WAREHOUSE_FIXED_NAMES.length,
         paid_minor: warehouse.reduce((n,e) => n + (e.is_fixed_group ? Number(e.paid_minor) : 0),0), is_verified: !!fixed?.verified, open_questions: fixed?.questions ?? 0 };
-      const latestRow = (await q(`SELECT COALESCE(
-             (SELECT period_month FROM naijue_erp.payroll_entry
-              WHERE net_pay_minor > 0
-              GROUP BY period_month
-              HAVING COUNT(*) >= 1
-              ORDER BY period_month DESC LIMIT 1),
-             (SELECT MAX(period_month) FROM naijue_erp.payroll_entry)
-           ) AS latest_month`,
-        )
-      ).rows[0];
-      const latestPeriodMonth = latestRow?.latest_month ? String(latestRow.latest_month) : periodMonth;
-
       return { periodMonth, latestPeriodMonth, config, stores, warehouse, warehouseFixed };
     });
+    if (sync) this.#lastHallSyncAt = Date.now();
+    return result;
   }
 
   getMallSheet(actor: ActorContext, storeId: string, periodMonth: string) {
@@ -155,7 +150,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
       throw new DomainError("INVALID_INPUT", "月份格式应为 YYYY-MM");
     }
     return this.#run(actor, async q => {
-      const store = (await q(`SELECT * FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [storeId])).rows[0];
+      const store = (await q(`SELECT id,hall_id,store_code,name,status,cycle_type,cycle_start_day,cycle_end_day,days_mode,sort_order FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [storeId])).rows[0];
       if (!store) throw new DomainError("PAYROLL_NOT_FOUND", "未找到对应门店");
       const config = await this.#getConfig(q);
 
@@ -164,12 +159,11 @@ export class PostgresPayrollStore implements PayrollStorePort {
            WHERE entity_type = 'MALL_STORE' AND store_id = $1::uuid AND period_month = $2`, [storeId, periodMonth])).rows[0] ?? null;
 
       if (!sheet) {
-        const latest = (await q(`SELECT workbook_json, column_meta_json FROM naijue_erp.payroll_sheet
-             WHERE entity_type = 'MALL_STORE' AND store_id = $1::uuid
-             ORDER BY period_month DESC LIMIT 1`, [storeId])).rows[0];
-        const rawTpl = store.default_template_json && Object.keys(store.default_template_json as object).length > 0
-          ? store.default_template_json
-          : (latest?.workbook_json ?? {});
+        const latest = (await q(`SELECT COALESCE(NULLIF(p.default_template_json,'{}'::jsonb),s.workbook_json) AS workbook_json, s.column_meta_json
+          FROM naijue_erp.payroll_store_profile p LEFT JOIN LATERAL (
+            SELECT workbook_json,column_meta_json FROM naijue_erp.payroll_sheet WHERE entity_type='MALL_STORE'
+            AND store_id=p.id ORDER BY period_month DESC LIMIT 1) s ON true WHERE p.id=$1::uuid`, [storeId])).rows[0];
+        const rawTpl = latest?.workbook_json ?? {};
         // 新月份沿用模板时保留表头、员工姓名、底薪、社保与公式，清空上月销售/提成/加班/报销等浮动数值，避免旧月金额冒充本月
         const tpl = structuredClone(rawTpl) as Record<string, any>;
         const sheetsObj = tpl?.sheets;

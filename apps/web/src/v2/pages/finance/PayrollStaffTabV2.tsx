@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { Drawer, Input, Message } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
 import { UiSegmented, UiDataTable, UiFilterInput, UiFilterRegion, UiPagination, UiEmpty, UiButton, UiCellLink, UiSelect, UiSwitch, UiStatusTag } from '../../ui/index.ts';
-interface EmployeeRow {
+export interface EmployeeRow {
   id: string; name: string; kind: 'MALL' | 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; current_store_id?: string | null;
   store_name?: string | null; default_pay_account?: string; overflow_pay_account?: string; bank_account_no?: string; bank_name?: string; id_card?: string; phone?: string;
   is_retired?: boolean; default_comm_minor?: number; default_pension_minor?: number; default_medical_minor?: number; default_unemployment_minor?: number;
@@ -52,7 +52,7 @@ function CopyIconBtn({ onClick, title }: { onClick: () => void; title: string })
     </button>
   );
 }
-export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClient; stores: readonly { id: string; name: string }[] }) {
+export function PayrollStaffTabV2({ client, stores, cache, invalidate }: { cache: { staff: Map<string, EmployeeRow[]>; revision: number }; invalidate: () => void; client: PayrollHttpClient; stores: readonly { id: string; name: string }[] }) {
   const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(20), [loading, setLoading] = useState(false); const [rows, setRows] = useState<EmployeeRow[]>([]);
   const [keyword, setKeyword] = useState(''); const [storeFilter, setStoreFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'LEFT' | 'ALL'>('ACTIVE'); const [editing, setEditing] = useState<EmployeeRow | null>(null);
@@ -61,11 +61,14 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
     () => client.post<EmployeeRow[]>('employees/query', { keyword, ...(storeFilter ? { storeId: storeFilter } : {}), ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}), }),
     [client, keyword, storeFilter, statusFilter],
   );
-  useEffect(() => {
-    let live = true; setPage(1); setLoading(true);
-    void load().then(x => { if (live) setRows(Array.isArray(x) ? x : []); }).catch(e => { if (live) { setRows([]); Message.error(String(e)); } }).finally(() => { if (live) setLoading(false); });
+  const [refresh, setRefresh] = useState(0);
+  useLayoutEffect(() => setPage(1), [load]);
+  useLayoutEffect(() => {
+    const key = JSON.stringify([keyword,storeFilter,statusFilter]), cached = cache.staff.get(key), revision = cache.revision;
+    let live = true; setLoading(!cached); setRows(cached ?? []);
+    void load().then(x => { if (live && revision === cache.revision && Array.isArray(x)) { if (!keyword) cache.staff.set(key,x); setRows(x); } }).catch(e => { if (live) { setRows([]); Message.error(String(e)); } }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [load]);
+  }, [load, cache, keyword, storeFilter, statusFilter, refresh]);
   const persist = async (emp: EmployeeRow, closeDrawer = false) => {
     const privateAcc = privateAccount(emp)?.value;
     if (!privateAcc) { Message.warning('请选择对私账户'); return; }
@@ -78,8 +81,9 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
         defaultUnemploymentMinor: Number(emp.default_unemployment_minor ?? 0), defaultExtraSocialMinor: Number(emp.default_extra_social_minor ?? 0),
         defaultTaxMinor: Number(emp.default_tax_minor ?? 0), note: emp.note ?? '',
       });
+      invalidate();
       if (closeDrawer) setEditing(null);
-      setRows(await load());
+      setRefresh(n => n + 1);
       Message.success('已保存');
     } catch (e) { Message.error(String(e)); }
   };
