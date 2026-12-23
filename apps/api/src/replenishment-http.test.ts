@@ -50,6 +50,7 @@ function makeOrderDetail(hallId: string): ReplenishmentOrderDetailDto {
     printedAt: null,
     printCount: 0,
     canWithdraw: true,
+    canEdit: true,
     trackings: [],
     createdAt: "2026-12-15T04:00:00.000Z",
     updatedAt: "2026-12-15T04:00:00.000Z",
@@ -76,9 +77,9 @@ function makeOrderDetail(hallId: string): ReplenishmentOrderDetailDto {
   };
 }
 
-function createFakeStore(): ReplenishmentStorePort {
+function createFakeStore(onUpdate?: (input: { hallId: string; authorName: string; note: string; items: readonly { skuId: string; quantity: number }[]; expectedUpdatedAt?: string }, restrictHallId: string | null) => void, source: "ERP" | "WECHAT" = "WECHAT"): ReplenishmentStorePort {
   const cfg = makeConfig();
-  const order = makeOrderDetail(HALL_A);
+  const order = { ...makeOrderDetail(HALL_A), source, canEdit: true };
   return {
     getReminders: async () => ({ pending: 3, unprinted: 2 }),
     getConfig: async () => cfg,
@@ -106,7 +107,15 @@ function createFakeStore(): ReplenishmentStorePort {
       if (restrictHallId && restrictHallId.toLowerCase() !== HALL_A.toLowerCase()) return null;
       return order;
     },
-    withdrawOrder: async () => ({ ...order, status: "WITHDRAWN", canWithdraw: false }),
+    updateOrder: async (_orderId, input, restrictHallId) => {
+      onUpdate?.(input, restrictHallId);
+      if (restrictHallId && restrictHallId !== HALL_A) throw new ReplenishmentError("NOT_FOUND", "补货单不存在", 404);
+      return { ...order, hallId: input.hallId, authorName: input.authorName, note: input.note, updatedAt: "2026-12-15T04:05:00.000Z" };
+    },
+    withdrawOrder: async (_orderId, restrictHallId) => {
+      if (restrictHallId && restrictHallId !== HALL_A) throw new ReplenishmentError("NOT_FOUND", "补货单不存在", 404);
+      return { ...order, status: "WITHDRAWN", canWithdraw: false };
+    },
     deleteOrder: async orderId => {
       if (orderId === "cccccccc-cccc-4ccc-8ccc-cccccccccccc") throw new ReplenishmentError("CANNOT_DELETE", "已发货的补货单请先退回待处理后再删除", 409);
       if (orderId !== ORDER_A) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已删除", 404);
@@ -133,7 +142,7 @@ test("public mobile detail endpoint validates token & store scope and strips int
     now: () => "2026-12-15T04:02:00.000Z",
   }));
 
-  // Valid token + matching hallId returns lines without internal warehouse/transfer/print fields
+  // Valid token + matching hallId returns lines without internal warehouse/transfer fields
   const okRes = await app.inject({
     method: "GET",
     url: `/replenishment/public/${PUBLIC_TOKEN}/orders/${ORDER_A}?hallId=${HALL_A}`,
@@ -149,7 +158,11 @@ test("public mobile detail endpoint validates token & store scope and strips int
   assert.equal("linkedTransferDraftId" in okBody.order, false);
   assert.equal("linkedTransferDraftNumber" in okBody.order, false);
   assert.equal("printClaimed" in okBody.order, false);
-  assert.equal("printStatus" in okBody.order, false);
+  assert.equal(okBody.order.canEdit, true);
+  assert.equal(okBody.order.canWithdraw, true);
+  assert.equal(okBody.order.printStatus, "PENDING");
+  assert.equal(okBody.order.printedAt, null);
+  assert.equal(okBody.order.updatedAt, "2026-12-15T04:00:00.000Z");
   assert.equal("sourceStock" in (okBody.order.lines[0] ?? {}), false);
 
   // Cross-store hallId is rejected with 404
@@ -261,6 +274,45 @@ test("role boundaries enforce FINANCE block, SALESPERSON store isolation, and mu
 
   await app.close();
 });
+
+test("ERP and public endpoints update a replenishment order in place with store scope and expectedUpdatedAt", async () => {
+  const calls: { input: { hallId: string; authorName: string; note: string; items: readonly { skuId: string; quantity: number }[]; expectedUpdatedAt?: string }; restrictHallId: string | null }[] = [];
+  let actor: TransferActor | null = makeActor(["SALESPERSON"], HALL_A);
+  const app = Fastify();
+  app.register(createReplenishmentHttpPlugin({
+    authenticate: async () => actor,
+    store: createFakeStore((input, restrictHallId) => calls.push({ input, restrictHallId })),
+    now: () => "2026-12-15T04:02:00.000Z",
+  }));
+  const payload = { hallId: HALL_A, authorName: "小林", note: "更新说明", items: [{ skuId: SKU_1, quantity: 4 }], expectedUpdatedAt: "2026-12-15T04:00:00.000Z" };
+  const erp = await app.inject({ method: "POST", url: `/replenishment/${ORDER_A}/update`, payload });
+  assert.equal(erp.statusCode, 200);
+  assert.deepEqual(calls[0], { input: payload, restrictHallId: HALL_A });
+  assert.equal(erp.json().order.note, "更新说明");
+  actor = makeActor(["WAREHOUSE"], HALL_A);
+  assert.equal((await app.inject({ method: "POST", url: `/replenishment/${ORDER_A}/update`, payload })).statusCode, 403);
+  actor = makeActor(["SALESPERSON"], HALL_B);
+  assert.equal((await app.inject({ method: "POST", url: `/replenishment/${ORDER_A}/update`, payload })).statusCode, 403);
+  actor = null;
+  const publicUpdate = await app.inject({ method: "POST", url: `/replenishment/public/${PUBLIC_TOKEN}/orders/${ORDER_A}/update`, payload });
+  assert.equal(publicUpdate.statusCode, 200);
+  assert.deepEqual(calls[1], { input: payload, restrictHallId: HALL_A });
+  assert.equal((await app.inject({ method: "POST", url: `/replenishment/public/${PUBLIC_TOKEN}/orders/${ORDER_A}/update`, payload: { ...payload, hallId: undefined } })).statusCode, 400);
+  assert.equal((await app.inject({ method: "POST", url: `/replenishment/public/${PUBLIC_TOKEN}/orders/${ORDER_A}/update`, payload: { ...payload, expectedUpdatedAt: "bad" } })).statusCode, 400);
+  await app.close();
+});
+
+test("public withdrawal is scoped by hallId regardless of source", async () => {
+  const app = Fastify();
+  app.register(createReplenishmentHttpPlugin({ authenticate: async () => null, store: createFakeStore(undefined, "ERP"), now: () => "2026-12-22T09:00:00.000Z" }));
+  const response = await app.inject({ method: "POST", url: `/replenishment/public/${PUBLIC_TOKEN}/orders/${ORDER_A}/withdraw`, payload: { hallId: HALL_A } });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().order.status, "WITHDRAWN");
+  const crossStore = await app.inject({ method: "POST", url: `/replenishment/public/${PUBLIC_TOKEN}/orders/${ORDER_A}/withdraw`, payload: { hallId: HALL_B } });
+  assert.equal(crossStore.statusCode, 404);
+  await app.close();
+});
+
 
 test("tracking carrier inference covers ZTO 79xx prefix, builds carrier-scoped kuaidi100 URL, and never returns unauthenticated decoy tracks", async () => {
   assert.deepEqual(inferCourierCarrier("79055744929344"), { code: "zhongtong", name: "中通快递" });

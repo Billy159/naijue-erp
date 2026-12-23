@@ -144,6 +144,8 @@ body { background: var(--nj-color-surface-header); color: var(--nj-color-text); 
 @media (min-width: 521px) { .mrp-footer { border-left: 1px solid var(--nj-color-border); border-right: 1px solid var(--nj-color-border); } }
 .mrp-footer-total { font-size: 14px; font-weight: var(--nj-font-weight-semibold); color: var(--nj-color-text); font-variant-numeric: tabular-nums; }
 
+.mrp-edit-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--nj-color-primary-border-soft); border-radius: var(--nj-radius-control); background: var(--nj-color-primary-soft); color: var(--nj-color-primary); font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-medium); }
+.mrp-order-actions { display: flex; align-items: center; gap: 12px; }
 /* 弹窗与悬浮轻提示 */
 .mrp-modal-backdrop { position: fixed; inset: 0; z-index: 1100; background: rgb(29 33 41 / 42%); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .mrp-modal-dialog { width: min(340px, calc(100vw - 24px)); background: var(--nj-color-surface); border-radius: var(--nj-radius-large); border: 1px solid var(--nj-color-border); box-shadow: var(--nj-shadow-calendar); overflow: hidden; }

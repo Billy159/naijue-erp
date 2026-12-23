@@ -5,6 +5,7 @@ import type {
   ReplenishmentPublicOrderDetailDto,
   ReplenishmentStoreOption,
   ReplenishmentTrackingResultDto,
+  ReplenishmentUpdateInput,
 } from '../../../../packages/application/src/replenishment-contracts.ts';
 
 export class ReplenishmentHttpError extends Error {
@@ -107,6 +108,8 @@ export function createPublicReplenishmentClient(token: string) {
       readonly clientRequestKey?: string;
       readonly items: readonly { readonly skuId: string; readonly quantity: number }[];
     }) => req<{ readonly order: ReplenishmentOrderDetailDto }>('/orders', { method: 'POST', body: JSON.stringify(input) }),
+    updateOrder: (id: string, input: ReplenishmentUpdateInput, signal?: AbortSignal) =>
+      req<{ readonly order: ReplenishmentOrderDetailDto }>(`/orders/${encodeURIComponent(id)}/update`, { method: 'POST', body: JSON.stringify(input), ...(signal ? { signal } : {}) }),
     withdrawOrder: (id: string, hallId: string) =>
       req<{ readonly order: ReplenishmentOrderDetailDto }>(
         `/orders/${encodeURIComponent(id)}/withdraw`,

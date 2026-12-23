@@ -142,6 +142,8 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   let scanning = false, cameraFallbackHint = '';
   let retryWithdraws: readonly WithdrawConfirmTarget[] = readMobileRetries();
   let withdrawConfirm: WithdrawConfirmTarget | null = null;
+  let editingOrder: ReplenishmentPublicOrderDetailDto | null = null;
+  let editConfirmOrder: ReplenishmentPublicOrderDetailDto | null = null;
   let abandonPendingConfirm = false;
   const expandedOrders = new Set<string>(), detailById: Record<string, ReplenishmentPublicOrderDetailDto> = {};
   const detailLoadingIds = new Set<string>(), detailErrById: Record<string, string> = {};
@@ -183,8 +185,8 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     toastTimer = window.setTimeout(() => { toastWrap.hidden = true; }, kind === 'warning' ? 3200 : 2800);
   };
 
-  const formBody = h('div', 'mrp-body'), formRetrySlot = h('div'), pendingBannerSlot = h('div');
-  formRetrySlot.hidden = true; pendingBannerSlot.hidden = true;
+  const formBody = h('div', 'mrp-body'), formRetrySlot = h('div'), pendingBannerSlot = h('div'), editingBannerSlot = h('div');
+  formRetrySlot.hidden = true; pendingBannerSlot.hidden = true; editingBannerSlot.hidden = true;
 
   const storeSelect = h('select', 'mrp-native-select');
   storeSelect.id = 'mrp-store-select'; storeSelect.setAttribute('aria-label', '选择所属门店');
@@ -220,7 +222,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   const noteInput = h('textarea', 'mrp-textarea');
   noteInput.rows = 2; noteInput.placeholder = '输入备注或辅料需求（可选）'; noteInput.value = note;
   const noteCard = h('div', 'mrp-card', h('div', 'mrp-field', h('span', 'mrp-field-label', '备注'), noteInput));
-  formBody.append(formRetrySlot, pendingBannerSlot, storeCard, searchCard, cartCard, noteCard);
+  formBody.append(formRetrySlot, pendingBannerSlot, editingBannerSlot, storeCard, searchCard, cartCard, noteCard);
 
   const footerTotalEl = h('span', 'mrp-footer-total', '共 0 款 · 合计 0 件');
   const submitBtn = h('button', 'mrp-btn mrp-btn--primary', '提交补货单');
@@ -286,7 +288,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
         for (const c of ordered) { const opt = document.createElement('option'); opt.value = c.value; opt.textContent = c.label; storeSelect.appendChild(opt); }
       }
     }
-    storeSelect.value = hallId; storeSelect.disabled = locked || !ordered.length; storeSelect.classList.toggle('is-placeholder', !hallId);
+    storeSelect.value = hallId; storeSelect.disabled = locked || Boolean(editingOrder) || !ordered.length; storeSelect.classList.toggle('is-placeholder', !hallId);
 
     const activeStaff = getActiveStoreStaff();
     const sig = JSON.stringify(activeStaff);
@@ -369,6 +371,38 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     activeProdEl.replaceChildren(...nodes);
   };
 
+  const clearForm = () => {
+    cart = {}; note = ''; noteInput.value = ''; activeProduct = null; activeColor = ''; search = ''; searchInput.value = ''; suggestions = [];
+    rotateSubmitKey(); syncNoteHeight(); renderActiveProduct();
+  };
+  const exitEdit = () => { editingOrder = null; clearForm(); renderFormLocksAndBanners(); };
+  const enterEdit = (detail: ReplenishmentPublicOrderDetailDto) => {
+    editingOrder = detail; hallId = detail.hallId;
+    authorName = getActiveStoreStaff().includes(detail.authorName) ? detail.authorName : detail.authorName;
+    cart = {};
+    for (const line of detail.lines) cart[line.skuId] = { skuId: line.skuId, productCode: line.productCode, productName: line.productName, colorName: colorLabelOf(line), sizeName: line.sizeName, quantity: line.quantity, stockRef: null };
+    note = detail.note; noteInput.value = note; subTab = 'form';
+    renderActiveProduct(); renderTabs(); renderFormLocksAndBanners(); renderModal();
+  };
+  const beginEdit = async (order: ReplenishmentOrderSummaryDto) => {
+    try {
+      const res = await client.getOrderDetail(order.id, order.hallId);
+      if (destroyed) return;
+      if (!res.order.canEdit) { showToast('仓库已打单，不能修改', 'warning'); loadOrders(order.hallId); return; }
+      if (hasDraft()) { editConfirmOrder = res.order; renderModal(); return; }
+      enterEdit(res.order);
+    } catch (e) { if (!destroyed) showToast(e instanceof Error ? e.message : '读取补货单失败', 'warning'); }
+  };
+  const loadCartProduct = async (code: string) => {
+    try {
+      const r = await client.searchProductStock(code, undefined, hallId);
+      if (destroyed) return;
+      const product = r.items.find(p => p.productCode === code);
+      if (!product) { showToast(`未找到款号 ${code}`, 'warning'); return; }
+      pickProd(product);
+    } catch (e) { if (!destroyed) showToast(e instanceof Error ? e.message : '商品加载失败', 'warning'); }
+  };
+
   const renderCartAndFooter = () => {
     const locked = formLocked(), cartList = getCartList();
     const totalQty = cartList.reduce((a, b) => a + b.quantity, 0), styleCount = new Set(cartList.map(i => i.productCode)).size;
@@ -389,6 +423,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
         listEl.appendChild(h('div', 'mrp-cart-row',
           h('div', 'mrp-cart-row-main', h('div', 'mrp-cart-row-title', h('strong', 'mrp-search-code', r.code), h('span', 'mrp-cart-row-color', r.color)), h('div', 'mrp-cart-row-sizes', r.pairs.join('、'))),
           h('div', 'mrp-cart-row-right', h('strong', 'mrp-cart-row-qty', `${r.total} 件`),
+            makeLink('改', () => { void loadCartProduct(r.code); }, { disabled: locked }),
             makeLink('删', () => { const next = { ...cart }; for (const id of r.skuIds) delete next[id]; cart = next; rotateSubmitKey(); renderActiveProduct(); renderCartAndFooter(); }, { danger: true, disabled: locked })),
         ));
       }
@@ -396,12 +431,17 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     }
     submitBtn.disabled = busy || !hasValidStaff(); submitBtn.replaceChildren();
     if (busy) submitBtn.appendChild(h('span', 'mrp-btn-spin'));
-    submitBtn.appendChild(document.createTextNode(busy ? '提交中…' : pendingSubmit ? '重试确认提交' : '提交补货单'));
+    submitBtn.appendChild(document.createTextNode(busy ? '提交中…' : editingOrder ? '保存修改' : pendingSubmit ? '重试确认提交' : '提交补货单'));
   };
 
   const renderFormLocksAndBanners = () => {
     const locked = formLocked();
     buildRetryBanners(formRetrySlot); buildRetryBanners(listRetrySlot);
+    editingBannerSlot.hidden = !editingOrder;
+    if (editingOrder) {
+      const cancel = h('button', 'mrp-btn mrp-btn--sm', '取消修改'); cancel.type = 'button'; cancel.addEventListener('click', exitEdit);
+      editingBannerSlot.replaceChildren(h('div', 'mrp-edit-banner', h('span', '', `正在修改 ${editingOrder.number}`), cancel));
+    } else editingBannerSlot.replaceChildren();
     if (pendingSubmit && !busy) {
       pendingBannerSlot.hidden = false;
       const abandonBtn = h('button', 'mrp-btn mrp-btn--sm', '放弃待提交草稿');
@@ -422,7 +462,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
       const isDone = o.status === 'COMPLETED', isExpanded = expandedOrders.has(o.id);
       const detail = detailById[o.id], detailLoading = detailLoadingIds.has(o.id), detailErr = detailErrById[o.id];
       const card = h('div', 'mrp-card mrp-order-card',
-        h('div', 'mrp-order-head', h('strong', 'mrp-search-code', o.number), isDone ? makeStatusTag('success', '已完成') : o.canWithdraw ? makeStatusTag('info', '可撤回') : makeStatusTag('warning', '待处理')),
+        h('div', 'mrp-order-head', h('strong', 'mrp-search-code', o.number), isDone ? makeStatusTag('success', '已完成') : makeStatusTag('warning', '待处理')),
         h('div', 'mrp-order-meta', `${formatBeijingTime(o.createdAt)} · ${o.authorName} · 共 ${o.totalQuantity} 件`),
       );
       const catTags = h('div', 'mrp-cat-tags');
@@ -446,9 +486,12 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
         card.appendChild(box);
       }
       if (o.note) card.appendChild(h('div', 'mrp-order-note', `备注：${o.note}`));
-      if (o.canWithdraw && o.source === 'WECHAT') {
-        card.appendChild(h('div', 'mrp-order-sep mrp-order-row-between', h('span', 'mrp-muted-sub', '刚提交，当前仍可撤回重填'),
-          makeLink('撤回', () => { withdrawConfirm = { id: o.id, number: o.number, hallId: o.hallId }; renderModal(); }, { danger: true, disabled: locked })));
+      if (o.canEdit) {
+        card.appendChild(h('div', 'mrp-order-sep mrp-order-actions', h('span', 'mrp-muted-sub', '仓库未打印，可修改'),
+          makeLink('撤回', () => { withdrawConfirm = { id: o.id, number: o.number, hallId: o.hallId }; renderModal(); }, { danger: true, disabled: locked }),
+          makeLink('修改', () => { void beginEdit(o); }, { disabled: locked })));
+      } else if (o.status === 'PENDING') {
+        card.appendChild(h('div', 'mrp-order-sep mrp-muted-sub', '仓库已打单，不可修改'));
       }
       if (isDone) {
         for (let idx = 0; idx < o.trackings.length; idx++) {
@@ -501,18 +544,33 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
       modalSlot.replaceChildren(backdrop);
       return;
     }
-    const target = withdrawConfirm;
-    if (!target) { modalSlot.replaceChildren(); return; }
+      if (editConfirmOrder) {
+        const target = editConfirmOrder;
+        const closeBtn = h('button', 'mrp-modal-close', '×'); closeBtn.type = 'button'; closeBtn.setAttribute('aria-label', '关闭');
+        closeBtn.addEventListener('click', () => { editConfirmOrder = null; renderModal(); });
+        const cancelBtn = h('button', 'mrp-btn', '保留当前草稿'); cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => { editConfirmOrder = null; renderModal(); });
+        const confirmBtn = h('button', 'mrp-btn mrp-btn--primary', '覆盖并修改'); confirmBtn.type = 'button';
+        confirmBtn.addEventListener('click', () => { editConfirmOrder = null; renderModal(); enterEdit(target); });
+        const dialog = h('div', 'mrp-modal-dialog', h('div', 'mrp-modal-head', '覆盖当前填单草稿？', closeBtn), h('div', 'mrp-modal-body', h('p', 'mrp-modal-copy', '当前填单页有未提交草稿，确认覆盖后载入原单进行修改。')), h('div', 'mrp-modal-foot', cancelBtn, confirmBtn));
+        dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true');
+        const backdrop = h('div', 'mrp-modal-backdrop', dialog);
+        backdrop.addEventListener('click', e => { if (e.target === backdrop) { editConfirmOrder = null; renderModal(); } });
+        modalSlot.replaceChildren(backdrop);
+        return;
+      }
+      const target = withdrawConfirm;
+      if (!target) { modalSlot.replaceChildren(); return; }
     const totalQty = getCartList().reduce((a, b) => a + b.quantity, 0);
     const closeBtn = h('button', 'mrp-modal-close', '×'); closeBtn.type = 'button'; closeBtn.setAttribute('aria-label', '关闭');
     closeBtn.addEventListener('click', () => { withdrawConfirm = null; renderModal(); });
     const cancelBtn = h('button', 'mrp-btn', target.isRetry ? '暂不恢复' : '先不撤回'); cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', () => { withdrawConfirm = null; renderModal(); });
-    const confirmBtn = h('button', 'mrp-btn mrp-btn--danger', target.isRetry ? '确认恢复并覆盖' : hasDraft() ? '确认撤回并覆盖' : '确认撤回'); confirmBtn.type = 'button';
+    const confirmBtn = h('button', 'mrp-btn mrp-btn--danger', target.isRetry ? '确认恢复并覆盖' : '确认撤回'); confirmBtn.type = 'button';
     confirmBtn.addEventListener('click', () => { void executeWithdraw(target); });
     const copy = h('p', 'mrp-modal-copy');
     if (target.isRetry) copy.append('继续恢复 ', h('strong', 'mrp-search-code', target.number), ' 的原单明细将覆盖当前填单页草稿，确认继续吗？');
-    else copy.append('撤回 ', h('strong', 'mrp-search-code', target.number), ' 后，原单将被删除，已填货品与备注会自动带回填单页方便修改重提。');
+    else copy.append('撤回 ', h('strong', 'mrp-search-code', target.number), ' 后原单将被取消；若只需调整货品、尺码或备注，请直接点「修改」。');
     const body = h('div', 'mrp-modal-body', copy);
     if (hasDraft()) body.appendChild(makeAlert('danger', '注意', [`当前填单页还有未提交的内容（${totalQty > 0 ? `共 ${totalQty} 件` : '含备注'}），继续操作将覆盖当前草稿。`]));
     const dialog = h('div', 'mrp-modal-dialog', h('div', 'mrp-modal-head', target.isRetry ? '确认重试恢复原单？' : '确认撤回补货单？', closeBtn), body, h('div', 'mrp-modal-foot', cancelBtn, confirmBtn));
@@ -700,28 +758,35 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     if (!hallId) { showToast('请选择所属门店', 'warning'); return; }
     if (!hasValidStaff()) { showToast('请选择本店营业员', 'warning'); return; }
     if (!items.length && !note.trim()) { showToast('请先轻点尺码选货或填写备注', 'warning'); return; }
-    busy = true; pendingSubmit = true;
+    busy = true; pendingSubmit = !editingOrder;
     const reqKey = submitKey;
-    saveMobilePendingCreate(tokenScope, { key: reqKey, hallId, authorName, note, cart });
+    if (!editingOrder) saveMobilePendingCreate(tokenScope, { key: reqKey, hallId, authorName, note, cart });
     renderFormLocksAndBanners();
     try {
-      const r = await client.createOrder({ hallId, authorName, note, clientRequestKey: reqKey, items });
+      const r = editingOrder
+        ? await client.updateOrder(editingOrder.id, { hallId, authorName, note, items, expectedUpdatedAt: editingOrder.updatedAt })
+        : await client.createOrder({ hallId, authorName, note, clientRequestKey: reqKey, items });
       if (destroyed) return;
       removeMobilePendingCreate(tokenScope, reqKey); pendingSubmit = false;
       submitKey = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const wasEditing = Boolean(editingOrder);
+      editingOrder = null;
       cart = {}; note = ''; noteInput.value = ''; syncNoteHeight();
       activeProduct = null; search = ''; searchInput.value = ''; suggestions = []; subTab = 'list';
-      const bufMins = Math.max(0, Math.round((new Date(r.order.printReadyAt).getTime() - new Date(r.order.createdAt).getTime()) / 60000));
-      showToast(r.order.status === 'WITHDRAWN' ? `原补货单 ${r.order.number} 已创建并已撤回` : r.order.canWithdraw && bufMins > 0 ? `已提交 ${r.order.number}（${bufMins} 分钟内可撤回）` : `已提交 ${r.order.number}`, 'success');
+      showToast(wasEditing ? `已修改 ${r.order.number}` : r.order.status === 'WITHDRAWN' ? `原补货单 ${r.order.number} 已创建并已撤回` : `已提交 ${r.order.number}`, 'success');
       renderActiveProduct(); loadOrders(hallId);
     } catch (e) {
       if (destroyed) return;
-      if (shouldClearMobilePendingSubmit(e)) {
+      const wasEditing = Boolean(editingOrder);
+      if (!wasEditing && shouldClearMobilePendingSubmit(e)) {
         removeMobilePendingCreate(tokenScope, reqKey);
         pendingSubmit = false;
         submitKey = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       }
-      showToast(e instanceof Error ? e.message : '提交失败，请重试确认', 'warning');
+      if (wasEditing && e instanceof ReplenishmentHttpError && e.status === 409) {
+        showToast(e.message, 'warning');
+        loadOrders(hallId);
+      } else showToast(e instanceof Error ? e.message : '提交失败，请重试确认', 'warning');
     } finally {
       if (!destroyed) { busy = false; renderTabs(); renderFormLocksAndBanners(); renderOrdersList(); }
     }
@@ -730,26 +795,24 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   const executeWithdraw = async (target: WithdrawConfirmTarget) => {
     if (formLocked()) return;
     withdrawConfirm = null; renderModal(); busy = true;
-    try { localStorage.setItem(`${LS_RETRY_PREFIX}${target.id}`, JSON.stringify({ id: target.id, number: target.number, hallId: target.hallId })); } catch {}
-    retryWithdraws = readMobileRetries(); renderFormLocksAndBanners(); renderOrdersList();
+    renderFormLocksAndBanners(); renderOrdersList();
     try {
-      const r = await client.withdrawOrder(target.id, target.hallId);
+      await client.withdrawOrder(target.id, target.hallId);
       if (destroyed) return;
-      const nextCart: Record<string, CartItem> = {};
-      for (const l of r.order.lines) nextCart[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: colorLabelOf(l), sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? null };
+      if (editingOrder?.id === target.id) {
+        editingOrder = null;
+        cart = {}; note = ''; noteInput.value = ''; syncNoteHeight();
+        activeProduct = null; search = ''; searchInput.value = ''; suggestions = [];
+        renderActiveProduct();
+      }
       try { localStorage.removeItem(`${LS_RETRY_PREFIX}${target.id}`); } catch {}
-      retryWithdraws = readMobileRetries(); hallId = r.order.hallId;
-      authorName = getActiveStoreStaff().includes(r.order.authorName) ? r.order.authorName : ''; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, authorName);
-      cart = nextCart; note = r.order.note; noteInput.value = note; syncNoteHeight(); rotateSubmitKey(); subTab = 'form';
-      showToast(`已撤回 ${r.order.number}，原单明细已带回填单页`, 'success');
-      renderActiveProduct(); loadOrders(hallId);
+      retryWithdraws = readMobileRetries();
+      showToast(`已撤回 ${target.number}`, 'success');
+      loadOrders(target.hallId);
     } catch (e) {
       if (destroyed) return;
-      if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
-        try { localStorage.removeItem(`${LS_RETRY_PREFIX}${target.id}`); } catch {}
-        retryWithdraws = readMobileRetries(); loadOrders(hallId);
-      }
-      showToast(e instanceof Error ? e.message : '撤回失败，可点上方「重试恢复」找回原单', 'warning');
+      showToast(e instanceof Error ? e.message : '撤回失败，请重试', 'warning');
+      loadOrders(target.hallId);
     } finally {
       if (!destroyed) { busy = false; renderTabs(); renderFormLocksAndBanners(); renderOrdersList(); }
     }
