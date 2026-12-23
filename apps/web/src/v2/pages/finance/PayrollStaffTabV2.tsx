@@ -1,23 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Drawer, Input, Message, Select, Switch, Table } from '@arco-design/web-react';
+import { Drawer, Input, Message, Table } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
-import { UiButton, UiCellLink } from '../../ui/index.ts';
+import { UiButton, UiCellLink, UiSelect, UiSwitch, UiStatusTag } from '../../ui/index.ts';
 interface EmployeeRow {
   id?: string; name: string; kind: 'MALL' | 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; current_store_id?: string | null;
   store_name?: string | null; default_pay_account?: string; overflow_pay_account?: string; bank_account_no?: string; bank_name?: string; id_card?: string; phone?: string;
   is_retired?: boolean; default_comm_minor?: number; default_pension_minor?: number; default_medical_minor?: number; default_unemployment_minor?: number;
-  default_extra_social_minor?: number; default_tax_minor?: number; note?: string; has_login_account?: boolean; staff_linked?: boolean;
+  default_extra_social_minor?: number; default_tax_minor?: number; note?: string;
 }
 const KINDS = [ { label: '门店营业员', value: 'MALL' }, { label: '仓库正式', value: 'WAREHOUSE_FULLTIME' }, { label: '仓库计时', value: 'WAREHOUSE_HOURLY' }, ];
 const PAY_ACCOUNTS = [
-  { label: '工行对公 6385', short: '对公6385', value: 'PUBLIC_6385', cls: 'is-pub-nj', pub: true },
-  { label: '工行狄兰对公 5733', short: '对公5733', value: 'PUBLIC_5733', cls: 'is-pub-dl', pub: true },
-  { label: '工行陈春祥 4203', short: '工行4203', value: 'PRIVATE_4203', cls: 'is-pri-main', pub: false },
-  { label: '工行陈春祥 4861', short: '工行4861', value: 'PRIVATE_4861', cls: 'is-pri-main', pub: false },
-  { label: '工行陈松桃 8547', short: '工行8547', value: 'PRIVATE_8547', cls: 'is-pri-other', pub: false },
-  { label: '农行 6877', short: '农行6877', value: 'PRIVATE_6877', cls: 'is-pri-other', pub: false },
-  { label: '其余对私', short: '其余对私', value: 'OTHER_PRIVATE', cls: 'is-pri-other', pub: false },
-];
+  { label: '工行奈爵对公 6385', short: '对公6385', value: 'PUBLIC_6385', tone: 'info', pub: true },
+  { label: '工行狄兰对公 5733', short: '对公5733', value: 'PUBLIC_5733', tone: 'accent', pub: true },
+  { label: '工行陈春祥 4203', short: '工行4203', value: 'PRIVATE_4203', tone: 'success', pub: false },
+  { label: '工行陈春祥 4861', short: '工行4861', value: 'PRIVATE_4861', tone: 'success', pub: false },
+  { label: '工行陈松桃 8547', short: '工行8547', value: 'PRIVATE_8547', tone: 'neutral', pub: false },
+  { label: '农行 6877', short: '农行6877', value: 'PRIVATE_6877', tone: 'neutral', pub: false },
+  { label: '其余对私', short: '其余对私', value: 'OTHER_PRIVATE', tone: 'neutral', pub: false },
+] as const;
 const PRIVATE_ACCOUNTS = PAY_ACCOUNTS.filter(a => !a.pub);
 const PUBLIC_ACCOUNTS = PAY_ACCOUNTS.filter(a => a.pub);
 const publicAccount = (e: EmployeeRow) => PUBLIC_ACCOUNTS.find(a => a.value === e.default_pay_account);
@@ -25,7 +25,7 @@ function privateAccount(e: EmployeeRow) {
   const code = publicAccount(e) ? e.overflow_pay_account : e.default_pay_account || e.overflow_pay_account;
   return PRIVATE_ACCOUNTS.find(a => a.value === code);
 }
-function accountTag(account?: typeof PAY_ACCOUNTS[number]) { return account ? <span className={`payroll-acc-tag ${account.cls}`}>{account.short}</span> : null; }
+function accountTag(account?: typeof PAY_ACCOUNTS[number]) { return account ? <UiStatusTag tone={account.tone} label={account.short} /> : null; }
 
 function copyText(text: string, label = '已复制') {
   const val = text.trim();
@@ -102,26 +102,27 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
     <section className="payroll-staff">
       <div className="payroll-staff-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Select
+          <UiSelect popupMatchWidth={false}
             allowClear placeholder="按归属筛选" {...(storeFilter ? { value: storeFilter } : {})}
             onChange={v => setStoreFilter(v ?? '')}
-            style={{ width: 170 }}
-            options={[{ label: '仓库', value: '__WAREHOUSE__' }, ...stores.map(s => ({ label: s.name, value: s.id }))]}
+            className="payroll-store-filter"
+            choices={[{ label: '仓库', value: '__WAREHOUSE__' }, ...stores.map(s => ({ label: s.name, value: s.id }))]}
           />
-          <Select value={statusFilter} onChange={v => setStatusFilter(v)} style={{ width: 96 }} options={[{ label: '在职', value: 'ACTIVE' }, { label: '已离职', value: 'LEFT' }, { label: '全部', value: 'ALL' }]} />
+          <UiSelect popupMatchWidth={false} value={statusFilter} onChange={v => setStatusFilter(v as typeof statusFilter)} className="payroll-status-filter" choices={[{ label: '在职', value: 'ACTIVE' }, { label: '已离职', value: 'LEFT' }, { label: '全部', value: 'ALL' }]} />
           <Input.Search placeholder="搜索姓名、门店或卡号" value={keyword} onChange={setKeyword} style={{ width: 210 }} />
           <span style={{ fontSize: 12, color: 'var(--nj-color-text-muted)' }}>共 {rows.length} 人</span>
         </div>
-        <UiButton type="secondary" onClick={() => { window.location.hash = '#settings/staff'; }}>去员工与账号管理 ↗</UiButton>
+        <UiButton type="secondary" onClick={() => window.open(`${window.location.origin}${window.location.pathname}#settings/staff`, '_blank', 'noopener,noreferrer')}>去员工与账号管理 ↗</UiButton>
       </div>
+      <div className="payroll-table-scroll">
       <Table
-        size="small" border={{ wrapper: true, cell: true }} pagination={{ pageSize: 30, sizeCanChange: false }} data={rows} rowKey="id"
+        size="small" border={{ wrapper: true, cell: false }} pagination={false} scroll={{ x: 'max-content' }} data={rows} rowKey="id"
         columns={[
           {
             title: '姓名', width: 148,
             render: (_, r) => {
               const e = r as EmployeeRow;
-              return ( <span><strong>{e.name}</strong><span className="payroll-staff-login">{e.has_login_account ? '已开账号' : '仅档案'}</span></span> );
+              return <strong>{e.name}</strong>;
             },
           },
           { title: '当前归属', width: 146, render: (_, r) => { const e = r as EmployeeRow; return e.store_name || (e.kind !== 'MALL' ? '仓库' : ''); } },
@@ -132,20 +133,15 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
             title: '财务表 / 社保', width: 170,
             render: (_, r) => {
               const e = r as EmployeeRow;
-              const isPub = publicAccount(e);
-              if (!isPub) return <span className="payroll-acc-tag is-pri-other">不进财务表</span>;
-              return (
-                <div className="payroll-acc-tags">
-                  <span className={`payroll-acc-tag ${e.is_retired ? 'is-pub-dl' : 'is-pri-main'}`}>{e.is_retired ? '进财务表 · 退休免社保' : '进财务表 · 交社保'}</span>
-                </div>
-              );
+              if (!publicAccount(e)) return <UiStatusTag tone="neutral" label="不进财务表" />;
+              return <UiStatusTag tone={e.is_retired ? 'accent' : 'success'} label={e.is_retired ? '进财务表 · 退休免社保' : '进财务表 · 交社保'} />;
             },
           },
           {
             title: '退休', width: 66, align: 'center' as const,
             render: (_, r) => {
               const e = r as EmployeeRow;
-              return <Switch size="small" checked={Boolean(e.is_retired)} onChange={v => void persist({ ...e, is_retired: v }, false)} />;
+              return <UiSwitch size="small" checked={Boolean(e.is_retired)} onChange={v => void persist({ ...e, is_retired: v }, false)} />;
             },
           },
           { title: '备注', dataIndex: 'note', width: 150, render: v => v ?? '' },
@@ -160,6 +156,7 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
           },
         ]}
       />
+      </div>
       <Drawer
         title={editing ? `银行卡与付款信息 · ${editing.name}` : ''} visible={!!editing}
         onCancel={() => setEditing(null)}
@@ -178,20 +175,20 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
               {editing.kind !== 'MALL' && (
                 <div className="payroll-v2-field">
                   <label className="payroll-v2-label">核算方式</label>
-                  <Select value={editing.kind} options={KINDS.filter(k => k.value !== 'MALL')} onChange={v => patch('kind', v)} />
+                  <UiSelect popupMatchWidth={false} value={editing.kind} choices={KINDS.filter(k => k.value !== 'MALL')} onChange={v => patch('kind', v as EmployeeRow['kind'])} />
                 </div>
               )}
               <div className="payroll-v2-field">
                 <label className="payroll-v2-label">对公账户（选填，填后自动进财务表）</label>
-                <Select allowClear value={publicAcc ?? ''} options={PUBLIC_ACCOUNTS} onChange={v => setAccounts(v, privateAcc)} />
+                <UiSelect popupMatchWidth={false} allowClear value={publicAcc ?? ''} choices={PUBLIC_ACCOUNTS} onChange={v => setAccounts(v, privateAcc)} />
               </div>
               <div className="payroll-v2-field">
                 <label className="payroll-v2-label">对私账户（未走对公或超对公上限时使用）</label>
-                <Select value={privateAcc ?? ''} options={PRIVATE_ACCOUNTS} onChange={v => setAccounts(publicAcc, v)} />
+                <UiSelect popupMatchWidth={false} value={privateAcc ?? ''} choices={PRIVATE_ACCOUNTS} onChange={v => setAccounts(publicAcc, v)} />
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0' }}>
                 <span style={{ fontSize: 12, color: 'var(--nj-color-text-secondary)' }}>退休返聘人员（进财务表但个人社保扣款为 0）</span>
-                <Switch size="small" checked={Boolean(editing.is_retired)} onChange={v => patch('is_retired', v)} />
+                <UiSwitch size="small" checked={Boolean(editing.is_retired)} onChange={v => patch('is_retired', v)} />
               </div>
             </div>
             <div className="payroll-v2-section">

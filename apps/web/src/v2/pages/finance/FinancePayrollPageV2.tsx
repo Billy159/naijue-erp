@@ -333,14 +333,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   };
   return (
     <main className="payroll-page">
-      <UiPageHeader
-        className="fin-v2-header-tabbed" title="工资管理"
-        actions={
-          tab !== 'sheet' ? (
-            <UiButton type="default" onClick={() => void client.download('full', { periodMonth: month }).catch(e => Message.error(String(e)))}>导出原结构 Excel</UiButton>
-          ) : undefined
-        }
-      />
+      <UiPageHeader className="fin-v2-header-tabbed" title="工资管理" />
       <div className="payroll-tab-strip">
         <FinanceTabs activeKey={tab} onChange={setTab} items={[ { key: 'sheet', label: '算工资' }, { key: 'summary', label: '汇总发薪' }, { key: 'staff', label: '发薪配置' }, ]} />
         <div className="payroll-tab-strip-right"><FinanceMonthPickerV2 value={month} onChange={v => { void switchMonth(v); }} /></div>

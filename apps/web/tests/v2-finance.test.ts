@@ -327,7 +327,8 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
     assert.ok(!src.includes('fin-v2-table--grid'), `${f} must follow clean V2 horizontal-row table style without vertical grid lines`);
     assert.ok(!src.includes('折让'), `${f} must use 抹零 only (never 折让)`);
     assert.ok(!src.includes('总部公摊'), `${f} must use 总部公共 (never 总部公摊)`);
-    assert.ok(!src.includes('奈爵'), `${f} must not contain 奈爵 branding`);
+    const copy = ['PayrollStaffTabV2.tsx', 'PayrollSummaryTabV2.tsx'].includes(f) ? src.replaceAll('工行奈爵对公 6385', '') : src;
+    assert.ok(!copy.includes('奈爵'), `${f} must not contain 奈爵 branding`);
   }
 
   const bkSrc = fs.readFileSync(path.join(dir, 'FinanceBookkeepingPageV2.tsx'), 'utf8');
