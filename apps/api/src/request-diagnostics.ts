@@ -78,6 +78,7 @@ const readRoutes = new Set([
   "/payroll/export/full",
   "/payroll/finance-export/preview",
   "/payroll/hall-sales/query",
+  "/payroll/mall-sheet/history",
   "/payroll/mall-sheet/query",
   "/payroll/monthly-summary/query",
   "/payroll/warehouse-sheet/query",

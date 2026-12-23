@@ -139,10 +139,17 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const [forceBlankNewStore, setForceBlankNewStore] = useState(false);
   const [cellRef, setCellRef] = useState('A1');
 
-  // 历史对照抽屉
+  // 历史对照抽屉（多月连续流）
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyMonth, setHistoryMonth] = useState(() => shiftMonth(new Date().toISOString().slice(0, 7), -12));
-  const [historyWorkbook, setHistoryWorkbook] = useState<unknown>(undefined);
+  const [historyMode, setHistoryMode] = useState<'recent' | 'yoy'>('recent');
+  const [historyMonth, setHistoryMonth] = useState(() => shiftMonth(new Date().toISOString().slice(0, 7), -1));
+  const [historyItems, setHistoryItems] = useState<Array<{ periodMonth: string; title: string; workbookJson: unknown; staffCount: number; salesMinor: number; netMinor: number }>>([]);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historySyncScroll, setHistorySyncScroll] = useState(true);
+  const [historyHideEmpty, setHistoryHideEmpty] = useState(true);
+  const historyWrapsRef = useRef<Array<HTMLDivElement | null>>([]);
+  const historySyncingRef = useRef(false);
 
   // 销货单明细抽屉
   const [salesOpen, setSalesOpen] = useState(false);
@@ -436,20 +443,30 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     await resolveQuestionById(resolvingId, resolutionNote);
   };
 
-  const loadHistory = async (targetYm: string) => {
-    setHistoryMonth(targetYm);
-    if (!selectedId || !isMall) return;
-    if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(targetYm)) return;
+  const loadHistory = async (targetYm: string, mode: 'recent' | 'yoy' = historyMode, append = false) => {
+    if (!selectedId || !isMall || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(targetYm)) return;
+    if (!append) { setHistoryMonth(targetYm); setHistoryMode(mode); setHistoryOpen(true); }
+    setHistoryLoading(true);
     try {
-      const r = await client.post<SheetRes>(PAYROLL_ENDPOINTS.mallQuery, { storeId: selectedId, periodMonth: targetYm });
-      const hasSaved = Boolean(r.sheet?.id);
-      const wb = hasSaved ? r.sheet?.workbook_json : undefined;
-      setHistoryWorkbook(wb && typeof wb === 'object' && Object.keys(wb as object).length > 0 ? wb : undefined);
-      setHistoryOpen(true);
+      const r = await client.post<{ items: Array<{ periodMonth: string; title: string; workbookJson: unknown; staffCount: number; salesMinor: number; netMinor: number }>; hasMore: boolean }>(
+        PAYROLL_ENDPOINTS.mallHistory,
+        { storeId: selectedId, beforeMonth: targetYm, limit: 6 },
+      );
+      setHistoryItems(prev => (append ? [...prev, ...(r.items ?? [])] : (r.items ?? [])));
+      setHistoryHasMore(Boolean(r.hasMore));
     } catch (e) {
       Message.error(String(e));
+    } finally {
+      setHistoryLoading(false);
     }
   };
+
+  const syncHistoryScrollX = useCallback((sourceIdx: number, left: number) => {
+    if (!historySyncScroll || historySyncingRef.current) return;
+    historySyncingRef.current = true;
+    historyWrapsRef.current.forEach((el, idx) => { if (el && idx !== sourceIdx) el.scrollLeft = left; });
+    requestAnimationFrame(() => { historySyncingRef.current = false; });
+  }, [historySyncScroll]);
 
   const openSalesDetail = async () => {
     if (!selectedId || !isMall) return;
@@ -645,7 +662,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 <UiButton type="default" onClick={() => setQuestionOpen(true)}>
                   疑问{openQuestionCount > 0 ? ` (${openQuestionCount})` : ''}
                 </UiButton>
-                {isMall && <UiButton type="default" onClick={() => void loadHistory(shiftMonth(month, -1))}>历史对照</UiButton>}
+                {isMall && <UiButton type="default" onClick={() => void loadHistory(shiftMonth(month, -1), 'recent', false)}>历史对照</UiButton>}
                 <Dropdown
                   trigger="click"
                   position="br"
@@ -729,13 +746,56 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
 
       {tab === 'staff' && <PayrollStaffTabV2 client={client} stores={openStores} />}
 
-      <Drawer title={`${currentStore?.name ?? ''} · 历史对照`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null} width="78%" unmountOnExit>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-          <FinanceMonthPickerV2 value={historyMonth} onChange={v => void loadHistory(v)} />
-          <UiButton type="default" onClick={() => void loadHistory(shiftMonth(month, -1))}>上月 ({shiftMonth(month, -1)})</UiButton>
-          <UiButton type="default" onClick={() => void loadHistory(shiftMonth(month, -12))}>去年同月 ({shiftMonth(month, -12)})</UiButton>
+      <Drawer title={`${currentStore?.name ?? ''} · 历史对照（当前：${month}）`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null} width="82%" unmountOnExit>
+        <div className="payroll-hist-bar">
+          <div className="payroll-hist-bar-left">
+            <UiButton type={historyMode === 'recent' ? 'primary' : 'default'} onClick={() => void loadHistory(shiftMonth(month, -1), 'recent', false)}>
+              近期连续（{shiftMonth(month, -1)} 往下）
+            </UiButton>
+            <UiButton type={historyMode === 'yoy' ? 'primary' : 'default'} onClick={() => void loadHistory(shiftMonth(month, -12), 'yoy', false)}>
+              去年同期（{shiftMonth(month, -12)} 往下）
+            </UiButton>
+            <FinanceMonthPickerV2 value={historyMonth} onChange={v => void loadHistory(v, historyMode, false)} />
+          </div>
+          <div className="payroll-hist-bar-right">
+            <label className="payroll-hist-chk"><input type="checkbox" checked={historySyncScroll} onChange={e => setHistorySyncScroll(e.target.checked)} />多表同步横滚</label>
+            <label className="payroll-hist-chk"><input type="checkbox" checked={historyHideEmpty} onChange={e => setHistoryHideEmpty(e.target.checked)} />隐藏空列</label>
+          </div>
         </div>
-        {historyOpen && <PayrollReadOnlyGrid workbookJson={historyWorkbook} />}
+        {historyOpen && (
+          <div className="payroll-hist-list">
+            {historyItems.length === 0 && !historyLoading && <div className="payroll-ro-empty">该起始月份及之前暂无历史工资记录</div>}
+            {historyItems.map((item, idx) => (
+              <div key={item.periodMonth} className="payroll-hist-card">
+                <div className="payroll-hist-card-head">
+                  <div className="payroll-hist-card-title">
+                    <strong>{item.periodMonth.replace('-', '年')}月</strong>
+                    {item.periodMonth === shiftMonth(month, -1) && <Tag size="small" color="arcoblue">上月</Tag>}
+                    {item.periodMonth === shiftMonth(month, -12) && <Tag size="small" color="orangered">去年同月</Tag>}
+                    <span className="payroll-hist-card-meta">{item.staffCount} 人</span>
+                  </div>
+                  <div className="payroll-hist-card-stats">
+                    <span>实际销售 <strong>¥{fmtYuan(item.salesMinor)}</strong></span>
+                    <span>实发合计 <strong className="is-net">¥{fmtYuanInt(item.netMinor)}</strong></span>
+                  </div>
+                </div>
+                <PayrollReadOnlyGrid
+                  workbookJson={item.workbookJson}
+                  hideEmptyCols={historyHideEmpty}
+                  wrapRef={el => { historyWrapsRef.current[idx] = el; }}
+                  onScrollX={left => syncHistoryScrollX(idx, left)}
+                />
+              </div>
+            ))}
+            {historyHasMore && historyItems.length > 0 && (
+              <div className="payroll-hist-more">
+                <UiButton type="default" loading={historyLoading} onClick={() => void loadHistory(shiftMonth(historyItems[historyItems.length - 1]!.periodMonth, -1), historyMode, true)}>
+                  + 继续加载更早 6 个月
+                </UiButton>
+              </div>
+            )}
+          </div>
+        )}
       </Drawer>
 
       <Drawer title={`${salesDetail?.storeName ?? ''} · 销货单明细`} visible={salesOpen} onCancel={() => setSalesOpen(false)} width={640}>

@@ -1,12 +1,13 @@
-import { formatCompactHeader, recalculateMatrix, type CellMatrix } from './payroll-formula.ts';
+import { formatCompactHeader, groupAccentClass, recalculateMatrix, type CellMatrix } from './payroll-formula.ts';
 
 type MergeRange = { startRow: number; endRow: number; startColumn: number; endColumn: number };
 type SheetSnap = { cellData?: CellMatrix; mergeData?: MergeRange[] };
+const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外险|报销|实发|实付|总工时|时薪|计时)/;
 
 const fmtVal = (v: unknown, isNet: boolean): string =>
   v === undefined || v === null || v === '' ? '' : typeof v === 'number' ? (!Number.isFinite(v) ? '' : String(isNet ? Math.ceil(Math.round(v * 100) / 100) : Math.round(v * 100) / 100)) : String(v);
 
-export function PayrollReadOnlyGrid({ workbookJson }: { workbookJson?: unknown }) {
+export function PayrollReadOnlyGrid({ workbookJson, hideEmptyCols = false, wrapRef, onScrollX }: { workbookJson?: unknown; hideEmptyCols?: boolean; wrapRef?: (el: HTMLDivElement | null) => void; onScrollX?: (left: number) => void }) {
   const firstSheet = ((workbookJson ?? {}) as { sheets?: Record<string, SheetSnap> }).sheets ? Object.values(((workbookJson ?? {}) as { sheets?: Record<string, SheetSnap> }).sheets!)[0] : undefined;
   const rawData = firstSheet?.cellData;
   if (!rawData || Object.keys(rawData).length === 0) return <div className="payroll-ro-empty">该月份暂无历史工资记录</div>;
@@ -23,36 +24,61 @@ export function PayrollReadOnlyGrid({ workbookJson }: { workbookJson?: unknown }
     }
   }
   const colCount = maxCol + 1;
+  const r0 = cellData['0'] ?? {}, r1 = cellData['1'] ?? {};
+  const visibleCols: number[] = [];
+  for (let c = 0; c < colCount; c++) {
+    const label = `${String(r0[String(c)]?.v ?? '')} ${String(r1[String(c)]?.v ?? '')}`.trim();
+    let hasData = false;
+    for (const r of rowNums) {
+      if (r < 2) continue;
+      if (String(cellData[String(r)]?.['0']?.v ?? '').trim().startsWith('合计')) continue;
+      const v = cellData[String(r)]?.[String(c)]?.v;
+      if (v !== undefined && v !== null && v !== '' && Number(v) !== 0) { hasData = true; break; }
+    }
+    if (!hideEmptyCols || c === 0 || c === netColIdx || hasData || CORE_RE.test(label)) visibleCols.push(c);
+  }
+  const visSet = new Set(visibleCols);
+  const merges = firstSheet.mergeData ?? [];
   const mergeStart = new Map<string, { rowSpan: number; colSpan: number }>();
   const mergeCovered = new Set<string>();
-  for (const m of firstSheet.mergeData ?? []) {
-    mergeStart.set(`${m.startRow}:${m.startColumn}`, { rowSpan: m.endRow - m.startRow + 1, colSpan: m.endColumn - m.startColumn + 1 });
-    for (let r = m.startRow; r <= m.endRow; r++) for (let c = m.startColumn; c <= m.endColumn; c++) if (r !== m.startRow || c !== m.startColumn) mergeCovered.add(`${r}:${c}`);
+  for (const m of merges) {
+    const colsIn = visibleCols.filter(c => c >= m.startColumn && c <= m.endColumn);
+    if (colsIn.length === 0) continue;
+    const firstC = colsIn[0]!;
+    mergeStart.set(`${m.startRow}:${firstC}`, { rowSpan: m.endRow - m.startRow + 1, colSpan: colsIn.length });
+    for (let r = m.startRow; r <= m.endRow; r++) for (const c of colsIn) if (r !== m.startRow || c !== firstC) mergeCovered.add(`${r}:${c}`);
   }
-  const r0 = cellData['0'] ?? {}, r1 = cellData['1'] ?? {};
-  for (let c = 0; c < colCount; c++) {
+  for (const c of visibleCols) {
     const k0 = `0:${c}`, k1 = `1:${c}`;
     if (!mergeStart.has(k0) && !mergeCovered.has(k0) && !mergeStart.has(k1) && !mergeCovered.has(k1) && String(r0[String(c)]?.v ?? '').trim() && !String(r1[String(c)]?.v ?? '').trim()) {
       mergeStart.set(k0, { rowSpan: 2, colSpan: 1 }); mergeCovered.add(k1);
     }
   }
   return (
-    <div className="payroll-ro-wrap" aria-label="历史工资只读表">
+    <div ref={wrapRef} className="payroll-ro-wrap" aria-label="历史工资只读表" onScroll={onScrollX ? e => onScrollX(e.currentTarget.scrollLeft) : undefined}>
       <table className="payroll-ro-table"><tbody>
         {rowNums.map(r => {
-          const row = cellData[String(r)] ?? {}, isHeader = r <= 1, cells = [];
-          for (let c = 0; c < colCount; c++) {
+          const row = cellData[String(r)] ?? {}, isHeader = r <= 1, isTotal = !isHeader && String(row['0']?.v ?? '').trim().startsWith('合计'), cells = [];
+          for (const c of visibleCols) {
+            if (!visSet.has(c)) continue;
             const key = `${r}:${c}`;
             if (mergeCovered.has(key)) continue;
-            const span = mergeStart.get(key), cell = row[String(c)], bg = cell?.s?.bg?.rgb, bold = cell?.s?.bl === 1;
+            const span = mergeStart.get(key);
+            let cell = row[String(c)];
+            if (r === 0 && (!cell || !cell.v)) {
+              const grp = merges.find(m => m.startRow === 0 && m.endRow === 0 && c >= m.startColumn && c <= m.endColumn);
+              if (grp) cell = row[String(grp.startColumn)] ?? cell;
+            }
+            const bold = cell?.s?.bl === 1 || isTotal, isNet = c === netColIdx;
             const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
-            const text = isHeader ? headerFmt!.short : fmtVal(cell?.v, c === netColIdx);
+            const text = isHeader ? headerFmt!.short : fmtVal(cell?.v, isNet);
             const TagName = isHeader ? 'th' : 'td';
+            const grpAccent = r === 0 ? groupAccentClass(String(cell?.v ?? '')) : '';
             cells.push(
-              <TagName key={c} rowSpan={span?.rowSpan} colSpan={span?.colSpan} title={isHeader && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined} className={`${c === 0 ? 'is-sticky-col' : ''} ${!isHeader && text !== '' && !Number.isNaN(Number(text)) ? 'is-num' : ''}`.trim()} style={{ ...(bg ? { backgroundColor: bg } : {}), ...(bold ? { fontWeight: 600 } : {}) }}>{text}</TagName>,
+              <TagName key={c} rowSpan={span?.rowSpan} colSpan={span?.colSpan} title={isHeader && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined} className={[c === 0 ? 'is-sticky-col' : '', isNet ? 'is-sticky-right is-net-col' : '', grpAccent, !isHeader && text !== '' && !Number.isNaN(Number(text)) ? 'is-num' : ''].filter(Boolean).join(' ')} style={bold ? { fontWeight: 600 } : undefined}>{text}</TagName>,
             );
           }
-          return <tr key={r} className={isHeader ? 'is-header-row' : ''}>{cells}</tr>;
+          return <tr key={r} className={`${isHeader ? 'is-header-row' : ''} ${isTotal ? 'is-total-row' : ''}`.trim()}>{cells}</tr>;
         })}
       </tbody></table>
     </div>
