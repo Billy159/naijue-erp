@@ -574,9 +574,9 @@ test('Item 12b-ii & 12b-iii: Yintai aggregates empty-barcode multi-fit rows and 
       { color: { label: '蓝色' }, rows: [{ warehouse: { id: 'w1', label: '总仓' }, cells: { s: { state: 'known', quantity: '4', skuId: 'sku-b' } }, total: { knownQuantity: '4', unknownCells: 0, completeness: 'complete' } }] },
     ],
   } as unknown as InventoryProduct;
-  const merged = [...yintaiProductRows(product, { systemCode: 'SYS', retailPrice: '399.00', barcodes: new Map() })];
+  const merged = [...yintaiProductRows(product, { retailPrice: '399.00', barcodes: new Map() })];
   assert.equal(merged.length, 1);
-  assert.equal(merged[0]![8], '7');
+  assert.equal(merged[0]![7], '7');
 
   // Empty-barcode rows with distinct color IDs sharing the same display name must NOT merge or cancel out
   const distinctColorSameName = {
@@ -587,9 +587,9 @@ test('Item 12b-ii & 12b-iii: Yintai aggregates empty-barcode multi-fit rows and 
       { color: { id: 'col-2', label: '黑色' }, rows: [{ warehouse: { id: 'w1', label: '总仓' }, cells: { 'sz-170': { state: 'known', quantity: '-5', skuId: 'sku-c2' } }, total: { knownQuantity: '-5', unknownCells: 0, completeness: 'complete' } }] },
     ],
   } as unknown as InventoryProduct;
-  const distinctColorRows = [...yintaiProductRows(distinctColorSameName, { systemCode: 'SYS', retailPrice: '199.00', barcodes: new Map() })];
+  const distinctColorRows = [...yintaiProductRows(distinctColorSameName, { retailPrice: '199.00', barcodes: new Map() })];
   assert.equal(distinctColorRows.length, 2);
-  assert.deepEqual(distinctColorRows.map(r => r[8]), ['5', '-5']);
+  assert.deepEqual(distinctColorRows.map(r => r[7]), ['5', '-5']);
 
   // Offsetting +5 / -5 across different fits must NOT skip fallback barcode lookup when inline metadata is absent
   const prodId = ssid('product', 990);
@@ -615,7 +615,7 @@ test('Item 12b-ii & 12b-iii: Yintai aggregates empty-barcode multi-fit rows and 
     },
   )) fallbackRows.push(row);
   assert.equal(fallbackRows.length, 3);
-  assert.deepEqual(fallbackRows.slice(1).map(r => [r[0], r[8]]), [['BC-FIT-A', '5'], ['BC-FIT-B', '-5']]);
+  assert.deepEqual(fallbackRows.slice(1).map(r => [r[0], r[7]]), [['BC-FIT-A', '5'], ['BC-FIT-B', '-5']]);
 
   const slip: SlipPrintDocument = {
     kind: 'sales', number: 'SA-12-ROWS', status: 'APPROVED',

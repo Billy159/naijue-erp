@@ -3,8 +3,8 @@ import type { InventoryOutputReader, InventoryProduct } from './contracts.ts';
 import type { ProductFullPageReadOnlyReader } from '../products/product-page-contracts.ts';
 import { InventoryOutputBudget } from './output-budget.ts';
 
-export const yintaiInventoryHeader = ['默认条形码','款号','商品名称','系统货号','存货分类','零售价(主)','颜色','尺码','现存量(主)','主计量'] as const;
-type Metadata = { readonly systemCode: string | null; readonly retailPrice: string | null; readonly barcodes: ReadonlyMap<string,string> };
+export const yintaiInventoryHeader = ['默认条形码','款号','商品名称','存货分类','零售价(主)','颜色','尺码','现存量(主)','主计量'] as const;
+type Metadata = { readonly retailPrice: string | null; readonly barcodes: ReadonlyMap<string,string> };
 export function* yintaiProductRows(product: InventoryProduct, details: Metadata): Generator<readonly string[]> {
   type Bucket = { readonly barcode: string; readonly color: string; readonly size: string; sum: bigint; unknown: boolean };
   const buckets = new Map<string, Bucket>();
@@ -33,20 +33,20 @@ export function* yintaiProductRows(product: InventoryProduct, details: Metadata)
   }
   for (const item of buckets.values()) {
     if (item.unknown || item.sum !== 0n) {
-      yield [item.barcode, product.code, product.name, details.systemCode ?? '', product.categoryLabel, details.retailPrice ?? '', item.color, item.size, item.unknown ? '未知' : item.sum.toString(), ''];
+      yield [item.barcode, product.code, product.name, product.categoryLabel, details.retailPrice ?? '', item.color, item.size, item.unknown ? '未知' : item.sum.toString(), ''];
     }
   }
 }
 
 function inlineProductMetadata(product: InventoryProduct): Metadata | null {
-  if (product.systemCode === undefined || product.retailPrice === undefined || !product.colorFits.every(g => {
+  if (product.retailPrice === undefined || !product.colorFits.every(g => {
     if (!g.skus?.every(s => s.mainBarcode !== undefined)) return false;
     const ids = new Set(g.skus.map(s => s.skuId));
     return g.rows.every(r => Object.values(r.cells).every(c => c.skuId === null || ids.has(c.skuId)));
   })) return null;
   const barcodes = new Map<string, string>();
   for (const g of product.colorFits) for (const s of g.skus ?? []) if (s.mainBarcode) barcodes.set(s.skuId, s.mainBarcode);
-  return { systemCode: product.systemCode, retailPrice: product.retailPrice, barcodes };
+  return { retailPrice: product.retailPrice, barcodes };
 }
 export async function readYintaiBarcodeMap(productId: string, read: { readonly signal: AbortSignal; readonly identity: Parameters<InventoryOutputReader['readOutput']>[0]['identity']; readonly routeInstanceId: string }, productReader: ProductFullPageReadOnlyReader): Promise<{ readonly barcodes: ReadonlyMap<string, string>; readonly seen: ReadonlySet<string> }> {
   if (!productReader.barcodes) throw new Error('银泰模板资料读取不可用。');
@@ -74,7 +74,7 @@ async function readFallbackProductMetadata(product: InventoryProduct, read: Para
   if (!basics || basics.productId !== product.id || basics.code !== product.code || basics.name !== product.name) throw new Error('商品资料已变化，请重新查询。');
   const { barcodes, seen } = await readYintaiBarcodeMap(product.id, read, productReader);
   for (const g of product.colorFits) { for (const e of g.skus ?? []) if (!seen.has(e.skuId)) throw new Error('库存与条码规格不一致，请重新查询。'); for (const r of g.rows) for (const c of Object.values(r.cells)) if (c.skuId !== null && !seen.has(c.skuId)) throw new Error('库存与条码规格不一致，请重新查询。'); }
-  return { systemCode: basics.systemCode, retailPrice: basics.retailPrice, barcodes };
+  return { retailPrice: basics.retailPrice, barcodes };
 }
 function hasExportableYintaiSku(product: InventoryProduct): boolean {
   for (const group of product.colorFits) {

@@ -69,15 +69,15 @@ test('buildTransferYintaiRows uses exact Yintai header and merges same SKU acros
     { id: entityId('transferLine', '00000000-0000-4000-8000-000000000203'), transferId: tr2Id, lineNo: 2, isCurrent: true, skuId: skuC40, quantity: '4', snapshot: { productCode: 'C26112', productName: '免烫商务长袖衬衫', colorName: '白色', fitName: '常规', sizeName: '40', barcode: null } },
   ]);
   const meta = new Map<string, YintaiProductMetadata>([
-    [prodY, { code: 'Y26801', name: '轻薄立领羽绒服', systemCode: 'NJ-Y26801', categoryLabel: '羽绒服', retailPrice: '1280.00', barcodes: new Map([[skuYL, '6942610801351']]) }],
-    [prodC, { code: 'C26112', name: '免烫商务长袖衬衫', systemCode: 'NJ-C26112', categoryLabel: '长袖衬衫', retailPrice: '529.00', barcodes: new Map() }],
+    [prodY, { code: 'Y26801', name: '轻薄立领羽绒服', categoryLabel: '羽绒服', retailPrice: '1280.00', barcodes: new Map([[skuYL, '6942610801351']]) }],
+    [prodC, { code: 'C26112', name: '免烫商务长袖衬衫', categoryLabel: '长袖衬衫', retailPrice: '529.00', barcodes: new Map() }],
   ]);
 
   const rows = buildTransferYintaiRows([t1, t2], meta);
   assert.deepEqual(rows[0], yintaiInventoryHeader);
   assert.deepEqual(rows.slice(1), [
-    ['6942610801351', 'Y26801', '轻薄立领羽绒服', 'NJ-Y26801', '羽绒服', '1280.00', '黑色', 'L', '5', ''],
-    ['', 'C26112', '免烫商务长袖衬衫', 'NJ-C26112', '长袖衬衫', '529.00', '白色', '40', '4', ''],
+    ['6942610801351', 'Y26801', '轻薄立领羽绒服', '羽绒服', '1280.00', '黑色', 'L', '5', ''],
+    ['', 'C26112', '免烫商务长袖衬衫', '长袖衬衫', '529.00', '白色', '40', '4', ''],
   ]);
   assert.equal(transferYintaiFilename([t1]), '调拨单银泰模板-AL-2026-12-0132.xlsx');
   assert.match(transferYintaiFilename([t1, t2]), /^调拨单银泰模板-合并2张-\d{8}\.xlsx$/);
@@ -120,7 +120,7 @@ test('createTransferYintaiWorkbook fetches deduplicated product metadata and del
   assert.equal(result.dataRowCount, 1);
   assert.deepEqual(capturedRows, [
     yintaiInventoryHeader,
-    ['6942610801351', 'Y26801', '轻薄立领羽绒服', 'NJ-Y26801', '羽绒服', '1280.00', '黑色', 'L', '3', ''],
+    ['6942610801351', 'Y26801', '轻薄立领羽绒服', '羽绒服', '1280.00', '黑色', 'L', '3', ''],
   ]);
 });
 
@@ -142,12 +142,12 @@ test('buildTransferYintaiRows keeps barcode-less SKUs with different fits separa
     },
   };
   const meta = new Map<string, YintaiProductMetadata>([
-    [prodC, { code: 'C26112', name: '免烫商务长袖衬衫', systemCode: 'NJ-C26112', categoryLabel: '长袖衬衫', retailPrice: '529.00', barcodes: new Map() }],
+    [prodC, { code: 'C26112', name: '免烫商务长袖衬衫', categoryLabel: '长袖衬衫', retailPrice: '529.00', barcodes: new Map() }],
   ]);
   const rows = buildTransferYintaiRows([detail], meta);
   assert.deepEqual(rows.slice(1), [
-    ['', 'C26112', '免烫商务长袖衬衫', 'NJ-C26112', '长袖衬衫', '529.00', '白色', '40', '2', ''],
-    ['', 'C26112', '免烫商务长袖衬衫', 'NJ-C26112', '长袖衬衫', '529.00', '白色', '40', '3', ''],
+    ['', 'C26112', '免烫商务长袖衬衫', '长袖衬衫', '529.00', '白色', '40', '2', ''],
+    ['', 'C26112', '免烫商务长袖衬衫', '长袖衬衫', '529.00', '白色', '40', '3', ''],
   ]);
 });
 
@@ -171,7 +171,7 @@ test('buildTransferYintaiRows does not fall back to disabled snapshot barcode wh
     { id: entityId('transferLine', '00000000-0000-4000-8000-000000000201'), transferId: tr1Id, lineNo: 1, isCurrent: true, skuId: skuYL, quantity: '2', snapshot: { productCode: 'Y26801', productName: '轻薄立领羽绒服', colorName: '黑色', fitName: '常规', sizeName: 'L', barcode: 'DISABLED-OLD-CODE' } },
   ]);
   const meta = new Map<string, YintaiProductMetadata>([
-    [prodY, { code: 'Y26801', name: '轻薄立领羽绒服', systemCode: 'NJ-Y26801', categoryLabel: '羽绒服', retailPrice: '1280.00', barcodes: new Map(), seenSkus: new Set([skuYL]) }],
+    [prodY, { code: 'Y26801', name: '轻薄立领羽绒服', categoryLabel: '羽绒服', retailPrice: '1280.00', barcodes: new Map(), seenSkus: new Set([skuYL]) }],
   ]);
   const rows = buildTransferYintaiRows([t1], meta);
   assert.equal(rows[1]![0], '');
