@@ -15,15 +15,15 @@ test('Yintai template omits zero-stock rows, keeps leading barcode zero, FIT ide
  const p={code:'MS1',name:'衬衫',categoryLabel:'男装',sizes:[{id:'s',label:'170'},{id:'t',label:'175'}],colorFits:[
   {color:{label:'黑色'},rows:[zero,offsetting]},{color:{label:'黑色'},rows:[row('金华',{s:{state:'known',quantity:'2',skuId:'345'}},'2')]},
  ]} as unknown as InventoryProduct;
- const fields={systemCode:'0008',retailPrice:'299.00',barcodes:new Map([['123','0000123'],['234','0000234'],['345','0000345']])};
- assert.deepEqual(yintaiInventoryHeader,['默认条形码','款号','商品名称','系统货号','存货分类','零售价(主)','颜色','尺码','现存量(主)','主计量']);
- assert.deepEqual([...yintaiProductRows(p,fields)].map(r=>[r[0],r[3],r[8]]),[['0000123','0008','5'],['0000234','0008','-5'],['0000345','0008','2']]);
+ const fields={retailPrice:'299.00',barcodes:new Map([['123','0000123'],['234','0000234'],['345','0000345']])};
+ assert.deepEqual(yintaiInventoryHeader,['默认条形码','款号','商品名称','存货分类','零售价(主)','颜色','尺码','现存量(主)','主计量']);
+ assert.deepEqual([...yintaiProductRows(p,fields)].map(r=>[r[0],r[3],r[7]]),[['0000123','男装','5'],['0000234','男装','-5'],['0000345','男装','2']]);
  const netZero={code:'MS2',name:'零库存',categoryLabel:'男装',sizes:[{id:'s',label:'170'},{id:'t',label:'175'}],colorFits:[
   {color:{label:'黑色'},rows:[row('杭州',{s:{state:'known',quantity:'3',skuId:'123'},t:{state:'known',quantity:'0',skuId:'234'}},'3'),row('金华',{s:{state:'known',quantity:'-3',skuId:'123'},t:{state:'known',quantity:'0',skuId:'234'}},'-3')]},
  ]} as unknown as InventoryProduct;
  assert.deepEqual([...yintaiProductRows(netZero,fields)],[]);
  const uncertain={...p,colorFits:[{...p.colorFits[0]!,rows:[zero,offsetting,unknown]}]};
- assert.equal([...yintaiProductRows(uncertain,fields)][0]?.[8],'未知');
+ assert.equal([...yintaiProductRows(uncertain,fields)][0]?.[7],'未知');
 });
 
 test('Yintai streaming export consumes inline metadata in one stream without per-product base/barcode fetches', async () => {
@@ -54,7 +54,7 @@ test('Yintai streaming export consumes inline metadata in one stream without per
   barcodes: { read: async () => { throw new Error('Must not fetch product barcodes'); } },
  })) rows.push(r);
  assert.equal(rows.length, 2);
- assert.deepEqual(rows[1], [barcode512, 'MS1', '衬衫', 'SYS-1', '男装', '299.00', '黑色', '170', '4', '']);
+ assert.deepEqual(rows[1], [barcode512, 'MS1', '衬衫', '男装', '299.00', '黑色', '170', '4', '']);
 });
 
 test('Yintai XLSX keeps text identity and omits unproven quantities', async ()=>{
@@ -63,14 +63,15 @@ test('Yintai XLSX keeps text identity and omits unproven quantities', async ()=>
  const p={code:'MS1',name:'衬衫',categoryLabel:'男装',sizes:[{id:'s',label:'170'},{id:'t',label:'175'}],colorFits:[
   {color:{label:'黑色'},rows:[zero,offsetting,unknown]},{color:{label:'黑色'},rows:[row('金华',{s:{state:'known',quantity:'2',skuId:'345'}},'2')]},
  ]} as unknown as InventoryProduct;
- const fields={systemCode:'0008',retailPrice:null,barcodes:new Map([['123','0000123'],['234','0000234'],['345','0000345']])};
+ const fields={retailPrice:null,barcodes:new Map([['123','0000123'],['234','0000234'],['345','0000345']])};
  const bytes=await createOriginalWorkbook([yintaiInventoryHeader,...yintaiProductRows(p,fields)],'银泰库存');
  const zip=await JSZip.loadAsync(bytes), sheet=await zip.file('xl/worksheets/sheet1.xml').async('string'), sst=await zip.file('xl/sharedStrings.xml').async('string');
  const strings=[...sst.matchAll(/<si><t[^>]*>([\s\S]*?)<\/t><\/si>/g)].map(m=>m[1]!);
  const cellValue=(ref:string)=>{const m=sheet.match(new RegExp(`r="${ref}"[^>]*t="s"><v>(\\d+)</v>`));return m?strings[Number(m[1])]:'';};
+ assert.equal(cellValue('D1'), '存货分类');
  assert.equal(cellValue('A2'), '0000123');
- assert.equal(cellValue('I2'), '未知');
- assert.equal(cellValue('I3'), '-5');
- assert.equal(cellValue('F2'), '');
+ assert.equal(cellValue('H2'), '未知');
+ assert.equal(cellValue('H3'), '-5');
+ assert.equal(cellValue('E2'), '');
  assert.equal(cellValue('A4'), '0000345');
 });
