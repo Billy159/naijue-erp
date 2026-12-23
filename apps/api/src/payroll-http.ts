@@ -22,6 +22,7 @@ export function createPayrollHttpPlugin(options: {
       abortSignal: true,
       statuses: {
         FORBIDDEN: 403,
+        INVALID_INPUT: 400,
         CONFLICT: 409,
         VERSION_CONFLICT: 409,
         PAYROLL_NOT_FOUND: 404,
@@ -40,11 +41,12 @@ export function createPayrollHttpPlugin(options: {
       });
 
     const SHEET_BODY_LIMIT = 5 * 1024 * 1024;
-    post("/payroll/bootstrap", (a, b) => options.store.getBootstrap(a, b.periodMonth));
+    post("/payroll/bootstrap", (a, b) => options.store.getBootstrap(a, b.periodMonth, b.autoLatest === true));
     post("/payroll/mall-sheet/query", (a, b) => options.store.getMallSheet(a, b.storeId, b.periodMonth));
     post("/payroll/mall-sheet/history", (a, b) => options.store.getMallHistory(a, b.storeId, b.beforeMonth, b.limit));
     post("/payroll/mall-sheet/save", (a, b) => options.store.saveMallSheet(a, b.storeId, b.periodMonth, b), SHEET_BODY_LIMIT);
-    post("/payroll/warehouse-sheet/query", (a, b) => options.store.getWarehouseSheet(a, b.employeeId));
+    post("/payroll/warehouse-sheet/query", (a, b) => options.store.getWarehouseSheet(a, b.employeeId, b));
+    post("/payroll/warehouse-sheet/history", (a, b) => options.store.getWarehouseHistory(a, b));
     post("/payroll/warehouse-sheet/save", (a, b) => options.store.saveWarehouseSheet(a, b.employeeId, b), SHEET_BODY_LIMIT);
     post("/payroll/hall-sales/query", (a, b) => options.store.getHallSalesDetail(a, b.storeId, b.periodMonth));
     post("/payroll/store-settings/save", (a, b) => options.store.updateStoreSettings(a, b.storeId, b));
