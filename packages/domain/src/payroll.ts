@@ -121,24 +121,28 @@ export function computePaymentSplits(
 ): PaymentSplit[] {
   const grouped = new Map<string, { amount: number; name: string; stores: Set<string> }>();
   for (const e of entries) {
-    const id = String(e.employeeId ?? e.employee_id ?? e.employeeName ?? e.employee_name_snapshot ?? "");
+    const name = String(e.employeeName ?? e.employee_name_snapshot ?? "").trim();
+    const id = String(e.employeeId ?? e.employee_id ?? "").trim() || name;
     if (!id) continue;
-    const cur = grouped.get(id) ?? {
-      amount: 0,
-      name: String(e.employeeName ?? e.employee_name_snapshot ?? ""),
-      stores: new Set<string>(),
-    };
-    cur.amount += num(e.payableMinor ?? e.netPayMinor ?? e.net_pay_minor);
+    const cur = grouped.get(id) ?? { amount: 0, name, stores: new Set<string>() };
+    const amount = Number(e.payableMinor ?? e.netPayMinor ?? e.net_pay_minor);
+    if (Number.isFinite(amount)) cur.amount += Math.trunc(amount);
     const sn = String(e.storeName ?? e.store_name_snapshot ?? "").trim();
     if (sn) cur.stores.add(sn);
     grouped.set(id, cur);
   }
   const emap = new Map(employees.map(e => [idOf(e), e]));
   const omap = new Map(overrides.map(o => [o.employeeId, o]));
-  const cap = num(config.publicCapMinor ?? 446200);
+  const cap = Math.floor(num(config.publicCapMinor ?? 446200) / 100) * 100;
+  const wholeYuan = (value: unknown) => Math.round(num(value) / 100) * 100;
 
   return [...grouped.entries()].map(([employeeId, g]) => {
+    g.amount = Math.round(g.amount / 100) * 100;
     const emp = emap.get(employeeId);
+    const note = String(emp?.note ?? "").trim(), card = String(emp?.bankAccountNo ?? emp?.bank_account_no ?? "").trim();
+    const bank = String(emp?.bankName ?? emp?.bank_name ?? "").trim();
+    const hasCard = note.replace(/[\s-]/g, "").includes(card.replace(/[\s-]/g, ""));
+    const details = [note, !hasCard && card, !note.includes(bank) && bank].filter(Boolean).join(" ");
     const acct = (emp?.defaultPayAccount ?? emp?.default_pay_account ?? "PRIVATE_4203") as PayrollAccount;
     const overAcct = (emp?.overflowPayAccount ?? emp?.overflow_pay_account ?? "PRIVATE_4203") as PayrollAccount;
     const ov = omap.get(employeeId);
@@ -153,14 +157,14 @@ export function computePaymentSplits(
     };
 
     if (ov && (ov.public6385Minor !== undefined || ov.public5733Minor !== undefined || ov.publicMinor !== undefined)) {
-      p6385 = Math.min(g.amount, num(ov.public6385Minor ?? (acct === "PUBLIC_6385" ? ov.publicMinor : 0)));
-      p5733 = Math.min(g.amount - p6385, num(ov.public5733Minor ?? (acct === "PUBLIC_5733" ? ov.publicMinor : 0)));
+      p6385 = Math.min(Math.max(0, g.amount), wholeYuan(ov.public6385Minor ?? (acct === "PUBLIC_6385" ? ov.publicMinor : 0)));
+      p5733 = Math.min(Math.max(0, g.amount - p6385), wholeYuan(ov.public5733Minor ?? (acct === "PUBLIC_5733" ? ov.publicMinor : 0)));
       addPrivate(acct === "PUBLIC_6385" || acct === "PUBLIC_5733" ? overAcct : acct, Math.max(0, g.amount - p6385 - p5733));
     } else if (acct === "PUBLIC_6385") {
-      p6385 = Math.min(g.amount, cap);
+      p6385 = Math.min(Math.max(0, g.amount), cap);
       addPrivate(overAcct, g.amount - p6385);
     } else if (acct === "PUBLIC_5733") {
-      p5733 = Math.min(g.amount, cap);
+      p5733 = Math.min(Math.max(0, g.amount), cap);
       addPrivate(overAcct, g.amount - p5733);
     } else {
       addPrivate(acct, g.amount);
@@ -188,7 +192,7 @@ export function computePaymentSplits(
       private6877Minor: p6877,
       otherPrivateMinor: other,
       payAccountLabel: parts.join(" / ") || ACCOUNT_LABELS[acct],
-      bankRemark: String(ov?.bankRemark ?? emp?.note ?? ""),
+      bankRemark: ov?.bankRemark?.trim() || details,
       isManualOverride: Boolean(ov),
     };
   });

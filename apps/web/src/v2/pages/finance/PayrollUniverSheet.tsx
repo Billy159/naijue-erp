@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@arco-design/web-react';
 import { UiButton } from '../../ui/index.ts';
-import { colIndexToLetter, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, payrollSnapshot, parseCellRef, recalculateMatrix, shiftFormulaCol, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type SheetCell } from './payroll-formula.ts';
+import { colIndexToLetter, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, gridSpans, timeBand, gridColumns, fmtVal as formatDisplayVal, payrollSnapshot, parseCellRef, recalculateMatrix, shiftFormulaCol, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type SheetCell } from './payroll-formula.ts';
 
 export interface PayrollEntry { employeeNameSnapshot: string; workDays: number | null; actualSalesMinor: number; netPayMinor: number; [key: string]: unknown; }
 export interface PayrollUniverSheetHandle { getSnapshotAndEntries(): { workbook: Record<string, unknown>; entries: PayrollEntry[] }; focusCell(cellRef: string): void; }
@@ -107,15 +107,6 @@ function parseInputCell(raw: string, prevStyle?: SheetCell['s']): SheetCell | nu
   return { v: raw, ...(prevStyle ? { s: prevStyle } : {}) };
 }
 
-function formatDisplayVal(v: unknown, isNetCol: boolean): string {
-  if (v === undefined || v === null || v === '') return '';
-  if (typeof v === 'number') {
-    if (!Number.isFinite(v)) return '';
-    return isNetCol ? String(Math.ceil(Math.round(v * 100) / 100)) : String(Math.round(v * 100) / 100);
-  }
-  return String(v);
-}
-
 function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse') {
   const base =
     workbookJson && typeof workbookJson === 'object' && Object.keys(workbookJson as object).length > 0
@@ -169,17 +160,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const formulaInputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
-      setMatrix(parsed.matrix);
-      setMerges(parsed.merges);
-      setUndoStack([]);
-      setRedoStack([]);
+      setMatrix(parsed.matrix); setMerges(parsed.merges); setUndoStack([]); setRedoStack([]);
       setAnchor({ r: 2, c: 0 });
       setFocus({ r: 2, c: 0 });
-      setEditing(false);
-      setDraft('');
-      setQPop(null);
-      setHoverS(null);
-      setCtxMenu(null);
+      setEditing(false); setDraft(''); setQPop(null); setHoverS(null); setCtxMenu(null);
     }, [parsed]);
 
     const selectedRefCb = useRef(onCellSelected);
@@ -188,115 +172,21 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       selectedRefCb.current?.(toCellRef(anchor.r, anchor.c));
     }, [anchor]);
 
-    const { bodyRows, totalRowIdx, rowCount, colCount, netColIdx, seniorityColIdx } = useMemo(() => {
-      const rNums = Object.keys(matrix).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
-      let maxC = 10;
-      let netC = -1;
-      let senC = -1;
-      let foundTotal = -1;
-      for (const rk of Object.keys(matrix)) {
-        const row = matrix[rk];
-        if (!row) continue;
-        const rn = Number(rk);
-        if (rn >= 2) {
-          const name = String(row['0']?.v ?? '').trim();
-          if ((name === '合计' || name.startsWith('合计')) && foundTotal < 0) foundTotal = rn;
-        }
-        for (const ck of Object.keys(row)) {
-          const ci = Number(ck);
-          if (Number.isFinite(ci) && ci > maxC) maxC = ci;
-          if (rk === '0' || rk === '1') {
-            const lbl = String(row[ck]?.v ?? '');
-            if (lbl.includes('实发') || lbl.includes('实付')) netC = ci;
-            if (lbl.includes('工龄')) senC = ci;
-          }
-        }
-      }
-      // 只展示表头 + 员工行（有合计行时停在合计行前，不再在底部堆砌空行）
-      const lastDataR = foundTotal >= 0
-        ? foundTotal - 1
-        : Math.max(rNums.length > 0 ? Math.max(...rNums) : 2, 4);
-      const rowsList: number[] = [];
-      for (let r = 0; r <= Math.max(lastDataR, 2); r++) {
-        if (r !== foundTotal) rowsList.push(r);
-      }
-      const totalRows = Math.max(lastDataR + 1, foundTotal + 1, 3);
-      return { bodyRows: rowsList, totalRowIdx: foundTotal, rowCount: totalRows, colCount: maxC + 1, netColIdx: netC, seniorityColIdx: senC };
-    }, [matrix]);
-
-    // 默认折叠当月全空的可选列，点「展开全列」随时一键展开；底层公式和导出完全保留
-    const { visibleCols, hiddenColCount } = useMemo(() => {
-      const r0 = matrix['0'] ?? {};
-      const r1 = matrix['1'] ?? {};
-      const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外|报销|实发|实付|总工时|时薪|计时)/;
-      const validCols: number[] = [];
-      for (let c = 0; c < colCount; c++) {
-        const hasHdr = Boolean(String(r0[String(c)]?.v ?? '').trim() || String(r1[String(c)]?.v ?? '').trim());
-        let hasData = false;
-        for (const r of bodyRows) {
-          if (r < 2) continue;
-          const v = matrix[String(r)]?.[String(c)]?.v;
-          if (v !== undefined && v !== null && v !== '' && Number(v) !== 0) { hasData = true; break; }
-        }
-        if (c === 0 || c === netColIdx || hasHdr || hasData) validCols.push(c);
-      }
-      if (!hideEmptyCols || validCols.length <= 10) { return { visibleCols: validCols, hiddenColCount: 0 }; }
-      const kept: number[] = [];
-      for (const c of validCols) {
-        const label = `${String(r0[String(c)]?.v ?? '')} ${String(r1[String(c)]?.v ?? '')}`.trim();
-        let hasData = false;
-        for (const r of bodyRows) {
-          if (r < 2) continue;
-          const v = matrix[String(r)]?.[String(c)]?.v;
-          if (v !== undefined && v !== null && v !== '' && Number(v) !== 0) { hasData = true; break; }
-        }
-        const hasSenDue = c === seniorityColIdx && seniorityHints.some(h => h.suggestedAmount !== null);
-        if (c === 0 || c === netColIdx || hasData || hasSenDue || CORE_RE.test(label)) kept.push(c);
-      }
-      return { visibleCols: kept, hiddenColCount: validCols.length - kept.length };
-    }, [colCount, hideEmptyCols, matrix, bodyRows, netColIdx, seniorityColIdx, seniorityHints]);
-
+    const { bodyRows, totalRowIdx, rowCount, colCount, netColIdx, seniorityColIdx, visibleCols, hiddenColCount } = useMemo(() => {
+      const indices = Object.keys(matrix).map(Number).filter(Number.isFinite).sort((a,b)=>a-b);
+      const totalRowIdx = indices.find(r=>{
+        const name = String(matrix[r]?.[0]?.v ?? '').trim();
+        return r>=2 && (parsed.timesheet ? name==='合计' && r===indices.at(-1) : name.startsWith('合计'));
+      }) ?? -1;
+      const rowCount = totalRowIdx>=0 ? totalRowIdx+1 : Math.max((indices.at(-1) ?? 0)+1,5);
+      const bodyRows = Array.from({length: rowCount},(_,r)=>r).filter(r=>r!==totalRowIdx);
+      const cols = gridColumns(matrix,bodyRows,parsed.timesheet,hideEmptyCols,false,seniorityHints.some(h=>h.suggestedAmount!==null));
+      return { bodyRows,totalRowIdx,rowCount,...cols };
+    }, [matrix,parsed.timesheet,hideEmptyCols,seniorityHints]);
     const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
 
-    const { mergeStart, mergeCovered, groupStarts } = useMemo(() => {
-      const start = new Map<string, { rowSpan: number; colSpan: number }>();
-      const covered = new Set<string>();
-      const gStarts = new Set<number>();
-      for (const m of merges) {
-        if (m.startRow === 0 && m.endRow === 0) {
-          const visInGroup = visibleCols.filter(c => c >= m.startColumn && c <= m.endColumn);
-          if (visInGroup.length === 0) continue;
-          const firstC = visInGroup[0]!;
-          gStarts.add(firstC);
-          start.set(`0:${firstC}`, { rowSpan: 1, colSpan: visInGroup.length });
-          for (let i = 1; i < visInGroup.length; i++) covered.add(`0:${visInGroup[i]!}`);
-          continue;
-        }
-        start.set(`${m.startRow}:${m.startColumn}`, {
-          rowSpan: m.endRow - m.startRow + 1,
-          colSpan: m.endColumn - m.startColumn + 1,
-        });
-        for (let r = m.startRow; r <= m.endRow; r++) {
-          for (let c = m.startColumn; c <= m.endColumn; c++) {
-            if (r !== m.startRow || c !== m.startColumn) covered.add(`${r}:${c}`);
-          }
-        }
-      }
-      const r0 = matrix['0'] ?? {};
-      const r1 = matrix['1'] ?? {};
-      for (const c of visibleCols) {
-        const k0 = `0:${c}`;
-        const k1 = `1:${c}`;
-        if (start.has(k0) || covered.has(k0) || start.has(k1) || covered.has(k1)) continue;
-        const v0 = String(r0[String(c)]?.v ?? '').trim();
-        const v1 = String(r1[String(c)]?.v ?? '').trim();
-        if (v0 && !v1) {
-          start.set(k0, { rowSpan: 2, colSpan: 1 });
-          covered.add(k1);
-        }
-      }
-      return { mergeStart: start, mergeCovered: covered, groupStarts: gStarts };
-    }, [merges, matrix, visibleCols]);
+    const { mergeStart, mergeCovered, groupStarts, hasSubHeader } = useMemo(
+      () => gridSpans(matrix,visibleCols,merges,parsed.timesheet), [merges,matrix,visibleCols,parsed.timesheet]);
 
     const openQuestionByRef = useMemo(() => {
       const map = new Map<string, SheetQuestionItem>();
@@ -416,19 +306,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     useImperativeHandle(ref, () => ({
       getSnapshotAndEntries() {
         const finalMatrix = recalculateMatrix(matrix);
-        const workbook: Record<string, unknown> = {
-          ...parsed.base,
-          sheets: {
-            ...(parsed.base.sheets as Record<string, unknown>),
-            [parsed.sheetKey]: {
-              ...parsed.sheet,
-              rowCount,
-              columnCount: colCount,
-              cellData: finalMatrix,
-              mergeData: merges,
-            },
-          },
-        };
+        const sheet = { ...parsed.sheet, rowCount, columnCount: colCount, cellData: finalMatrix, mergeData: merges };
+        const workbook = { ...parsed.base, sheets: { ...(parsed.base.sheets as Record<string, unknown>), [parsed.sheetKey]: sheet } };
         return { workbook, entries: extractEntriesFromMatrix(finalMatrix, kind) };
       },
       focusCell(cellRefStr: string) {
@@ -1006,7 +885,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       const isHeader = r <= 1;
       const empName = !isHeader ? String(row['0']?.v ?? '').trim() : '';
       const activeMonth = !!highlightMonth && !isHeader && empName === highlightMonth;
-      const isTotalRow = r === totalRowIdx || (!isHeader && (empName === '合计' || empName.startsWith('合计')));
+      const isTotalRow = r === totalRowIdx || (!parsed.timesheet && empName.startsWith('合计'));
       const isAnomalousRow = !isHeader && empName !== '' && anomalyNames.has(empName);
       const cells = [];
       for (const c of visibleCols) {
@@ -1029,13 +908,13 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const isSeniorityDue = Boolean(sHint?.suggestedAmount != null && (Number(cell?.v) || 0) < sHint.suggestedAmount);
         const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
         const displayText = isHeader
-          ? headerFmt!.short
+          ? parsed.timesheet ? headerFmt!.full : headerFmt!.short
           : formatDisplayVal(cell?.v, isNet && kind === 'mall');
         const numVal = typeof cell?.v === 'number' ? cell.v : Number.NaN;
         const isNeg = !isHeader && Number.isFinite(numVal) && numVal < 0;
         const isFormula = !isHeader && Boolean(cell?.f);
         const TagName = isHeader ? 'th' : 'td';
-        const grpAccent = r === 0 ? groupAccentClass(String(top?.v ?? '').trim() || String(matrix['1']?.[String(c)]?.v ?? '')) : '';
+        const grpAccent = !parsed.timesheet && r === 0 ? groupAccentClass(String(top?.v ?? '').trim() || String(matrix['1']?.[String(c)]?.v ?? '')) : '';
         const isGrpSep = groupStarts.has(c) && c > 0;
         const cellTitle = isHeader
           ? (headerFmt!.full && headerFmt!.full !== headerFmt!.short ? `${headerFmt!.full}（右键可插入/重命名/删除列）` : '右键可插入/重命名/删除列')
@@ -1070,7 +949,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           <TagName
             key={c}
             data-cell-ref={refStr}
-            rowSpan={span?.rowSpan}
+            rowSpan={!hasSubHeader && !r ? 1 : span?.rowSpan}
             colSpan={span?.colSpan}
             title={isCellEditing ? undefined : cellTitle}
             onMouseDown={e => {
@@ -1131,7 +1010,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             className={[
               c === 0 ? 'is-sticky-left' : '',
               isNet ? 'is-sticky-right is-net-col' : '',
-              grpAccent,
+              grpAccent, parsed.timesheet && displayText === '0' ? 'time-zero' : '',
               isGrpSep ? 'is-grp-sep' : '',
               !isHeader && (typeof cell?.v === 'number' || isFormula) ? 'is-num' : '',
               isFormula ? 'is-formula' : '',
@@ -1250,7 +1129,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             dragRowRef.current = null;
             setDragOverRow(null);
           }}
-          className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''} ${activeMonth ? 'is-active-month-row' : ''} ${dragOverRow === r ? 'is-drag-over' : ''}`.trim()}
+          className={`${parsed.timesheet ? timeBand(row,r) : ''} ${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''} ${activeMonth ? 'is-active-month-row' : ''} ${dragOverRow === r ? 'is-drag-over' : ''}`.trim()}
         >
           <th
             draggable={canDragRow}
@@ -1373,7 +1252,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           onClick={() => { if (ctxMenu) setCtxMenu(null); }}
           aria-label="工资电子表格"
         >
-          <table className="payroll-grid-table" data-timesheet={parsed.timesheet || undefined}>
+          <table className="payroll-grid-table" data-warehouse={kind === 'warehouse' || undefined} data-single={!hasSubHeader || undefined} data-timesheet={parsed.timesheet || undefined}>
             <thead className="payroll-grid-thead">
               <tr className="is-col-letters">
                 <th className="payroll-row-num is-corner" />
@@ -1398,7 +1277,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                   </th>
                 ))}
               </tr>
-              {bodyRows.filter(r => r <= 1).map(r => renderGridRow(r))}
+              {renderGridRow(0)}{hasSubHeader && renderGridRow(1)}
             </thead>
             <tbody>{bodyRows.filter(r => r > 1).map(r => renderGridRow(r))}</tbody>
             {totalRowIdx >= 0 && (

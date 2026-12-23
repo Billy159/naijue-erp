@@ -491,8 +491,13 @@ test("warehouse time blocks count the last day once across leap, short and full 
 test("warehouse annual sheets leave future pay blank and round only filled months", () => {
   for (const hourly of [true,false]) {
     const sheet = annualBook('2026',hourly).sheets.payroll, net = hourly ? 7 : 15;
-    assert.equal(sheet.columnCount,net+2);
+    assert.equal(sheet.columnCount,hourly ? 8 : net+2);
     const cells = sheet.cellData;
+    if (hourly) {
+      assert.deepEqual(Object.values(cells[0]!).map(c=>c.v), ['月份','考勤','','计时','','','调整','实付工资']);
+      assert.deepEqual(Object.values(cells[1]!).map(c=>c.v), ['','出勤天数','月休','工时','时薪','计时金额','应补/扣','']);
+      assert.ok(Object.values(cells).every(row => Object.keys(row).length === 8));
+    }
     assert.equal(cells[0]?.[net]?.v,'实付工资');
     assert.equal(cells[1]?.[net]?.v,'');
     assert.ok(sheet.mergeData.every(m => m.startColumn > 0));
@@ -505,4 +510,32 @@ test("warehouse annual sheets leave future pay blank and round only filled month
     assert.equal(result[12]?.[net]?.v,hourly ? 79 : 19);
     assert.equal(result[14]?.[net]?.v,result[12]?.[net]?.v);
   }
+});
+
+import { gridColumns, gridSpans, payrollSnapshot, timeBand } from '../src/v2/pages/finance/payroll-formula.ts';
+import { warehouseBook } from '../../../packages/domain/src/warehouse-payroll.ts';
+
+test('both warehouse grids collapse blank headers and trim only trailing timesheet columns', () => {
+  const fixed = fixedBook(new Map()).sheets.payroll;
+  assert.equal(gridSpans(fixed.cellData,[0,1,2,3],fixed.mergeData,false).hasSubHeader,false);
+  assert.equal(fixed.cellData[10]?.[1]?.f,'=SUM(B3:B10)');
+  const rows = [['旧表'],['上班时间','',1,'','小计'],['上午','上班','9:00'],['','下班'],['','小计',0],['合计上班时间'],['原图备注','','','','',0]];
+  const sheet = warehouseBook('计时出勤表',rows.map(row=>row.concat(Array(22-row.length).fill('')))).sheets.payroll;
+  const {matrix,timesheet}=payrollSnapshot(sheet.cellData);
+  assert.equal(timesheet,true);
+  assert.deepEqual(rows.map((_,r)=>timeBand(matrix[r]!,r)),['time-title','time-date','time-punch','time-punch','time-sub','time-total','time-note']);
+  for (const history of [true,false]) {
+    const {visibleCols}=gridColumns(matrix,rows.map((_,r)=>r),timesheet,true,history);
+    assert.deepEqual(visibleCols,[0,1,2,3,4,5]);
+    const spans=gridSpans(matrix,visibleCols,sheet.mergeData,timesheet);
+    assert.equal(spans.hasSubHeader,true);
+    assert.equal(spans.mergeStart.get('0:0')?.colSpan,6);
+  }
+});
+
+test('hourly history keeps original net and excludes the source remark from all rows',()=>{
+  const row = ['2026-01',20,2,...Array(8).fill(''),12,20,240,'',-10,'',5,235,'原备注'];
+  const sheet = annualBook('2026',true,[row],1).sheets.payroll;
+  assert.deepEqual(Object.values(sheet.cellData[2]!).map(c=>c.v),['2026-01',20,2,12,20,240,-5,235]);
+  assert.equal(recalculateMatrix(sheet.cellData)[3]?.[7]?.v,235);
 });

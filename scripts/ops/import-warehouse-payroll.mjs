@@ -13,7 +13,7 @@ const person = n => n === '花花' ? '汪文花' : n;
 const people = sheets.filter(s => !s.name.includes('计时') && (WAREHOUSE_ACTIVE.includes(person(s.name)) || requested.includes(s.name) || (s.state === 'hidden' && s.name !== '打印模板')));
 const names = [...fixed,...people.map(s => person(s.name))];
 const group = (map,key) => { if (!map.has(key)) map.set(key,[]); return map.get(key); };
-const cells = row => Array.from({length:Math.max(...row.keys(),22)},(_,i) => row.get(i+1)?.val?.trim() ?? '');
+const cells = (row,min=22) => Array.from({length:Math.max(...row.keys(),min)},(_,i) => row.get(i+1)?.val?.trim() ?? '');
 const minor = v => { assert(v !== '' && Number.isFinite(+v),'无效工资金额'); return Math.round(Number(v)*100); };
 const sum = a => a.reduce((n,v) => n+v,0);
 const ym = (y,m) => y+'-'+String(m).padStart(2,'0');
@@ -82,7 +82,7 @@ for (const sheet of sheets.filter(s=>s.name.endsWith('计时'))) {
   assert(names.includes(name),'未匹配计时人员 '+name);
   let grid;
   for (const [,row] of sheet.rows) {
-    const a = cells(row), month = parseMonthFromTitle(a[0].replace(/年\s*元/,'年1'));
+    const a = cells(row,2), month = parseMonthFromTitle(a[0].replace(/年\s*元/,'年1'));
     if (month) grid = group(clocks,month+name);
     if (!grid) continue;
     // 保留同月多段以及备注、夜班和小计列。Excel 时间以日为单位。
@@ -94,7 +94,11 @@ for (const sheet of sheets.filter(s=>s.name.endsWith('计时'))) {
     }));
   }
 }
-for (const [key,grid] of clocks) plans.push({type:'WAREHOUSE_TIMESHEET',period:key.slice(0,7),name:key.slice(7),book:warehouseBook('仓库计时出勤表',grid),entries:[]});
+for (const [key,grid] of clocks) {
+  const width = Math.max(...grid.map(row=>row.findLastIndex(v=>v!=='')+1));
+  const rows = grid.map(row=>Array.from({length:width},(_,i)=>row[i] ?? ''));
+  plans.push({type:'WAREHOUSE_TIMESHEET',period:key.slice(0,7),name:key.slice(7),book:warehouseBook('仓库计时出勤表',rows),entries:[]});
+}
 const entries = plans.flatMap(p=>p.entries), october = entries.filter(e=>e.month===cutoff);
 for (const {book,type,entries:items} of plans) {
   const grid = book.sheets.payroll.cellData, isFixed = type==='WAREHOUSE_FIXED';

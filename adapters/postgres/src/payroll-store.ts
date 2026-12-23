@@ -590,8 +590,11 @@ export class PostgresPayrollStore implements PayrollStorePort {
 
   async #computeMonthSplits(q: PgQuery, periodMonth: string) {
     const config = await this.#getConfig(q);
-    const entries = (await q(`SELECT * FROM naijue_erp.payroll_entry
-         WHERE period_month = $1
+    const entries = (await q(`SELECT en.employee_name_snapshot, en.store_name_snapshot, en.net_pay_minor,
+           COALESCE(en.employee_id, mall.id) AS employee_id FROM naijue_erp.payroll_entry en
+         LEFT JOIN naijue_erp.payroll_employee mall ON en.employee_id IS NULL AND en.store_id IS NOT NULL
+           AND mall.kind='MALL' AND mall.name=btrim(en.employee_name_snapshot)
+         WHERE en.period_month = $1
            AND net_pay_minor <> 0
            AND employee_name_snapshot !~ '^(底薪|养老社保|社保|销售奖励|福利费|加班工资|其他工资|垫付费用|其他奖励|活动/裤边|合计|小计|备注|说明|招聘)'
          ORDER BY store_name_snapshot, row_order`, [periodMonth])).rows;
@@ -612,19 +615,8 @@ export class PostgresPayrollStore implements PayrollStorePort {
   getMonthlySummary(actor: ActorContext, periodMonth: string) {
     return this.#run(actor, async q => {
       const { config, splits } = await this.#computeMonthSplits(q, periodMonth);
-      const totals = splits.reduce(
-        (acc, s) => ({
-          payableMinor: acc.payableMinor + s.payableMinor,
-          public6385Minor: acc.public6385Minor + s.public6385Minor,
-          public5733Minor: acc.public5733Minor + s.public5733Minor,
-          private4203Minor: acc.private4203Minor + s.private4203Minor,
-          private4861Minor: acc.private4861Minor + s.private4861Minor,
-          private8547Minor: acc.private8547Minor + s.private8547Minor,
-          private6877Minor: acc.private6877Minor + s.private6877Minor,
-          otherPrivateMinor: acc.otherPrivateMinor + s.otherPrivateMinor,
-        }),
-        { payableMinor: 0, public6385Minor: 0, public5733Minor: 0, private4203Minor: 0, private4861Minor: 0, private8547Minor: 0, private6877Minor: 0, otherPrivateMinor: 0 },
-      );
+      const totals = { payableMinor: 0, public6385Minor: 0, public5733Minor: 0, private4203Minor: 0, private4861Minor: 0, private8547Minor: 0, private6877Minor: 0, otherPrivateMinor: 0 };
+      for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] = splits.reduce((sum, row) => sum + row[key], 0);
       const mallProg = (await q(`SELECT COUNT(*)::int AS total_open,
                   COUNT(*) FILTER (WHERE COALESCE(ps.verified_months ? $1, false))::int AS verified_open
            FROM naijue_erp.payroll_store_profile p
@@ -659,13 +651,13 @@ export class PostgresPayrollStore implements PayrollStorePort {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(empId)) {
         throw new DomainError("INVALID_INPUT", "该员工尚未在员工管理建档，请先建档后再单独调整对公金额");
       }
-      const emp = (await q(`SELECT name, note FROM naijue_erp.payroll_employee WHERE id = $1::uuid`, [empId])).rows[0];
-      const remark = input.bankRemark !== undefined ? String(input.bankRemark ?? "") : String(emp?.note ?? "");
+      const emp = (await q(`SELECT name FROM naijue_erp.payroll_employee WHERE id = $1::uuid`, [empId])).rows[0];
+      const remark = input.bankRemark === undefined ? null : String(input.bankRemark ?? "");
       await q(`INSERT INTO naijue_erp.payroll_payment_split
          (id, period_month, employee_id, employee_name_snapshot, public_6385_minor, public_5733_minor, bank_remark, is_manual_override, is_legacy_summary, updated_by_account_id)
-         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, true, false, $8::uuid)
+         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, COALESCE($7::text,''), true, false, $8::uuid)
          ON CONFLICT (period_month, employee_id) WHERE is_legacy_summary = false AND employee_id IS NOT NULL
-         DO UPDATE SET public_6385_minor = EXCLUDED.public_6385_minor, public_5733_minor = EXCLUDED.public_5733_minor, bank_remark = EXCLUDED.bank_remark, is_manual_override = true, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`, [randomUUID(), periodMonth, empId, String(emp?.name ?? input.employeeName ?? ""), toIntMinor(input.public6385Minor), toIntMinor(input.public5733Minor), remark, accountId]);
+         DO UPDATE SET public_6385_minor = EXCLUDED.public_6385_minor, public_5733_minor = EXCLUDED.public_5733_minor, bank_remark = COALESCE($7::text, payroll_payment_split.bank_remark), is_manual_override = true, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`, [randomUUID(), periodMonth, empId, String(emp?.name ?? input.employeeName ?? ""), toIntMinor(input.public6385Minor), toIntMinor(input.public5733Minor), remark, accountId]);
       return { ok: true };
     });
   }

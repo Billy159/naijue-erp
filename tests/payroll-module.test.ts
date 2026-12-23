@@ -20,3 +20,30 @@ test("seniority rule parsing and 12-month bump detection", () => {
   assert.equal(hints[0]?.suggestedAmount, 240);
   assert.equal(hints[1]?.suggestedAmount, null);
 });
+
+test("monthly transfers sum signed entries once per employee before rounding and capping", () => {
+  const rows = [446221, 121, -79].map((net_pay_minor,i)=>({
+    employee_id:'a', employee_name_snapshot:'甲', store_name_snapshot:i===2?'乙店':'甲店', net_pay_minor
+  }));
+  const staff = [{ id:'a', name:'甲', default_pay_account:'PUBLIC_6385' as const, bank_account_no:'123456', bank_name:'测试银行', note:'卡 123 456' }];
+  const out = computePaymentSplits([...rows,{...rows[0]!,employee_id:'b'}],staff,{},[{employeeId:'a',bankRemark:' '}]);
+  assert.equal(out.length,2);
+  const first = out[0]!;
+  assert.equal(first.storeNamesSummary,'甲店 / 乙店');
+  assert.equal(first.payableMinor,446300);
+  assert.equal(first.public6385Minor,446200);
+  assert.equal(first.private4203Minor,100);
+  assert.equal(first.bankRemark,'卡 123 456 测试银行');
+  assert.equal(out[1]?.payableMinor,446200);
+  assert.equal(computePaymentSplits(rows,[{...staff[0]!,note:'本人'}])[0]?.bankRemark,'本人 123456 测试银行');
+  assert.equal(computePaymentSplits(rows,staff,{},[{employeeId:'a',bankRemark:'手工'}])[0]?.bankRemark,'手工');
+});
+
+test('whole yuan splits respect fractional caps and do not leave cents on overflow',()=>{
+  const staff=[{id:'e',defaultPayAccount:'PUBLIC_6385' as const,overflowPayAccount:'PRIVATE_8547' as const}];
+  const rows=[{employeeId:'e',payableMinor:50063}];
+  const capped=computePaymentSplits(rows,staff,{publicCapMinor:40099})[0]!;
+  assert.deepEqual([capped.payableMinor,capped.public6385Minor,capped.private8547Minor],[50100,40000,10100]);
+  const manual=computePaymentSplits(rows,staff,{},[{employeeId:'e',public6385Minor:40063}])[0]!;
+  assert.deepEqual([manual.public6385Minor,manual.private8547Minor],[40100,10000]);
+});

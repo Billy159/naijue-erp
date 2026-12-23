@@ -462,7 +462,7 @@ export function formatCompactHeader(raw: string): { short: string; full: string 
 // 已保存的旧仓库模板缺少合并信息，只兼容已知表头和原始合计公式。
 export function payrollSnapshot(data: CellMatrix) {
   const top = data['0'] ?? {}, title = String(top['0']?.v ?? '');
-  const timesheet = /计时出勤表|考勤表/.test(title);
+  const timesheet = /计时出勤|考勤表|时间用十进制小时/.test(title) || Object.values(data).some(row => /上班时间|上午|每日合计工时/.test(String(row[0]?.v ?? '')));
   const header = title === '考勤' && data['1']?.['0']?.v === '月份'
     ? Array.from({ length: Object.keys(top).length }, (_, i) => String(top[i]?.v ?? '')) : [];
   const total = data['10']?.['2'];
@@ -471,6 +471,69 @@ export function payrollSnapshot(data: CellMatrix) {
   return { matrix: recalculateMatrix(data), timesheet, fallback: warehouseHeaderMerges(header, timesheet && !top['1']?.v) };
 }
 
+const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外|报销|实发|实付|总工时|时薪|计时)/;
+
+export const fmtVal = (v: unknown, isNet: boolean): string =>
+  v === undefined || v === null || v === '' ? '' : typeof v === 'number' ? (!Number.isFinite(v) ? '' : String(isNet ? Math.ceil(Math.round(v * 100) / 100) : Math.round(v * 100) / 100)) : String(v);
+
+export function gridColumns(matrix: CellMatrix, rows: number[], timesheet: boolean, hide: boolean, history: boolean, due = false) {
+  const top = matrix[0] ?? {}, sub = matrix[1] ?? {}, all: number[] = [], kept: number[] = [];
+  let netColIdx = -1, seniorityColIdx = -1;
+  const colCount = timesheet ? timesheetWidth(matrix) : 1 + Math.max(0,...Object.values(matrix).map(row=>Math.max(0,...Object.keys(row).map(Number))));
+  const legacyHourly = colCount === 9 && top[7]?.v === '实付工资' && top[8]?.v === '备注' && sub[5]?.v === '计时金额';
+  for (let c=0;c<colCount;c++) {
+    if (legacyHourly && c===8) continue;
+    const label = [top[c]?.v,sub[c]?.v].join(' ').trim();
+    if (/实发|实付/.test(label)) netColIdx = c;
+    if (label.includes('工龄')) seniorityColIdx = c;
+    const data = !timesheet && rows.some(r=>{
+      if (r<2 || String(matrix[r]?.[0]?.v ?? '').trim().startsWith('合计')) return false;
+      const v = matrix[r]?.[c]?.v;
+      return v != null && v !== '' && Number(v)!==0;
+    });
+    if (timesheet || history || !c || label || data) all.push(c);
+    if (!c || data || CORE_RE.test(label) || (due && seniorityColIdx===c)) kept.push(c);
+  }
+  const visibleCols = !hide || timesheet || (!history && all.length<=10) ? all : kept;
+  return {visibleCols, netColIdx, seniorityColIdx, colCount, hiddenColCount:all.length-visibleCols.length};
+}
+function timesheetWidth(matrix: CellMatrix) {
+  let width = 1;
+  for (const row of Object.values(matrix)) for (const [c,cell] of Object.entries(row))
+    if (cell.f || String(cell.v ?? '').trim()) width = Math.max(width, Number(c)+1);
+  return width;
+}
+export function timeBand(row: CellMatrix[string], r: number) {
+  const a = String(row[0]?.v ?? '').trim(), b = String(row[1]?.v ?? '').trim();
+  if (a === '上班时间' || a === '日期') return 'time-date';
+  if (/每日合计工时|合计上班时间|^合计$|^\d+~\d+日$/.test(a)) return 'time-total';
+  if (/^(原图)?备注/.test(a)) return 'time-note';
+  if (b === '小计') return 'time-sub';
+  if (b === '上班' || b === '下班' || /^\d+日$/.test(a)) return 'time-punch';
+  return r === 0 || /计时出勤|考勤表/.test(a) ? 'time-title' : '';
+}
+type Merge = { startRow: number; endRow: number; startColumn: number; endColumn: number };
+export function gridSpans(matrix: CellMatrix, visible: number[], merges: Merge[], timesheet: boolean) {
+  const hasSubHeader = visible.some(c => String(matrix[1]?.[c]?.v ?? '').trim());
+  const mergeStart = new Map<string,{rowSpan:number; colSpan:number}>(), mergeCovered = new Set<string>(), groupStarts = new Set<number>();
+  for (const m of merges) {
+    const title = timesheet && !m.startRow && !m.endRow && !m.startColumn && !Object.values(matrix[0] ?? {}).slice(1).some(cell=>String(cell.v ?? '').trim());
+    const cols = title ? visible : visible.filter(c => c >= m.startColumn && c <= m.endColumn);
+    if (!cols.length) continue;
+    const first = cols[0]!, key = `${m.startRow}:${first}`;
+    if (!m.startRow && !m.endRow) groupStarts.add(first);
+    mergeStart.set(key, {rowSpan: !hasSubHeader && !m.startRow ? 1 : m.endRow-m.startRow+1, colSpan: cols.length});
+    for (let r=m.startRow; r<=m.endRow; r++) for (const c of cols) if (r!==m.startRow || c!==first) mergeCovered.add(`${r}:${c}`);
+  }
+  if (hasSubHeader && !timesheet) for (const c of visible) {
+    const top = `0:${c}`, sub = `1:${c}`;
+    if ([top,sub].some(k=>mergeStart.has(k)||mergeCovered.has(k))) continue;
+    if (String(matrix[0]?.[c]?.v ?? '').trim() && !String(matrix[1]?.[c]?.v ?? '').trim()) {
+      mergeStart.set(top,{rowSpan:2,colSpan:1}); mergeCovered.add(sub);
+    }
+  }
+  return {hasSubHeader,mergeStart,mergeCovered,groupStarts};
+}
 export function groupAccentClass(title: string): string {
   if (/报销|垫付|活动|裤|意外|运费|罚款|违纪|其他款|补扣/.test(title)) return 'grp-other';
   if (/社保|养老|医疗|失业|公积金/.test(title)) return 'grp-social';
