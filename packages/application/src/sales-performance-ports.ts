@@ -10,8 +10,9 @@ export interface SalesPerformanceStyleItem { readonly styleKey: string; readonly
 export interface SalesPerformanceLineItem { readonly lineId: string; readonly salesId: string; readonly documentNumber: string; readonly businessDate: string; readonly kind: "SALE" | "RETURN"; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly sizeName: string; readonly quantity: string; readonly dealPrice: string; readonly netAmount: string; }
 export interface SalesPerformanceHallDetail { readonly period: PerformancePeriodResolved; readonly hallKey: string; readonly hallId: string | null; readonly hallName: string; readonly enabled: boolean; readonly summary: { readonly salesAmount: string; readonly salesQty: string; readonly returnQty: string; readonly returnAmount: string; readonly netSalesAmount: string; readonly netQty: string }; readonly byStyle: readonly SalesPerformanceStyleItem[]; readonly lines: readonly SalesPerformanceLineItem[]; readonly totalLines: number; readonly truncated: boolean; }
 export interface WecomLastLog { readonly id: string; readonly triggerKind: "SCHEDULED" | "MANUAL" | "TEST"; readonly periodKind: PerformancePeriodMode; readonly periodKey: string; readonly status: "SENT" | "FAILED"; readonly errorMessage: string | null; readonly createdAt: string; }
-export interface WecomPerformanceSettingsView { readonly webhookConfigured: boolean; readonly webhookMasked: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly updatedAt: string; readonly lastLog: WecomLastLog | null; }
-export interface SaveWecomPerformanceSettingsInput { readonly webhookUrl?: string | null | undefined; readonly clearWebhook?: boolean | undefined; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; }
+export type WecomPushDayMode = "SAME_DAY" | "PREVIOUS_DAY";
+export interface WecomPerformanceSettingsView { readonly webhookConfigured: boolean; readonly webhookMasked: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly pushDayMode: WecomPushDayMode; readonly updatedAt: string; readonly lastLog: WecomLastLog | null; }
+export interface SaveWecomPerformanceSettingsInput { readonly webhookUrl?: string | null | undefined; readonly clearWebhook?: boolean | undefined; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly pushDayMode?: WecomPushDayMode | undefined; }
 export interface PushWecomPerformanceInput { readonly mode: PerformancePeriodMode; readonly date?: string | null | undefined; readonly triggerKind?: "MANUAL" | "TEST" | undefined; }
 export interface PushWecomPerformanceResult { readonly ok: boolean; readonly period: PerformancePeriodResolved; readonly status: "SENT" | "FAILED"; readonly errorMessage: string | null; readonly sentAt: string; }
 export interface SalesPerformanceStorePort {
@@ -63,17 +64,24 @@ export function maskWecomWebhookUrl(url: string | null | undefined): string | nu
   const key = url.slice(idx + 4); return key.length <= 6 ? `${WECOM_WEBHOOK_PREFIX}****` : `${WECOM_WEBHOOK_PREFIX}****${key.slice(-4)}`;
 }
 export function validatePushTime(raw: unknown): string { const s = typeof raw === "string" ? raw.trim() : ""; requireDomain(PUSH_TIME_RE.test(s), "INVALID_PERFORMANCE_INPUT", "推送时间格式应为 HH:mm（如 12:00）"); return s; }
+export function validatePushDayMode(raw: unknown): WecomPushDayMode {
+  if (raw === undefined || raw === null || raw === "") return "SAME_DAY";
+  if (raw === "SAME_DAY" || raw === "PREVIOUS_DAY") return raw;
+  throw new DomainError("INVALID_PERFORMANCE_INPUT", "推送数据口径必须为当天数据或昨天数据");
+}
 export const parsePushTimeMinutes = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number) as [number, number]; return h * 60 + m; };
-export function findDueScheduledPeriods(now: Date, pushTime: string, flags: { readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean }, windowMinutes = 120): readonly PerformancePeriodResolved[] {
+export function findDueScheduledPeriods(now: Date, pushTime: string, flags: { readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushDayMode?: WecomPushDayMode | undefined }, windowMinutes = 120): readonly PerformancePeriodResolved[] {
   const [hh, mm] = pushTime.split(":").map(Number) as [number, number], due: PerformancePeriodResolved[] = [], nowMs = now.getTime(), windowMs = windowMinutes * 60_000, bjNow = new Date(nowMs + 8 * 3600 * 1000);
+  const previousDay = flags.pushDayMode === "PREVIOUS_DAY";
   for (const dayOffset of [-1, 0]) {
     const c = new Date(Date.UTC(bjNow.getUTCFullYear(), bjNow.getUTCMonth(), bjNow.getUTCDate() + dayOffset)), y = c.getUTCFullYear(), m = c.getUTCMonth(), d = c.getUTCDate();
     const elapsedMs = nowMs - (Date.UTC(y, m, d, hh, mm, 0, 0) - 8 * 3600 * 1000);
     if (elapsedMs < 0 || elapsedMs > windowMs) continue;
-    const prev = new Date(Date.UTC(y, m, d - 1)), prevIso = `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, "0")}-${String(prev.getUTCDate()).padStart(2, "0")}`;
-    if (flags.dailyEnabled) due.push(resolvePerformancePeriod("DAY", prevIso, now));
-    if (flags.weeklyEnabled && c.getUTCDay() === 1) due.push(resolvePerformancePeriod("WEEK", prevIso, now));
-    if (flags.monthlyEnabled && d === 1) due.push(resolvePerformancePeriod("MONTH", prevIso, now));
+    const anchorIso = formatUtcDate(previousDay ? new Date(Date.UTC(y, m, d - 1)) : c);
+    const monthlyDue = previousDay ? d === 1 : d === new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    if (flags.dailyEnabled) due.push(resolvePerformancePeriod("DAY", anchorIso, now));
+    if (flags.weeklyEnabled && c.getUTCDay() === (previousDay ? 1 : 0)) due.push(resolvePerformancePeriod("WEEK", anchorIso, now));
+    if (flags.monthlyEnabled && monthlyDue) due.push(resolvePerformancePeriod("MONTH", anchorIso, now));
   }
   return due;
 }

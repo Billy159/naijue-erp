@@ -441,6 +441,7 @@ test('WeCom status description and manual push guard protect against unsaved web
     weeklyEnabled: false,
     monthlyEnabled: true,
     pushTime: '22:00',
+    pushDayMode: 'SAME_DAY',
     updatedAt: '2026-12-15T10:00:00Z',
     lastLog: {
       id: 'log-1',
@@ -454,7 +455,9 @@ test('WeCom status description and manual push guard protect against unsaved web
   };
   const st = describeWecomStatus(settings);
   assert.equal(st.tone, 'danger');
-  assert.equal(st.scheduleText, '已启用（每日 / 每月1日 22:00）');
+  assert.equal(st.scheduleText, '已启用（每日 / 月末 22:00 发当天）');
+  assert.equal(describeWecomStatus({ ...settings, weeklyEnabled: true }).scheduleText, '已启用（每日 / 周日 / 月末 22:00 发当天）');
+  assert.equal(describeWecomStatus({ ...settings, weeklyEnabled: true, pushDayMode: 'PREVIOUS_DAY' }).scheduleText, '已启用（每日 / 周一 / 每月1日 22:00 发昨日）');
   assert.equal(st.lastFailedReason, '网络超时');
 
   const report = makeReport([makeRow()]);

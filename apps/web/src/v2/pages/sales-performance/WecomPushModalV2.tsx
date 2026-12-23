@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Input } from '@arco-design/web-react';
-import type { WecomPushPreviewView, PerformancePeriodMode, SalesPerformanceReport, SaveWecomPerformanceSettingsInput, WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
+import type { WecomPushPreviewView, PerformancePeriodMode, SalesPerformanceReport, SaveWecomPerformanceSettingsInput, WecomPerformanceSettingsView, WecomPushDayMode } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { UiAlertBar, UiButton, UiModal, UiSelect, UiSwitch, type UiSelectChoice } from '../../ui/index.ts';
 import { describeWecomStatus, evaluateManualPushGuard, formatMoneyDisplay, MODE_LABELS, PUSH_TIME_OPTIONS, renderHallChips } from './core.ts';
 
 export interface WecomPushModalV2Props { readonly preview?: WecomPushPreviewView | null; readonly previewError?: string | null; readonly visible: boolean; readonly isAdmin: boolean; readonly settings: WecomPerformanceSettingsView | null; readonly report: SalesPerformanceReport | null; readonly mode: PerformancePeriodMode; readonly anchorDate: string; readonly reportLoading: boolean; readonly reportError: string | null; readonly saving: boolean; readonly pushing: boolean; readonly error: string | null; readonly onClose: () => void; readonly onSave: (input: SaveWecomPerformanceSettingsInput) => Promise<void>; readonly onPushNow: () => Promise<void>; }
 const TIME_CHOICES: readonly UiSelectChoice[] = PUSH_TIME_OPTIONS.map(t => ({ value: t, label: t }));
 export function WecomPushModalV2(p: WecomPushModalV2Props) {
-  const [draftWebhook, setDraftWebhook] = useState(''), [draftClearWebhook, setDraftClearWebhook] = useState(false), [draftDaily, setDraftDaily] = useState(false), [draftWeekly, setDraftWeekly] = useState(false), [draftMonthly, setDraftMonthly] = useState(false), [draftPushTime, setDraftPushTime] = useState('12:00'), [confirmPushOpen, setConfirmPushOpen] = useState(false);
-  useEffect(() => { if (!p.visible) { setConfirmPushOpen(false); return; } setDraftWebhook(''); setDraftClearWebhook(false); setDraftDaily(p.settings?.dailyEnabled ?? false); setDraftWeekly(p.settings?.weeklyEnabled ?? false); setDraftMonthly(p.settings?.monthlyEnabled ?? false); setDraftPushTime(p.settings?.pushTime ?? '12:00'); }, [p.visible, p.settings]);
+  const [draftWebhook, setDraftWebhook] = useState(''), [draftClearWebhook, setDraftClearWebhook] = useState(false), [draftDaily, setDraftDaily] = useState(false), [draftWeekly, setDraftWeekly] = useState(false), [draftMonthly, setDraftMonthly] = useState(false), [draftPushTime, setDraftPushTime] = useState('22:00'), [confirmPushOpen, setConfirmPushOpen] = useState(false);
+  const [draftPushDayMode, setDraftPushDayMode] = useState<WecomPushDayMode>('SAME_DAY');
+  useEffect(() => { if (!p.visible) { setConfirmPushOpen(false); return; } setDraftWebhook(''); setDraftClearWebhook(false); setDraftDaily(p.settings?.dailyEnabled ?? false); setDraftWeekly(p.settings?.weeklyEnabled ?? false); setDraftMonthly(p.settings?.monthlyEnabled ?? false); setDraftPushTime(p.settings?.pushTime ?? '22:00'); setDraftPushDayMode(p.settings?.pushDayMode ?? 'SAME_DAY'); }, [p.visible, p.settings]);
   const statusInfo = useMemo(() => describeWecomStatus(p.settings), [p.settings]), pushGuard = useMemo(() => evaluateManualPushGuard({ isAdmin: p.isAdmin, settings: p.settings, report: p.report, loading: p.reportLoading, error: p.reportError, draftWebhook, draftClearWebhook, wecomSaving: p.saving, wecomPushing: p.pushing }), [p.isAdmin, p.settings, p.report, p.reportLoading, p.reportError, draftWebhook, draftClearWebhook, p.saving, p.pushing]);
   if (!p.isAdmin) return null;
   const activeMode = p.report?.period.mode ?? p.mode, activePeriodLabel = p.report?.period.displayLabel ?? p.anchorDate;
   const missingWebhookForSchedule = (draftDaily || draftWeekly || draftMonthly) && (draftClearWebhook || (!draftWebhook.trim() && !p.settings?.webhookConfigured));
-  const submitSave = () => { if (!p.isAdmin || p.saving || p.pushing) return; void p.onSave({ webhookUrl: draftClearWebhook ? null : (draftWebhook.trim() || null), clearWebhook: draftClearWebhook, dailyEnabled: draftDaily, weeklyEnabled: draftWeekly, monthlyEnabled: draftMonthly, pushTime: draftPushTime }); };
+  const previousDay = draftPushDayMode === 'PREVIOUS_DAY';
+  const submitSave = () => { if (!p.isAdmin || p.saving || p.pushing) return; void p.onSave({ webhookUrl: draftClearWebhook ? null : (draftWebhook.trim() || null), clearWebhook: draftClearWebhook, dailyEnabled: draftDaily, weeklyEnabled: draftWeekly, monthlyEnabled: draftMonthly, pushTime: draftPushTime, pushDayMode: draftPushDayMode }); };
   return (
     <>
       <UiModal visible={p.visible} title="企业微信群机器人推送设置" width={860} className="sp-wecom-modal" maskClosable={!p.saving && !p.pushing} escToExit={!p.saving && !p.pushing && !confirmPushOpen} onCancel={() => { if (!p.saving && !p.pushing) p.onClose(); }}
@@ -28,13 +30,35 @@ export function WecomPushModalV2(p: WecomPushModalV2Props) {
             </div>
             <div className="sp-form-block">
               <div className="sp-form-label">自动推送计划<span className="sp-form-label-sub">仅正式环境自动发送，重启防漏发防重发</span></div>
-              <div className="sp-switch-list">{([['每日业绩报告', '次日定时发送昨日全公司及各营业厅完整业绩', draftDaily, setDraftDaily], ['每周业绩报告', '每周一加发一条（统计上周一至上周日完整 7 天）', draftWeekly, setDraftWeekly], ['每月业绩报告', '每月 1 号加发一条（统计上月 1 号至月末整月）', draftMonthly, setDraftMonthly]] as const).map(([title, desc, checked, setter]) => <div key={title} className="sp-switch-row"><div><div className="sp-switch-title">{title}</div><div className="sp-switch-desc">{desc}</div></div><UiSwitch size="small" checked={checked} disabled={p.saving || p.pushing} ariaLabel={title} onChange={setter} /></div>)}</div>
+              <div className="sp-switch-list">
+                <div className="sp-switch-row sp-push-day-row">
+                  <div>
+                    <div className="sp-switch-title">发送哪天的数据</div>
+                    <div className="sp-switch-desc">选择当晚发今天的数据，还是第二天发昨天的数据</div>
+                  </div>
+                  <div className="sp-seg-group" role="group" aria-label="发送哪天的数据">
+                    {([['SAME_DAY', '发当天数据'], ['PREVIOUS_DAY', '发昨天数据']] as const).map(([mode, label]) => (
+                      <button key={mode} type="button" className={`sp-seg-btn ${draftPushDayMode === mode ? 'is-active' : ''}`} aria-pressed={draftPushDayMode === mode} disabled={p.saving || p.pushing} onClick={() => setDraftPushDayMode(mode)}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+                {([
+                  ['每日业绩报告', previousDay ? '次日定时发送昨日全公司及各营业厅完整业绩' : '每天定时发送今日全公司及各营业厅业绩', draftDaily, setDraftDaily],
+                  ['每周业绩报告', previousDay ? '每周一加发一条（统计上周一至上周日完整 7 天）' : '每周日加发一条（统计本周一至周日 7 天）', draftWeekly, setDraftWeekly],
+                  ['每月业绩报告', previousDay ? '每月 1 号加发一条（统计上月 1 号至月末整月）' : '每月最后一天加发一条（统计本月 1 号至月末）', draftMonthly, setDraftMonthly],
+                ] as const).map(([title, desc, checked, setter]) => (
+                  <div key={title} className="sp-switch-row">
+                    <div><div className="sp-switch-title">{title}</div><div className="sp-switch-desc">{desc}</div></div>
+                    <UiSwitch size="small" checked={checked} disabled={p.saving || p.pushing} ariaLabel={title} onChange={setter} />
+                  </div>
+                ))}
+              </div>
               {missingWebhookForSchedule ? <div className="sp-hint-warning">开启自动推送前，请先填写有效的企业微信群机器人地址。</div> : null}
             </div>
             <div className="sp-switch-row sp-time-row"><div><div className="sp-switch-title">每日推送时间</div><div className="sp-switch-desc">日 / 周 / 月报统一按此时间发送</div></div><div className="sp-time-select"><UiSelect ariaLabel="每日推送时间" value={draftPushTime} choices={TIME_CHOICES} showSearch={false} disabled={p.saving || p.pushing} onChange={v => { if (v) setDraftPushTime(v); }} /></div></div>
           </div>
           <div className="sp-wecom-preview">
-            <div className="sp-preview-head"><strong>企微战报预览（手机大字高清长图）</strong><span className="nj-muted">次日 {draftPushTime} 自动发图</span></div>
+            <div className="sp-preview-head"><strong>企微战报预览（手机大字高清长图）</strong><span className="nj-muted">{previousDay ? '次日' : '当天'} {draftPushTime} 自动发图</span></div>
             {!p.preview ? <div className="sp-preview-bubble" role="status">{p.previewError ?? '正在加载实时战报…'}</div> : <div className="sp-preview-bubble sp-news-card">
               <div className="sp-v5-hero">
                 <div className="sp-v5-top"><span className="sp-news-source"><span className="sp-news-brand">杰</span>杰威亚服饰 · 业绩{activeMode === 'DAY' ? '日报' : activeMode === 'WEEK' ? '周报' : '月报'}</span><span className="sp-v5-date">{p.preview.poster.dateBadge}</span></div>

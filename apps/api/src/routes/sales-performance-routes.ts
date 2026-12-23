@@ -35,8 +35,8 @@ export function registerSalesPerformanceRoutes(app: FastifyInstance, input: Sale
     try {
       const cfg = await store.getRawConfigForScheduler();
       if (!cfg.webhookUrl || (!cfg.dailyEnabled && !cfg.weeklyEnabled && !cfg.monthlyEnabled)) return;
-      const duePeriods = findDueScheduledPeriods(new Date(), cfg.pushTime, { dailyEnabled: cfg.dailyEnabled, weeklyEnabled: cfg.weeklyEnabled, monthlyEnabled: cfg.monthlyEnabled }, CATCHUP_WINDOW_MINUTES);
-      for (const period of duePeriods) await store.runScheduledPushIfDue(period, cfg.webhookUrl, cfg.pushTime);
+      const duePeriods = findDueScheduledPeriods(new Date(), cfg.pushTime, { dailyEnabled: cfg.dailyEnabled, weeklyEnabled: cfg.weeklyEnabled, monthlyEnabled: cfg.monthlyEnabled, pushDayMode: cfg.pushDayMode }, CATCHUP_WINDOW_MINUTES);
+      for (const period of duePeriods) await store.runScheduledPushIfDue(period, cfg.webhookUrl, cfg.pushTime, cfg.pushDayMode);
     } catch { /* Scheduler errors are isolated and will retry on the next 60s tick. */ } finally { running = false; }
   };
   const timer = setInterval(() => { void tick(); }, 60_000);

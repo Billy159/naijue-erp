@@ -4,10 +4,10 @@ import { hasAnyStaffRole, hasStaffRole } from "../../../packages/domain/src/role
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
   beijingTodayIso, buildWecomPosterData, buildWecomSummaryCard, isWecomActiveHall, publicWecomOrigin, shiftMonthClamped, wecomPercent,
-  type WecomHqSummary, type WecomPosterData, type WecomPosterStoreRow, type WecomPosterZeroHall, type WecomPushInsights, type WecomPushPreviewView, type WecomWebhookMessage, formatExactMoney, formatMinorToMoney, maskWecomWebhookUrl, parsePerformanceMode, resolvePerformancePeriod, validatePushTime, validateWecomWebhookUrl,
+  type WecomHqSummary, type WecomPosterData, type WecomPosterStoreRow, type WecomPosterZeroHall, type WecomPushInsights, type WecomPushPreviewView, type WecomWebhookMessage, formatExactMoney, formatMinorToMoney, maskWecomWebhookUrl, parsePerformanceMode, resolvePerformancePeriod, validatePushDayMode, validatePushTime, validateWecomWebhookUrl,
   type PerformancePeriodMode, type PerformancePeriodResolved, type PushWecomPerformanceInput, type PushWecomPerformanceResult, type SalesPerformanceHallDetail,
   type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStorePort, type SalesPerformanceStyleItem,
-  type SaveWecomPerformanceSettingsInput, type WecomLastLog, type WecomPerformanceSettingsView,
+  type SaveWecomPerformanceSettingsInput, type WecomLastLog, type WecomPerformanceSettingsView, type WecomPushDayMode,
 } from "../../../packages/application/src/sales-performance-ports.ts";
 import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
 import { runReadCommittedTransaction, runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
@@ -46,7 +46,7 @@ export async function defaultWecomWebhookSender(webhookUrl: string, payload: Wec
   return { ok: true, errorMessage: null };
 }
 export interface SalesPerformanceStoreOptions { readonly posterRenderer?: ((data: WecomPosterData) => Promise<Buffer>) | undefined; readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
-export interface WecomRawConfig { readonly webhookUrl: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly updatedAt: string; }
+export interface WecomRawConfig { readonly webhookUrl: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly pushDayMode: WecomPushDayMode; readonly updatedAt: string; }
 
 export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort {
   readonly #posterRenderer: SalesPerformanceStoreOptions["posterRenderer"];
@@ -252,16 +252,16 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     });
   }
   async #readRawWecomConfig(query: PgQuery, forUpdate = false): Promise<WecomRawConfig> {
-    const res = await query(`SELECT webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, updated_at FROM naijue_erp.sales_performance_wecom_config WHERE id = 'default'${forUpdate ? " FOR UPDATE" : " LIMIT 1"}`);
-    if (res.rows.length === 0) return { webhookUrl: null, dailyEnabled: false, weeklyEnabled: false, monthlyEnabled: false, pushTime: "22:00", updatedAt: this.#now().toISOString() };
-    const r = res.rows[0]!; return { webhookUrl: r.webhook_url ? String(r.webhook_url) : null, dailyEnabled: Boolean(r.daily_enabled), weeklyEnabled: Boolean(r.weekly_enabled), monthlyEnabled: Boolean(r.monthly_enabled), pushTime: String(r.push_time ?? "22:00"), updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at) };
+    const res = await query(`SELECT webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, push_day_mode, updated_at FROM naijue_erp.sales_performance_wecom_config WHERE id = 'default'${forUpdate ? " FOR UPDATE" : " LIMIT 1"}`);
+    if (res.rows.length === 0) return { webhookUrl: null, dailyEnabled: false, weeklyEnabled: false, monthlyEnabled: false, pushTime: "22:00", pushDayMode: "SAME_DAY", updatedAt: this.#now().toISOString() };
+    const r = res.rows[0]!; return { webhookUrl: r.webhook_url ? String(r.webhook_url) : null, dailyEnabled: Boolean(r.daily_enabled), weeklyEnabled: Boolean(r.weekly_enabled), monthlyEnabled: Boolean(r.monthly_enabled), pushTime: String(r.push_time ?? "22:00"), pushDayMode: r.push_day_mode === "PREVIOUS_DAY" ? "PREVIOUS_DAY" : "SAME_DAY", updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at) };
   }
   async #readLastWecomLog(query: PgQuery): Promise<WecomLastLog | null> {
     const res = await query(`SELECT id, trigger_kind, period_kind, period_key, status, error_message, created_at FROM naijue_erp.sales_performance_wecom_log WHERE status IN ('SENT', 'FAILED') ORDER BY created_at DESC LIMIT 1`);
     if (res.rows.length === 0) return null; const r = res.rows[0]!;
     return { id: String(r.id), triggerKind: String(r.trigger_kind) as WecomLastLog["triggerKind"], periodKind: String(r.period_kind) as PerformancePeriodMode, periodKey: String(r.period_key), status: String(r.status) as WecomLastLog["status"], errorMessage: r.error_message ? String(r.error_message) : null, createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at) };
   }
-  #toSettingsView(raw: WecomRawConfig, lastLog: WecomLastLog | null): WecomPerformanceSettingsView { return { webhookConfigured: Boolean(raw.webhookUrl), webhookMasked: maskWecomWebhookUrl(raw.webhookUrl), dailyEnabled: raw.dailyEnabled, weeklyEnabled: raw.weeklyEnabled, monthlyEnabled: raw.monthlyEnabled, pushTime: raw.pushTime, updatedAt: raw.updatedAt, lastLog }; }
+  #toSettingsView(raw: WecomRawConfig, lastLog: WecomLastLog | null): WecomPerformanceSettingsView { return { webhookConfigured: Boolean(raw.webhookUrl), webhookMasked: maskWecomWebhookUrl(raw.webhookUrl), dailyEnabled: raw.dailyEnabled, weeklyEnabled: raw.weeklyEnabled, monthlyEnabled: raw.monthlyEnabled, pushTime: raw.pushTime, pushDayMode: raw.pushDayMode, updatedAt: raw.updatedAt, lastLog }; }
   async getWecomSettings(actor: ActorContext, signal?: AbortSignal): Promise<WecomPerformanceSettingsView> {
     await this.#flushPendingLogFinalizations();
     return this.#snapshot(signal, async query => { if (signal?.aborted) throw new DomainError("PERFORMANCE_READ_ABORTED", "设置查询已取消"); await assertPerformanceActor(query, actor, true); return this.#toSettingsView(await this.#readRawWecomConfig(query), await this.#readLastWecomLog(query)); });
@@ -273,8 +273,9 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     return runReadCommittedTransaction(this.#pool, async query => {
       await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id) VALUES ('default') ON CONFLICT (id) DO NOTHING`);
       const current = await this.#readRawWecomConfig(query, true), verified = await assertPerformanceActor(query, actor, true, true), finalWebhook = clearWebhook ? null : (validatedWebhook ?? current.webhookUrl);
+      const pushDayMode = input.pushDayMode === undefined ? current.pushDayMode : validatePushDayMode(input.pushDayMode);
       if ((dailyEnabled || weeklyEnabled || monthlyEnabled) && !finalWebhook) throw new DomainError("INVALID_PERFORMANCE_INPUT", "开启自动推送前，请先配置企业微信群机器人地址");
-      await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id, webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, updated_by_account_id, updated_at) VALUES ('default', $1, $2, $3, $4, $5, $6::uuid, now()) ON CONFLICT (id) DO UPDATE SET webhook_url = EXCLUDED.webhook_url, daily_enabled = EXCLUDED.daily_enabled, weekly_enabled = EXCLUDED.weekly_enabled, monthly_enabled = EXCLUDED.monthly_enabled, push_time = EXCLUDED.push_time, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`, [finalWebhook, dailyEnabled, weeklyEnabled, monthlyEnabled, pushTime, verified.accountId]);
+      await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id, webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, push_day_mode, updated_by_account_id, updated_at) VALUES ('default', $1, $2, $3, $4, $5, $6, $7::uuid, now()) ON CONFLICT (id) DO UPDATE SET webhook_url = EXCLUDED.webhook_url, daily_enabled = EXCLUDED.daily_enabled, weekly_enabled = EXCLUDED.weekly_enabled, monthly_enabled = EXCLUDED.monthly_enabled, push_time = EXCLUDED.push_time, push_day_mode = EXCLUDED.push_day_mode, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`, [finalWebhook, dailyEnabled, weeklyEnabled, monthlyEnabled, pushTime, pushDayMode, verified.accountId]);
       return this.#toSettingsView(await this.#readRawWecomConfig(query), await this.#readLastWecomLog(query));
     });
   }
@@ -314,7 +315,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
   }
   async getRawConfigForScheduler(): Promise<WecomRawConfig> { await this.#flushPendingLogFinalizations(); return this.#snapshot(undefined, query => this.#readRawWecomConfig(query)); }
-  async runScheduledPushIfDue(period: PerformancePeriodResolved, _webhookUrl: string, expectedPushTime: string): Promise<boolean> {
+  async runScheduledPushIfDue(period: PerformancePeriodResolved, _webhookUrl: string, expectedPushTime: string, expectedPushDayMode: WecomPushDayMode): Promise<boolean> {
     const readyAndUnclaimed = await this.#snapshot(undefined, async query => {
       const readyRes = await query(`SELECT naijue_erp.standard_business_ready() AS ready`);
       if (readyRes.rows[0]?.ready !== true) return false;
@@ -334,7 +335,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       claim = await runReadCommittedTransaction(this.#pool, async query => {
         const cfg = await this.#readRawWecomConfig(query, true);
         const stillEnabled = period.mode === "DAY" ? cfg.dailyEnabled : period.mode === "WEEK" ? cfg.weeklyEnabled : cfg.monthlyEnabled;
-        if (!cfg.webhookUrl || !stillEnabled || cfg.pushTime !== expectedPushTime) return null;
+        if (!cfg.webhookUrl || !stillEnabled || cfg.pushTime !== expectedPushTime || cfg.pushDayMode !== expectedPushDayMode) return null;
         const ins = await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, 'SCHEDULED', $2, $3, 'SENDING', NULL, NULL, now()) ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' DO NOTHING RETURNING id`, [randomUUID(), period.mode, period.periodKey]);
         return ins.rows.length === 1 ? { id: String(ins.rows[0]!.id), webhookUrl: cfg.webhookUrl } : null;
       });

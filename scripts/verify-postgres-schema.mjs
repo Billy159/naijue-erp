@@ -151,6 +151,18 @@ try {
       await ownedPool.dispose();
     }
     await (await import('../tests/password-change-postgres-verification.test.ts')).verifyPasswordChangePostgres(targetPool, fs.readFileSync(path.join(MIGRATIONS_DIR, '0038_user_account_must_change_password.sql'), 'utf8'));
+
+    const readPushDayMode = async () => (await targetPool.query(
+      "SELECT push_day_mode FROM naijue_erp.sales_performance_wecom_config WHERE id = 'default'",
+    )).rows[0]?.push_day_mode;
+    assert.equal(await readPushDayMode(), 'SAME_DAY');
+    await targetPool.query("UPDATE naijue_erp.sales_performance_wecom_config SET push_day_mode = 'PREVIOUS_DAY' WHERE id = 'default'");
+    await targetPool.query(fs.readFileSync(path.join(MIGRATIONS_DIR, '0041_wecom_push_day_mode.sql'), 'utf8'));
+    assert.equal(await readPushDayMode(), 'PREVIOUS_DAY');
+    await assert.rejects(
+      targetPool.query("UPDATE naijue_erp.sales_performance_wecom_config SET push_day_mode = 'INVALID' WHERE id = 'default'"),
+      { code: '23514', constraint: 'sales_performance_wecom_push_day_mode_check' },
+    );
     console.log(JSON.stringify({ status: 'POSTGRES_SCHEMA_VERIFIED', migrations: files, ...counts }));
   } finally {
     await targetPool.end();
