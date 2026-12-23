@@ -1,3 +1,4 @@
+import { adjustmentTotal, warehouseHeaderMerges } from '../../../../../../packages/domain/src/warehouse-payroll.ts';
 /**
  * Lightweight Excel-compatible formula evaluator for Payroll spreadsheets.
  * Supports: +, -, *, /, unary +/-, parentheses, comparisons (=, <>, <, <=, >, >=),
@@ -458,14 +459,24 @@ export function formatCompactHeader(raw: string): { short: string; full: string 
   return { short: s || full, full };
 }
 
+// 已保存的旧仓库模板缺少合并信息，只兼容已知表头和原始合计公式。
+export function payrollSnapshot(data: CellMatrix) {
+  const top = data['0'] ?? {}, title = String(top['0']?.v ?? '');
+  const timesheet = /计时出勤表|考勤表/.test(title);
+  const header = title === '考勤' && data['1']?.['0']?.v === '月份'
+    ? Array.from({ length: Object.keys(top).length }, (_, i) => String(top[i]?.v ?? '')) : [];
+  const total = data['10']?.['2'];
+  if (title === '人员' && data['1']?.['2']?.v === '补扣' && total?.f === '=SUM(C3:C10)')
+    data = { ...data, 10: { ...data['10'], 2: { ...total, f: adjustmentTotal } } };
+  return { matrix: recalculateMatrix(data), timesheet, fallback: warehouseHeaderMerges(header, timesheet && !top['1']?.v) };
+}
+
 export function groupAccentClass(title: string): string {
-  if (title.includes('实发') || title.includes('实付')) return 'grp-net';
-  if (title.includes('基础') || title.includes('薪资')) return 'grp-base';
-  if (title.includes('社保')) return 'grp-social';
-  if (title.includes('销售')) return 'grp-sales';
-  if (title.includes('考核') || title.includes('提成') || title.includes('计时')) return 'grp-comm';
-  if (/(加班|报销|其他|垫付|活动|裤边|运费)/.test(title)) return 'grp-other';
-  return '';
+  if (/报销|垫付|活动|裤|意外|运费|罚款|违纪|其他款|补扣/.test(title)) return 'grp-other';
+  if (/社保|养老|医疗|失业|公积金/.test(title)) return 'grp-social';
+  if (/销售|指标/.test(title)) return 'grp-sales';
+  if (/考核|提成|加班|计时|工时|时薪|假日|全勤/.test(title)) return 'grp-comm';
+  return /实发|实付/.test(title) ? 'grp-net' : 'grp-base';
 }
 
 /** Shift column references in a formula when inserting (+1) or deleting (-1) a column at `atColIdx` (0-based). */

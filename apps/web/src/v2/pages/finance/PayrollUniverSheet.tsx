@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@arco-design/web-react';
 import { UiButton } from '../../ui/index.ts';
-import { colIndexToLetter, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, parseCellRef, recalculateMatrix, shiftFormulaCol, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type SheetCell } from './payroll-formula.ts';
+import { colIndexToLetter, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, payrollSnapshot, parseCellRef, recalculateMatrix, shiftFormulaCol, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type SheetCell } from './payroll-formula.ts';
 
 export interface PayrollEntry { employeeNameSnapshot: string; workDays: number | null; actualSalesMinor: number; netPayMinor: number; [key: string]: unknown; }
 export interface PayrollUniverSheetHandle { getSnapshotAndEntries(): { workbook: Record<string, unknown>; entries: PayrollEntry[] }; focusCell(cellRef: string): void; }
@@ -125,9 +125,9 @@ function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse')
   const sheetKey = Object.keys(sheets)[0] ?? 'payroll';
   const sheet = sheets[sheetKey] ?? (makePayrollWorkbook(kind).sheets as Record<string, SheetSnapshot>).payroll!;
   const rawMatrix = sheet.cellData ? cloneMatrix(sheet.cellData) : {};
-  const matrix = recalculateMatrix(rawMatrix);
-  const merges = Array.isArray(sheet.mergeData) ? sheet.mergeData : [];
-  return { base, sheetKey, sheet, matrix, merges };
+  const { matrix, timesheet, fallback } = payrollSnapshot(rawMatrix);
+  const merges = Array.isArray(sheet.mergeData) && sheet.mergeData.length ? sheet.mergeData : fallback;
+  return { timesheet, base, sheetKey, sheet, matrix, merges };
 }
 
 export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUniverSheetProps>(
@@ -228,7 +228,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const { visibleCols, hiddenColCount } = useMemo(() => {
       const r0 = matrix['0'] ?? {};
       const r1 = matrix['1'] ?? {};
-      const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外险|报销|实发|实付|总工时|时薪|计时)/;
+      const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外|报销|实发|实付|总工时|时薪|计时)/;
       const validCols: number[] = [];
       for (let c = 0; c < colCount; c++) {
         const hasHdr = Boolean(String(r0[String(c)]?.v ?? '').trim() || String(r1[String(c)]?.v ?? '').trim());
@@ -1015,10 +1015,9 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const span = mergeStart.get(key);
         // 若一级表头被隐藏首列，从该组原始首列读取标题文字
         let cell = row[String(c)];
-        if (r === 0 && (!cell || !cell.v)) {
-          const grp = merges.find(m => m.startRow === 0 && m.endRow === 0 && c >= m.startColumn && c <= m.endColumn);
-          if (grp) cell = row[String(grp.startColumn)] ?? cell;
-        }
+        const grp = isHeader && merges.find(m => m.startRow === 0 && c >= m.startColumn && c <= m.endColumn);
+        const top = matrix['0']?.[String(grp ? grp.startColumn : c)];
+        if (r === 0 && grp) cell = top ?? cell;
         const bold = cell?.s?.bl === 1 || isTotalRow;
         const isNet = c === netColIdx;
         const isActive = anchor.r === r && anchor.c === c;
@@ -1036,7 +1035,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const isNeg = !isHeader && Number.isFinite(numVal) && numVal < 0;
         const isFormula = !isHeader && Boolean(cell?.f);
         const TagName = isHeader ? 'th' : 'td';
-        const grpAccent = r === 0 ? groupAccentClass(String(cell?.v ?? '')) : '';
+        const grpAccent = r === 0 ? groupAccentClass(String(top?.v ?? '').trim() || String(matrix['1']?.[String(c)]?.v ?? '')) : '';
         const isGrpSep = groupStarts.has(c) && c > 0;
         const cellTitle = isHeader
           ? (headerFmt!.full && headerFmt!.full !== headerFmt!.short ? `${headerFmt!.full}（右键可插入/重命名/删除列）` : '右键可插入/重命名/删除列')
@@ -1374,7 +1373,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           onClick={() => { if (ctxMenu) setCtxMenu(null); }}
           aria-label="工资电子表格"
         >
-          <table className="payroll-grid-table">
+          <table className="payroll-grid-table" data-timesheet={parsed.timesheet || undefined}>
             <thead className="payroll-grid-thead">
               <tr className="is-col-letters">
                 <th className="payroll-row-num is-corner" />

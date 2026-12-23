@@ -4,15 +4,28 @@ type Value = string | number;
 export function warehouseBook(name: string, rows: Value[][]) {
   const cellData = Object.fromEntries(rows.map((row, i) => [i, Object.fromEntries(row.map((v, j) =>
     [j, typeof v === 'string' && v.startsWith('=') ? { f: v } : { v }]))]));
-  return { name, sheetOrder: ['payroll'], sheets: { payroll: { id: 'payroll', name, rowCount: rows.length, columnCount: rows[1]!.length, cellData } } };
+  const mergeData = warehouseHeaderMerges(rows[0]!, /计时出勤表|考勤表|WAREHOUSE_TIMESHEET/.test(name));
+  return { name, sheetOrder: ['payroll'], sheets: { payroll: { id: 'payroll', name, rowCount: rows.length, columnCount: Math.max(rows[1]!.length, (mergeData[0]?.endColumn ?? -1) + 1), mergeData, cellData } } };
 }
+export function warehouseHeaderMerges(header: Value[], timesheet: boolean) {
+  const mergeData = [];
+  if (timesheet) mergeData.push({ startRow: 0, endRow: 0, startColumn: 0, endColumn: 11 });
+  else for (let i = 0; i < header.length; i++) {
+    if (!String(header[i]).trim()) continue;
+    const startColumn = i;
+    while (header[i + 1] === '') i++;
+    if (i > startColumn) mergeData.push({ startRow: 0, endRow: 0, startColumn, endColumn: i });
+  }
+  return mergeData;
+}
+export const adjustmentTotal = '=IF(COUNT(C3:C10)=0,"",SUM(C3:C10))';
 export function fixedBook(amounts: Map<string, number>) {
   return warehouseBook('仓库固定薪资', [['人员','固定薪资','调整','实付工资'],['姓名','月薪','补扣','实付工资'],
     ...WAREHOUSE_FIXED_NAMES.map((name,i) => [name, amounts.get(name) ?? '', '', amounts.has(name) ? `=SUM(B${i+3}:C${i+3})` : '']),
-    ['合计','=SUM(B3:B10)','=SUM(C3:C10)','=SUM(D3:D10)']]);
+    ['合计','=SUM(B3:B10)',adjustmentTotal,'=SUM(D3:D10)']]);
 }
 export function timesheetBook(month: string) {
-  const rows: Value[][] = [['1~11日 / 12~22日 / 23~31日','时间用十进制小时（8:30 填 8.5）'],['日期','上午进','上午出','下午进','下午出','工时']];
+  const rows: Value[][] = [['1~11日 / 12~22日 / 23~31日 · 时间用十进制小时（8:30 填 8.5）'],['日期','上午进','上午出','下午进','下午出','工时']];
   const days = new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 0)).getUTCDate();
   for (let day = 1; day <= days; day++) {
     const r = rows.length + 1;

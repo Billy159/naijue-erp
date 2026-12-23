@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Drawer, Input, Message } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
-import { UiDataTable, UiFilterInput, UiFilterRegion, UiPagination, UiEmpty, UiButton, UiCellLink, UiSelect, UiSwitch, UiStatusTag } from '../../ui/index.ts';
+import { UiSegmented, UiDataTable, UiFilterInput, UiFilterRegion, UiPagination, UiEmpty, UiButton, UiCellLink, UiSelect, UiSwitch, UiStatusTag } from '../../ui/index.ts';
 interface EmployeeRow {
   id: string; name: string; kind: 'MALL' | 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; current_store_id?: string | null;
   store_name?: string | null; default_pay_account?: string; overflow_pay_account?: string; bank_account_no?: string; bank_name?: string; id_card?: string; phone?: string;
@@ -171,16 +171,35 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
           </div>
         )}
       </Drawer>
-      <Drawer title={`${historyName} · 历史工资`} visible={!!history} onCancel={() => setHistory(null)} footer={null} width={700}>
-        <h3 style={{ marginBottom: 12 }}>历史累计实发：¥{((history?.totalNetMinor ?? 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2 })}</h3>
-        <UiDataTable ariaLabel="历史工资" rows={history?.entries ?? []} rowKey={e => String(e.id)} columns={[
-          { key: 'month', header: '月份', render: e => String(e.period_month ?? '') },
-          { key: 'store', header: '门店/部门', render: e => String(e.store_name_snapshot ?? '') },
-          { key: 'days', header: '出勤', render: e => String(e.work_days ?? '') },
-          { key: 'sales', header: '实际销售', render: e => `¥${(Number(e.actual_sales_minor ?? 0) / 100).toFixed(2)}` },
-          { key: 'net', header: '实发工资', render: e => <strong>¥{(Number(e.net_pay_minor ?? 0) / 100).toFixed(2)}</strong> },
-        ]} />
+      <Drawer title={`${historyName} · 历史工资`} visible={!!history} onCancel={() => setHistory(null)} footer={null} width="min(720px, 100vw)">
+        {history && <SalaryHistory entries={history.entries ?? []} total={history.totalNetMinor} />}
       </Drawer>
     </section>
   );
+}
+
+function SalaryHistory({ entries, total }: { entries: Record<string, unknown>[]; total: number | undefined }) {
+  const [year, setYear] = useState(''), [page, setPage] = useState(1), [size, setSize] = useState(12);
+  const months = [...new Set(entries.map(e => String(e.period_month ?? '')).filter(Boolean))].sort().reverse();
+  const years = ['', ...new Set(months.map(m => m.slice(0, 4)))];
+  const rows = entries.filter(e => String(e.period_month ?? '').startsWith(year));
+  const latest = entries.filter(e => e.period_month === months[0]);
+  const money = (v: unknown) => v == null ? '' : '¥' + (Number(v) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2 });
+  const numeric = { className: 'salary-num', headerClassName: 'salary-num' };
+  return <div className="salary-history">
+    <div className="salary-kpis">
+      <div>历史累计实发<strong>{money(total)}</strong></div>
+      <div>计薪月数<strong>{months.length} 个月</strong></div>
+      <div>最近实发 {months[0]}<strong>{months.length ? money(latest.reduce((n, e) => n + Number(e.net_pay_minor), 0)) : ''}</strong></div>
+    </div>
+    <UiSegmented ariaLabel="计薪年份" items={years.map(value => ({ value, label: value ? value + '年' : '全部' }))} value={year} onChange={v => { setYear(v); setPage(1); }} />
+    <UiDataTable ariaLabel="历史工资" rows={rows.slice((page - 1) * size, page * size)} rowKey={e => String(e.id)} columns={[
+      { key: 'month', header: '月份', render: e => String(e.period_month ?? '') },
+      { key: 'store', header: '门店/部门', render: e => String(e.store_name_snapshot ?? '') },
+      { ...numeric, key: 'days', header: '出勤', render: e => String(e.work_days ?? '') },
+      { ...numeric, key: 'sales', header: '实际销售', render: e => Number(e.actual_sales_minor) ? money(e.actual_sales_minor) : '' },
+      { ...numeric, key: 'net', header: '实发工资', render: e => <strong>{money(e.net_pay_minor)}</strong> },
+    ]} />
+    <UiPagination total={rows.length} current={page} pageSize={size} pageSizes={[12, 24, 50]} unit="条" onPageChange={setPage} onPageSizeChange={n => { setPage(1); setSize(n); }} />
+  </div>;
 }

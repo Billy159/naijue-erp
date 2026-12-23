@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Drawer, Dropdown, Input, Menu, Message, Modal, Select, Table, Tag } from '@arco-design/web-react';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiFilterInput, UiButton, UiCellLink, UiPageHeader } from '../../ui/index.ts';
+import { UiFilterInput, UiButton, UiCellLink, UiPageHeader, UiSegmented } from '../../ui/index.ts';
 import { FinanceMonthPickerV2, FinanceTabs } from './finance-v2-shared.tsx';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
 import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle, type SeniorityHintItem } from './PayrollUniverSheet.tsx';
@@ -357,11 +357,9 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
               <div className="payroll-work-strip-left">
                 {railCollapsed && ( <UiButton type="default" onClick={() => setRailCollapsed(false)}>☰ 门店列表</UiButton> )}
                 <strong className="payroll-store-title">{isMall ? (currentStore?.name ?? '请选择门店') : fixed ? '仓库固定薪资（8人）' : currentWh?.name}</strong>
-                {!isMall && currentWh?.kind === 'WAREHOUSE_HOURLY' && <div className="payroll-mode">
-                  {['年度工资明细',`${Number(month.slice(5))}月计时出勤表`].map((label,i) => <button key={label} type="button" aria-pressed={attendance === !!i}
-                    onClick={async () => { if (await canSwitch()) setAttendance(!!i); }}>{label}</button>)}</div>}
-                {annual && <div className="payroll-mode" role="group" aria-label="工资年份">
-                  {(sheetData.availableYears ?? [year]).map(v => <button key={v} type="button" aria-pressed={v === year} onClick={() => void switchMonth(v + month.slice(4))}>{v}年</button>)}</div>}
+                {!isMall && currentWh?.kind === 'WAREHOUSE_HOURLY' && <UiSegmented ariaLabel="计时视图" value={attendance ? 'ts' : 'annual'}
+                  items={[{ value: 'annual', label: '年度工资明细' }, { value: 'ts', label: `${Number(month.slice(5))}月计时出勤表` }]}
+                  onChange={v => { void canSwitch().then(ok => { if (ok) setAttendance(v === 'ts'); }); }} />}
                 {saveState === 'saving' && <span className="payroll-save-status">自动保存中…</span>}
                 {saveState === 'pending' && <span className="payroll-save-status">待保存…</span>}
                 {saveState === 'saved' && <span className="payroll-save-status is-saved">✓ 已自动保存</span>}
@@ -442,7 +440,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
             <UiButton type={historyMode === 'yoy' ? 'primary' : 'default'} onClick={() => void loadHistory(shiftMonth(month, -12), 'yoy', false)}>
               去年同期（{shiftMonth(month, -12)} 往下）
             </UiButton>
-            <FinanceMonthPickerV2 value={historyMonth} onChange={v => void loadHistory(v, historyMode, false)} /></> : annual ? `${year} 年以前` : `近期连续（${shiftMonth(month,-1)} 往下）`}
+            <FinanceMonthPickerV2 value={historyMonth} onChange={v => void loadHistory(v, historyMode, false)} /></> : annual ? null : `近期连续（${shiftMonth(month,-1)} 往下）`}
           </div>
           <div className="payroll-hist-bar-right">
             <label className="payroll-hist-chk"><input type="checkbox" checked={historySyncScroll} onChange={e => setHistorySyncScroll(e.target.checked)} />多表同步横滚</label>
@@ -459,7 +457,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                     <strong>{annual ? item.periodMonth + '年' : item.periodMonth.replace('-', '年') + '月'}</strong>
                     {item.periodMonth === shiftMonth(month, -1) && <Tag size="small" color="arcoblue">上月</Tag>}
                     {isMall && item.periodMonth === shiftMonth(month, -12) && <Tag size="small" color="orangered">去年同月</Tag>}
-                    {!attendance && <span className="payroll-hist-card-meta">{item.staffCount} 人</span>}
+                    {!attendance && !annual && <span className="payroll-hist-card-meta">{item.staffCount} 人</span>}
                   </div>
                   <div className="payroll-hist-card-stats">
                     {isMall && <span>实际销售 <strong>¥{fmtYuan(item.salesMinor)}</strong></span>}

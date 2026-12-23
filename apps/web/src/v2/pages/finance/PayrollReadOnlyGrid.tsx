@@ -1,8 +1,8 @@
-import { formatCompactHeader, groupAccentClass, recalculateMatrix, type CellMatrix } from './payroll-formula.ts';
+import { formatCompactHeader, groupAccentClass, payrollSnapshot, type CellMatrix } from './payroll-formula.ts';
 
 type MergeRange = { startRow: number; endRow: number; startColumn: number; endColumn: number };
 type SheetSnap = { cellData?: CellMatrix; mergeData?: MergeRange[] };
-const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外险|报销|实发|实付|总工时|时薪|计时)/;
+const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外|报销|实发|实付|总工时|时薪|计时)/;
 
 const fmtVal = (v: unknown, isNet: boolean): string =>
   v === undefined || v === null || v === '' ? '' : typeof v === 'number' ? (!Number.isFinite(v) ? '' : String(isNet ? Math.ceil(Math.round(v * 100) / 100) : Math.round(v * 100) / 100)) : String(v);
@@ -11,7 +11,7 @@ export function PayrollReadOnlyGrid({ workbookJson, roundNet = true, hideEmptyCo
   const firstSheet = ((workbookJson ?? {}) as { sheets?: Record<string, SheetSnap> }).sheets ? Object.values(((workbookJson ?? {}) as { sheets?: Record<string, SheetSnap> }).sheets!)[0] : undefined;
   const rawData = firstSheet?.cellData;
   if (!rawData || Object.keys(rawData).length === 0) return <div className="payroll-ro-empty">该月份暂无历史工资记录</div>;
-  const cellData = recalculateMatrix(rawData);
+  const { matrix: cellData, fallback } = payrollSnapshot(rawData);
   const rowNums = Object.keys(cellData).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
   let maxCol = 0, netColIdx = -1;
   for (const r of rowNums) {
@@ -38,7 +38,7 @@ export function PayrollReadOnlyGrid({ workbookJson, roundNet = true, hideEmptyCo
     if (!hideEmptyCols || c === 0 || c === netColIdx || hasData || CORE_RE.test(label)) visibleCols.push(c);
   }
   const visSet = new Set(visibleCols);
-  const merges = firstSheet.mergeData ?? [];
+  const merges = firstSheet.mergeData?.length ? firstSheet.mergeData : fallback;
   const mergeStart = new Map<string, { rowSpan: number; colSpan: number }>();
   const mergeCovered = new Set<string>();
   for (const m of merges) {
@@ -65,15 +65,14 @@ export function PayrollReadOnlyGrid({ workbookJson, roundNet = true, hideEmptyCo
             if (mergeCovered.has(key)) continue;
             const span = mergeStart.get(key);
             let cell = row[String(c)];
-            if (r === 0 && (!cell || !cell.v)) {
-              const grp = merges.find(m => m.startRow === 0 && m.endRow === 0 && c >= m.startColumn && c <= m.endColumn);
-              if (grp) cell = row[String(grp.startColumn)] ?? cell;
-            }
+            const grp = isHeader && merges.find(m => m.startRow === 0 && c >= m.startColumn && c <= m.endColumn);
+            const top = cellData['0']?.[String(grp ? grp.startColumn : c)];
+            if (r === 0 && grp) cell = top ?? cell;
             const bold = cell?.s?.bl === 1 || isTotal, isNet = c === netColIdx;
             const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
             const text = isHeader ? headerFmt!.short : fmtVal(cell?.v, isNet && roundNet);
             const TagName = isHeader ? 'th' : 'td';
-            const grpAccent = r === 0 ? groupAccentClass(String(cell?.v ?? '')) : '';
+            const grpAccent = r === 0 ? groupAccentClass(String(top?.v ?? '').trim() || String(cellData['1']?.[String(c)]?.v ?? '')) : '';
             cells.push(
               <TagName key={c} rowSpan={span?.rowSpan} colSpan={span?.colSpan} title={isHeader && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined} className={[c === 0 ? 'is-sticky-col' : '', isNet ? 'is-sticky-right is-net-col' : '', grpAccent, !isHeader && text !== '' && !Number.isNaN(Number(text)) ? 'is-num' : ''].filter(Boolean).join(' ')} style={bold ? { fontWeight: 600 } : undefined}>{text}</TagName>,
             );

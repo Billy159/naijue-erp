@@ -90,7 +90,7 @@
 .payroll-grid-table th.grp-social { border-top: 2px solid var(--nj-color-accent) !important; }
 .payroll-grid-table th.grp-sales { border-top: 2px solid var(--nj-color-success) !important; }
 .payroll-grid-table th.grp-comm { border-top: 2px solid var(--nj-color-warning) !important; }
-.payroll-grid-table th.grp-other { border-top: 2px solid var(--nj-color-text-muted) !important; }
+.payroll-grid-table th.grp-other { border-top: 2px solid #168583 !important; }
 .payroll-grid-table th.grp-net { border-top: 2px solid var(--nj-color-primary) !important; background: var(--nj-color-option-selected) !important; color: var(--nj-color-primary) !important; }
 .payroll-grid-table .is-grp-sep { border-left: 1.5px solid #dde1e8 !important; }
 .payroll-grid-table th.payroll-row-num { position: sticky; left: 0; z-index: 12; min-width: 32px !important; width: 32px; max-width: 32px !important; padding: 0 !important; text-align: center; background: #f7f8fa !important; border-right: 1px solid #e5e6eb; cursor: grab; }
@@ -102,7 +102,7 @@
 .payroll-grid-tfoot td.is-net-col { background: #e8f3ff !important; color: var(--nj-color-primary); }
 .payroll-grid-table .is-sticky-left { position: sticky; left: 32px; z-index: 10; min-width: 82px; background: #fff; border-right: 1.5px solid #dfe3ea; }
 .payroll-grid-table tr.is-header-row .is-sticky-left { z-index: 14; background: #f7f8fa; }
-.payroll-grid-table :is(th,td).is-sticky-right { position: sticky; right: 0; z-index: 10; min-width: 96px; padding-right: 12px; border-left: 1.5px solid #dbe7ff; }
+.payroll-grid-table th.is-sticky-right, .payroll-grid-table td.is-sticky-right { position: sticky; right: 0; z-index: 10; min-width: 96px; max-width: none; padding-right: 16px; box-sizing: border-box; border-left: 1.5px solid #dbe7ff; }
 .payroll-grid-table tr.is-header-row .is-sticky-right { z-index: 14; }
 .payroll-grid-table td.is-num { text-align: right; }
 .payroll-grid-table td.is-formula { color: var(--nj-color-primary); }
@@ -228,11 +228,11 @@
 .payroll-ro-table th.grp-social { border-top: 2px solid #722ed1; }
 .payroll-ro-table th.grp-sales { border-top: 2px solid #00b42a; }
 .payroll-ro-table th.grp-comm { border-top: 2px solid #ff7d00; }
-.payroll-ro-table th.grp-other { border-top: 2px solid #86909c; }
+.payroll-ro-table th.grp-other { border-top: 2px solid #168583; }
 .payroll-ro-table td.is-num { text-align: right; }
 .payroll-ro-table tr.is-total-row td { background: #f7f8fa; border-top: 1.5px solid #c9cdd4; font-weight: 600; }
 .payroll-ro-table .is-sticky-col { position: sticky; left: 0; z-index: 2; border-right: 1.5px solid #dfe3ea; }
-.payroll-ro-table .is-sticky-right { position: sticky; right: 0; z-index: 2; border-left: 1.5px solid #dbe7ff; }
+.payroll-ro-table .is-sticky-right { padding-right: 16px; box-sizing: border-box; position: sticky; right: 0; z-index: 2; border-left: 1.5px solid #dbe7ff; }
 .payroll-ro-table td.is-net-col { background: #f7faff; color: var(--nj-color-primary); font-weight: 600; }
 .payroll-ro-table tr.is-header-row .is-sticky-col, .payroll-ro-table tr.is-header-row .is-sticky-right { z-index: 3; background: #f7f8fa; }
 .payroll-ro-empty { padding: 48px 16px; text-align: center; color: var(--nj-color-text-muted); border: 1px dashed var(--nj-color-border); border-radius: 6px; }
@@ -261,3 +261,16 @@
 .payroll-grid-table tbody tr.is-active-month-row td { background: var(--nj-color-primary-soft); }
 .payroll-grid-table tbody tr.is-active-month-row td.is-sticky-left { color: var(--nj-color-primary); font-weight: 700; min-width: 126px; }
 .payroll-grid-table .is-active-month-row small { font-weight: 500; opacity: .8; }
+
+.payroll-grid-table[data-timesheet] .is-sticky-left:not([colspan]) { min-width: 86px; width: 86px; padding-inline: 3px; }
+.payroll-grid-table[data-timesheet] tr > :nth-child(3) { min-width: 52px; }
+.payroll-grid-table th[colspan] { max-width: none; }
+.salary-history { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-variant-numeric: tabular-nums; }
+.salary-kpis { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 8px; }
+.salary-kpis > div { padding: 12px; border: 1px solid var(--nj-color-border); border-radius: 10px; color: var(--nj-color-text-secondary); font-size: 12px; }
+.salary-kpis strong { display: block; margin-top: 4px; font-size: 18px; color: var(--nj-color-text); }
+.salary-kpis > :first-child strong { color: var(--nj-color-primary); }
+.salary-history .nj-segmented { justify-self: start; max-width: 100%; overflow-x: auto; }
+.salary-history .nj-segmented, .salary-history .nj-segmented-btn { border-radius: 999px; }
+.salary-history table .salary-num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .salary-kpis { grid-template-columns: 1fr; } }
