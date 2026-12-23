@@ -1070,20 +1070,22 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const selVisCols = inSel && isMultiSel ? visibleCols.filter(vc => vc >= selBounds.c0 && vc <= selBounds.c1) : [];
         const selFirstC = selVisCols.length > 0 ? selVisCols[0]! : selBounds.c0;
         const selLastC = selVisCols.length > 0 ? selVisCols[selVisCols.length - 1]! : selBounds.c1;
-        const boxShadows: string[] = [];
-        if (fref) {
-          if (fref.top) boxShadows.push(`inset 0 1.5px 0 0 ${FREF_COLORS[fref.color]}`);
-          if (fref.bottom) boxShadows.push(`inset 0 -1.5px 0 0 ${FREF_COLORS[fref.color]}`);
-          if (fref.left) boxShadows.push(`inset 1.5px 0 0 0 ${FREF_COLORS[fref.color]}`);
-          if (fref.right) boxShadows.push(`inset -1.5px 0 0 0 ${FREF_COLORS[fref.color]}`);
-        } else if (inSel && isMultiSel && !isHeader) {
-          if (r === selBounds.r0) boxShadows.push('inset 0 2px 0 0 #165dff');
-          if (r === selBounds.r1) boxShadows.push('inset 0 -2px 0 0 #165dff');
-          if (c === selFirstC) boxShadows.push('inset 2px 0 0 0 #165dff');
-          if (c === selLastC) boxShadows.push('inset -2px 0 0 0 #165dff');
-          if (!isActive) boxShadows.push('inset 0 0 0 100px rgba(22, 93, 255, 0.08)');
-        }
-        const cellBoxShadow = boxShadows.join(', ');
+        const rectEdge = fref
+          ? { top: fref.top, bottom: fref.bottom, left: fref.left, right: fref.right, w: '1.5px', c: FREF_COLORS[fref.color]! }
+          : (inSel && isMultiSel && !isHeader
+            ? { top: r === selBounds.r0, bottom: r === selBounds.r1, left: c === selFirstC, right: c === selLastC, w: '2px', c: '#165dff' }
+            : null);
+        const hasRectEdge = Boolean(rectEdge && (rectEdge.top || rectEdge.bottom || rectEdge.left || rectEdge.right));
+        const rectStyle: Record<string, string> | undefined = hasRectEdge && rectEdge
+          ? {
+            '--rt': rectEdge.top ? '0px' : '-1px',
+            '--rl': rectEdge.left ? '0px' : '-2px',
+            '--rr': rectEdge.right ? '-1px' : '-2px',
+            '--rc': rectEdge.c,
+            '--rw': `${rectEdge.top ? rectEdge.w : '0'} ${rectEdge.right ? rectEdge.w : '0'} ${rectEdge.bottom ? rectEdge.w : '0'} ${rectEdge.left ? rectEdge.w : '0'}`,
+          }
+          : undefined;
+        const cellBoxShadow = !fref && inSel && isMultiSel && !isHeader && !isActive ? 'inset 0 0 0 100px rgba(22, 93, 255, 0.08)' : '';
         const isFillCorner = !readOnly && !isHeader && !editing && r === selBounds.r1 && c === selLastC;
         cells.push(
           <TagName
@@ -1162,6 +1164,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               copiedBox && r >= copiedBox.r0 && r <= copiedBox.r1 && c >= copiedBox.c0 && c <= copiedBox.c1 ? 'is-copied-cell' : '',
               fillDragRef.current && fillTarget && r >= Math.min(fillDragRef.current.r0, fillTarget.r) && r <= Math.max(fillDragRef.current.r1, fillTarget.r) && c >= Math.min(fillDragRef.current.c0, fillTarget.c) && c <= Math.max(fillDragRef.current.c1, fillTarget.c) ? 'is-fill-preview' : '',
               fref !== undefined ? `is-fref-${fref.color}` : '',
+              hasRectEdge ? 'is-rect-edge' : '',
               qItem ? 'has-question' : '',
               isSeniorityDue ? 'has-seniority-due' : '',
               isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
@@ -1169,6 +1172,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             style={{
               ...(bold ? { fontWeight: 600 } : {}),
               ...(cellBoxShadow ? { boxShadow: cellBoxShadow } : {}),
+              ...(rectStyle ?? {}),
               ...(isFillCorner ? { overflow: 'visible', zIndex: 4 } : {}),
             }}
           >
@@ -1232,7 +1236,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                 />
               </>
             ) : (
-              displayText
+              hasRectEdge ? <span className="payroll-cell-txt">{displayText}</span> : displayText
             )}
             {isFillCorner && (
               <span

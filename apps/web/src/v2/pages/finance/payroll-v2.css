@@ -112,6 +112,9 @@
 .payroll-grid-table tbody tr:hover td.is-net-col { background: #edf4ff; }
 .payroll-grid-table td.is-yoy-anomaly { background: #ffece8 !important; color: #cb2634 !important; }
 .payroll-grid-table td.is-selected, .payroll-grid-table th.is-selected { box-shadow: inset 0 0 0 100px rgba(22, 93, 255, .06); }
+.payroll-cell-txt { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.payroll-grid-table td.is-rect-edge { overflow: visible; }
+.payroll-grid-table td.is-rect-edge::before { content: ""; position: absolute; pointer-events: none; z-index: 6; top: var(--rt, -1px); bottom: -1px; left: var(--rl, -2px); right: var(--rr, -2px); border-style: solid; border-color: var(--rc, #165dff); border-width: var(--rw, 0); }
 .payroll-grid-table td.is-active-cell, .payroll-grid-table th.is-active-cell { outline: 2px solid var(--nj-color-primary); outline-offset: -2px; z-index: 3; overflow: visible; }
 .payroll-grid-table td.is-sticky-left.is-active-cell, .payroll-grid-table td.is-sticky-right.is-active-cell { z-index: 11; }
 .payroll-grid-table td.is-copied-cell { outline: 1.5px dashed var(--nj-color-primary); outline-offset: -2px; }
