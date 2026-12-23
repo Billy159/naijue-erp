@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Drawer, Dropdown, Input, Menu, Message, Modal, Select, Table, Tag } from '@arco-design/web-react';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiFilterInput, UiSelect, UiButton, UiCellLink, UiPageHeader } from '../../ui/index.ts';
+import { UiFilterInput, UiButton, UiCellLink, UiPageHeader } from '../../ui/index.ts';
 import { FinanceMonthPickerV2, FinanceTabs } from './finance-v2-shared.tsx';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
 import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle, type SeniorityHintItem } from './PayrollUniverSheet.tsx';
@@ -79,6 +79,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const activeTargetRef = useRef(key);
   activeTargetRef.current = key;
   const [sheetData, setSheetData] = useState<SheetRes>({}); const [tab, setTab] = useState('sheet');
+  const [storesExpanded,setStoresExpanded] = useState(true);
   const [railSearch, setRailSearch] = useState(''); const [railCollapsed, setRailCollapsed] = useState(false);
   const [newStoreTplSource, setNewStoreTplSource] = useState(''); const [forceBlankNewStore, setForceBlankNewStore] = useState(false);
   const [cellRef, setCellRef] = useState('A1');
@@ -302,12 +303,12 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           {!railCollapsed && (
             <aside className="payroll-list">
               <div className="payroll-rail-head">
-                <UiFilterInput aria-label="搜门店 / 人员" placeholder="搜门店 / 人员" value={railSearch} onChange={setRailSearch} />
+                <UiFilterInput aria-label="搜门店 / 人员" placeholder="搜门店 / 人员" value={railSearch} onChange={v => { setRailSearch(v); if (v.trim()) setStoresExpanded(true); }} />
                 <button type="button" className="payroll-rail-toggle" title="收起门店栏，扩大表格视野" onClick={() => setRailCollapsed(true)}>‹</button>
               </div>
               <div className="payroll-rail-scroll">
-                <h3>在营门店 ({filteredOpenStores.length}){verifiedStoreCount > 0 && <span className="payroll-rail-prog">已核 {verifiedStoreCount}/{openStores.length}</span>}</h3>
-                {filteredOpenStores.map(s => (
+                <h3><button type="button" aria-expanded={storesExpanded} onClick={() => setStoresExpanded(v => !v)}><span>{storesExpanded ? '▾' : '▸'} 在营门店 ({filteredOpenStores.length})</span>{verifiedStoreCount > 0 && <span className="payroll-rail-prog">已核 {verifiedStoreCount}/{openStores.length}</span>}</button></h3>
+                {storesExpanded && filteredOpenStores.map(s => (
                   <button key={s.id} type="button" className={isMall && selectedId === s.id ? 'is-active' : ''} onClick={() => { void switchTarget(true, s.id); }} >
                     <span className="payroll-list-name" title={s.name}>{s.name}</span>
                     <small className="payroll-list-meta">
@@ -357,10 +358,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 {railCollapsed && ( <UiButton type="default" onClick={() => setRailCollapsed(false)}>☰ 门店列表</UiButton> )}
                 <strong className="payroll-store-title">{isMall ? (currentStore?.name ?? '请选择门店') : fixed ? '仓库固定薪资（8人）' : currentWh?.name}</strong>
                 {!isMall && currentWh?.kind === 'WAREHOUSE_HOURLY' && <div className="payroll-mode">
-                  {['年度工资明细','本月计时出勤表'].map((label,i) => <button key={label} type="button" aria-pressed={attendance === !!i}
+                  {['年度工资明细',`${Number(month.slice(5))}月计时出勤表`].map((label,i) => <button key={label} type="button" aria-pressed={attendance === !!i}
                     onClick={async () => { if (await canSwitch()) setAttendance(!!i); }}>{label}</button>)}</div>}
-                {annual && <UiSelect ariaLabel="工资年份" className="payroll-year" showSearch={false} value={year}
-                  choices={(sheetData.availableYears ?? [year]).map(value => ({value,label:`${value}年`}))} onChange={v => { if (v) void switchMonth(v + month.slice(4)); }} />}
+                {annual && <div className="payroll-mode" role="group" aria-label="工资年份">
+                  {(sheetData.availableYears ?? [year]).map(v => <button key={v} type="button" aria-pressed={v === year} onClick={() => void switchMonth(v + month.slice(4))}>{v}年</button>)}</div>}
                 {saveState === 'saving' && <span className="payroll-save-status">自动保存中…</span>}
                 {saveState === 'pending' && <span className="payroll-save-status">待保存…</span>}
                 {saveState === 'saved' && <span className="payroll-save-status is-saved">✓ 已自动保存</span>}
@@ -408,6 +409,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
             ) : (
               <>
                 <PayrollUniverSheet
+                  highlightMonth={whMode === 'annual' && !isMall ? month : undefined} hideAddRow={!isMall && selectedId !== '__WAREHOUSE_FIXED__'}
                   key={key} ref={sheetRef} workbookJson={workbook} kind={isMall ? 'mall' : 'warehouse'} questions={sheetData.questions} yoyAnomalies={sheetData.yoyAnomalies}
                   seniorityHints={sheetData.seniorityHints} onCellSelected={handleCellSelected} onSheetChange={scheduleAutoSave} onAddQuestion={addQuestionForCell}
                   onResolveQuestion={resolveQuestionById}

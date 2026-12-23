@@ -13,7 +13,7 @@ import type { PayrollQuery, WarehouseHistory, WarehouseOptions, PayrollSheetInpu
 import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
 import { runReadCommittedTransaction, type PgPool, type PgQuery } from "./pg-transactions.ts";
 
-import { warehouseBook, WAREHOUSE_FIXED_NAMES, WAREHOUSE_ACTIVE, fixedBook, timesheetBook } from "../../../packages/domain/src/warehouse-payroll.ts";
+import { annualBook, WAREHOUSE_FIXED_NAMES, WAREHOUSE_ACTIVE, fixedBook, timesheetBook } from "../../../packages/domain/src/warehouse-payroll.ts";
 const PERIOD_RE = /^20\d{2}-(0[1-9]|1[0-2])$/;
 
 function warehouseTarget(id: string, { mode, periodMonth, year }: WarehouseOptions) {
@@ -29,14 +29,6 @@ async function warehouseEmployee(q: PgQuery, id: string, type: string) {
   if (!emp || WAREHOUSE_FIXED_NAMES.includes(String(emp.name)) || (type === "WAREHOUSE_TIMESHEET" && emp.kind !== "WAREHOUSE_HOURLY"))
     throw new DomainError("PAYROLL_NOT_FOUND", "未找到对应仓库人员");
   return emp;
-}
-function annualBook(year: string, hourly: boolean) {
-  const rows = Array.from({length:12},(_,i) => {
-    const r = i+3, month = year+"-"+String(i+1).padStart(2,"0");
-    return [month,"","","","","","","",`=IF(COUNT(C${r}:H${r}),ROUND(SUM(C${r}:E${r})+F${r}*G${r}+H${r},2),"")`];
-  });
-  return warehouseBook("仓库年度工资", [["考勤","","薪资及福利","","","计时","","其他款项","实付工资"],
-    ["月份","出勤天数","基本工资","福利补贴","社保补扣","工时",hourly ? "时薪" : "加班单价","其他补扣","实付工资"],...rows,["合计","","","","","","","","=SUM(I3:I14)"]]);
 }
 function toMinorFromYuan(v: unknown): number {
   const n = Number(v ?? 0);

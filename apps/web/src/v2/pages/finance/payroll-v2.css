@@ -102,7 +102,7 @@
 .payroll-grid-tfoot td.is-net-col { background: #e8f3ff !important; color: var(--nj-color-primary); }
 .payroll-grid-table .is-sticky-left { position: sticky; left: 32px; z-index: 10; min-width: 82px; background: #fff; border-right: 1.5px solid #dfe3ea; }
 .payroll-grid-table tr.is-header-row .is-sticky-left { z-index: 14; background: #f7f8fa; }
-.payroll-grid-table .is-sticky-right { position: sticky; right: 0; z-index: 10; min-width: 96px; padding-right: 12px; border-left: 1.5px solid #dbe7ff; }
+.payroll-grid-table :is(th,td).is-sticky-right { position: sticky; right: 0; z-index: 10; min-width: 96px; padding-right: 12px; border-left: 1.5px solid #dbe7ff; }
 .payroll-grid-table tr.is-header-row .is-sticky-right { z-index: 14; }
 .payroll-grid-table td.is-num { text-align: right; }
 .payroll-grid-table td.is-formula { color: var(--nj-color-primary); }
@@ -252,7 +252,12 @@
   }
 }
 .payroll-work-strip-left, .payroll-work-strip-right { max-width: 100%; flex-wrap: wrap; }
-.payroll-work-strip-left .payroll-year { width: 106px; }
-.payroll-mode { display: inline-flex; gap: 2px; background: var(--nj-color-fill); padding: 3px; border-radius: var(--nj-radius-group); }
-.payroll-mode button { padding: 4px 8px; color: var(--nj-color-text-secondary); background: transparent; border: 0; border-radius: var(--nj-radius-control); cursor: pointer; }
-.payroll-mode button[aria-pressed=true] { background: var(--nj-color-surface); color: var(--nj-color-primary); }
+.payroll-mode { display: inline-flex; max-width: 100%; overflow-x: auto; border: 1px solid var(--nj-color-border-control); border-radius: 16px; background: white; }
+.payroll-mode button { padding: 6px 12px; white-space: nowrap; color: var(--nj-color-text-secondary); background: transparent; border: 0; cursor: pointer; }
+.payroll-mode button + button { border-left: 1px solid var(--nj-color-border); }
+.payroll-mode button:hover { background: var(--nj-color-primary-soft); }
+.payroll-mode button[aria-pressed=true] { background: var(--nj-color-primary); color: white; }
+.payroll-rail-scroll h3 button { padding: 3px 0; font: inherit; color: inherit; }
+.payroll-grid-table tbody tr.is-active-month-row td { background: var(--nj-color-primary-soft); }
+.payroll-grid-table tbody tr.is-active-month-row td.is-sticky-left { color: var(--nj-color-primary); font-weight: 700; min-width: 126px; }
+.payroll-grid-table .is-active-month-row small { font-weight: 500; opacity: .8; }

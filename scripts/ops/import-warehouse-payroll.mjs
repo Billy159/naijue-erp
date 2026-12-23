@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { parseXlsx, excelSerialToYm, parseMonthFromTitle } from './payroll-xlsx.mjs';
-import { WAREHOUSE_ACTIVE, WAREHOUSE_FIXED_NAMES as fixed, warehouseBook, fixedBook } from '../../packages/domain/src/warehouse-payroll.ts';
+import { annualBook, WAREHOUSE_ACTIVE, WAREHOUSE_FIXED_NAMES as fixed, warehouseBook, fixedBook } from '../../packages/domain/src/warehouse-payroll.ts';
 
 const { values: args } = parseArgs({ options: { file: { type:'string' }, 'dry-run': { type:'boolean' } } });
 assert(args.file, '需要 --file 仓库工资.xlsx');
@@ -63,25 +63,17 @@ for (const sheet of people) {
     group(details,name+month.slice(0,4)).push({name,month,net,days:days.length?sum(days):null,rows});
   }
 }
+const hourly = name => ['朱爱芬','汪文花'].includes(name) || sheets.some(s=>s.name===name+'计时');
 for (const entries of details.values()) {
   const {name,month} = entries[0], period = month.slice(0,4);
-  const header = ['月份','出勤天数','月休','基本工资','无休补贴','假日/直播','伙食补贴','话费补贴','社保补贴','其他','福利小计','工时','时薪','加班金额','应付工资','应扣社保','应扣其他','应补其他','个人页金额','备注','源行','实付工资'];
-  const grid = [['考勤','','','薪资及福利','','','','','','','','计时','','','应付工资','其他款项','','','原表','','','入账'],header];
-  for (const e of entries) {
-    e.row = grid.length+1;
-    const values = Array.from({length:18},(_,j)=>e.rows.map(r=>r.a[j+3]).filter(v=>v!=='').map(Number));
+  const history = entries.map((e,i) => {
+    e.row = i+3;
+    const values = Array.from({length:17},(_,j)=>e.rows.map(r=>r.a[j+3]).filter(v=>v!=='').map(Number));
     assert(values.flat().every(Number.isFinite), '工资列出现非数值 '+name+e.month);
-    grid.push([e.month,...values.map((v,j)=>!v.length?'':j===11?v.at(-1):sum(v)),e.rows.map(r=>r.a[21]).join(' '),e.rows.map(r=>r.i).join(','),e.net/100]);
-  }
-  if (period === cutoff.slice(0,4) && WAREHOUSE_ACTIVE.includes(name)) {
-    for (let m=Number(cutoff.slice(5))+1;m<=12;m++) {
-      const r=grid.length+1;
-      grid.push([ym(period,m),'','','','','','','','','',`=SUM(D${r}:J${r})`,'','',`=L${r}*M${r}`,`=K${r}+N${r}`,'','','','','','',
-        `=IF(COUNT(D${r}:J${r},L${r}:M${r},P${r}:R${r}),ROUND(SUM(O${r}:R${r}),2),"")`]);
-    }
-  }
-  grid.push(['合计',...Array(20).fill(''),`=SUM(V3:V${grid.length})`]);
-  const book = warehouseBook(name+' 仓库年度工资',grid);
+    return [e.month,...values.map((v,j)=>!v.length?'':j===11?v.at(-1):sum(v)),e.net/100,e.rows.map(r=>r.a[21]).join(' ')];
+  });
+  const future = period === cutoff.slice(0,4) && WAREHOUSE_ACTIVE.includes(name);
+  const book = annualBook(period,hourly(name),history,future?12:0,name+' 仓库年度工资');
   book.sourceRows = entries.flatMap(e=>e.rows);
   plans.push({type:'WAREHOUSE_PERSON',period,name,book,entries});
 }
@@ -131,7 +123,7 @@ if (!args['dry-run']) {
     await query('SET LOCAL search_path = naijue_erp, pg_catalog');
     await query('LOCK TABLE payroll_sheet, payroll_entry, payroll_employee IN SHARE ROW EXCLUSIVE MODE');
     for (const name of names) {
-      const kind = ['朱爱芬','汪文花'].includes(name) || [...clocks.keys()].some(k=>k.slice(7)===name) ? 'WAREHOUSE_HOURLY':'WAREHOUSE_FULLTIME';
+      const kind = hourly(name) ? 'WAREHOUSE_HOURLY':'WAREHOUSE_FULLTIME';
       const existing = await query("SELECT id FROM payroll_employee WHERE kind <> 'MALL' AND name=$1",[name]);
       assert(existing.length<=1,'同名仓库员工需核对 '+name);
       const id = existing[0]?.id ?? randomUUID();

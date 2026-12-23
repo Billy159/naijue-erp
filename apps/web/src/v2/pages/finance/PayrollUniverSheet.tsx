@@ -8,7 +8,7 @@ export interface PayrollUniverSheetHandle { getSnapshotAndEntries(): { workbook:
 export interface SheetQuestionItem { id: string; cell_ref: string; question_note: string; status: 'OPEN' | 'RESOLVED'; resolution_note?: string; }
 export interface SeniorityHintItem { employeeName: string; currentAmount: number; monthsAtCurrent: number; currentSince: string; stepYuan: number; capYuan: number; suggestedAmount: number | null; segments: Array<{ amount: number; from: string; to: string; months: number }>; }
 export interface PayrollUniverSheetProps {
-  workbookJson?: unknown; readOnly?: boolean; kind?: 'mall' | 'warehouse'; questions?: SheetQuestionItem[] | undefined;
+  highlightMonth?: string | undefined; hideAddRow?: boolean; workbookJson?: unknown; readOnly?: boolean; kind?: 'mall' | 'warehouse'; questions?: SheetQuestionItem[] | undefined;
   yoyAnomalies?: Array<{ employeeName: string; percent: number }> | undefined; seniorityHints?: SeniorityHintItem[] | undefined;
   onCellSelected?: ((cellRef: string) => void) | undefined; onSheetChange?: (() => void) | undefined;
   onAddQuestion?: ((input: { cellRef: string; rowLabel: string; colLabel: string; note: string }) => Promise<void>) | undefined;
@@ -131,7 +131,7 @@ function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse')
 }
 
 export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUniverSheetProps>(
-  ({ workbookJson, readOnly = false, kind = 'mall', questions = [], yoyAnomalies = [], seniorityHints = [], onCellSelected, onSheetChange, onAddQuestion, onResolveQuestion }, ref) => {
+  ({ workbookJson, highlightMonth, hideAddRow, readOnly = false, kind = 'mall', questions = [], yoyAnomalies = [], seniorityHints = [], onCellSelected, onSheetChange, onAddQuestion, onResolveQuestion }, ref) => {
     const parsed = useMemo(() => parseInitialWorkbook(workbookJson, kind), [workbookJson, kind]);
     const [matrix, setMatrix] = useState<CellMatrix>(parsed.matrix);
     const [merges, setMerges] = useState<MergeRange[]>(parsed.merges);
@@ -148,7 +148,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const [copiedBox, setCopiedBox] = useState<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
     const fillDragRef = useRef<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
     const [fillTarget, setFillTarget] = useState<{ r: number; c: number } | null>(null);
-    const [hideEmptyCols, setHideEmptyCols] = useState(true);
+    const [hideEmptyCols, setHideEmptyCols] = useState(!highlightMonth);
     const [hoverQ, setHoverQ] = useState<{ q: SheetQuestionItem; rowLabel: string; colLabel: string; x: number; y: number } | null>(null);
     const [hoverS, setHoverS] = useState<{ hint: SeniorityHintItem; r: number; c: number; x: number; y: number } | null>(null);
     const seniorityByEmp = useMemo(() => new Map(seniorityHints.map(h => [h.employeeName, h])), [seniorityHints]);
@@ -1005,6 +1005,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       const row = matrix[String(r)] ?? {};
       const isHeader = r <= 1;
       const empName = !isHeader ? String(row['0']?.v ?? '').trim() : '';
+      const activeMonth = !!highlightMonth && !isHeader && empName === highlightMonth;
       const isTotalRow = r === totalRowIdx || (!isHeader && (empName === '合计' || empName.startsWith('合计')));
       const isAnomalousRow = !isHeader && empName !== '' && anomalyNames.has(empName);
       const cells = [];
@@ -1150,7 +1151,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               ...(bold ? { fontWeight: 600 } : {}),
               ...(cellBoxShadow ? { boxShadow: cellBoxShadow } : {}),
               ...(rectStyle ?? {}),
-              ...(isFillCorner ? { overflow: 'visible', zIndex: 4 } : {}),
+              ...(isFillCorner ? { overflow: 'visible', zIndex: isNet ? 11 : 4 } : {}),
             }}
           >
             {isCellEditing && !(isNet && draft.startsWith('=')) ? (
@@ -1211,7 +1212,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                 />
               </>
             ) : (
-              hasRectEdge ? <span className="payroll-cell-txt">{displayText}</span> : displayText
+              activeMonth && c === 0 && !isCellEditing ? <>{displayText}<small> · 本月</small></> : hasRectEdge ? <span className="payroll-cell-txt">{displayText}</span> : displayText
             )}
             {isFillCorner && (
               <span
@@ -1250,7 +1251,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             dragRowRef.current = null;
             setDragOverRow(null);
           }}
-          className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''} ${dragOverRow === r ? 'is-drag-over' : ''}`.trim()}
+          className={`${isHeader ? `is-header-row is-header-r${r}` : ''} ${isTotalRow ? 'is-total-row' : ''} ${activeMonth ? 'is-active-month-row' : ''} ${dragOverRow === r ? 'is-drag-over' : ''}`.trim()}
         >
           <th
             draggable={canDragRow}
@@ -1359,7 +1360,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                   {hideEmptyCols ? `展开全列${hiddenColCount > 0 ? ` (+${hiddenColCount})` : ''}` : '收起空列'}
                 </UiButton>
               )}
-              <UiButton type="default" onClick={addEmployeeRow}>+ 添加员工</UiButton>
+              {!hideAddRow && <UiButton type="default" onClick={addEmployeeRow}>+ 添加员工</UiButton>}
             </div>
           </div>
         )}

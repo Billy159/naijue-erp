@@ -21,3 +21,30 @@ export function timesheetBook(month: string) {
   }
   return warehouseBook(month + ' 计时出勤表', [...rows,['合计','','','','',`=SUM(F14,F26,F${rows.length})`]]);
 }
+
+// 历史行按完整正式工资列序传入，实付保留已核算金额。仅空白月份生成公式。
+export function annualBook(year: string, hourly: boolean, history: Value[][] = [], through = 12, name = '仓库年度工资') {
+  const overtime = !hourly && history.some(row => row.slice(11,14).some(v => Number(v)!==0));
+  const header = hourly ? ['月份','出勤天数','月休','工时','时薪','计时金额','应补/扣','实付工资','备注']
+    : ['月份','出勤天数','月休','基本工资','无休补贴','假日/直播','伙食补贴','话费补贴','社保补贴','其他','福利小计',...(overtime?['工时','时薪','加班金额']:[]),'应付工资','应扣社保','应扣其他','应补其他','实付工资','备注'];
+  const groups = hourly ? ['考勤','','','计时','','','调整','实付工资','备注']
+    : ['考勤','','','薪资及福利','','','','','','','',...(overtime?['加班','','']:[]),'应付工资','其他款项','','','实付工资','备注'];
+  const grid: Value[][] = [groups,header];
+  for (const row of history) {
+    const adjustments = row.slice(15,18).filter(v=>v!=='');
+    grid.push(hourly ? [...row.slice(0,3),...row.slice(11,14),adjustments.length ? adjustments.reduce<number>((n,v)=>n+Number(v),0) : '',...row.slice(18)]
+      : overtime ? row : [...row.slice(0,11),...row.slice(14)]);
+  }
+  for (let m=Number(String(history.at(-1)?.[0] ?? '0000-00').slice(5))+1;m<=through;m++) {
+    const r=grid.length+1, month=year+'-'+String(m).padStart(2,'0');
+    const blank = (range:string,expr:string) => `=IF(COUNT(${range})=0,"",${expr})`;
+    const amount = (a:string,b:string) => `=IF(COUNT(${a}${r}:${b}${r})=2,ROUND(${a}${r}*${b}${r},2),"")`;
+    const net = (range:string) => blank(range,`ROUNDUP(SUM(${range}),0)`);
+    grid.push(hourly ? [month,'','','','',amount('D','E'),'',net(`F${r}:G${r}`),'']
+      : [month,...Array(9).fill(''),blank(`D${r}:J${r}`,`SUM(D${r}:J${r})`),...(overtime?['','',amount('L','M')]:[]),
+        blank(overtime?`K${r},N${r}`:`K${r}`,overtime?`SUM(K${r},N${r})`:`K${r}`),'','','',net(overtime?`O${r}:R${r}`:`L${r}:O${r}`),'']);
+  }
+  const total = header.map((_,i) => (hourly ? [3,5,6,7].includes(i) : i===header.length-2) ? String.fromCharCode(65+i) : '');
+  grid.push(total.map((c,i)=>!i?'合计':c?`=SUM(${c}3:${c}${grid.length})`:''));
+  return warehouseBook(name,grid);
+}

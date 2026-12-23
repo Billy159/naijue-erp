@@ -460,7 +460,7 @@ test('Finance prelaunch audit sweep: plain table money, clean view sheet, create
   }
 });
 
-import { fixedBook, timesheetBook, WAREHOUSE_FIXED_NAMES } from "../../../packages/domain/src/warehouse-payroll.ts";
+import { annualBook, fixedBook, timesheetBook, WAREHOUSE_FIXED_NAMES } from "../../../packages/domain/src/warehouse-payroll.ts";
 import { recalculateMatrix } from "../src/v2/pages/finance/payroll-formula.ts";
 
 test("fixed warehouse salary preserves cents, includes adjustments and leaves missing salaries blank", () => {
@@ -485,5 +485,22 @@ test("warehouse time blocks count the last day once across leap, short and full 
     const result = recalculateMatrix(cells);
     assert.equal(result[last+1]?.[5]?.v, 7.5);
     assert.equal(result[last+2]?.[5]?.v, 22.5);
+  }
+});
+
+test("warehouse annual sheets leave future pay blank and round only filled months", () => {
+  for (const hourly of [true,false]) {
+    const sheet = annualBook('2026',hourly).sheets.payroll, net = hourly ? 7 : 15;
+    assert.equal(sheet.columnCount,net+2);
+    const cells = sheet.cellData;
+    assert.equal(cells[1]?.[net]?.v,'实付工资');
+    assert.equal(recalculateMatrix(cells)[13]?.[net]?.v,'');
+    cells[12]![3] = { v:7.2 };
+    if (hourly) assert.equal(recalculateMatrix(cells)[12]?.[5]?.v,'');
+    cells[12]![4] = { v:11 };
+    if (hourly) cells[12]![6] = { v:-1 };
+    const result = recalculateMatrix(cells);
+    assert.equal(result[12]?.[net]?.v,hourly ? 79 : 19);
+    assert.equal(result[14]?.[net]?.v,result[12]?.[net]?.v);
   }
 });
