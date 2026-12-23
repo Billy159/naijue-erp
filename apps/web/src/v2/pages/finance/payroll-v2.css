@@ -256,7 +256,12 @@
 .payroll-grid-table tbody tr.is-active-month-row td.is-sticky-left { color: var(--nj-color-primary); font-weight: 700; min-width: 126px; }
 .payroll-grid-table .is-active-month-row small { font-weight: 500; opacity: .8; }
 
-table[data-single] tr.is-header-row th { height: 34px; }
+table[data-single] { width: 640px; min-width: 0; margin: 16px; border: 1px solid #e5e6eb; border-radius: 6px; overflow: hidden; }
+table[data-single] tr.is-col-letters, table[data-single] .payroll-row-num { display: none; }
+table[data-single] .is-sticky-left { left: 0; width: 150px; border-right: 1px solid #e5e6eb; }
+table[data-single] .is-sticky-right { position: static; width: 160px; border-left: 1px solid #dbe7ff; }
+table[data-single] tr.is-header-row th { height: 36px; border-top: 0 !important; border-bottom: 1px solid #d9dee7; }
+table[data-single] td { height: 36px; padding: 6px 14px; }
 .payroll-grid-table th[colspan], .payroll-grid-table[data-warehouse] tr > :not(.payroll-row-num) { max-width: none; }
 .payroll-grid-table[data-warehouse] td { height: 31px; padding-inline: 8px; }
 .payroll-grid-table[data-warehouse] .is-grp-sep { border-left: 0 !important; }
