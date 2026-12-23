@@ -94,9 +94,22 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     };
     return [...raw].sort((a, b) => getRank(a) - getRank(b));
   }, [summary]);
-  const shortYm = month.length === 7 ? `${month.slice(2, 4)}.${month.slice(5, 7)}` : month; const { progress } = summary;
+  const shortYm = month.length === 7 ? `${Number(month.slice(5))}月` : month; const { progress } = summary;
   const malls = progress ? progress.totalOpenMallCount - progress.verifiedMallCount : 0; const workers = progress ? progress.totalActiveWhCount - progress.verifiedWhCount : 0;
   const pending = [malls > 0 && `${malls} 家`, workers > 0 && `${workers} 项`].filter(Boolean).join('、');
+  const printSummary = () => {
+    const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] ?? c));
+    const tr = rows.map(r => {
+      const other = (r.private4861Minor ?? 0) + (r.private8547Minor ?? 0) + (r.private6877Minor ?? 0) + r.otherPrivateMinor;
+      return `<tr><td>${esc(r.storeNamesSummary)}</td><td>${esc(r.employeeName)}</td><td class="c">${esc(shortYm)}</td><td class="n">${esc(moneyYuan(r.payableMinor))}</td><td class="n">${esc(moneyBlankZero(r.public6385Minor))}</td><td class="n">${esc(moneyBlankZero(r.public5733Minor))}</td><td class="n">${esc(moneyBlankZero(r.private4203Minor))}</td><td class="n">${esc(moneyBlankZero(other))}</td><td class="c">${esc(r.payAccountLabel)}</td><td class="l">${esc(r.bankRemark)}</td></tr>`;
+    }).join('');
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(shortYm)}份直营店铺工资表</title><style>@page{size:A4 portrait;margin:8mm}body{margin:0;font:9pt/1.35 SimSun,"Songti SC",sans-serif;color:#000}h2{margin:0 0 6px;text-align:center;font-size:14pt;letter-spacing:1px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #000;padding:2px 4px;word-break:break-all}th{text-align:center;font-weight:700;background:#fff}td.c{text-align:center}td.n{text-align:right;font-variant-numeric:tabular-nums}td.l{text-align:left;font-size:8pt}tr.tot td{font-weight:700}</style></head><body><h2>${esc(shortYm)}份直营店铺工资表</h2><table><colgroup><col style="width:13%"><col style="width:7%"><col style="width:6%"><col style="width:8%"><col style="width:7%"><col style="width:7%"><col style="width:8%"><col style="width:8%"><col style="width:11%"><col style="width:25%"></colgroup><thead><tr><th>门店</th><th>姓名</th><th>月份</th><th>应付工资</th><th>对公6385</th><th>对公5733</th><th>工行4203</th><th>其余对私付款</th><th>付款账户</th><th>备注（对公付款不超过${esc(limitYuan)}）</th></tr></thead><tbody>${tr}<tr class="tot"><td class="c">合计</td><td class="c">${rows.length}人</td><td class="c">${esc(shortYm)}</td><td class="n">${esc(moneyYuan(totals.payableMinor))}</td><td class="n">${esc(moneyBlankZero(totals.public6385Minor))}</td><td class="n">${esc(moneyBlankZero(totals.public5733Minor))}</td><td class="n">${esc(moneyBlankZero(totals.private4203Minor))}</td><td class="n">${esc(moneyBlankZero(totals.otherPrivateCombinedMinor))}</td><td></td><td></td></tr></tbody></table></body></html>`;
+    const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
+    const doc = f.contentDocument; if (!doc) { f.remove(); return; }
+    doc.open(); doc.write(html); doc.close();
+    f.contentWindow?.focus(); f.contentWindow?.print();
+    window.setTimeout(() => f.remove(), 1000);
+  };
   return (
     <section className="payroll-summary">
       <FinanceKpiStrip columns={5} items={kpiItems} />
@@ -109,13 +122,13 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
         </div>
         <div className="payroll-summary-actions">
           <label className="payroll-cap">对公上限<input inputMode="decimal" value={limitYuan} onChange={e => setLimitYuan(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={() => void saveGlobalCap()} />元</label>
-          <UiButton type="default" onClick={() => window.print()}>打印工资表</UiButton>
+          <UiButton type="default" onClick={printSummary}>打印工资表</UiButton>
           <UiButton type="primary" onClick={() => void client.download('finance', { periodMonth: month }).catch(e => Message.error(String(e)))}>导出财务工资表</UiButton>
         </div>
       </div>
       <div className="payroll-table-scroll">
       <Table
-        className="payroll-summary-table" size="small" border={{ wrapper: true, cell: false }} pagination={false} scroll={{ x: 'max-content' }} data={rows} rowKey="employeeId"
+        className="payroll-summary-table" size="small" border={{ wrapper: true, cell: true }} pagination={false} scroll={{ x: 'max-content' }} data={rows} rowKey="employeeId"
         summary={() => (
           <Table.Summary.Row className="payroll-summary-total-row">
             <Table.Summary.Cell>合计</Table.Summary.Cell>
