@@ -6,6 +6,7 @@ import {
   findDueScheduledPeriods,
   maskWecomWebhookUrl,
   resolvePerformancePeriod,
+  validatePushDayMode,
   validatePushTime,
   validateWecomWebhookUrl,
   type SalesPerformanceReport,
@@ -47,10 +48,13 @@ test("beijingClock identifies Sunday and last day of month in UTC+8", () => {
   const sunClock = beijingClock(new Date("2026-12-13T14:00:00.000Z"));
   assert.equal(sunClock.dayOfWeek, 0);
   assert.equal(sunClock.isLastDayOfMonth, false);
+});
 
+test("PREVIOUS_DAY preserves the daily, Monday, and first-of-month schedule", () => {
   // T+1 noon daily schedule: 2026-12-17 12:05 Beijing -> reports yesterday 2026-12-16
   const thuNoon = new Date("2026-12-17T04:05:00.000Z"); // 2026-12-17 12:05 Beijing (Thursday)
   const dailyOnly = findDueScheduledPeriods(thuNoon, "12:00", {
+    pushDayMode: "PREVIOUS_DAY",
     dailyEnabled: true,
     weeklyEnabled: true,
     monthlyEnabled: true,
@@ -62,6 +66,7 @@ test("beijingClock identifies Sunday and last day of month in UTC+8", () => {
   // Monday 12:00 Beijing -> yesterday (Sunday) daily + last Mon..Sun weekly
   const monNoon = new Date("2026-12-14T04:00:00.000Z"); // 2026-12-14 12:00 Beijing (Monday)
   const monDue = findDueScheduledPeriods(monNoon, "12:00", {
+    pushDayMode: "PREVIOUS_DAY",
     dailyEnabled: true,
     weeklyEnabled: true,
     monthlyEnabled: true,
@@ -76,6 +81,7 @@ test("beijingClock identifies Sunday and last day of month in UTC+8", () => {
   // 1st of month 12:00 Beijing (cross-year 2027-01-01) -> Dec 31 daily + full Dec monthly
   const jan1Noon = new Date("2027-01-01T04:05:00.000Z"); // 2027-01-01 12:05 Beijing (Friday)
   const jan1Due = findDueScheduledPeriods(jan1Noon, "12:00", {
+    pushDayMode: "PREVIOUS_DAY",
     dailyEnabled: true,
     weeklyEnabled: true,
     monthlyEnabled: true,
@@ -89,6 +95,7 @@ test("beijingClock identifies Sunday and last day of month in UTC+8", () => {
   // Leap year March 1st 12:00 -> Feb 29 daily + full 2024-02 monthly
   const mar1Leap = new Date("2024-03-01T04:00:00.000Z");
   const leapDue = findDueScheduledPeriods(mar1Leap, "12:00", {
+    pushDayMode: "PREVIOUS_DAY",
     dailyEnabled: true,
     weeklyEnabled: false,
     monthlyEnabled: true,
@@ -99,6 +106,7 @@ test("beijingClock identifies Sunday and last day of month in UTC+8", () => {
   // Cross-midnight catch-up: pushTime=23:30 on 2027-01-01, restart at 2027-01-02 00:10 Beijing (40 min late) -> still reports T-1 (2026-12-31 & 2026-12)
   const crossMidnightNow = new Date("2027-01-01T16:10:00.000Z"); // 2027-01-02 00:10 Beijing
   const due = findDueScheduledPeriods(crossMidnightNow, "23:30", {
+    pushDayMode: "PREVIOUS_DAY",
     dailyEnabled: true,
     weeklyEnabled: false,
     monthlyEnabled: true,
@@ -108,6 +116,46 @@ test("beijingClock identifies Sunday and last day of month in UTC+8", () => {
   assert.equal(due[0]?.periodKey, "2026-12-31");
   assert.equal(due[1]?.mode, "MONTH");
   assert.equal(due[1]?.periodKey, "2026-12");
+});
+
+test("SAME_DAY sends today's daily report, with weekly on Sunday and monthly at month end", () => {
+  const flags = { dailyEnabled: true, weeklyEnabled: true, monthlyEnabled: true, pushDayMode: "SAME_DAY" } as const;
+  const dueOn = (date: string) => findDueScheduledPeriods(new Date(`${date}T22:00:00+08:00`), "22:00", flags);
+  assert.deepEqual(dueOn("2026-12-14").map(p => p.periodKey), ["2026-12-14"]);
+  assert.deepEqual(dueOn("2026-12-13").map(p => p.periodKey), ["2026-12-13", "2026-12-07..2026-12-13"]);
+
+  for (const [month, lastDay] of [["2026-02", "28"], ["2024-02", "29"], ["2026-04", "30"], ["2026-12", "31"]]) {
+    const date = `${month}-${lastDay}`;
+    assert.equal(dueOn(`${month}-${Number(lastDay) - 1}`).some(p => p.mode === "MONTH"), false);
+    const periods = dueOn(date);
+    assert.equal(periods[0]?.periodKey, date);
+    const monthly = periods.find(p => p.mode === "MONTH");
+    assert.equal(monthly?.dateFrom, `${month}-01`);
+    assert.equal(monthly?.dateTo, date);
+  }
+
+  const now = new Date("2026-12-14T22:00:00+08:00");
+  assert.deepEqual(findDueScheduledPeriods(now, "22:00", { ...flags, pushDayMode: undefined }), dueOn("2026-12-14"));
+  assert.deepEqual(findDueScheduledPeriods(now, "22:00", { ...flags, dailyEnabled: false }), []);
+});
+
+test("SAME_DAY catch-up uses the scheduled Beijing date through minute 120", () => {
+  const flags = { dailyEnabled: true, weeklyEnabled: true, monthlyEnabled: true, pushDayMode: "SAME_DAY" } as const;
+  const dueAt = (time: string) => findDueScheduledPeriods(new Date(time), "23:30", flags).map(p => p.periodKey);
+  assert.deepEqual(dueAt("2026-05-31T23:29:59+08:00"), []);
+  assert.deepEqual(dueAt("2026-06-01T01:30:00+08:00"), ["2026-05-31", "2026-05-25..2026-05-31", "2026-05"]);
+  assert.deepEqual(dueAt("2026-06-01T01:30:01+08:00"), []);
+});
+
+test("validatePushDayMode defaults empty values and rejects unknown modes", () => {
+  for (const value of [undefined, null, "", "SAME_DAY"]) assert.equal(validatePushDayMode(value), "SAME_DAY");
+  assert.equal(validatePushDayMode("PREVIOUS_DAY"), "PREVIOUS_DAY");
+  for (const value of ["previous_day", " ", 1, false, {}]) {
+    assert.throws(() => validatePushDayMode(value), {
+      code: "INVALID_PERFORMANCE_INPUT",
+      message: "推送数据口径必须为当天数据或昨天数据",
+    });
+  }
 });
 
 test("WeCom webhook validation rejects non-WeCom URLs and masks key", () => {
@@ -262,4 +310,73 @@ test("PostgresSalesPerformanceStore honors multi-role staff (FINANCE+SALESPERSON
   assert.equal(sentPayloads.length, 1);
   assert.ok(Array.isArray(sentPayloads[0]) && sentPayloads[0].length === 1);
   assert.equal((sentPayloads[0] as Array<{ msgtype: string }>)[0]?.msgtype, "image");
+});
+
+test("WeCom settings persist the day mode and scheduling rejects a stale mode", async () => {
+  const { PostgresSalesPerformanceStore } = await import("../adapters/postgres/src/sales-performance-store.ts");
+  const { entityId } = await import("../packages/domain/src/values.ts");
+  const accountId = entityId("account", "11111111-1111-4111-8111-111111111111");
+  const actor = { accountId, hallId: null };
+  const webhookUrl = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test12345678";
+  const settings = { dailyEnabled: true, weeklyEnabled: false, monthlyEnabled: false, pushTime: "22:00" };
+  const now = new Date("2026-12-17T14:00:00Z");
+  let config: Record<string, unknown> | undefined;
+  let claims = 0;
+  let sends = 0;
+  const store = new PostgresSalesPerformanceStore({
+    connect: async () => {
+      let inWriteTransaction = false;
+      return {
+        query: async (sql: string, params: unknown[] = []) => {
+          if (sql.startsWith("BEGIN ISOLATION LEVEL READ COMMITTED")) inWriteTransaction = true;
+          if (sql.includes("sales_performance:identity")) return { rows: [{ account_id: accountId, login_enabled: true, role: "ADMIN", employment_status: "在职", hall_id: null }] };
+          if (sql.includes("standard_business_ready")) return { rows: [{ ready: true, snapshot_at: now }] };
+          if (sql.startsWith("SELECT webhook_url")) {
+            assert.match(sql, /push_day_mode/);
+            if (sql.endsWith("FOR UPDATE")) assert.equal(inWriteTransaction, true);
+            return { rows: config ? [config] : [] };
+          }
+          if (sql.includes("push_day_mode = EXCLUDED.push_day_mode")) {
+            assert.equal(inWriteTransaction, true);
+            const [webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, push_day_mode, savedBy] = params;
+            assert.equal(savedBy, accountId);
+            config = { webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, push_day_mode, updated_at: now };
+          }
+          if (sql.startsWith("INSERT INTO naijue_erp.sales_performance_wecom_log")) {
+            assert.equal(inWriteTransaction, true);
+            claims += 1;
+            return { rows: [{ id: params[0] }] };
+          }
+          if (sql.startsWith("UPDATE naijue_erp.sales_performance_wecom_log")) return { rows: [], rowCount: 1 };
+          return { rows: [] };
+        },
+        release: () => {},
+      };
+    },
+  } as never, {
+    now: () => now,
+    posterRenderer: async () => Buffer.from("fake-png-bytes"),
+    sender: async () => { sends += 1; return { ok: true, errorMessage: null }; },
+  });
+
+  assert.equal((await store.getWecomSettings(actor)).pushDayMode, "SAME_DAY");
+  config = { push_day_mode: "unexpected", updated_at: now };
+  assert.equal((await store.getRawConfigForScheduler()).pushDayMode, "SAME_DAY");
+  assert.equal((await store.saveWecomSettings(actor, { ...settings, webhookUrl, pushDayMode: "PREVIOUS_DAY" })).pushDayMode, "PREVIOUS_DAY");
+  assert.equal((await store.saveWecomSettings(actor, settings)).pushDayMode, "PREVIOUS_DAY");
+  await assert.rejects(() => store.saveWecomSettings(actor, { ...settings, pushDayMode: "invalid" }), { code: "INVALID_PERFORMANCE_INPUT" });
+  const schedulerConfig = await store.getRawConfigForScheduler();
+  assert.equal(schedulerConfig.pushDayMode, "PREVIOUS_DAY");
+  const [stalePeriod] = findDueScheduledPeriods(now, schedulerConfig.pushTime, { ...schedulerConfig, pushDayMode: schedulerConfig.pushDayMode });
+  assert.ok(stalePeriod);
+
+  assert.equal((await store.saveWecomSettings(actor, { ...settings, pushDayMode: null })).pushDayMode, "SAME_DAY");
+  assert.equal(await store.runScheduledPushIfDue(stalePeriod, webhookUrl, schedulerConfig.pushTime, schedulerConfig.pushDayMode), false);
+  assert.equal(claims, 0);
+  assert.equal(sends, 0);
+
+  const period = resolvePerformancePeriod("DAY", "2026-12-17");
+  assert.equal(await store.runScheduledPushIfDue(period, webhookUrl, "22:00", "SAME_DAY"), true);
+  assert.equal(claims, 1);
+  assert.equal(sends, 1);
 });

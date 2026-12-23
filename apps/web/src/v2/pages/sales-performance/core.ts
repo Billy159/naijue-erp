@@ -100,7 +100,16 @@ export interface WecomStatusSummary { readonly tone: 'success' | 'neutral' | 'da
 export function describeWecomStatus(settings: WecomPerformanceSettingsView | null): WecomStatusSummary {
   if (!settings) return { tone: 'neutral', scheduleText: '读取中…', lastLogText: null, lastFailedReason: null };
   let scheduleText = '未配置群机器人', scheduled = false;
-  if (settings.webhookConfigured) { const parts = [settings.dailyEnabled && '每日', settings.weeklyEnabled && '周一', settings.monthlyEnabled && '每月1日'].filter(Boolean) as string[]; scheduled = parts.length > 0; scheduleText = scheduled ? `已启用（${parts.join(' / ')} ${settings.pushTime}）` : '已配置机器人（定时推送已关闭）'; }
+  if (settings.webhookConfigured) {
+    const previousDay = settings.pushDayMode === 'PREVIOUS_DAY';
+    const parts = [
+      settings.dailyEnabled && '每日',
+      settings.weeklyEnabled && (previousDay ? '周一' : '周日'),
+      settings.monthlyEnabled && (previousDay ? '每月1日' : '月末'),
+    ].filter(Boolean);
+    scheduled = parts.length > 0;
+    scheduleText = scheduled ? `已启用（${parts.join(' / ')} ${settings.pushTime} 发${previousDay ? '昨日' : '当天'}）` : '已配置机器人（定时推送已关闭）';
+  }
   const last = settings.lastLog, lastLogText = last ? `上次 ${formatWecomLogTime(last.createdAt)}（${last.status === 'SENT' ? '成功' : '失败'}）` : null;
   const lastFailedReason = last?.status === 'FAILED' ? (last.errorMessage?.trim() || '发送失败，请检查群机器人地址或网络') : null;
   return { tone: lastFailedReason ? 'danger' : scheduled ? 'success' : 'neutral', scheduleText, lastLogText, lastFailedReason };
