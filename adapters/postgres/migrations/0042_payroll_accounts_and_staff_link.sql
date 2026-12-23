@@ -1,4 +1,4 @@
--- 0041: 工资模块扩展付款账户（工行4861、超额对私卡）并自动关联系统员工主档
+-- 0042: 工资模块扩展付款账户（工行4861、超额对私卡）并自动关联系统员工主档
 BEGIN;
 
 ALTER TABLE naijue_erp.payroll_employee
@@ -39,4 +39,16 @@ UPDATE naijue_erp.payroll_employee
 SET employment_status = 'LEFT'
 WHERE trim(name) = '姓名';
 
+ALTER TABLE naijue_erp.payroll_sheet DROP CONSTRAINT IF EXISTS payroll_sheet_entity_type_check, DROP CONSTRAINT IF EXISTS payroll_sheet_entity_scope_check;
+ALTER TABLE naijue_erp.payroll_sheet
+  ADD CONSTRAINT payroll_sheet_entity_type_check CHECK (entity_type IN ('MALL_STORE','WAREHOUSE_PERSON','WAREHOUSE_FIXED','WAREHOUSE_TIMESHEET')),
+  ADD CONSTRAINT payroll_sheet_entity_scope_check CHECK (
+    (entity_type = 'MALL_STORE' AND store_id IS NOT NULL AND employee_id IS NULL AND period_month ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$') OR
+    (entity_type = 'WAREHOUSE_PERSON' AND employee_id IS NOT NULL AND store_id IS NULL AND (period_month = 'ALL' OR period_month ~ '^20[0-9]{2}$')) OR
+    (entity_type = 'WAREHOUSE_FIXED' AND store_id IS NULL AND employee_id IS NULL AND period_month ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$') OR
+    (entity_type = 'WAREHOUSE_TIMESHEET' AND employee_id IS NOT NULL AND store_id IS NULL AND period_month ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$'));
+DROP INDEX IF EXISTS naijue_erp.payroll_sheet_wh_uidx;
+CREATE UNIQUE INDEX IF NOT EXISTS payroll_sheet_wh_uidx ON naijue_erp.payroll_sheet (employee_id, period_month) WHERE entity_type = 'WAREHOUSE_PERSON';
+CREATE UNIQUE INDEX IF NOT EXISTS payroll_sheet_wh_fixed_uidx ON naijue_erp.payroll_sheet (period_month) WHERE entity_type = 'WAREHOUSE_FIXED';
+CREATE UNIQUE INDEX IF NOT EXISTS payroll_sheet_wh_ts_uidx ON naijue_erp.payroll_sheet (employee_id, period_month) WHERE entity_type = 'WAREHOUSE_TIMESHEET';
 COMMIT;

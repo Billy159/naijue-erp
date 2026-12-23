@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Drawer, Input, Message, Table } from '@arco-design/web-react';
+import { Drawer, Input, Message } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
-import { UiButton, UiCellLink, UiSelect, UiSwitch, UiStatusTag } from '../../ui/index.ts';
+import { UiDataTable, UiFilterInput, UiFilterRegion, UiPagination, UiEmpty, UiButton, UiCellLink, UiSelect, UiSwitch, UiStatusTag } from '../../ui/index.ts';
 interface EmployeeRow {
-  id?: string; name: string; kind: 'MALL' | 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; current_store_id?: string | null;
+  id: string; name: string; kind: 'MALL' | 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; current_store_id?: string | null;
   store_name?: string | null; default_pay_account?: string; overflow_pay_account?: string; bank_account_no?: string; bank_name?: string; id_card?: string; phone?: string;
   is_retired?: boolean; default_comm_minor?: number; default_pension_minor?: number; default_medical_minor?: number; default_unemployment_minor?: number;
   default_extra_social_minor?: number; default_tax_minor?: number; note?: string;
@@ -25,14 +25,12 @@ function privateAccount(e: EmployeeRow) {
   const code = publicAccount(e) ? e.overflow_pay_account : e.default_pay_account || e.overflow_pay_account;
   return PRIVATE_ACCOUNTS.find(a => a.value === code);
 }
-function accountTag(account?: typeof PAY_ACCOUNTS[number]) { return account ? <UiStatusTag tone={account.tone} label={account.short} /> : null; }
-
+function accountTag(account?: typeof PAY_ACCOUNTS[number]) { return account ? <span className={`payroll-acc-chip is-${account.tone}`}>{account.short}</span> : null; }
 function copyText(text: string, label = '已复制') {
   const val = text.trim();
   if (!val) { Message.warning('暂无可复制内容'); return; }
   if (navigator.clipboard?.writeText) { void navigator.clipboard.writeText(val).then(() => Message.success(label)).catch(() => fallbackCopy(val, label)); } else { fallbackCopy(val, label); }
 }
-
 function fallbackCopy(val: string, label: string) {
   const ta = document.createElement('textarea');
   ta.value = val;
@@ -44,7 +42,6 @@ function fallbackCopy(val: string, label: string) {
   document.body.removeChild(ta);
   Message.success(label);
 }
-
 function CopyIconBtn({ onClick, title }: { onClick: () => void; title: string }) {
   return (
     <button type="button" className="payroll-copy-btn" title={title} aria-label={title} onClick={onClick}>
@@ -55,22 +52,18 @@ function CopyIconBtn({ onClick, title }: { onClick: () => void; title: string })
     </button>
   );
 }
-
 export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClient; stores: readonly { id: string; name: string }[] }) {
-  const [rows, setRows] = useState<EmployeeRow[]>([]);
-  const [keyword, setKeyword] = useState('');
-  const [storeFilter, setStoreFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'LEFT' | 'ALL'>('ACTIVE');
-  const [editing, setEditing] = useState<EmployeeRow | null>(null);
-  const [history, setHistory] = useState<{ entries?: Record<string, unknown>[]; totalNetMinor?: number } | null>(null);
-  const [historyName, setHistoryName] = useState('');
+  const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(20), [loading, setLoading] = useState(false); const [rows, setRows] = useState<EmployeeRow[]>([]);
+  const [keyword, setKeyword] = useState(''); const [storeFilter, setStoreFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'LEFT' | 'ALL'>('ACTIVE'); const [editing, setEditing] = useState<EmployeeRow | null>(null);
+  const [history, setHistory] = useState<{ entries?: Record<string, unknown>[]; totalNetMinor?: number } | null>(null); const [historyName, setHistoryName] = useState('');
   const load = useCallback(
     () => client.post<EmployeeRow[]>('employees/query', { keyword, ...(storeFilter ? { storeId: storeFilter } : {}), ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}), }),
     [client, keyword, storeFilter, statusFilter],
   );
   useEffect(() => {
-    let live = true;
-    void load().then(x => { if (live) setRows(Array.isArray(x) ? x : []); }).catch(e => Message.error(String(e)));
+    let live = true; setPage(1); setLoading(true);
+    void load().then(x => { if (live) setRows(Array.isArray(x) ? x : []); }).catch(e => { if (live) { setRows([]); Message.error(String(e)); } }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [load]);
   const persist = async (emp: EmployeeRow, closeDrawer = false) => {
@@ -90,73 +83,45 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
       Message.success('已保存');
     } catch (e) { Message.error(String(e)); }
   };
-  const patch = <K extends keyof EmployeeRow>(key: K, value: EmployeeRow[K]) => setEditing(x => (x ? { ...x, [key]: value } : x));
-  const openHistory = async (e: EmployeeRow) => {
+  const patch = <K extends keyof EmployeeRow>(key: K, value: EmployeeRow[K]) => setEditing(x => (x ? { ...x, [key]: value } : x)); const openHistory = async (e: EmployeeRow) => {
     try { setHistoryName(e.name); setHistory(await client.post('employees/history', { employeeId: e.id ?? '' })); } catch (err) { Message.error(String(err)); }
   };
-  const publicAcc = editing && publicAccount(editing)?.value;
-  const privateAcc = editing && privateAccount(editing)?.value;
+  const publicAcc = editing && publicAccount(editing)?.value; const privateAcc = editing && privateAccount(editing)?.value;
   const setAccounts = (pub: string | null | undefined, personal: string | null | undefined) =>
     setEditing(e => e && { ...e, default_pay_account: pub || personal || '', overflow_pay_account: personal || '' });
   return (
-    <section className="payroll-staff">
+    <section className="nj-theme payroll-staff">
+      <UiFilterRegion aria-label="发薪配置筛选">
       <div className="payroll-staff-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <UiSelect popupMatchWidth={false}
-            allowClear placeholder="按归属筛选" {...(storeFilter ? { value: storeFilter } : {})}
+            ariaLabel="按归属筛选" allowClear placeholder="按归属筛选" {...(storeFilter ? { value: storeFilter } : {})}
             onChange={v => setStoreFilter(v ?? '')}
             className="payroll-store-filter"
             choices={[{ label: '仓库', value: '__WAREHOUSE__' }, ...stores.map(s => ({ label: s.name, value: s.id }))]}
           />
-          <UiSelect popupMatchWidth={false} value={statusFilter} onChange={v => setStatusFilter(v as typeof statusFilter)} className="payroll-status-filter" choices={[{ label: '在职', value: 'ACTIVE' }, { label: '已离职', value: 'LEFT' }, { label: '全部', value: 'ALL' }]} />
-          <Input.Search placeholder="搜索姓名、门店或卡号" value={keyword} onChange={setKeyword} style={{ width: 210 }} />
+          <UiSelect ariaLabel="在职状态" showSearch={false} value={statusFilter} onChange={v => setStatusFilter(v as typeof statusFilter)} className="payroll-status-filter" choices={[{ label: '在职', value: 'ACTIVE' }, { label: '已离职', value: 'LEFT' }, { label: '全部', value: 'ALL' }]} />
+          <UiFilterInput aria-label="搜索姓名、门店或卡号" placeholder="搜索姓名、门店或卡号" value={keyword} onChange={setKeyword} style={{ width: 210 }} />
           <span style={{ fontSize: 12, color: 'var(--nj-color-text-muted)' }}>共 {rows.length} 人</span>
         </div>
         <UiButton type="secondary" onClick={() => window.open(`${window.location.origin}${window.location.pathname}#settings/staff`, '_blank', 'noopener,noreferrer')}>去员工与账号管理 ↗</UiButton>
       </div>
-      <div className="payroll-table-scroll">
-      <Table
-        size="small" border={{ wrapper: true, cell: false }} pagination={false} scroll={{ x: 'max-content' }} data={rows} rowKey="id"
-        columns={[
-          {
-            title: '姓名', width: 148,
-            render: (_, r) => {
-              const e = r as EmployeeRow;
-              return <strong>{e.name}</strong>;
-            },
-          },
-          { title: '当前归属', width: 146, render: (_, r) => { const e = r as EmployeeRow; return e.store_name || (e.kind !== 'MALL' ? '仓库' : ''); } },
-          { title: '核算方式', width: 100, render: (_, r) => KINDS.find(k => k.value === (r as EmployeeRow).kind)?.label ?? '' },
-          { title: '对公账户', width: 100, render: (_, r) => accountTag(publicAccount(r as EmployeeRow)) },
-          { title: '对私账户', width: 100, render: (_, r) => accountTag(privateAccount(r as EmployeeRow)) },
-          {
-            title: '财务表 / 社保', width: 170,
-            render: (_, r) => {
-              const e = r as EmployeeRow;
-              if (!publicAccount(e)) return <UiStatusTag tone="neutral" label="不进财务表" />;
-              return <UiStatusTag tone={e.is_retired ? 'accent' : 'success'} label={e.is_retired ? '进财务表 · 退休免社保' : '进财务表 · 交社保'} />;
-            },
-          },
-          {
-            title: '退休', width: 66, align: 'center' as const,
-            render: (_, r) => {
-              const e = r as EmployeeRow;
-              return <UiSwitch size="small" checked={Boolean(e.is_retired)} onChange={v => void persist({ ...e, is_retired: v }, false)} />;
-            },
-          },
-          { title: '备注', dataIndex: 'note', width: 150, render: v => v ?? '' },
-          {
-            title: '操作', width: 164,
-            render: (_, r) => (
-              <div style={{ display: 'flex', gap: 12 }}>
-                <UiCellLink onClick={() => setEditing({ ...(r as EmployeeRow) })}>银行卡信息</UiCellLink>
-                <UiCellLink onClick={() => void openHistory(r as EmployeeRow)}>历史工资</UiCellLink>
-              </div>
-            ),
-          },
-        ]}
-      />
-      </div>
+      </UiFilterRegion>
+      <UiDataTable<EmployeeRow> key={page} ariaLabel="发薪配置列表" loading={loading} rows={rows.slice((page - 1) * pageSize, page * pageSize)}
+        rowKey={e => e.id} empty={<UiEmpty message="暂无符合条件的员工" />} columns={[
+          { key: 'name', header: '姓名', render: e => <strong>{e.name}</strong> },
+          { key: 'store', header: '当前归属', render: e => e.store_name || (e.kind !== 'MALL' ? '仓库' : '') },
+          { key: 'kind', header: '核算方式', render: e => KINDS.find(k => k.value === e.kind)?.label },
+          { key: 'public', header: '对公账户', render: e => accountTag(publicAccount(e)) },
+          { key: 'private', header: '对私账户', render: e => accountTag(privateAccount(e)) },
+          { key: 'finance', header: '财务表 / 社保', render: e => publicAccount(e) ?
+            <UiStatusTag tone={e.is_retired ? 'accent' : 'success'} label={e.is_retired ? '进财务表 · 退休免社保' : '进财务表 · 交社保'} /> : null },
+          { key: 'retired', header: '退休', render: e => <UiSwitch size="small" checked={Boolean(e.is_retired)} onChange={v => void persist({ ...e, is_retired: v })} /> },
+          { key: 'note', header: '备注', render: ({ note: v }) => <span className="payroll-note" title={v}>{v}</span> },
+          { key: 'actions', header: '操作', render: e => <div style={{ display: 'flex', gap: 12 }}>
+            <UiCellLink onClick={() => setEditing({ ...e })}>银行卡信息</UiCellLink><UiCellLink onClick={() => void openHistory(e)}>历史工资</UiCellLink></div> },
+        ]} />
+      <UiPagination total={rows.length} current={page} pageSize={pageSize} pageSizes={[20, 50, 100]} unit="人" onPageChange={setPage} onPageSizeChange={n => { setPage(1); setPageSize(n); }} />
       <Drawer
         title={editing ? `银行卡与付款信息 · ${editing.name}` : ''} visible={!!editing}
         onCancel={() => setEditing(null)}
@@ -193,34 +158,11 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
             </div>
             <div className="payroll-v2-section">
               <div className="payroll-v2-sec-title">员工收款银行卡与证件</div>
-              <div className="payroll-v2-field">
-                <label className="payroll-v2-label">收款卡号</label>
-                <div className="payroll-v2-row">
-                  <Input value={editing.bank_account_no ?? ''} onChange={v => patch('bank_account_no', v)} placeholder="输入收款银行卡号" />
-                  <CopyIconBtn title="复制收款卡号" onClick={() => copyText(editing.bank_account_no ?? '', '已复制卡号')} />
-                </div>
-              </div>
-              <div className="payroll-v2-field">
-                <label className="payroll-v2-label">开户行</label>
-                <div className="payroll-v2-row">
-                  <Input value={editing.bank_name ?? ''} onChange={v => patch('bank_name', v)} placeholder="如：中国工商银行杭州西湖支行" />
-                  <CopyIconBtn title="复制开户行" onClick={() => copyText(editing.bank_name ?? '', '已复制开户行')} />
-                </div>
-              </div>
-              <div className="payroll-v2-field">
-                <label className="payroll-v2-label">身份证号（财务工资表用）</label>
-                <div className="payroll-v2-row">
-                  <Input value={editing.id_card ?? ''} onChange={v => patch('id_card', v)} placeholder="18位身份证号" />
-                  <CopyIconBtn title="复制身份证号" onClick={() => copyText(editing.id_card ?? '', '已复制身份证号')} />
-                </div>
-              </div>
-              <div className="payroll-v2-field">
-                <label className="payroll-v2-label">手机号</label>
-                <div className="payroll-v2-row">
-                  <Input value={editing.phone ?? ''} onChange={v => patch('phone', v)} placeholder="手机号" />
-                  <CopyIconBtn title="复制手机号" onClick={() => copyText(editing.phone ?? '', '已复制手机号')} />
-                </div>
-              </div>
+              {([['bank_account_no','收款卡号','输入收款银行卡号'],['bank_name','开户行','如：中国工商银行杭州西湖支行'],
+                ['id_card','身份证号（财务工资表用）','18位身份证号'],['phone','手机号','手机号']] as const).map(([key,label,placeholder]) =>
+                <div key={key} className="payroll-v2-field"><label className="payroll-v2-label">{label}</label>
+                  <div className="payroll-v2-row"><Input value={editing[key] ?? ''} onChange={v => patch(key, v)} placeholder={placeholder} />
+                    <CopyIconBtn title={`复制${label}`} onClick={() => copyText(editing[key] ?? '')} /></div></div>)}
               <div className="payroll-v2-field">
                 <label className="payroll-v2-label">备注（付给谁 / 特殊打款说明）</label>
                 <Input value={editing.note ?? ''} onChange={v => patch('note', v)} placeholder="如：汇6501卡、代付说明等" />
@@ -231,16 +173,13 @@ export function PayrollStaffTabV2({ client, stores }: { client: PayrollHttpClien
       </Drawer>
       <Drawer title={`${historyName} · 历史工资`} visible={!!history} onCancel={() => setHistory(null)} footer={null} width={700}>
         <h3 style={{ marginBottom: 12 }}>历史累计实发：¥{((history?.totalNetMinor ?? 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2 })}</h3>
-        <Table
-          size="small" pagination={false} data={history?.entries ?? []} rowKey="id"
-          columns={[
-            { title: '月份', dataIndex: 'period_month' },
-            { title: '门店/部门', dataIndex: 'store_name_snapshot' },
-            { title: '出勤', dataIndex: 'work_days' },
-            { title: '实际销售', render: (_, r) => `¥${(Number((r as Record<string, unknown>).actual_sales_minor ?? 0) / 100).toFixed(2)}` },
-            { title: '实发工资', render: (_, r) => <strong>¥{(Number((r as Record<string, unknown>).net_pay_minor ?? 0) / 100).toFixed(2)}</strong> },
-          ]}
-        />
+        <UiDataTable ariaLabel="历史工资" rows={history?.entries ?? []} rowKey={e => String(e.id)} columns={[
+          { key: 'month', header: '月份', render: e => String(e.period_month ?? '') },
+          { key: 'store', header: '门店/部门', render: e => String(e.store_name_snapshot ?? '') },
+          { key: 'days', header: '出勤', render: e => String(e.work_days ?? '') },
+          { key: 'sales', header: '实际销售', render: e => `¥${(Number(e.actual_sales_minor ?? 0) / 100).toFixed(2)}` },
+          { key: 'net', header: '实发工资', render: e => <strong>¥{(Number(e.net_pay_minor ?? 0) / 100).toFixed(2)}</strong> },
+        ]} />
       </Drawer>
     </section>
   );

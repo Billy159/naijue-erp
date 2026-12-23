@@ -60,7 +60,7 @@ export const defaultWarehouseWorkbook = () => makePayrollWorkbook('warehouse');
 
 function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehouse'): PayrollEntry[] {
   const headerRow1 = cellData['1'] ?? {}, headerRow0 = cellData['0'] ?? {};
-  let daysCol = 1, salesCol = -1, netCol = -1;
+  let daysCol = kind === 'mall' ? 1 : -1, salesCol = -1, netCol = -1;
   for (const cKey of new Set([...Object.keys(headerRow0), ...Object.keys(headerRow1)])) {
     const label = `${String(headerRow0[cKey]?.v ?? '')} ${String(headerRow1[cKey]?.v ?? '')}`.trim();
     const ci = Number(cKey);
@@ -77,11 +77,14 @@ function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehous
     const name = String(row['0']?.v ?? '').trim();
     if (!name) continue;
     if (name === '合计' || name === '小计' || name.startsWith('合计') || JUNK_NAME_RE.test(name)) break;
+    const net = row[String(netCol)]?.v;
+    if (kind === 'warehouse' && (net == null || net === '')) continue;
     const daysRaw = row[String(daysCol)]?.v;
     const daysNum = daysRaw !== undefined && daysRaw !== '' && Number.isFinite(Number(daysRaw)) ? Number(daysRaw) : null;
     const salesNum = salesCol >= 0 ? Number(row[String(salesCol)]?.v ?? 0) : 0;
-    const netNum = netCol >= 0 ? Number(row[String(netCol)]?.v ?? 0) : 0;
-    out.push({ employeeNameSnapshot: name, workDays: daysNum, actualSalesMinor: Number.isFinite(salesNum) ? Math.round(salesNum * 100) : 0, netPayMinor: Number.isFinite(netNum) ? Math.ceil(Math.round(netNum * 100) / 100) * 100 : 0, rowOrder: out.length, rowRef: `R${r + 1}`, ...(kind === 'warehouse' ? { periodMonth: name } : {}) });
+    const netNum = Number(net ?? 0);
+    const minor = Math.round(netNum * 100);
+    out.push({ employeeNameSnapshot: name, workDays: daysNum, actualSalesMinor: Number.isFinite(salesNum) ? Math.round(salesNum * 100) : 0, netPayMinor: Number.isFinite(netNum) ? (kind === 'warehouse' ? minor : Math.ceil(minor / 100) * 100) : 0, rowOrder: out.length, rowRef: `R${r + 1}`, ...(kind === 'warehouse' ? { periodMonth: name } : {}) });
   }
   return out;
 }
@@ -237,9 +240,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         }
         if (c === 0 || c === netColIdx || hasHdr || hasData) validCols.push(c);
       }
-      if (!hideEmptyCols || validCols.length <= 10) {
-        return { visibleCols: validCols, hiddenColCount: 0 };
-      }
+      if (!hideEmptyCols || validCols.length <= 10) { return { visibleCols: validCols, hiddenColCount: 0 }; }
       const kept: number[] = [];
       for (const c of validCols) {
         const label = `${String(r0[String(c)]?.v ?? '')} ${String(r1[String(c)]?.v ?? '')}`.trim();
@@ -339,9 +340,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       const ck = String(c);
       const prevStyle = next[rk]?.[ck]?.s;
       const parsedCell = parseInputCell(normalized, prevStyle);
-      if (!parsedCell) {
-        if (next[rk]) delete next[rk]![ck];
-      } else {
+      if (!parsedCell) { if (next[rk]) delete next[rk]![ck]; } else {
         if (!next[rk]) next[rk] = {};
         next[rk]![ck] = parsedCell;
       }
@@ -466,9 +465,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         next[String(dest)] = {};
         for (const [ck, cell] of Object.entries(row)) {
           const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
-          if (copied.f && rn >= insertAt) {
-            copied.f = shiftFormulaRow(copied.f, rn + 1, dest + 1);
-          }
+          if (copied.f && rn >= insertAt) { copied.f = shiftFormulaRow(copied.f, rn + 1, dest + 1); }
           next[String(dest)]![ck] = copied;
         }
       }
@@ -503,9 +500,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         next[String(dest)] = {};
         for (const [ck, cell] of Object.entries(row)) {
           const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
-          if (copied.f && rn >= insertAt) {
-            copied.f = shiftFormulaRow(copied.f, rn + 1, dest + 1);
-          }
+          if (copied.f && rn >= insertAt) { copied.f = shiftFormulaRow(copied.f, rn + 1, dest + 1); }
           next[String(dest)]![ck] = copied;
         }
       }
@@ -603,9 +598,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         next[String(dest)] = {};
         for (const [ck, cell] of Object.entries(row)) {
           const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
-          if (copied.f && rn > target) {
-            copied.f = shiftFormulaRow(copied.f, rn + 1, dest + 1);
-          }
+          if (copied.f && rn > target) { copied.f = shiftFormulaRow(copied.f, rn + 1, dest + 1); }
           next[String(dest)]![ck] = copied;
         }
       }
@@ -672,9 +665,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const k = e.key.toLowerCase();
         if (k !== 'z' && k !== 'y') return;
         const active = document.activeElement as HTMLElement | null;
-        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
-          return;
-        }
+        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) { return; }
         if (k === 'z' && !e.shiftKey) {
           e.preventDefault();
           undo();
@@ -724,9 +715,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const plain = lines.join('\n');
         clipRef.current = { ...selBounds, cells: clipCells, plain };
         setCopiedBox({ ...selBounds });
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(plain).catch(() => undefined);
-        } else {
+        if (navigator.clipboard?.writeText) { void navigator.clipboard.writeText(plain).catch(() => undefined); } else {
           const ta = document.createElement('textarea');
           ta.value = plain;
           ta.style.position = 'fixed';
@@ -851,9 +840,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           const ck = String(c);
           if (!next[rk]) next[rk] = {};
           const prevStyle = next[rk]![ck]?.s;
-          if (!src) {
-            delete next[rk]![ck];
-          } else if (src.f && !valuesOnly) {
+          if (!src) { delete next[rk]![ck]; } else if (src.f && !valuesOnly) {
             const shiftR = r - (clip.r0 + sr);
             const shiftC = c - (clip.c0 + sc);
             next[rk]![ck] = { f: shiftFormulaOffset(src.f, shiftR, shiftC), v: '', ...(prevStyle ? { s: prevStyle } : {}) };
@@ -913,9 +900,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           const ck = String(c);
           const prevStyle = next[rk]?.[ck]?.s;
           const parsedCell = parseInputCell(val, prevStyle);
-          if (!parsedCell) {
-            if (next[rk]) delete next[rk]![ck];
-          } else {
+          if (!parsedCell) { if (next[rk]) delete next[rk]![ck]; } else {
             if (!next[rk]) next[rk] = {};
             next[rk]![ck] = parsedCell;
           }
@@ -970,12 +955,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         });
         return;
       }
-      if (editing) {
-        commitDraft(draft, anchor.r, anchor.c);
-      }
-      if (e.shiftKey) {
-        setFocus({ r, c });
-      } else {
+      if (editing) { commitDraft(draft, anchor.r, anchor.c); }
+      if (e.shiftKey) { setFocus({ r, c }); } else {
         setAnchor({ r, c });
         setFocus({ r, c });
         draggingRef.current = true;
@@ -1008,9 +989,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     useEffect(() => {
       const up = () => {
         draggingRef.current = false;
-        if (fillDragRef.current && fillTargetRef.current) {
-          applyFillDrag(fillDragRef.current, fillTargetRef.current);
-        }
+        if (fillDragRef.current && fillTargetRef.current) { applyFillDrag(fillDragRef.current, fillTargetRef.current); }
         fillDragRef.current = null;
         setFillTarget(null);
         if (formulaPickRef.current) {
@@ -1051,7 +1030,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
         const displayText = isHeader
           ? headerFmt!.short
-          : formatDisplayVal(cell?.v, isNet);
+          : formatDisplayVal(cell?.v, isNet && kind === 'mall');
         const numVal = typeof cell?.v === 'number' ? cell.v : Number.NaN;
         const isNeg = !isHeader && Number.isFinite(numVal) && numVal < 0;
         const isFormula = !isHeader && Boolean(cell?.f);
@@ -1128,9 +1107,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               }
             }}
             onMouseLeave={() => {
-              if (qItem) {
-                hoverTimerRef.current = window.setTimeout(() => setHoverQ(null), 180);
-              } else if (sHint) {
+              if (qItem) { hoverTimerRef.current = window.setTimeout(() => setHoverQ(null), 180); } else if (sHint) {
                 hoverTimerRef.current = window.setTimeout(() => setHoverS(null), 200);
               }
             }}
@@ -1229,9 +1206,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                   }}
                   onBlur={() => {
                     if (formulaPickRef.current) return;
-                    if (document.activeElement !== formulaInputRef.current) {
-                      commitDraft(draft, r, c);
-                    }
+                    if (document.activeElement !== formulaInputRef.current) { commitDraft(draft, r, c); }
                   }}
                 />
               </>
@@ -1289,9 +1264,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
             onMouseDown={e => {
               setCtxMenu(null);
               if (editing) commitDraft(draft, anchor.r, anchor.c);
-              if (e.shiftKey) {
-                setFocus({ r, c: colCount - 1 });
-              } else {
+              if (e.shiftKey) { setFocus({ r, c: colCount - 1 }); } else {
                 setAnchor({ r, c: 0 });
                 setFocus({ r, c: colCount - 1 });
               }
@@ -1376,9 +1349,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                 }}
                 onBlur={() => {
                   if (formulaPickRef.current) return;
-                  if (editing && document.activeElement !== inlineInputRef.current) {
-                    commitDraft(draft, anchor.r, anchor.c);
-                  }
+                  if (editing && document.activeElement !== inlineInputRef.current) { commitDraft(draft, anchor.r, anchor.c); }
                 }}
               />
             </div>

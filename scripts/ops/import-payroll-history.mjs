@@ -8,156 +8,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { inflateRawSync } from 'node:zlib';
-
-// ==================== 轻量零依赖 ZIP + XLSX 解析器 ====================
-function readZipEntries(buffer) {
-  const entries = new Map();
-  let eocdOffset = -1;
-  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65558); i--) {
-    if (buffer.readUInt32LE(i) === 0x06054b50) {
-      eocdOffset = i;
-      break;
-    }
-  }
-  if (eocdOffset < 0) throw new Error('Invalid ZIP: EOCD not found');
-  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
-  let cdOffset = buffer.readUInt32LE(eocdOffset + 16);
-  for (let i = 0; i < totalEntries; i++) {
-    if (buffer.readUInt32LE(cdOffset) !== 0x02014b50) break;
-    const method = buffer.readUInt16LE(cdOffset + 10);
-    const compSize = buffer.readUInt32LE(cdOffset + 20);
-    const nameLen = buffer.readUInt16LE(cdOffset + 28);
-    const extraLen = buffer.readUInt16LE(cdOffset + 30);
-    const commentLen = buffer.readUInt16LE(cdOffset + 32);
-    const localHeaderOffset = buffer.readUInt32LE(cdOffset + 42);
-    const name = buffer.subarray(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf8');
-    cdOffset += 46 + nameLen + extraLen + commentLen;
-
-    const lNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
-    const lExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
-    const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
-    const raw = buffer.subarray(dataStart, dataStart + compSize);
-    const content = method === 0 ? raw : method === 8 ? inflateRawSync(raw) : raw;
-    entries.set(name, content.toString('utf8'));
-  }
-  return entries;
-}
-
-function unescapeXml(str) {
-  return str
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replaceAll('&amp;', '&');
-}
-
-function colRefToIdx(ref) {
-  const m = /^([A-Z]+)(\d+)$/.exec(ref);
-  if (!m) return { col: 0, row: 0 };
-  let col = 0;
-  for (const ch of m[1]) col = col * 26 + (ch.charCodeAt(0) - 64);
-  return { col, row: Number(m[2]) };
-}
-
-function parseSharedStrings(xml) {
-  if (!xml) return [];
-  const out = [];
-  const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
-  let m;
-  while ((m = siRe.exec(xml)) !== null) {
-    let text = '';
-    const tRe = /<t(?:\s+[^>]*)?>([\s\S]*?)<\/t>/g;
-    let tm;
-    while ((tm = tRe.exec(m[1])) !== null) text += unescapeXml(tm[1]);
-    out.push(text);
-  }
-  return out;
-}
-
-function parseXlsx(filePath) {
-  const entries = readZipEntries(fs.readFileSync(filePath));
-  const ss = parseSharedStrings(entries.get('xl/sharedStrings.xml'));
-  const wbXml = entries.get('xl/workbook.xml') ?? '';
-  const relsXml = entries.get('xl/_rels/workbook.xml.rels') ?? '';
-
-  const ridMap = new Map();
-  for (const m of relsXml.matchAll(/<Relationship\b[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g)) {
-    const target = m[2].startsWith('xl/') ? m[2] : `xl/${m[2].replace(/^\/+/, '')}`;
-    ridMap.set(m[1], target);
-  }
-
-  const sheets = [];
-  for (const m of wbXml.matchAll(/<sheet\b([^>]+)\/>/g)) {
-    const attrs = m[1];
-    const name = unescapeXml((/name="([^"]+)"/.exec(attrs) ?? [])[1] ?? '');
-    const state = (/state="([^"]+)"/.exec(attrs) ?? [])[1] ?? 'visible';
-    const rid = (/r:id="([^"]+)"/.exec(attrs) ?? [])[1] ?? '';
-    const target = ridMap.get(rid);
-    const wsXml = target ? entries.get(target) : null;
-    if (!wsXml) continue;
-
-    const merges = [];
-    for (const mm of wsXml.matchAll(/<mergeCell\b[^>]*ref="([^"]+)"/g)) merges.push(mm[1]);
-
-    const rows = new Map();
-    const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
-    let cm;
-    while ((cm = cellRe.exec(wsXml)) !== null) {
-      const cAttrs = cm[1];
-      const inner = cm[2] ?? '';
-      const ref = (/r="([^"]+)"/.exec(cAttrs) ?? [])[1] ?? '';
-      if (!ref) continue;
-      const { col, row } = colRefToIdx(ref);
-      const t = (/t="([^"]+)"/.exec(cAttrs) ?? [])[1] ?? '';
-      const fMatch = /<f(?:\s+[^>]*)?>([\s\S]*?)<\/f>/.exec(inner);
-      const vMatch = /<v>([\s\S]*?)<\/v>/.exec(inner);
-      let val = null;
-      if (t === 's' && vMatch) {
-        val = ss[Number(vMatch[1])] ?? '';
-      } else if (t === 'inlineStr') {
-        val = '';
-        for (const tm of inner.matchAll(/<t(?:\s+[^>]*)?>([\s\S]*?)<\/t>/g)) val += unescapeXml(tm[1]);
-      } else if (vMatch) {
-        val = unescapeXml(vMatch[1]);
-      }
-      const formula = fMatch ? unescapeXml(fMatch[1]) : null;
-      if (val !== null || formula !== null) {
-        if (!rows.has(row)) rows.set(row, new Map());
-        rows.get(row).set(col, { val, formula, ref });
-      }
-    }
-    sheets.push({ name, state, merges, rows });
-  }
-  return sheets;
-}
-
-// ==================== 业务解析逻辑 ====================
-function normalizeSpace(s) {
-  return String(s ?? '').replace(/\s+/g, ' ').trim();
-}
-
-function parseMonthFromTitle(text) {
-  const clean = String(text ?? '').replace(/\s+/g, '');
-  const m = /(20\d{2})年(\d{1,2})月/.exec(clean);
-  if (!m) return null;
-  return `${m[1]}-${String(Number(m[2])).padStart(2, '0')}`;
-}
-
-function excelSerialToYm(serial) {
-  const n = Number(serial);
-  if (!Number.isFinite(n) || n < 40000 || n > 60000) return null;
-  const dt = new Date(Date.UTC(1899, 11, 30) + n * 86400_000);
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-function toMinor(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return 0;
-  return Math.round(n * 100);
-}
-
+import { parseXlsx, normalizeSpace, parseMonthFromTitle, excelSerialToYm, toMinor } from './payroll-xlsx.mjs';
 function stableUuid(seed) {
   const h = createHash('sha256').update(seed).digest('hex');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
@@ -734,7 +585,8 @@ if (sqlOutPath) {
   const dupIds = new Set(fin.duplicateIdCards.map(([id]) => id));
   const dupPhones = new Set(fin.duplicatePhones.map(([ph]) => ph));
   const finByName = new Map(fin.profiles.map(p => [p.name, p]));
-  const lines = ['BEGIN ISOLATION LEVEL READ COMMITTED;'];
+  const lines = ['BEGIN ISOLATION LEVEL READ COMMITTED;',
+    "DO $$ BEGIN IF EXISTS(SELECT FROM naijue_erp.payroll_sheet WHERE entity_type IN ('WAREHOUSE_FIXED','WAREHOUSE_TIMESHEET') OR (entity_type='WAREHOUSE_PERSON' AND period_month<>'ALL')) THEN RAISE EXCEPTION '仓库已按期间拆表，不能重复写入旧版 ALL'; END IF; END $$;"];
 
   // 1. 历史门店档案（若线上 hall 已同步出同名门店，不重复建，保留其 hall_id；否则按 CLOSED 建档）
   const canonicalStoreNames = new Set();
@@ -910,16 +762,16 @@ if (sqlOutPath) {
     lines.push(
       `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, employee_id, period_month, title, workbook_json, is_legacy_imported) ` +
       `VALUES (${sqlLit(sid)}::uuid, 'WAREHOUSE_PERSON', (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1), 'ALL', ${sqlLit(`${name} 工资表`)}, ${sqlLit(JSON.stringify(whWb))}::jsonb, true) ` +
-      `ON CONFLICT (employee_id) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`
+      `ON CONFLICT (employee_id, period_month) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`
     );
     lines.push(
-      `DELETE FROM naijue_erp.payroll_entry WHERE sheet_id = (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1) LIMIT 1);`
+      `DELETE FROM naijue_erp.payroll_entry WHERE sheet_id = (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND period_month = 'ALL' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1) LIMIT 1);`
     );
     validRecs.forEach((r, idx) => {
       const enId = stableUuid(`payroll_wh_entry:${key}:${r.periodMonth}`);
       lines.push(
         `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, employee_id, employee_name_snapshot, store_name_snapshot, work_days, net_pay_minor, row_order, row_ref) ` +
-        `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1) LIMIT 1), ${sqlLit(r.periodMonth)}, (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1), ${sqlLit(name)}, '公司仓库', ${r.days === null ? 'NULL' : r.days}, ${r.netPayMinor}, ${idx}, ${sqlLit(`R${idx + 3}`)}) ` +
+        `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND period_month = 'ALL' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1) LIMIT 1), ${sqlLit(r.periodMonth)}, (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(name)} AND kind = ${sqlLit(p.kind)} LIMIT 1), ${sqlLit(name)}, '公司仓库', ${r.days === null ? 'NULL' : r.days}, ${r.netPayMinor}, ${idx}, ${sqlLit(`R${idx + 3}`)}) ` +
         `ON CONFLICT (id) DO UPDATE SET work_days = EXCLUDED.work_days, net_pay_minor = EXCLUDED.net_pay_minor, row_order = EXCLUDED.row_order, row_ref = EXCLUDED.row_ref;`
       );
     });
@@ -997,12 +849,12 @@ if (sqlOutPath) {
     lines.push(
       `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, employee_id, period_month, title, workbook_json, is_legacy_imported) ` +
       `VALUES (${sqlLit(sid)}::uuid, 'WAREHOUSE_PERSON', (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(fp.name)} AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), 'ALL', ${sqlLit(`${fp.name} 工资表`)}, ${sqlLit(JSON.stringify(fixedWb))}::jsonb, true) ` +
-      `ON CONFLICT (employee_id) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`
+      `ON CONFLICT (employee_id, period_month) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`
     );
     const enId = stableUuid(`payroll_wh_entry:${key}:2026-10`);
     lines.push(
       `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, employee_id, employee_name_snapshot, store_name_snapshot, work_days, net_pay_minor, row_order, row_ref) ` +
-      `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(fp.name)} AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1) LIMIT 1), '2026-10', (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(fp.name)} AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), ${sqlLit(fp.name)}, '公司仓库', 31, ${fp.netMinor}, 0, 'R3') ` +
+      `VALUES (${sqlLit(enId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND period_month = 'ALL' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(fp.name)} AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1) LIMIT 1), '2026-10', (SELECT id FROM naijue_erp.payroll_employee WHERE name = ${sqlLit(fp.name)} AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), ${sqlLit(fp.name)}, '公司仓库', 31, ${fp.netMinor}, 0, 'R3') ` +
       `ON CONFLICT (id) DO UPDATE SET net_pay_minor = EXCLUDED.net_pay_minor;`
     );
     // 若单人实发高于全局默认 4462（如陈春祥 8000），在 2026-10 写入手动对公调整
@@ -1079,8 +931,8 @@ if (sqlOutPath) {
     };
     lines.push(
       `INSERT INTO naijue_erp.payroll_employee (id, name, kind, employment_status, default_pay_account, base_salary_minor) VALUES (${sqlLit(cxhId)}::uuid, '陈秀华', 'WAREHOUSE_FULLTIME', 'ACTIVE', 'PRIVATE_4203', 457000) ON CONFLICT (name, kind) DO UPDATE SET employment_status = 'ACTIVE', default_pay_account = 'PRIVATE_4203';`,
-      `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, employee_id, period_month, title, workbook_json, is_legacy_imported) VALUES (${sqlLit(cxhSid)}::uuid, 'WAREHOUSE_PERSON', (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈秀华' AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), 'ALL', '陈秀华 工资表', ${sqlLit(JSON.stringify(cxhWb))}::jsonb, true) ON CONFLICT (employee_id) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`,
-      `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, employee_id, employee_name_snapshot, store_name_snapshot, work_days, net_pay_minor, row_order, row_ref) VALUES (${sqlLit(cxhEnId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈秀华' AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1) LIMIT 1), '2026-10', (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈秀华' AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), '陈秀华', '公司仓库', 31, 457000, 0, 'R3') ON CONFLICT (id) DO UPDATE SET net_pay_minor = 457000;`
+      `INSERT INTO naijue_erp.payroll_sheet (id, entity_type, employee_id, period_month, title, workbook_json, is_legacy_imported) VALUES (${sqlLit(cxhSid)}::uuid, 'WAREHOUSE_PERSON', (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈秀华' AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), 'ALL', '陈秀华 工资表', ${sqlLit(JSON.stringify(cxhWb))}::jsonb, true) ON CONFLICT (employee_id, period_month) WHERE entity_type = 'WAREHOUSE_PERSON' DO UPDATE SET workbook_json = EXCLUDED.workbook_json;`,
+      `INSERT INTO naijue_erp.payroll_entry (id, sheet_id, period_month, employee_id, employee_name_snapshot, store_name_snapshot, work_days, net_pay_minor, row_order, row_ref) VALUES (${sqlLit(cxhEnId)}::uuid, (SELECT id FROM naijue_erp.payroll_sheet WHERE entity_type = 'WAREHOUSE_PERSON' AND period_month = 'ALL' AND employee_id = (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈秀华' AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1) LIMIT 1), '2026-10', (SELECT id FROM naijue_erp.payroll_employee WHERE name = '陈秀华' AND kind = 'WAREHOUSE_FULLTIME' LIMIT 1), '陈秀华', '公司仓库', 31, 457000, 0, 'R3') ON CONFLICT (id) DO UPDATE SET net_pay_minor = 457000;`
     );
   }
   // 陈选娅 2026-10 对公 6385 = 4000（余 396 走工行4203）

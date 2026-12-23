@@ -81,6 +81,7 @@ const readRoutes = new Set([
   "/payroll/mall-sheet/history",
   "/payroll/mall-sheet/query",
   "/payroll/monthly-summary/query",
+  "/payroll/warehouse-sheet/history",
   "/payroll/warehouse-sheet/query",
   "/product-management/candidates/query",
   "/product-management/query",

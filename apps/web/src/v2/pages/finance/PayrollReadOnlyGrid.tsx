@@ -7,7 +7,7 @@ const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工�
 const fmtVal = (v: unknown, isNet: boolean): string =>
   v === undefined || v === null || v === '' ? '' : typeof v === 'number' ? (!Number.isFinite(v) ? '' : String(isNet ? Math.ceil(Math.round(v * 100) / 100) : Math.round(v * 100) / 100)) : String(v);
 
-export function PayrollReadOnlyGrid({ workbookJson, hideEmptyCols = false, wrapRef, onScrollX }: { workbookJson?: unknown; hideEmptyCols?: boolean; wrapRef?: (el: HTMLDivElement | null) => void; onScrollX?: (left: number) => void }) {
+export function PayrollReadOnlyGrid({ workbookJson, roundNet = true, hideEmptyCols = false, wrapRef, onScrollX }: { workbookJson?: unknown; roundNet?: boolean; hideEmptyCols?: boolean; wrapRef?: (el: HTMLDivElement | null) => void; onScrollX?: (left: number) => void }) {
   const firstSheet = ((workbookJson ?? {}) as { sheets?: Record<string, SheetSnap> }).sheets ? Object.values(((workbookJson ?? {}) as { sheets?: Record<string, SheetSnap> }).sheets!)[0] : undefined;
   const rawData = firstSheet?.cellData;
   if (!rawData || Object.keys(rawData).length === 0) return <div className="payroll-ro-empty">该月份暂无历史工资记录</div>;
@@ -71,7 +71,7 @@ export function PayrollReadOnlyGrid({ workbookJson, hideEmptyCols = false, wrapR
             }
             const bold = cell?.s?.bl === 1 || isTotal, isNet = c === netColIdx;
             const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
-            const text = isHeader ? headerFmt!.short : fmtVal(cell?.v, isNet);
+            const text = isHeader ? headerFmt!.short : fmtVal(cell?.v, isNet && roundNet);
             const TagName = isHeader ? 'th' : 'td';
             const grpAccent = r === 0 ? groupAccentClass(String(cell?.v ?? '')) : '';
             cells.push(

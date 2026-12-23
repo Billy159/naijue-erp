@@ -459,3 +459,31 @@ test('Finance prelaunch audit sweep: plain table money, clean view sheet, create
     assert.ok(src.includes('useExportGuard('), `${name} page must guard all exports with useExportGuard`);
   }
 });
+
+import { fixedBook, timesheetBook, WAREHOUSE_FIXED_NAMES } from "../../../packages/domain/src/warehouse-payroll.ts";
+import { recalculateMatrix } from "../src/v2/pages/finance/payroll-formula.ts";
+
+test("fixed warehouse salary preserves cents, includes adjustments and leaves missing salaries blank", () => {
+  const amounts = new Map([[WAREHOUSE_FIXED_NAMES[0]!, 100.12], [WAREHOUSE_FIXED_NAMES[7]!, 28.88]]);
+  const cells = fixedBook(amounts).sheets.payroll.cellData;
+  cells[2]![2] = { v: -5 };
+  const result = recalculateMatrix(cells);
+  assert.equal(result[2]?.[3]?.v, 95.12);
+  assert.equal(result[3]?.[3]?.v, "");
+  assert.equal(result[10]?.[3]?.v, 124);
+});
+
+test("warehouse time blocks count the last day once across leap, short and full months", () => {
+  for (const [month, days] of [["2024-02",29],["2025-02",28],["2026-04",30],["2026-10",31]] as const) {
+    const cells = timesheetBook(month).sheets.payroll.cellData;
+    const last = days + 3;
+    assert.equal(cells[last]?.[0]?.v, days+"日");
+    for (const row of [2,14,last]) {
+      cells[row]![1] = { v: 8.5 }; cells[row]![2] = { v: 12 };
+      cells[row]![3] = { v: 13 }; cells[row]![4] = { v: 17 };
+    }
+    const result = recalculateMatrix(cells);
+    assert.equal(result[last+1]?.[5]?.v, 7.5);
+    assert.equal(result[last+2]?.[5]?.v, 22.5);
+  }
+});
