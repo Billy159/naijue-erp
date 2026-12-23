@@ -373,6 +373,38 @@ export class PostgresPayrollStore implements PayrollStorePort {
     return this.#saveSheet(actor, "MALL_STORE", storeId, null, periodMonth, input);
   }
 
+  getMallHistory(actor: ActorContext, storeId: string, beforeMonth: string, limit = 6) {
+    if (!PERIOD_RE.test(beforeMonth)) throw new DomainError("INVALID_INPUT", "月份格式应为 YYYY-MM");
+    const safeLimit = Math.min(Math.max(1, Math.trunc(Number(limit) || 6)), 12);
+    return this.#run(actor, async q => {
+      const rows = (
+        await q(
+          `SELECT s.period_month, s.title, s.workbook_json,
+                  COUNT(e.id)::int AS staff_count,
+                  COALESCE(SUM(e.actual_sales_minor), 0)::bigint AS sales_minor,
+                  COALESCE(SUM(e.net_pay_minor), 0)::bigint AS net_minor
+           FROM naijue_erp.payroll_sheet s
+           LEFT JOIN naijue_erp.payroll_entry e ON e.sheet_id = s.id
+           WHERE s.entity_type = 'MALL_STORE' AND s.store_id = $1::uuid AND s.period_month <= $2
+           GROUP BY s.id
+           ORDER BY s.period_month DESC
+           LIMIT $3`,
+          [storeId, beforeMonth, safeLimit + 1],
+        )
+      ).rows;
+      const hasMore = rows.length > safeLimit;
+      const items = rows.slice(0, safeLimit).map(r => ({
+        periodMonth: String(r.period_month),
+        title: String(r.title ?? ""),
+        workbookJson: r.workbook_json,
+        staffCount: Number(r.staff_count ?? 0),
+        salesMinor: toIntMinor(r.sales_minor),
+        netMinor: toIntMinor(r.net_minor),
+      }));
+      return { items, hasMore };
+    });
+  }
+
   getWarehouseSheet(actor: ActorContext, employeeId: string) {
     return this.#run(actor, async q => {
       const employee = (await q(`SELECT * FROM naijue_erp.payroll_employee WHERE id = $1::uuid`, [employeeId])).rows[0];
