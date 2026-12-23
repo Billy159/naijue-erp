@@ -20,7 +20,7 @@ export function warehouseHeaderMerges(header: Value[], timesheet: boolean) {
 }
 export const adjustmentTotal = '=IF(COUNT(C3:C10)=0,"",SUM(C3:C10))';
 export function fixedBook(amounts: Map<string, number>) {
-  return warehouseBook('仓库固定薪资', [['人员','固定薪资','调整','实付工资'],['姓名','月薪','补扣','实付工资'],
+  return warehouseBook('仓库固定薪资', [['姓名','固定薪资','调整','实付工资'],['','月薪','补扣',''],
     ...WAREHOUSE_FIXED_NAMES.map((name,i) => [name, amounts.get(name) ?? '', '', amounts.has(name) ? `=SUM(B${i+3}:C${i+3})` : '']),
     ['合计','=SUM(B3:B10)',adjustmentTotal,'=SUM(D3:D10)']]);
 }
@@ -38,10 +38,10 @@ export function timesheetBook(month: string) {
 // 历史行按完整正式工资列序传入，实付保留已核算金额。仅空白月份生成公式。
 export function annualBook(year: string, hourly: boolean, history: Value[][] = [], through = 12, name = '仓库年度工资') {
   const overtime = !hourly && history.some(row => row.slice(11,14).some(v => Number(v)!==0));
-  const header = hourly ? ['月份','出勤天数','月休','工时','时薪','计时金额','应补/扣','实付工资','备注']
-    : ['月份','出勤天数','月休','基本工资','无休补贴','假日/直播','伙食补贴','话费补贴','社保补贴','其他','福利小计',...(overtime?['工时','时薪','加班金额']:[]),'应付工资','应扣社保','应扣其他','应补其他','实付工资','备注'];
-  const groups = hourly ? ['考勤','','','计时','','','调整','实付工资','备注']
-    : ['考勤','','','薪资及福利','','','','','','','',...(overtime?['加班','','']:[]),'应付工资','其他款项','','','实付工资','备注'];
+  const header = hourly ? ['','出勤天数','月休','工时','时薪','计时金额','应补/扣','','']
+    : ['','出勤天数','月休','基本工资','无休补贴','假日/直播','伙食补贴','话费补贴','社保补贴','其他','福利小计',...(overtime?['工时','时薪','加班金额']:[]),'','应扣社保','应扣其他','应补其他','',''];
+  const groups = hourly ? ['月份','考勤','','计时','','','调整','实付工资','备注']
+    : ['月份','考勤','','薪资及福利','','','','','','','',...(overtime?['加班','','']:[]),'应付工资','其他款项','','','实付工资','备注'];
   const grid: Value[][] = [groups,header];
   for (const row of history) {
     const adjustments = row.slice(15,18).filter(v=>v!=='');

@@ -98,7 +98,7 @@ for (const [key,grid] of clocks) plans.push({type:'WAREHOUSE_TIMESHEET',period:k
 const entries = plans.flatMap(p=>p.entries), october = entries.filter(e=>e.month===cutoff);
 for (const {book,type,entries:items} of plans) {
   const grid = book.sheets.payroll.cellData, isFixed = type==='WAREHOUSE_FIXED';
-  const col = Object.keys(grid[1]).find(j=>grid[1][j].v===(isFixed?'月薪':'实付工资'));
+  const col = Object.keys(grid[1]).find(j=>(grid[1][j].v||grid[0][j].v)===(isFixed?'月薪':'实付工资'));
   for (const e of items) {
     const row = grid[e.row-1];
     assert.equal(row[0].v,isFixed?e.name:e.month);

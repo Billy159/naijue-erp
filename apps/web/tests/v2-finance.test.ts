@@ -493,7 +493,9 @@ test("warehouse annual sheets leave future pay blank and round only filled month
     const sheet = annualBook('2026',hourly).sheets.payroll, net = hourly ? 7 : 15;
     assert.equal(sheet.columnCount,net+2);
     const cells = sheet.cellData;
-    assert.equal(cells[1]?.[net]?.v,'实付工资');
+    assert.equal(cells[0]?.[net]?.v,'实付工资');
+    assert.equal(cells[1]?.[net]?.v,'');
+    assert.ok(sheet.mergeData.every(m => m.startColumn > 0));
     assert.equal(recalculateMatrix(cells)[13]?.[net]?.v,'');
     cells[12]![3] = { v:7.2 };
     if (hourly) assert.equal(recalculateMatrix(cells)[12]?.[5]?.v,'');
