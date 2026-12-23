@@ -5,44 +5,15 @@ import { UiButton } from '../../ui/index.ts';
 import { FinanceKpiStrip } from './finance-v2-shared.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { inferWarehouseCity, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
-
 interface SplitRow {
-  employeeId: string;
-  employeeName: string;
-  storeNamesSummary?: string;
-  payableMinor: number;
-  public6385Minor: number;
-  public5733Minor: number;
-  private4203Minor: number;
-  private4861Minor?: number;
-  private8547Minor?: number;
-  private6877Minor?: number;
-  otherPrivateMinor: number;
-  payAccountLabel?: string;
-  bankRemark?: string;
-  isManualOverride?: boolean;
+  employeeId: string; employeeName: string; storeNamesSummary?: string; payableMinor: number; public6385Minor: number; public5733Minor: number; private4203Minor: number;
+  private4861Minor?: number; private8547Minor?: number; private6877Minor?: number; otherPrivateMinor: number; payAccountLabel?: string; bankRemark?: string; isManualOverride?: boolean;
 }
-
 interface SummaryRes {
-  periodMonth: string;
-  config?: { publicCapMinor?: number };
-  splits: SplitRow[];
-  totals: Record<string, number>;
-  printRows?: SplitRow[];
+  periodMonth: string; config?: { publicCapMinor?: number }; splits: SplitRow[]; totals: Record<string, number>; printRows?: SplitRow[];
   progress?: { verifiedMallCount: number; totalOpenMallCount: number; verifiedWhCount: number; totalActiveWhCount: number };
 }
-
-interface FinanceRow {
-  employeeId: string;
-  employeeName: string;
-  baseMinor: number;
-  commMinor: number;
-  grossMinor: number;
-  deductionMinor: number;
-  netMinor: number;
-  note: string;
-}
-
+interface FinanceRow { employeeId: string; employeeName: string; baseMinor: number; commMinor: number; grossMinor: number; deductionMinor: number; netMinor: number; note: string; }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const money = (v: unknown): string => ((Number(v) || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const moneyBlankZero = (v: unknown): string => { const n = Number(v) || 0; return n === 0 ? '' : Math.round(n / 100).toLocaleString('zh-CN'); };
@@ -61,24 +32,13 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
   const [loadedLimitYuan, setLoadedLimitYuan] = useState('4462');
   const [preview, setPreview] = useState<{ dilan: FinanceRow[]; naijue: FinanceRow[] } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { p6385?: string; p5733?: string; remark?: string }>>({});
-
   const load = useCallback(async (clearEmpId?: string) => {
     const v = await client.post<SummaryRes>('monthly-summary/query', { periodMonth: month });
     setSummary(v);
-    if (clearEmpId) {
-      setDrafts(d => { const next = { ...d }; delete next[clearEmpId]; return next; });
-    } else {
-      setDrafts({});
-    }
-    if (v.config?.publicCapMinor !== undefined) {
-      const capStr = String(v.config.publicCapMinor / 100);
-      setLimitYuan(capStr);
-      setLoadedLimitYuan(capStr);
-    }
+    if (clearEmpId) { setDrafts(d => { const next = { ...d }; delete next[clearEmpId]; return next; }); } else { setDrafts({}); }
+    if (v.config?.publicCapMinor !== undefined) { const capStr = String(v.config.publicCapMinor / 100); setLimitYuan(capStr); setLoadedLimitYuan(capStr); }
   }, [client, month]);
-
   useEffect(() => { void load().catch(e => Message.error(String(e))); }, [load]);
-
   const totals = useMemo(() => {
     const t = summary.totals ?? {};
     const p4861 = Number(t.private4861Minor) || 0;
@@ -86,21 +46,15 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     const p6877 = Number(t.private6877Minor) || 0;
     const pOther = Number(t.otherPrivateMinor) || 0;
     return {
-      payableMinor: Number(t.payableMinor) || 0,
-      public6385Minor: Number(t.public6385Minor) || 0,
-      public5733Minor: Number(t.public5733Minor) || 0,
-      private4203Minor: Number(t.private4203Minor) || 0,
-      private4861Minor: p4861,
-      private8547Minor: p8547,
-      otherPrivateCombinedMinor: p4861 + p8547 + p6877 + pOther,
+      payableMinor: Number(t.payableMinor) || 0, public6385Minor: Number(t.public6385Minor) || 0, public5733Minor: Number(t.public5733Minor) || 0,
+      private4203Minor: Number(t.private4203Minor) || 0, private4861Minor: p4861, private8547Minor: p8547, otherPrivateCombinedMinor: p4861 + p8547 + p6877 + pOther,
     };
   }, [summary]);
-
   const kpiItems = useMemo(() => {
     const rawCount = (summary.printRows ?? summary.splits).length;
     const list = [
       { key: 'payable', label: `总应付 (${rawCount}人)`, value: `¥${moneyInt(totals.payableMinor)}` },
-      { key: 'pub6385', label: '工行奈爵对公 6385', value: `¥${moneyInt(totals.public6385Minor)}` },
+      { key: 'pub6385', label: '工行对公 6385', value: `¥${moneyInt(totals.public6385Minor)}` },
       { key: 'pub5733', label: '工行狄兰对公 5733', value: `¥${moneyInt(totals.public5733Minor)}` },
       { key: 'priv4203', label: '工行陈春祥 4203', value: `¥${moneyInt(totals.private4203Minor)}` },
     ];
@@ -109,7 +63,6 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     list.push({ key: 'otherPriv', label: rest > 0 && rest === totals.private8547Minor ? '工行陈松桃 8547' : '其余对私', value: `¥${moneyInt(rest)}` });
     return list;
   }, [summary, totals]);
-
   const saveGlobalCap = async () => {
     if (limitYuan === loadedLimitYuan) return;
     try {
@@ -119,7 +72,6 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
       Message.success('全局对公实发上限已更新');
     } catch (e) { Message.error(String(e)); }
   };
-
   const commitInline = async (row: SplitRow, field: 'p6385' | 'p5733' | 'remark') => {
     if (!UUID_RE.test(row.employeeId)) return;
     const rowDraft = drafts[row.employeeId];
@@ -133,23 +85,15 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     }
     try {
       await client.post('payment-override/save', {
-        periodMonth: month,
-        employeeId: row.employeeId,
-        employeeName: row.employeeName,
-        public6385Minor: next6385,
-        public5733Minor: next5733,
-        bankRemark: nextRemark,
+        periodMonth: month, employeeId: row.employeeId, employeeName: row.employeeName, public6385Minor: next6385, public5733Minor: next5733, bankRemark: nextRemark,
       });
       await load(row.employeeId);
       Message.success('已保存');
     } catch (e) { Message.error(String(e)); }
   };
-
   const showPreview = async () => {
-    try { setPreview(await client.post<{ dilan: FinanceRow[]; naijue: FinanceRow[] }>('finance-export/preview', { periodMonth: month })); }
-    catch (e) { Message.error(String(e)); }
+    try { setPreview(await client.post<{ dilan: FinanceRow[]; naijue: FinanceRow[] }>('finance-export/preview', { periodMonth: month })); } catch (e) { Message.error(String(e)); }
   };
-
   const rows = useMemo(() => {
     const raw = summary.printRows ?? summary.splits;
     const storeNames = [...new Set(raw.map(r => (r.storeNamesSummary ?? '').split('/')[0]?.trim() || ''))].filter(Boolean);
@@ -164,7 +108,6 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     };
     return [...raw].sort((a, b) => getRank(a) - getRank(b));
   }, [summary]);
-
   const shortYm = month.length === 7 ? `${month.slice(2, 4)}.${month.slice(5, 7)}` : month;
   const financeCols = [
     { title: '姓名', dataIndex: 'employeeName' },
@@ -175,21 +118,20 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     { title: '实发金额', render: (_: unknown, r: FinanceRow) => <strong>¥{money(r.netMinor)}</strong> },
     { title: '备注', dataIndex: 'note' },
   ];
-
+  const { progress } = summary;
+  const malls = progress ? progress.totalOpenMallCount - progress.verifiedMallCount : 0;
+  const workers = progress ? progress.totalActiveWhCount - progress.verifiedWhCount : 0;
+  const pending = [malls > 0 && `${malls} 家`, workers > 0 && `${workers} 人`].filter(Boolean).join('、');
   return (
     <section className="payroll-summary">
       <FinanceKpiStrip columns={5} items={kpiItems} />
-      {summary.progress && (
-        <div className="payroll-summary-progress">
-          <span>本月核对进度：在营门店 <strong>{summary.progress.verifiedMallCount} / {summary.progress.totalOpenMallCount}</strong> 家，仓库 <strong>{summary.progress.verifiedWhCount} / {summary.progress.totalActiveWhCount}</strong> 人</span>
-          {summary.progress.verifiedMallCount < summary.progress.totalOpenMallCount || summary.progress.verifiedWhCount < summary.progress.totalActiveWhCount ? (
-            <span className="is-pending">（还有 {summary.progress.totalOpenMallCount - summary.progress.verifiedMallCount} 家门店、{summary.progress.totalActiveWhCount - summary.progress.verifiedWhCount} 位仓库人员未点「核对完成」）</span>
-          ) : (
-            <span className="is-done">✓ 本月全部已核对完成</span>
-          )}
-        </div>
-      )}
       <div className="payroll-summary-bar">
+        <div className="payroll-summary-progress">
+          {progress && <>
+            <span>门店 {progress.verifiedMallCount}/{progress.totalOpenMallCount} · 仓库 {progress.verifiedWhCount}/{progress.totalActiveWhCount}</span>
+            {pending ? <span className="is-pending">（差 {pending}）</span> : <span className="is-done">✓ 全部已核完</span>}
+          </>}
+        </div>
         <div className="payroll-summary-actions">
           <Input size="small" prefix="对公上限(元)" value={limitYuan} onChange={setLimitYuan} onBlur={() => void saveGlobalCap()} style={{ width: 176 }} />
           <UiButton type="default" onClick={() => window.print()}>打印工资表</UiButton>
@@ -197,15 +139,8 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
           <UiButton type="primary" onClick={() => void client.download('finance', { periodMonth: month }).catch(e => Message.error(String(e)))}>导出财务工资表</UiButton>
         </div>
       </div>
-
       <Table
-        className="payroll-summary-table"
-        size="small"
-        border={{ wrapper: true, cell: true }}
-        pagination={false}
-        scroll={{ x: 'max-content' }}
-        data={rows}
-        rowKey="employeeId"
+        className="payroll-summary-table" size="small" border={{ wrapper: true, cell: true }} pagination={false} scroll={{ x: 'max-content' }} data={rows} rowKey="employeeId"
         summary={() => (
           <Table.Summary.Row className="payroll-summary-total-row">
             <Table.Summary.Cell>合计</Table.Summary.Cell>
@@ -226,17 +161,13 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
           { title: '月份', width: 64, align: 'center' as const, render: () => shortYm },
           { title: '应付工资', width: 88, align: 'right' as const, render: (_, r) => <strong>{moneyInt((r as SplitRow).payableMinor)}</strong> },
           {
-            title: '对公6385',
-            width: 96,
-            align: 'right' as const,
+            title: '对公6385', width: 96, align: 'right' as const,
             render: (_, r) => {
               const x = r as SplitRow;
               const val = drafts[x.employeeId]?.p6385 ?? (x.public6385Minor ? String(Math.round(x.public6385Minor / 100)) : '');
               return UUID_RE.test(x.employeeId) ? (
                 <input
-                  className="payroll-inline-inp is-num"
-                  value={val}
-                  placeholder="—"
+                  className="payroll-inline-inp is-num" value={val} placeholder=""
                   onChange={e => setDrafts(d => ({ ...d, [x.employeeId]: { ...d[x.employeeId], p6385: e.target.value } }))}
                   onBlur={() => void commitInline(x, 'p6385')}
                   onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
@@ -245,17 +176,13 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
             },
           },
           {
-            title: '对公5733',
-            width: 96,
-            align: 'right' as const,
+            title: '对公5733', width: 96, align: 'right' as const,
             render: (_, r) => {
               const x = r as SplitRow;
               const val = drafts[x.employeeId]?.p5733 ?? (x.public5733Minor ? String(Math.round(x.public5733Minor / 100)) : '');
               return UUID_RE.test(x.employeeId) ? (
                 <input
-                  className="payroll-inline-inp is-num"
-                  value={val}
-                  placeholder="—"
+                  className="payroll-inline-inp is-num" value={val} placeholder=""
                   onChange={e => setDrafts(d => ({ ...d, [x.employeeId]: { ...d[x.employeeId], p5733: e.target.value } }))}
                   onBlur={() => void commitInline(x, 'p5733')}
                   onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
@@ -265,33 +192,27 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
           },
           { title: '工行4203', width: 88, align: 'right' as const, render: (_, r) => moneyBlankZero((r as SplitRow).private4203Minor) },
           {
-            title: '其余对私',
-            width: 88,
-            align: 'right' as const,
+            title: '其余对私', width: 88, align: 'right' as const,
             render: (_, r) => {
               const x = r as SplitRow;
               return moneyBlankZero((x.private4861Minor ?? 0) + (x.private8547Minor ?? 0) + (x.private6877Minor ?? 0) + x.otherPrivateMinor);
             },
           },
           {
-            title: '付款账户',
-            width: 156,
+            title: '付款账户', width: 156,
             render: (_, r) => {
               const parts = ((r as SplitRow).payAccountLabel ?? '').split('/').map(s => s.trim()).filter(Boolean);
               return <div className="payroll-acc-tags">{parts.map(p => <span key={p} className={`payroll-acc-tag ${accountTagClass(p)}`}>{p}</span>)}</div>;
             },
           },
           {
-            title: '备注',
-            width: 180,
+            title: '备注', width: 180,
             render: (_, r) => {
               const x = r as SplitRow;
               const val = drafts[x.employeeId]?.remark ?? (x.bankRemark ?? '');
               return UUID_RE.test(x.employeeId) ? (
                 <input
-                  className="payroll-inline-inp"
-                  value={val}
-                  placeholder="付给谁 / 说明…"
+                  className="payroll-inline-inp" value={val} placeholder=""
                   onChange={e => setDrafts(d => ({ ...d, [x.employeeId]: { ...d[x.employeeId], remark: e.target.value } }))}
                   onBlur={() => void commitInline(x, 'remark')}
                   onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
@@ -301,7 +222,6 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
           },
         ]}
       />
-
       <Drawer title={`${month} 财务工资表预览`} visible={preview !== null} onCancel={() => setPreview(null)} footer={null} width={820}>
         {preview && (
           <Tabs defaultActiveTab="naijue">
