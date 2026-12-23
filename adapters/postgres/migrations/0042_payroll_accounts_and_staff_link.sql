@@ -31,7 +31,9 @@ WHERE pe.staff_id IS NULL
 DELETE FROM naijue_erp.payroll_employee pe
 WHERE trim(pe.name) = '姓名'
   AND NOT EXISTS (SELECT 1 FROM naijue_erp.payroll_entry en WHERE en.employee_id = pe.id)
-  AND NOT EXISTS (SELECT 1 FROM naijue_erp.payroll_sheet sh WHERE sh.employee_id = pe.id);
+  AND NOT EXISTS (SELECT 1 FROM naijue_erp.payroll_sheet sh WHERE sh.employee_id = pe.id)
+  AND NOT EXISTS (SELECT 1 FROM naijue_erp.payroll_payment_split ps WHERE ps.employee_id = pe.id)
+  AND NOT EXISTS (SELECT 1 FROM naijue_erp.payroll_finance_override fo WHERE fo.employee_id = pe.id);
 
 UPDATE naijue_erp.payroll_employee
 SET employment_status = 'LEFT'

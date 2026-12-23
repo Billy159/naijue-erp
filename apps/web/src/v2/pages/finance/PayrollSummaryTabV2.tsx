@@ -62,10 +62,14 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
   const [preview, setPreview] = useState<{ dilan: FinanceRow[]; naijue: FinanceRow[] } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { p6385?: string; p5733?: string; remark?: string }>>({});
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (clearEmpId?: string) => {
     const v = await client.post<SummaryRes>('monthly-summary/query', { periodMonth: month });
     setSummary(v);
-    setDrafts({});
+    if (clearEmpId) {
+      setDrafts(d => { const next = { ...d }; delete next[clearEmpId]; return next; });
+    } else {
+      setDrafts({});
+    }
     if (v.config?.publicCapMinor !== undefined) {
       const capStr = String(v.config.publicCapMinor / 100);
       setLimitYuan(capStr);
@@ -116,12 +120,17 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
     } catch (e) { Message.error(String(e)); }
   };
 
-  const commitInline = async (row: SplitRow, patch: { p6385?: string; p5733?: string; remark?: string }) => {
+  const commitInline = async (row: SplitRow, field: 'p6385' | 'p5733' | 'remark') => {
     if (!UUID_RE.test(row.employeeId)) return;
-    const next6385 = patch.p6385 !== undefined ? Math.round((Number(patch.p6385) || 0) * 100) : row.public6385Minor;
-    const next5733 = patch.p5733 !== undefined ? Math.round((Number(patch.p5733) || 0) * 100) : row.public5733Minor;
-    const nextRemark = patch.remark !== undefined ? patch.remark : (row.bankRemark ?? '');
-    if (next6385 === row.public6385Minor && next5733 === row.public5733Minor && nextRemark === (row.bankRemark ?? '')) return;
+    const rowDraft = drafts[row.employeeId];
+    if (!rowDraft || rowDraft[field] === undefined) return;
+    const next6385 = rowDraft.p6385 !== undefined ? Math.max(0, Math.round((Number(rowDraft.p6385) || 0) * 100)) : row.public6385Minor;
+    const next5733 = rowDraft.p5733 !== undefined ? Math.max(0, Math.round((Number(rowDraft.p5733) || 0) * 100)) : row.public5733Minor;
+    const nextRemark = rowDraft.remark !== undefined ? rowDraft.remark : (row.bankRemark ?? '');
+    if (next6385 === row.public6385Minor && next5733 === row.public5733Minor && nextRemark === (row.bankRemark ?? '')) {
+      setDrafts(d => { const next = { ...d }; delete next[row.employeeId]; return next; });
+      return;
+    }
     try {
       await client.post('payment-override/save', {
         periodMonth: month,
@@ -131,7 +140,7 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
         public5733Minor: next5733,
         bankRemark: nextRemark,
       });
-      await load();
+      await load(row.employeeId);
       Message.success('已保存');
     } catch (e) { Message.error(String(e)); }
   };
@@ -229,7 +238,7 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
                   value={val}
                   placeholder="—"
                   onChange={e => setDrafts(d => ({ ...d, [x.employeeId]: { ...d[x.employeeId], p6385: e.target.value } }))}
-                  onBlur={() => void commitInline(x, { p6385: val })}
+                  onBlur={() => void commitInline(x, 'p6385')}
                   onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
                 />
               ) : moneyBlankZero(x.public6385Minor);
@@ -248,7 +257,7 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
                   value={val}
                   placeholder="—"
                   onChange={e => setDrafts(d => ({ ...d, [x.employeeId]: { ...d[x.employeeId], p5733: e.target.value } }))}
-                  onBlur={() => void commitInline(x, { p5733: val })}
+                  onBlur={() => void commitInline(x, 'p5733')}
                   onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
                 />
               ) : moneyBlankZero(x.public5733Minor);
@@ -284,7 +293,7 @@ export function PayrollSummaryTabV2({ client, month }: { client: PayrollHttpClie
                   value={val}
                   placeholder="付给谁 / 说明…"
                   onChange={e => setDrafts(d => ({ ...d, [x.employeeId]: { ...d[x.employeeId], remark: e.target.value } }))}
-                  onBlur={() => void commitInline(x, { remark: val })}
+                  onBlur={() => void commitInline(x, 'remark')}
                   onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
                 />
               ) : (x.bankRemark ?? '');
