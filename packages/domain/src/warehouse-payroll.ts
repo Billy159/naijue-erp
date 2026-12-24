@@ -102,13 +102,22 @@ export function parseTimesheetPaste(text: string, month: string, employeeName: s
     days.set(day, [day,...am,...pm,hours,note].map(v => String(v).startsWith('=') ? "'" + v : v));
   }
   let totalHours = 0;
-  for (const first of [1,12,23]) {
-    const block = Array.from({length: Math.min(11,last-first+1)}, (_,i) => days.get(first+i) ?? [first+i]);
-    const sum = (i: number) => round(block.reduce((n,r) => n + Number(r[i] ?? 0),0));
-    totalHours += sum(7);
+  const cols = Array.from({length: 11}, (_,j) => String.fromCharCode(67 + j));
+  for (let b = 0; b < 3; b++) {
+    const first = 1 + b * 11, base = 2 + b * 9;
+    const block = Array.from({length: 11}, (_,j) => first + j <= last ? (days.get(first + j) ?? [first + j]) : null);
+    totalHours += round(block.reduce((n,r) => n + Number(r?.[7] ?? 0), 0));
+    const cell = (r: Value[] | null, i: number, col: string): Value => {
+      if (!r) return '';
+      if (i === 3) return `=IF(${col}${base+1}>0,IF(${col}${base+2}>${col}${base+1},ROUND((${col}${base+2}-${col}${base+1})*24,2),0),0)`;
+      if (i === 6) return `=IF(${col}${base+4}>0,IF(${col}${base+5}>${col}${base+4},ROUND((${col}${base+5}-${col}${base+4})*24,2),0),0)`;
+      if (i === 7) return `=ROUND(${col}${base+3}+${col}${base+6},2)`;
+      return r[i] ?? '';
+    };
     [['上班时间',''],['上午','上班'],['','下班'],['','小计'],['下午','上班'],['','下班'],['','小计'],['每日合计工时',''],['备注','']]
-      .forEach((labels,i) => rows.push([...labels,...block.map(r => r[i] ?? ''), i===0 ? '小计' : [3,6,7].includes(i) ? sum(i) : '']));
+      .forEach((labels,i) => rows.push([...labels,...block.map((r,j) => cell(r,i,cols[j]!)),
+        i===0 ? '小计' : [3,6,7].includes(i) ? `=ROUND(SUM(C${base+i}:M${base+i}),2)` : '',
+        b===2 && i===0 ? '累计上班时间' : b===2 && i===7 ? '=ROUND(SUM(N9,N18,N27),2)' : '']));
   }
-  rows.push(['累计上班时间','',round(totalHours)]);
   return { daysCount: days.size, totalHours: round(totalHours), warnings, workbook: warehouseBook(month + ' 计时出勤表',rows) };
 }

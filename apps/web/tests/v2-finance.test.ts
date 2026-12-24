@@ -543,15 +543,20 @@ test('hourly history keeps original net and excludes the source remark from all 
 import { parseTimesheetPaste } from "../../../packages/domain/src/warehouse-payroll.ts";
 const pasteAttendance = (text: string) => parseTimesheetPaste(text, "2026-04", "王姐");
 
-test("timesheet TSV converts handwritten hours and rounds each shift before adding", () => {
+test("timesheet TSV converts handwritten hours and computes live formulas", () => {
   const result = pasteAttendance("日期\t上午上班\t上午下班\t下午上班\t下午下班\t备注\n1\t8.05\t12.10\t1.00\t6.20\t");
   assert.equal(result.daysCount, 1);
   assert.deepEqual(result.warnings, []);
   assert.equal(result.totalHours, 9.41);
-  const cells = result.workbook.sheets.payroll.cellData;
-  assert.equal(cells[0]?.[0]?.v, "多立方员工2026年04月份临时工计时出勤记录 王姐");
+  const raw = result.workbook.sheets.payroll.cellData;
+  assert.equal(raw[0]?.[0]?.v, "多立方员工2026年04月份临时工计时出勤记录 王姐");
+  assert.match(String(raw[4]?.[2]?.f ?? ""), /^=IF\(C3>0/);
+  assert.equal(raw[8]?.[2]?.f, "=ROUND(C5+C8,2)");
+  assert.equal(raw[26]?.[14]?.f, "=ROUND(SUM(N9,N18,N27),2)");
+  const cells = recalculateMatrix(raw);
   assert.deepEqual(Array.from({length:8}, (_,i) => cells[i+1]?.[2]?.v),
     [1,"8:05","12:10",4.08,"13:00","18:20",5.33,9.41]);
+  assert.equal(cells[26]?.[14]?.v, 9.41);
 });
 
 test("timesheet Markdown keeps notes in their blocks without adjusting totals", () => {
@@ -577,17 +582,17 @@ test("timesheet CSV flags incomplete, invalid, reversed, zero and excessive shif
   assert.equal(pasteAttendance("[{").daysCount, 0);
 });
 
-test("timesheet JSON counts both edges of each block and stops at April 30", () => {
+test("timesheet JSON aligns all 3 blocks and sums cumulative hours in O27", () => {
   const result = pasteAttendance(JSON.stringify([1,11,12,22,23,30].map((day,i) =>
     ({day,amIn:"6:00",amOut:(7+i)+":00",pmIn:"1:00",pmOut:"2:00",note:""}))));
-  const cells = result.workbook.sheets.payroll.cellData;
-  for (const [row,first,last,col,hours] of [[1,1,11,13,5],[10,12,22,13,9],[19,23,30,10,13]] as const) {
+  const cells = recalculateMatrix(result.workbook.sheets.payroll.cellData);
+  for (const [row,first,last,lastCol,hours] of [[1,1,11,12,5],[10,12,22,12,9],[19,23,30,9,13]] as const) {
     assert.equal(cells[row]?.[2]?.v,first);
-    assert.equal(cells[row]?.[col-1]?.v,last);
-    assert.equal(cells[row]?.[col]?.v,"小计");
-    assert.equal(cells[row+7]?.[col]?.v,hours);
+    assert.equal(cells[row]?.[lastCol]?.v,last);
+    assert.equal(cells[row]?.[13]?.v,"小计");
+    assert.equal(cells[row+7]?.[13]?.v,hours);
   }
-  assert.equal(cells[28]?.[0]?.v,"累计上班时间");
-  assert.equal(cells[28]?.[2]?.v,27);
+  assert.equal(cells[19]?.[14]?.v,"累计上班时间");
+  assert.equal(cells[26]?.[14]?.v,27);
   assert.equal(result.totalHours,27);
 });

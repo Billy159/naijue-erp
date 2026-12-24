@@ -127,7 +127,10 @@ function toNumber(v: unknown): number {
   if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (v === null || v === undefined || v === '') return 0;
-  const n = Number(String(v).replace(/,/g, '').trim());
+  const s = String(v).replace(/,/g, '').trim();
+  const tm = /^(\d{1,2})[:：]([0-5]\d)$/.exec(s);
+  if (tm && (+tm[1]! < 24 || (+tm[1]! === 24 && tm[2] === '00'))) return (+tm[1]! * 60 + +tm[2]!) / 1440;
+  const n = Number(s);
   return Number.isFinite(n) ? n : 0;
 }
 
