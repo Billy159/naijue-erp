@@ -62,3 +62,53 @@ export function annualBook(year: string, hourly: boolean, history: Value[][] = [
   grid.push(total.map((c,i)=>!i?'合计':c?`=SUM(${c}3:${c}${grid.length})`:''));
   return warehouseBook(name,grid);
 }
+
+export const TIMESHEET_OCR_PROMPT = '识别考勤表，只输出制表符分隔的文本，每日一行，日期只写日数，时间用24小时制 H:mm，未出勤留空保留制表符，备注照录。表头：日期\t上午上班\t上午下班\t下午上班\t下午下班\t备注';
+export function parseTimesheetPaste(text: string, month: string, employeeName: string) {
+  const warnings: Array<{ day: number; reason: string }> = [], days = new Map<number, Value[]>();
+  const last = new Date(Date.UTC(+month.slice(0,4), +month.slice(5), 0)).getUTCDate();
+  const rows: Value[][] = [[`多立方员工${month.replace('-', '年')}月份临时工计时出勤记录 ${employeeName}`]];
+  let input: unknown[][] = [];
+  if (text.trimStart().startsWith('[')) {
+    try { input = JSON.parse(text).map((r: Record<string, unknown>) => ['day','amIn','amOut','pmIn','pmOut','note'].map(k => r?.[k])); }
+    catch { /* JSON 尚未粘贴完整 */ }
+  } else input = text.split(/\r?\n/).map(s => s.includes('\t') ? s.split('\t') : s.trimStart().startsWith('|')
+    ? s.trim().slice(1).replace(/\|$/, '').split('|') : s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  const round = (n: number) => Math.round(n * 100) / 100;
+  for (const row of input) {
+    const [date = '', a = '', b = '', c = '', d = '', note = ''] = row.map(v => String(v ?? '').trim().replace(/^"(.*)"$/, '$1'));
+    const day = Number(date.replace(/日$/, ''));
+    if (!Number.isInteger(day) || day < 1 || day > last || row.length < 2) continue;
+    const reasons: string[] = days.has(day) ? ['日期重复，采用最后一行'] : [];
+    function shift(label: string, start: string, end: string): [string,string,number] {
+      const times = [start,end].map(s => {
+        const m = /^(\d{1,2})[:.：]([0-5]\d)$/.exec(s);
+        if (!m || +m[1]! > 23) return { value: s, minutes: NaN };
+        const h = +m[1]! + (label === '下午' && +m[1]! > 0 && +m[1]! < 12 ? 12 : 0);
+        return { value: h + ':' + m[2], minutes: h * 60 + Number(m[2]) };
+      });
+      const diff = times[1]!.minutes - times[0]!.minutes;
+      if (start || end) {
+        if (!start || !end) reasons.push(label + '缺少打卡');
+        if (times.some(t => t.value && isNaN(t.minutes))) reasons.push(label + '时间无效');
+        if (diff <= 0) reasons.push(label + '工时非正');
+      }
+      return [times[0]!.value, times[1]!.value, diff > 0 ? round(diff / 60) : 0];
+    }
+    const am = shift('上午',a,b), pm = shift('下午',c,d), hours = round(am[2]+pm[2]);
+    if (hours > 12) reasons.push('超过12小时');
+    if (note) reasons.push(note);
+    if (reasons.length) warnings.push({ day, reason: reasons.join('，') });
+    days.set(day, [day,...am,...pm,hours,note].map(v => String(v).startsWith('=') ? "'" + v : v));
+  }
+  let totalHours = 0;
+  for (const first of [1,12,23]) {
+    const block = Array.from({length: Math.min(11,last-first+1)}, (_,i) => days.get(first+i) ?? [first+i]);
+    const sum = (i: number) => round(block.reduce((n,r) => n + Number(r[i] ?? 0),0));
+    totalHours += sum(7);
+    [['上班时间',''],['上午','上班'],['','下班'],['','小计'],['下午','上班'],['','下班'],['','小计'],['每日合计工时',''],['备注','']]
+      .forEach((labels,i) => rows.push([...labels,...block.map(r => r[i] ?? ''), i===0 ? '小计' : [3,6,7].includes(i) ? sum(i) : '']));
+  }
+  rows.push(['累计上班时间','',round(totalHours)]);
+  return { daysCount: days.size, totalHours: round(totalHours), warnings, workbook: warehouseBook(month + ' 计时出勤表',rows) };
+}
