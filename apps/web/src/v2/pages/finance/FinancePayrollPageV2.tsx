@@ -25,7 +25,7 @@ interface SalesCheck { startDate: string; endDate: string; erpSalesMinor: number
 interface QuestionRow { period_month?: string; id: string; cell_ref: string; row_label?: string; col_label?: string; question_note: string; status: 'OPEN' | 'RESOLVED'; resolution_note?: string; }
 interface SheetRes {
   availableYears?: string[]; store?: StoreRow; sheet?: { id?: string | null; period_month?: string; version?: number; workbook_json?: unknown }; isVerified?: boolean; verifiedMonths?: string[]; isNewStore?: boolean;
-  questions?: QuestionRow[]; salesCheck?: SalesCheck; yoyAnomalies?: Array<{ employeeName: string; currentNetMinor: number; lastYearNetMinor: number; percent: number }>;
+  questions?: QuestionRow[]; salesCheck?: SalesCheck;
   seniorityHints?: SeniorityHintItem[];
 }
 interface SalesDetailRes {
@@ -388,9 +388,6 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 {saveState === 'pending' && <span className="payroll-save-status">待保存…</span>}
                 {saveState === 'saved' && <span className="payroll-save-status is-saved">✓ 已自动保存</span>}
                 {saveState === 'error' && ( <button type="button" className="payroll-save-status is-error" onClick={() => void saveSheet(false, false)}>保存失败，点此重试</button> )}
-                {(sheetData.yoyAnomalies?.length ?? 0) > 0 && (
-                  <Tag size="small" color="red">同比异常：{sheetData.yoyAnomalies!.map(a => `${a.employeeName}(${a.percent > 0 ? '+' : ''}${a.percent.toFixed(0)}%)`).join('、')}</Tag>
-                )}
               </div>
               <div className="payroll-work-strip-right">
                 {!isMall && attendance && <UiButton disabled={busy || ready !== key} onClick={async () => { if (await canSwitch() && activeTargetRef.current === key) { setPasteText(''); setPasteOpen(true); } }}>粘贴导入</UiButton>}
@@ -433,7 +430,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
               <>
                 <PayrollUniverSheet
                   highlightMonth={whMode === 'annual' && !isMall ? month : undefined} hideAddRow={!isMall && selectedId !== '__WAREHOUSE_FIXED__'}
-                  key={key + revision} ref={sheetRef} workbookJson={workbook} kind={isMall ? 'mall' : 'warehouse'} questions={sheetData.questions} yoyAnomalies={sheetData.yoyAnomalies}
+                  key={key + revision} ref={sheetRef} workbookJson={workbook} kind={isMall ? 'mall' : 'warehouse'} questions={sheetData.questions}
                   seniorityHints={sheetData.seniorityHints} onCellSelected={handleCellSelected} onSheetChange={scheduleAutoSave} onAddQuestion={addQuestionForCell}
                   onResolveQuestion={resolveQuestionById}
                 />
