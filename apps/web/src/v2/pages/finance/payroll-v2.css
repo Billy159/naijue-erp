@@ -116,7 +116,6 @@
 .payroll-grid-table td.is-net-col { background: #f5f9ff; color: #1d2129; font-weight: 700; }
 .payroll-grid-table tbody tr:hover td { background: #f7f9fc; }
 .payroll-grid-table tbody tr:hover td.is-net-col { background: #e8f3ff; }
-.payroll-grid-table td.is-yoy-anomaly { background: #ffece8 !important; color: #cb2634 !important; }
 .payroll-grid-table td.is-selected, .payroll-grid-table th.is-selected { box-shadow: inset 0 0 0 100px rgba(22, 93, 255, .06); }
 .payroll-cell-txt { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .payroll-grid-table td.is-rect-edge { overflow: visible; }

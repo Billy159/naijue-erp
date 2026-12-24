@@ -246,24 +246,6 @@ export function computeFinanceExportRows(
   });
 }
 
-export function computeYoyAnomaly(
-  currentNetMinor: number,
-  lastYearNetMinor: number | null,
-  thresholdPct = 25,
-  thresholdMinor = 50000,
-): { readonly anomalous: boolean; readonly percent: number | null; readonly diffMinor: number } {
-  if (lastYearNetMinor === null || lastYearNetMinor === 0) {
-    return { anomalous: false, percent: null, diffMinor: currentNetMinor - (lastYearNetMinor ?? 0) };
-  }
-  const diffMinor = currentNetMinor - lastYearNetMinor;
-  const percent = (diffMinor / Math.abs(lastYearNetMinor)) * 100;
-  return {
-    anomalous: Math.abs(percent) >= thresholdPct && Math.abs(diffMinor) >= thresholdMinor,
-    percent,
-    diffMinor,
-  };
-}
-
 export function resolveSettlementDateRange(
   periodMonth: string,
   cycleType: "NATURAL_MONTH" | "CUSTOM_DAY_RANGE",

@@ -9,7 +9,7 @@ export interface SheetQuestionItem { id: string; cell_ref: string; question_note
 export interface SeniorityHintItem { employeeName: string; currentAmount: number; monthsAtCurrent: number; currentSince: string; stepYuan: number; capYuan: number; suggestedAmount: number | null; segments: Array<{ amount: number; from: string; to: string; months: number }>; }
 export interface PayrollUniverSheetProps {
   highlightMonth?: string | undefined; hideAddRow?: boolean; workbookJson?: unknown; readOnly?: boolean; kind?: 'mall' | 'warehouse'; questions?: SheetQuestionItem[] | undefined;
-  yoyAnomalies?: Array<{ employeeName: string; percent: number }> | undefined; seniorityHints?: SeniorityHintItem[] | undefined;
+  seniorityHints?: SeniorityHintItem[] | undefined;
   onCellSelected?: ((cellRef: string) => void) | undefined; onSheetChange?: (() => void) | undefined;
   onAddQuestion?: ((input: { cellRef: string; rowLabel: string; colLabel: string; note: string }) => Promise<void>) | undefined;
   onResolveQuestion?: ((questionId: string, resolutionNote: string) => Promise<void>) | undefined;
@@ -122,7 +122,7 @@ function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse')
 }
 
 export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUniverSheetProps>(
-  ({ workbookJson, highlightMonth, hideAddRow, readOnly = false, kind = 'mall', questions = [], yoyAnomalies = [], seniorityHints = [], onCellSelected, onSheetChange, onAddQuestion, onResolveQuestion }, ref) => {
+  ({ workbookJson, highlightMonth, hideAddRow, readOnly = false, kind = 'mall', questions = [], seniorityHints = [], onCellSelected, onSheetChange, onAddQuestion, onResolveQuestion }, ref) => {
     const parsed = useMemo(() => parseInitialWorkbook(workbookJson, kind), [workbookJson, kind]);
     const [matrix, setMatrix] = useState<CellMatrix>(parsed.matrix);
     const [merges, setMerges] = useState<MergeRange[]>(parsed.merges);
@@ -195,8 +195,6 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       }
       return map;
     }, [questions]);
-
-    const anomalyNames = useMemo(() => new Set(yoyAnomalies.map(a => a.employeeName)), [yoyAnomalies]);
 
     const onSheetChangeRef = useRef(onSheetChange);
     onSheetChangeRef.current = onSheetChange;
@@ -886,7 +884,6 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       const empName = !isHeader ? String(row['0']?.v ?? '').trim() : '';
       const activeMonth = !!highlightMonth && !isHeader && empName === highlightMonth;
       const isTotalRow = r === totalRowIdx || (!parsed.timesheet && empName.startsWith('合计'));
-      const isAnomalousRow = !isHeader && empName !== '' && anomalyNames.has(empName);
       const cells = [];
       for (const c of visibleCols) {
         const key = `${r}:${c}`;
@@ -1025,7 +1022,6 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               hasRectEdge ? 'is-rect-edge' : '',
               qItem ? 'has-question' : '',
               isSeniorityDue ? 'has-seniority-due' : '',
-              isNet && isAnomalousRow ? 'is-yoy-anomaly' : '',
             ].filter(Boolean).join(' ')}
             style={{
               ...(bold ? { fontWeight: 600 } : {}),

@@ -5,7 +5,6 @@ import {
   computeFinanceExportRows,
   computePaymentSplits,
   computeSeniorityHints,
-  computeYoyAnomaly,
   resolveSettlementDateRange,
 } from "../../../packages/domain/src/payroll.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
@@ -38,11 +37,6 @@ function toMinorFromYuan(v: unknown): number {
 function toIntMinor(v: unknown): number {
   const n = Number(v ?? 0);
   return Number.isFinite(n) ? Math.trunc(n) : 0;
-}
-
-function lastYearPeriod(ym: string): string {
-  const [y, m] = ym.split("-");
-  return `${Number(y) - 1}-${m}`;
 }
 
 export class PostgresPayrollStore implements PayrollStorePort {
@@ -80,12 +74,10 @@ export class PostgresPayrollStore implements PayrollStorePort {
       WHERE (p.name,p.status) IS DISTINCT FROM (EXCLUDED.name,EXCLUDED.status)`);
   }
 
-  async #getConfig(q: PgQuery): Promise<{ publicCapMinor: number; yoyThresholdPct: number; yoyThresholdMinor: number }> {
-    const row = (await q(`SELECT public_cap_minor, yoy_threshold_pct, yoy_threshold_minor FROM naijue_erp.payroll_config WHERE id = 1`)).rows[0];
+  async #getConfig(q: PgQuery): Promise<{ publicCapMinor: number }> {
+    const row = (await q(`SELECT public_cap_minor FROM naijue_erp.payroll_config WHERE id = 1`)).rows[0];
     return {
       publicCapMinor: toIntMinor(row?.public_cap_minor ?? 446200),
-      yoyThresholdPct: Number(row?.yoy_threshold_pct ?? 25),
-      yoyThresholdMinor: toIntMinor(row?.yoy_threshold_minor ?? 50000),
     };
   }
 
@@ -152,7 +144,6 @@ export class PostgresPayrollStore implements PayrollStorePort {
     return this.#run(actor, async q => {
       const store = (await q(`SELECT id,hall_id,store_code,name,status,cycle_type,cycle_start_day,cycle_end_day,days_mode,sort_order FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [storeId])).rows[0];
       if (!store) throw new DomainError("PAYROLL_NOT_FOUND", "未找到对应门店");
-      const config = await this.#getConfig(q);
 
       let sheet = (await q(`SELECT id, entity_type, store_id, period_month, title, workbook_json, column_meta_json, version, verified_months
            FROM naijue_erp.payroll_sheet
@@ -245,20 +236,6 @@ export class PostgresPayrollStore implements PayrollStorePort {
       const curEntries = sheet.id
         ? (await q(`SELECT employee_id, employee_name_snapshot, actual_sales_minor, net_pay_minor FROM naijue_erp.payroll_entry WHERE sheet_id = $1::uuid ORDER BY row_order`, [sheet.id])).rows
         : [];
-      const lyEntries = (await q(`SELECT employee_name_snapshot, SUM(net_pay_minor)::bigint AS net_pay_minor
-           FROM naijue_erp.payroll_entry
-           WHERE store_id = $1::uuid AND period_month = $2
-           GROUP BY employee_name_snapshot`, [storeId, lastYearPeriod(periodMonth)])).rows;
-      const lyMap = new Map(lyEntries.map(r => [String(r.employee_name_snapshot), toIntMinor(r.net_pay_minor)]));
-      const yoyAnomalies = curEntries
-        .map(r => {
-          const name = String(r.employee_name_snapshot);
-          const cur = toIntMinor(r.net_pay_minor);
-          const ly = lyMap.get(name) ?? null;
-          const res = computeYoyAnomaly(cur, ly, config.yoyThresholdPct, config.yoyThresholdMinor);
-          return { employeeName: name, currentNetMinor: cur, lastYearNetMinor: ly, ...res };
-        })
-        .filter(x => x.anomalous);
 
       const { startDate, endDate } = resolveSettlementDateRange(
         periodMonth,
@@ -320,7 +297,6 @@ export class PostgresPayrollStore implements PayrollStorePort {
         sheet,
         isVerified: verifiedMonths.includes(periodMonth),
         isNewStore: !sheet.id && (!sheet.workbook_json || Object.keys(sheet.workbook_json as object).length === 0),
-        yoyAnomalies,
         seniorityHints,
         salesCheck: { startDate, endDate, erpSalesMinor, tableSalesMinor, diffMinor: tableSalesMinor - erpSalesMinor },
         questions,
@@ -660,11 +636,9 @@ export class PostgresPayrollStore implements PayrollStorePort {
     return this.#run(actor, async (q, accountId) => {
       await q(`UPDATE naijue_erp.payroll_config
          SET public_cap_minor = COALESCE($1::bigint, public_cap_minor),
-             yoy_threshold_pct = COALESCE($2::numeric, yoy_threshold_pct),
-             yoy_threshold_minor = COALESCE($3::bigint, yoy_threshold_minor),
-             updated_by_account_id = $4::uuid,
+             updated_by_account_id = $2::uuid,
              updated_at = now()
-         WHERE id = 1`, [input.publicCapMinor ?? null, input.yoyThresholdPct ?? null, input.yoyThresholdMinor ?? null, accountId]);
+         WHERE id = 1`, [input.publicCapMinor ?? null, accountId]);
       return this.#getConfig(q);
     });
   }
