@@ -39,7 +39,7 @@ const scope: SalesReadScope = { kind: "restricted", clauses: [{ hallId: ids.hall
 const read = <P>(parameters: P, granted: SalesReadScope = scope, signal = new AbortController().signal) => ({ actor, scope: granted, parameters, signal });
 const reader = (client: ProtocolClient) => new PostgresSalesQueryReader({ async connect() { return client; } });
 const time = "2026-10-20T12:00:00.000000Z";
-const header = () => ({ responsible_staff_id: null, responsible_name: null, created_by_name: "SYNTHETIC CREATOR", id: ids.sales, number: "SYNTHETIC-ONLY", business_type: "SALE", business_date: "2026-10-20", hall_id: ids.hall,
+const header = () => ({ responsible_staff_id: null, responsible_name: null, approved_by_name: null, created_by_name: "SYNTHETIC CREATOR", id: ids.sales, number: "SYNTHETIC-ONLY", business_type: "SALE", business_date: "2026-10-20", hall_id: ids.hall,
   customer_id: ids.customer, salesperson_id: null, warehouse_id: ids.warehouse, status: "DRAFT", version: 1, gross_amount: "90071992547409.93", order_discount: "0.00", net_due: "90071992547409.93",
   note: null, created_by_account_id: ids.account, created_hall_id: ids.hall, created_at: time, updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER", hall_name: "SYNTHETIC HALL", warehouse_name: "SYNTHETIC WAREHOUSE", customer_name: "SYNTHETIC CUSTOMER", salesperson_name: null });
 const summary = () => ({ ...header(), hall_name: "SYNTHETIC HALL", warehouse_name: "SYNTHETIC WAREHOUSE", customer_name: "SYNTHETIC CUSTOMER", salesperson_name: null });
@@ -47,6 +47,11 @@ const quantities = (salesId: string = ids.sales, quantity = "9007199254740993", 
   ({ sales_id: salesId, quantity, incoming_quantity: incoming, outgoing_quantity: outgoing });
 const line = () => ({ product_id: sid('product',600), category_id: null, category_name: null, id: ids.line, sales_id: ids.sales, line_no: 1, sku_id: ids.sku, quantity: "9007199254740993", reference_price: null, deal_price: "0.00", line_amount: "0.00", allocated_discount: "0.00",
   is_gift: false, pricing_rule: null, discount_tenths: null, zero_confirmed: null, product_code_snapshot: "SYNTHETIC", product_name_snapshot: "SYNTHETIC", color_name_snapshot: "SYNTHETIC", fit_name_snapshot: "SYNTHETIC", size_name_snapshot: "SYNTHETIC", barcode_snapshot: null, is_current: true });
+function assertApproverJoin(sql: string) {
+  assert.match(sql, /approver\.name AS approved_by_name/);
+  assert.match(sql, /LEFT JOIN naijue_erp\.user_account approver_account ON approver_account\.id=h\.approved_by_account_id/);
+  assert.match(sql, /LEFT JOIN naijue_erp\.staff approver ON approver\.id=CASE WHEN to_jsonb\(h\) \? 'approved_by_staff_id' THEN \(to_jsonb\(h\)->>'approved_by_staff_id'\)::uuid ELSE approver_account\.staff_id END/);
+}
 function scoped(values: unknown[], sql: string) {
   assert.deepEqual(values.slice(0, 3), [ids.hall, ids.warehouse, ids.account]);
   assert.match(sql, /\(\(h.hall_id = \$1::uuid AND h.warehouse_id = \$2::uuid\) OR \(h.created_by_account_id = \$3::uuid\)\)/);
@@ -66,7 +71,8 @@ test("sales query pg protocol: exact count, relational page and one page-batched
     assert.match(sql, /AND h.hall_id = ANY\(\$8::uuid\[\]\) AND h.salesperson_id = ANY\(\$9::uuid\[\]\) AND h.customer_id = ANY\(\$10::uuid\[\]\) AND h.warehouse_id = ANY\(\$11::uuid\[\]\)/);
     assert.deepEqual(values.slice(5, 11), [input.filter.statuses, input.filter.businessTypes, input.filter.hallIds, input.filter.salespersonIds, input.filter.customerIds, input.filter.warehouseIds]);
     assert.match(sql, /strpos\(lower\(h.number\), lower\(\$12\)\) > 0/); assert.ok(!sql.includes("OR TRUE")); seen.push([...values]);
-  } }, { sql: /^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/, rows: [summary()], inspect(values, sql) {
+  } }, { sql: /^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/, rows: [{ ...summary(), status: "APPROVED", approved_by_name: "SYNTHETIC APPROVER" }], inspect(values, sql) {
+    assertApproverJoin(sql);
     scoped(values, sql); assert.deepEqual(values.slice(0, -2), seen[0]); assert.deepEqual(values.slice(-2), [50, "50"]);
     assert.match(sql, /ORDER BY h.created_at DESC, h.number COLLATE "C" ASC, h.id ASC LIMIT \$13 OFFSET \$14::bigint/);
     assert.ok(!/sales_line|sales_settlement|naijue_erp.product|FOR UPDATE/.test(sql));
@@ -77,6 +83,7 @@ test("sales query pg protocol: exact count, relational page and one page-batched
     assert.match(sql, /WHEN l\.quantity > 0 THEN l\.quantity::numeric/); assert.ok(!/product|sku|line_amount|LIMIT|OFFSET/.test(sql));
   } }, commit()]);
   const result = await reader(client).readList(read(input)); assert.equal(result.exactTotal, 9007199254740993n); assert.equal(result.items[0]!.netDue, 9007199254740993n);
+  assert.equal(result.items[0]!.approvedByName, "SYNTHETIC APPROVER");
   assert.equal(result.items[0]!.quantity, 9007199254740993n); assert.equal(result.items[0]!.incomingQuantity, 0n); assert.equal(result.items[0]!.outgoingQuantity, 9007199254740993n);
   assert.equal(result.items[0]!.updatedAt, time); assert.equal(client.calls.length, 5); assert.equal(client.calls.filter(call=>/^SELECT/.test(call.sql)).length, 3); assert.ok(client.calls.every(call => !/INSERT|UPDATE|DELETE|pg_advisory/.test(call.sql))); client.done();
 });
@@ -92,6 +99,7 @@ test('ordinary native list preserves null creator/time and unknown non-gift aggr
     } }, commit()]);
   const result = await reader(client).readList(read(parameters()));
   assert.equal(result.items[0]?.quantity, null); assert.equal(result.items[0]?.incomingQuantity, null); assert.equal(result.items[0]?.outgoingQuantity, null);
+  assert.equal(result.items[0]?.approvedByName, null);
   assert.equal(result.items[0]?.createdByName, null); assert.equal(result.items[0]?.updatedAt, null); client.done();
 });
 test("sales query pg protocol: count and page use case-insensitive literal number inclusion with original bound text, never LIKE wildcards", async () => {
@@ -162,6 +170,7 @@ test('ordinary sales creator projection uses explicit stored staff before any cu
   for (const [accountId, staffId, creatorName] of [[null, sid('staff', 905), 'SYNTHETIC ORIGINAL STAFF'], [null, null, null], [ids.account, sid('staff', 905), 'SYNTHETIC ORIGINAL STAFF']] as const) {
     const client = new ProtocolClient([begin(), { sql: /^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/, rows: [{ ...header(), created_by_account_id: accountId,
       unified_staff_columns: true, created_by_staff_id: staffId, approved_by_staff_id: null, created_by_name: creatorName }], inspect(_values, sql) {
+      assertApproverJoin(sql);
       assert.match(sql, /creator.id=CASE WHEN to_jsonb\(h\) \? 'created_by_staff_id' THEN \(to_jsonb\(h\)->>'created_by_staff_id'\)::uuid ELSE creator_account.staff_id END/);
     } }, { sql: /FROM naijue_erp.sales_line/, rows: [] }, { sql: /FROM naijue_erp.sales_settlement/, rows: [] }, commit()]);
     const result = await reader(client).readDetail(read({ salesId: ids.sales }));

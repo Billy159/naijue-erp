@@ -229,6 +229,7 @@ export function PurchaseListV2(p: {
     { key: 'qty', header: '数量', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: renderQtyCell },
     { key: 'amount', header: '应付净额', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: r => <span className={r.totalAmount.startsWith('-') ? 'pu-neg' : undefined}>{formatPurchaseTableMoney(r.totalAmount)}</span> },
     { key: 'responsible', header: '负责人', render: r => r.responsibleName ?? '—' },
+    { key: 'approvedBy', header: '审核人', cellTitle: r => r.approvedByName ?? '', render: r => r.approvedByName ?? '—' },
     { key: 'updatedAt', header: '最后更新', className: 'nj-tabular', render: r => (r.updatedAt ? transferUpdatedMinute(r.updatedAt) : '—') },
     { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink onClick={e => { e.stopPropagation(); p.onOpen(r); }} aria-label={`查看 ${r.number}`}>查看</UiCellLink> },
   ];

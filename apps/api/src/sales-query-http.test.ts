@@ -33,7 +33,7 @@ async function setup(t: TestContext, options: {
         async readList(read) {
             check();
             return { page: read.parameters.page, pageSize: read.parameters.pageSize, exactTotal: 9007199254740993n, items: [{
-                        ...syntheticDraft().header, responsibleStaffId: null, responsibleName: null, createdByName: "SYNTHETIC CREATOR", status: "APPROVED", version: version(2), hallName: "SYNTHETIC", customerName: "SYNTHETIC", warehouseName: "SYNTHETIC", salespersonName: null,
+                        ...syntheticDraft().header, responsibleStaffId: null, responsibleName: null, createdByName: "SYNTHETIC CREATOR", approvedByName: "SYNTHETIC APPROVER", status: "APPROVED", version: version(2), hallName: "SYNTHETIC", customerName: "SYNTHETIC", warehouseName: "SYNTHETIC", salespersonName: null,
                         grossAmount: minorAmount("9007199254740993"), orderDiscount: minorAmount("0"), netDue: minorAmount("9007199254740993"),
                         quantity: 9007199254740993n, incomingQuantity: 0n, outgoingQuantity: 9007199254740993n, updatedAt: "2026-10-20T00:00:00.000000Z"
                     }] };
@@ -81,6 +81,7 @@ test("SYNTHETIC sales query HTTP: five read routes use current trusted actor/pol
     const listed = await f.post("/sales/query", input());
     assert.equal(listed.statusCode, 200);
     assert.equal(listed.json().exactTotal, "9007199254740993");
+    assert.equal(listed.json().items[0].approvedByName, "SYNTHETIC APPROVER");
     assert.equal(listed.json().items[0].netDue, "9007199254740993");
     assert.equal(listed.json().items[0].quantity, "9007199254740993");
     assert.equal(listed.json().items[0].incomingQuantity, "0");

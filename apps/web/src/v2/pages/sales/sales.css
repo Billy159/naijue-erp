@@ -22,11 +22,23 @@
   }
 }
 
-/* 销货单列表紧致列间距：11 列在 1278px/1440px 下不裁切最右操作列，金额列与更新时间留出清晰间距 */
+/* 销货单列表紧凑列间距 */
 .sales-list-page .nj-table th, .sales-list-page .nj-table td { padding-left: 8px; padding-right: 8px; }
 .sales-list-page .nj-table th.sales-money-col, .sales-list-page .nj-table td.sales-money-col { padding-right: 18px; }
 .sales-list-page .nj-table td:not(.sales-items-col) { max-width: 156px; overflow: hidden; text-overflow: ellipsis; }
 .sales-list-page .nj-table td.sales-items-col, .sales-list-page .nj-native-table td.sales-items-col { max-width: none; overflow: visible; }
+@media (max-width: 1380px) {
+  .sales-list-page .nj-native-table th:not(.nj-sticky-action-th),
+  .sales-list-page .nj-native-table td:not(.nj-sticky-action-td) {
+    padding-left: 3.5px;
+    padding-right: 3.5px;
+  }
+  .sales-list-page .nj-native-table th:first-child,
+  .sales-list-page .nj-native-table td:first-child { padding-left: var(--nj-space-10); }
+  .sales-list-page .nj-native-table td[title] { max-width: 84px; overflow: hidden; text-overflow: ellipsis; }
+  .sales-list-page .sales-items-col .nj-categories { flex-wrap: wrap; gap: 3px; }
+  .sales-list-page .sales-items-col .nj-category-pill { margin-right: 0; padding: 1px 5px; }
+}
 
 /* 统一 24 栅格三行式表头（无隔线，所有列竖线 0px 上下严格对齐）：
    第 1 行：单据日期(4) + 业务类型(3) + 营业员(5) + 营业厅(6) + 出库仓(6)

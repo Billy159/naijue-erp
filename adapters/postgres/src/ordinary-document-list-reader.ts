@@ -147,7 +147,7 @@ function salesSummary(row: Record<string, unknown>): OrdinarySalesSummary {
   return { id: documentId, number: stringValue(row.number), businessType: choice(row.business_type, ['SALE', 'RETURN', 'EXCHANGE']), businessDate: businessDate(stringValue(row.business_date)),
     hallId: nullableId('hall', row.hall_id), customerId: id('customer', row.customer_id), salespersonId: nullableId('staff', row.salesperson_id), warehouseId: id('warehouse', row.warehouse_id),
     status: choice(row.status, ['DRAFT', 'APPROVED', 'VOID']), version, grossAmount: moneyFromSql(row.gross_amount), orderDiscount: moneyFromSql(row.order_discount), netDue: moneyFromSql(row.net_due),
-    updatedAt: nullableString(row.updated_at), responsibleStaffId: nullableId('staff', row.responsible_staff_id), responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name),
+    updatedAt: nullableString(row.updated_at), responsibleStaffId: nullableId('staff', row.responsible_staff_id), responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name), approvedByName: nullableString(row.approved_by_name),
     hallName: nullableString(row.hall_name), warehouseName: stringValue(row.warehouse_name), customerName: stringValue(row.customer_name), salespersonName: nullableString(row.salesperson_name), ...q, ...(currentPureReturn ? {currentPureReturn:true as const} : {}),
     dataset: 'LIVE', batchId: null, documentId, effectiveVersion: version, productSummary: products(row), categorySummary: categories(row, 'sales', q.quantity === null),
     ...(row.current_category_names === undefined ? {} : { currentCategoryNames: salesCurrentCategoryNames(row.current_category_names) }) };
@@ -239,13 +239,13 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderK
   const quantity = ['quantity', 'incoming_quantity', 'outgoing_quantity'].map(column => `CASE WHEN q.document_id IS NULL THEN '0' ELSE q.${column}::text END AS ${column}`).join(',');
   const headerColumns = kind === 'sales'
     ? `h.id,h.stock_basis,h.number,h.business_type,to_char(h.business_date,'YYYY-MM-DD') AS business_date,h.hall_id,h.customer_id,h.salesperson_id,h.warehouse_id,h.status,h.version,
-       h.responsible_staff_id,responsible.name AS responsible_name,creator.name AS created_by_name,h.gross_amount::text,h.order_discount::text,h.net_due::text,${sqlUtcTimestamp('h.updated_at')} AS updated_at,
+       h.responsible_staff_id,responsible.name AS responsible_name,creator.name AS created_by_name, approver.name AS approved_by_name,h.gross_amount::text,h.order_discount::text,h.net_due::text,${sqlUtcTimestamp('h.updated_at')} AS updated_at,
        hall.name AS hall_name,wh.name AS warehouse_name,c.name AS customer_name,sp.name AS salesperson_name`
     : `h.id,h.stock_basis,h.number,to_char(h.business_date,'YYYY-MM-DD') AS business_date,h.from_warehouse_id,h.to_warehouse_id,h.status,h.version,h.created_by_account_id,${sqlUtcTimestamp('h.created_at')} AS created_at,${sqlUtcTimestamp('h.updated_at')} AS updated_at,
        h.responsible_staff_id,responsible.name AS responsible_name,creator.name AS created_by_name,approver.name AS approved_by_name,fw.name AS from_warehouse_name,tw.name AS to_warehouse_name,fh.name AS from_hall_name,th.name AS to_hall_name`;
   const headerJoins = kind === 'sales'
     ? 'LEFT JOIN naijue_erp.hall hall ON hall.id=h.hall_id JOIN naijue_erp.warehouse wh ON wh.id=h.warehouse_id JOIN naijue_erp.customer c ON c.id=h.customer_id LEFT JOIN naijue_erp.staff sp ON sp.id=h.salesperson_id'
-    : 'JOIN naijue_erp.warehouse fw ON fw.id=h.from_warehouse_id JOIN naijue_erp.warehouse tw ON tw.id=h.to_warehouse_id JOIN naijue_erp.hall fh ON fh.id=fw.hall_id JOIN naijue_erp.hall th ON th.id=tw.hall_id LEFT JOIN naijue_erp.staff approver ON approver.id=h.approved_by_staff_id';
+    : 'JOIN naijue_erp.warehouse fw ON fw.id=h.from_warehouse_id JOIN naijue_erp.warehouse tw ON tw.id=h.to_warehouse_id JOIN naijue_erp.hall fh ON fh.id=fw.hall_id JOIN naijue_erp.hall th ON th.id=tw.hall_id';
   const from = kind === 'sales' ? salesFrom : transferFrom;
   const headerTable = kind === 'sales' ? 'sales_header' : 'transfer_header';
   const limit = `$${p.values.length + 1}`, offset = `$${p.values.length + 2}`;
@@ -281,7 +281,7 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderK
     SELECT ${headerColumns}${includeOrderKey ? ',h.created_at AS list_order_created_at' : ''},${quantity},${kind==='sales'?'q.pure_return_lines,':''}CASE WHEN ps.document_id IS NULL THEN '0' ELSE ps.product_count END AS product_count,
       coalesce(ps.product_items,'[]'::jsonb) AS product_items,coalesce(ps.product_has_more,false) AS product_has_more,
       coalesce(cs.category_items,'[]'::jsonb) AS category_items,coalesce(cs.category_count,'0') AS category_count,coalesce(cs.category_has_more,false) AS category_has_more${kind === 'sales' ? ',coalesce(cn.names,ARRAY[]::text[]) AS current_category_names' : ''}
-    FROM page_headers h ${headerJoins} LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.staff creator ON creator.id=h.created_by_staff_id
+    FROM page_headers h ${headerJoins} LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.staff creator ON creator.id=h.created_by_staff_id LEFT JOIN naijue_erp.staff approver ON approver.id=h.approved_by_staff_id
       LEFT JOIN page_metrics q ON q.document_id=h.id LEFT JOIN product_summaries ps ON ps.document_id=h.id LEFT JOIN category_summaries cs ON cs.document_id=h.id${kind === 'sales' ? ' LEFT JOIN current_category_names cn ON cn.document_id=h.id' : ''}
     ORDER BY h.created_at DESC NULLS LAST,h.id ASC`;
 }
