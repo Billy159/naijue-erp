@@ -1007,7 +1007,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               setQPop({ r, c, x: Math.min(e.clientX, window.innerWidth - 320), y: Math.min(e.clientY, window.innerHeight - 220) });
             }}
             className={[
-              c === 0 ? 'is-sticky-left' : '',
+              c === 0 && !(span?.colSpan && span.colSpan > 1) ? 'is-sticky-left' : '',
               isNet ? 'is-sticky-right is-net-col' : '',
               grpAccent, parsed.timesheet && displayText === '0' ? 'time-zero' : '',
               isGrpSep ? 'is-grp-sep' : '',

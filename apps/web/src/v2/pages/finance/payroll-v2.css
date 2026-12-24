@@ -283,6 +283,8 @@ table[data-timesheet] tr.time-sub td.time-zero { color: #a1a7b3; }
 table[data-timesheet] tr.time-total > td { background: #fff7e6 !important; font-weight: 600; color: #1d2129; }
 table[data-timesheet] tr.time-total td:nth-last-child(-n+2) { font-weight: 700; }
 table[data-timesheet] tr.time-note > td { color: #86909c; font-style: italic; border-bottom: 0; white-space: normal; overflow-wrap: anywhere; }
+table[data-timesheet] tr.time-note > td[colspan] { text-align: left; padding: 6px 12px; }
+.payroll-ro-table[data-timesheet] tr:not(.time-title) > :first-child:not([colspan]) { max-width: 120px; white-space: normal; }
 .payroll-summary .fin-v2-kpi-card:only-child { grid-column: 1 / -1; }
 .salary-history { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-variant-numeric: tabular-nums; }
 .salary-kpis { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 8px; }
