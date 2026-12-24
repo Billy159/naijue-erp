@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Drawer, Dropdown, Input, Menu, Message, Modal, Tag } from '@arco-design/web-react';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiSelect, UiDataTable, UiFilterInput, UiButton, UiCellLink, UiPageHeader, UiSegmented } from '../../ui/index.ts';
+import { parseTimesheetPaste, TIMESHEET_OCR_PROMPT } from '../../../../../../packages/domain/src/warehouse-payroll.ts';
+import { UiModal, UiSelect, UiDataTable, UiFilterInput, UiButton, UiCellLink, UiPageHeader, UiSegmented } from '../../ui/index.ts';
 import { FinanceMonthPickerV2, FinanceTabs } from './finance-v2-shared.tsx';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
 import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle, type SeniorityHintItem } from './PayrollUniverSheet.tsx';
@@ -169,10 +170,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     void loadCurrentSheet().catch(e => Message.error(String(e)));
     return () => { sheetSeq.current++; };
   }, [loadCurrentSheet, refresh]);
-  const saveSheet = useCallback(async (saveAsTemplate = false, silent = false, isVerifiedOverride?: boolean): Promise<string | null> => {
+  const saveSheet = useCallback(async (saveAsTemplate = false, silent = false, isVerifiedOverride?: boolean, imported?: Record<string, unknown>): Promise<string | null> => {
     if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
     if (!selectedId || activeTargetRef.current !== key || ready !== key) return null;
-    const snap = sheetRef.current?.getSnapshotAndEntries();
+    const snap = imported ? { workbook: imported, entries: [] } : sheetRef.current?.getSnapshotAndEntries();
     if (!snap) { if (!silent) Message.error('电子表格尚未就绪'); return null; }
     sheetSeq.current++; setSaveState('saving');
     try {
@@ -307,6 +308,13 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const openStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status === 'OPEN')), [boot.stores]); const closedStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status !== 'OPEN')), [boot.stores]);
   const activeWh = useMemo(() => [...(boot.warehouseFixed ? [boot.warehouseFixed] : []), ...(boot.warehouse ?? []).filter(w => !w.is_fixed_group && w.employment_status !== 'LEFT')], [boot]); const resignedWh = useMemo(() => (boot.warehouse ?? []).filter(w => !w.is_fixed_group && w.employment_status === 'LEFT'), [boot.warehouse]);
   const currentStore = boot.stores?.find(x => x.id === selectedId); const currentWh = fixed ? boot.warehouseFixed : boot.warehouse?.find(x => x.id === selectedId);
+  const [pasteText,setPasteText] = useState(''), [pasteOpen,setPasteOpen] = useState(false), [revision,bump] = useState(0);
+  const parsed = useMemo(() => parseTimesheetPaste(pasteText, month, currentWh?.name ?? ''), [pasteText,month,currentWh?.name]);
+  const busy = saveState === 'saving', closePaste = () => { if (!busy) setPasteOpen(false); };
+  async function confirmPaste() {
+    if (busy || !await saveSheet(false,true,undefined,parsed.workbook) || activeTargetRef.current !== key) return;
+    setWorkbook(parsed.workbook); bump(n => n+1); setPasteOpen(false); Message.success('已填入出勤表并自动保存');
+  }
   const sc = sheetData.salesCheck; const railQ = railSearch.trim().toLowerCase();
   const hourly = !isMall && currentWh?.kind === 'WAREHOUSE_HOURLY';
   function railGroup(title: string, rows: (StoreRow | WhRow)[], mall: boolean, verified?: number) {
@@ -385,6 +393,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 )}
               </div>
               <div className="payroll-work-strip-right">
+                {!isMall && attendance && <UiButton disabled={busy || ready !== key} onClick={async () => { if (await canSwitch() && activeTargetRef.current === key) { setPasteText(''); setPasteOpen(true); } }}>粘贴导入</UiButton>}
                 <UiButton type="default" onClick={() => setQuestionOpen(true)}>疑问{openQuestionCount > 0 ? ` (${openQuestionCount})` : ''}</UiButton>
                 <UiButton type="default" onClick={() => void loadHistory(annual ? year : shiftMonth(month, -1), 'recent', false, whMode)}>历史对照</UiButton>
                 <Dropdown
@@ -424,7 +433,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
               <>
                 <PayrollUniverSheet
                   highlightMonth={whMode === 'annual' && !isMall ? month : undefined} hideAddRow={!isMall && selectedId !== '__WAREHOUSE_FIXED__'}
-                  key={key} ref={sheetRef} workbookJson={workbook} kind={isMall ? 'mall' : 'warehouse'} questions={sheetData.questions} yoyAnomalies={sheetData.yoyAnomalies}
+                  key={key + revision} ref={sheetRef} workbookJson={workbook} kind={isMall ? 'mall' : 'warehouse'} questions={sheetData.questions} yoyAnomalies={sheetData.yoyAnomalies}
                   seniorityHints={sheetData.seniorityHints} onCellSelected={handleCellSelected} onSheetChange={scheduleAutoSave} onAddQuestion={addQuestionForCell}
                   onResolveQuestion={resolveQuestionById}
                 />
@@ -447,6 +456,16 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       )}
       {tab === 'summary' && <PayrollSummaryTabV2 key={month} cache={tabs} invalidate={invalidate} client={client} month={month} />}
       {tab === 'staff' && <PayrollStaffTabV2 cache={tabs} invalidate={invalidate} client={client} stores={openStores} />}
+      <UiModal unmountOnExit visible={pasteOpen} width={580} title={`粘贴导入 · ${currentWh?.name} ${month} 计时出勤表`} onCancel={closePaste}
+        footer={<><UiButton disabled={busy} onClick={closePaste}>取消</UiButton><UiButton type="primary" loading={busy} disabled={parsed.daysCount === 0} onClick={confirmPaste}>确认填入出勤表</UiButton></>}>
+        <div className="payroll-paste">
+          <div>把纸质考勤表发给大模型识别后粘贴到下方，自动转换下午 12 小时制并计算工时
+            <UiButton onClick={async () => { try { await navigator.clipboard.writeText(TIMESHEET_OCR_PROMPT); Message.success('已复制提示词，配图发给大模型即可'); } catch { Message.error('复制失败，请检查剪贴板权限'); } }}>复制识图提示词</UiButton></div>
+          <textarea rows={8} disabled={busy} aria-label="考勤数据" placeholder={'1\t8:05\t12:10\t1:00\t6:20\t\n2\t8:00\t12:00\t13:00\t18:00\t+15分钟'} value={pasteText} onChange={e => setPasteText(e.target.value)} />
+          {pasteText.trim() && <section>已识别 {parsed.daysCount} 天 · 累计工时 {parsed.totalHours.toFixed(2)}h · 确认后替换整月出勤表
+            {!!parsed.warnings.length && <aside>{parsed.warnings.map(({day,reason},i) => <div key={i}>需复核：{day}日 {reason}</div>)}</aside>}</section>}
+        </div>
+      </UiModal>
       <Drawer title={`${currentStore?.name ?? currentWh?.name ?? ''} · 历史对照（当前：${historyAnnual ? year : month}）`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null} width="82%" unmountOnExit>
         <div className="payroll-hist-bar">
           <div className="payroll-hist-bar-left">

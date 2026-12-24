@@ -539,3 +539,55 @@ test('hourly history keeps original net and excludes the source remark from all 
   assert.deepEqual(Object.values(sheet.cellData[2]!).map(c=>c.v),['2026-01',20,2,12,20,240,-5,235]);
   assert.equal(recalculateMatrix(sheet.cellData)[3]?.[7]?.v,235);
 });
+
+import { parseTimesheetPaste } from "../../../packages/domain/src/warehouse-payroll.ts";
+const pasteAttendance = (text: string) => parseTimesheetPaste(text, "2026-04", "王姐");
+
+test("timesheet TSV converts handwritten hours and rounds each shift before adding", () => {
+  const result = pasteAttendance("日期\t上午上班\t上午下班\t下午上班\t下午下班\t备注\n1\t8.05\t12.10\t1.00\t6.20\t");
+  assert.equal(result.daysCount, 1);
+  assert.deepEqual(result.warnings, []);
+  assert.equal(result.totalHours, 9.41);
+  const cells = result.workbook.sheets.payroll.cellData;
+  assert.equal(cells[0]?.[0]?.v, "多立方员工2026年04月份临时工计时出勤记录 王姐");
+  assert.deepEqual(Array.from({length:8}, (_,i) => cells[i+1]?.[2]?.v),
+    [1,"8:05","12:10",4.08,"13:00","18:20",5.33,9.41]);
+});
+
+test("timesheet Markdown keeps notes in their blocks without adjusting totals", () => {
+  const result = pasteAttendance(`| 日期 | 上午上班 | 上午下班 | 下午上班 | 下午下班 | 备注 |
+|---|---|---|---|---|---|
+| 1 | 8：10 | 12:10 | | | +15分钟 |
+| 12日 | | | 12:30 | 6:30 | 扣一小时接孩子 |`);
+  assert.equal(result.daysCount, 2);
+  assert.equal(result.totalHours, 10);
+  assert.deepEqual(result.warnings, [{day:1,reason:"+15分钟"},{day:12,reason:"扣一小时接孩子"}]);
+  const cells = result.workbook.sheets.payroll.cellData;
+  assert.equal(cells[9]?.[2]?.v, "+15分钟");
+  assert.equal(cells[18]?.[2]?.v, "扣一小时接孩子");
+});
+
+test("timesheet CSV flags incomplete, invalid, reversed, zero and excessive shifts", () => {
+  const result = pasteAttendance("1,8:00,,,,\n2,,,13:60,17:00,\n3,10:00,9:00,,,\n4,,,2:00,2:00,\n5,6:00,12:00,13:00,20:00,\n31,8:00,12:00,,,");
+  assert.deepEqual(result.warnings.map(w => w.day), [1,2,3,4,5]);
+  assert.match(result.warnings[0]!.reason,/缺少/);
+  assert.match(result.warnings[1]!.reason,/无效/);
+  assert.equal(result.totalHours, 13);
+  assert.equal(result.daysCount, 5);
+  assert.equal(pasteAttendance("[{").daysCount, 0);
+});
+
+test("timesheet JSON counts both edges of each block and stops at April 30", () => {
+  const result = pasteAttendance(JSON.stringify([1,11,12,22,23,30].map((day,i) =>
+    ({day,amIn:"6:00",amOut:(7+i)+":00",pmIn:"1:00",pmOut:"2:00",note:""}))));
+  const cells = result.workbook.sheets.payroll.cellData;
+  for (const [row,first,last,col,hours] of [[1,1,11,13,5],[10,12,22,13,9],[19,23,30,10,13]] as const) {
+    assert.equal(cells[row]?.[2]?.v,first);
+    assert.equal(cells[row]?.[col-1]?.v,last);
+    assert.equal(cells[row]?.[col]?.v,"小计");
+    assert.equal(cells[row+7]?.[col]?.v,hours);
+  }
+  assert.equal(cells[28]?.[0]?.v,"累计上班时间");
+  assert.equal(cells[28]?.[2]?.v,27);
+  assert.equal(result.totalHours,27);
+});

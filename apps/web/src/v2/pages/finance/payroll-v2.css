@@ -261,8 +261,7 @@
 .payroll-grid-table .is-active-month-row small { font-weight: 500; opacity: .8; }
 
 .payroll-grid-table[data-single] { width: 100%; table-layout: fixed; }
-table[data-single] tr.is-col-letters, table[data-single] .payroll-row-num { display: none; }
-.payroll-grid-table[data-single] .is-sticky-left { left: 0; box-shadow: none; }
+.payroll-grid-table[data-single] .is-sticky-left { box-shadow: none; }
 .payroll-grid-table[data-single] tr .is-sticky-right { position: static; box-shadow: none; }
 table[data-single] tr.is-header-row th { height: 36px; border-top: 0 !important; border-bottom: 1px solid #d9dee7; }
 table[data-single] td { height: 36px; padding: 6px 14px; }
@@ -292,3 +291,7 @@ table[data-timesheet] tr.time-note > td { color: #86909c; font-style: italic; bo
 .salary-history .nj-segmented, .salary-history .nj-segmented-btn { border-radius: 999px; }
 .salary-history table .salary-num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) { .salary-kpis { grid-template-columns: 1fr; } }
+.payroll-paste > div { display:flex; align-items:center; gap:12px; font-size:12px; color:var(--nj-color-text-secondary); }
+.payroll-paste textarea { box-sizing:border-box; width:100%; margin:12px 0; padding:10px; border:1px solid var(--color-border-2); border-radius:6px; font:13px/1.6 monospace; resize:vertical; tab-size:8; }
+.payroll-paste section { padding:8px 12px; background:var(--color-fill-1); border-radius:6px; }
+.payroll-paste aside { margin-top:6px; padding:6px 10px; max-height:130px; overflow:auto; overflow-wrap:anywhere; color:#874b08; background:#fff5dc; }
