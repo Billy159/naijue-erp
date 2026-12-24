@@ -577,6 +577,7 @@ export function TransferListV2(p: {
       header: '负责人',
       render: row => row.responsibleName ?? '—',
     },
+    { key: 'approvedBy', header: '审核人', cellTitle: row => row.approvedByName ?? '', render: row => row.approvedByName ?? '—' },
     {
       key: 'updatedAt',
       header: '最后更新',

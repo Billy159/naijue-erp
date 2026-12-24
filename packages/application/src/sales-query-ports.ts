@@ -43,7 +43,7 @@ export interface SalesSummaryQuantities {
 export type SalesSummary = Pick<SalesHeaderRow, "id" | "number" | "businessType" | "businessDate" | "hallId" | "salespersonId" | "customerId" | "warehouseId" | "status" | "version" | "grossAmount" | "orderDiscount" | "netDue" | "updatedAt" | "responsibleStaffId"> & SalesSummaryQuantities & {
   readonly historicalHallEvidence?: HistoricalSalesHallEvidence;
   readonly historicalHallDiffersFromCurrent?: boolean;
-  readonly hallName: string | null; readonly warehouseName: string; readonly customerName: string; readonly salespersonName: string | null; readonly responsibleName: string | null; readonly createdByName: string | null;
+  readonly hallName: string | null; readonly warehouseName: string; readonly customerName: string; readonly salespersonName: string | null; readonly responsibleName: string | null; readonly createdByName: string | null; readonly approvedByName: string | null;
 };
 export interface SalesListPage { readonly page: number; readonly pageSize: SalesQueryPageSize; readonly exactTotal: bigint; readonly items: readonly SalesSummary[] }
 export type DocumentHistoryCoverage = "PUBLISHED_AUTHORIZED" | "NOT_PUBLISHED" | "AUTHORIZATION_UNAVAILABLE";

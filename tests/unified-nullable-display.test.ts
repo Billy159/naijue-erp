@@ -110,6 +110,8 @@ test('ordinary list category unknown is tied to complete explicit null non-gift 
   };
   const page = { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: 1, pageSize: 20, exactTotal: '1', readRevision: 'a'.repeat(64), items: [row] };
   assert.strictEqual(ordinarySalesResponse(page, query), page);
+  assert.doesNotThrow(() => ordinarySalesResponse({ ...page, items: [{ ...row, approvedByName: '陈审核' }] }, query));
+  assert.throws(() => ordinarySalesResponse({ ...page, items: [{ ...row, approvedByName: 42 }] }, query));
   assert.throws(() => ordinarySalesResponse({ ...page, items: [{ ...row, quantity: '0' }] }, query));
   assert.throws(() => ordinarySalesResponse({ ...page, items: [{ ...row, categorySummary: { basis: 'CURRENT', metric: 'QUANTITY', categoryCount: '0', items: [], hasMore: false } }] }, query));
   const known = { ...row, quantity: '-1', incomingQuantity: '1', outgoingQuantity: '0',

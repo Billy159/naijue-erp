@@ -623,6 +623,7 @@ export function SalesListV2(p: {
         return <span className={formatted.startsWith('-') ? 'sales-neg-num' : undefined}>{formatted}</span>;
       },
     },
+    { key: 'approvedBy', header: '审核人', cellTitle: row => row.approvedByName ?? '', render: row => row.approvedByName ?? '—' },
     {
       key: 'updatedAt',
       header: '最后更新',

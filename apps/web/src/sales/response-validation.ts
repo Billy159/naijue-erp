@@ -43,12 +43,12 @@ export function salesListResponse(value: unknown, parameters: Readonly<SalesList
   const result = record(value, ['page', 'pageSize', 'exactTotal', 'items']); const items = array(result.items, parameters.pageSize); page(result, parameters, items);
   const seen = new Set<string>();
   for (const value of items) {
-    const row = record(value, [...summaryFields, 'hallName', 'warehouseName', 'customerName', 'salespersonName', 'responsibleName', 'createdByName', 'quantity', 'incomingQuantity', 'outgoingQuantity', 'updatedAt', ...historicalHallFields(value)]); header(row, true);
+    const row = record(value, [...summaryFields, 'hallName', 'warehouseName', 'customerName', 'salespersonName', 'responsibleName', 'createdByName', 'approvedByName', 'quantity', 'incomingQuantity', 'outgoingQuantity', 'updatedAt', ...historicalHallFields(value)]); header(row, true);
     if (historicalHallFields(value).length) validateHistoricalHall(row.historicalHallEvidence, row.hallId, row.warehouseId, row.historicalHallDiffersFromCurrent);
     if (row.quantity !== null) exact(row.quantity); if (row.incomingQuantity !== null) exact(row.incomingQuantity, true); if (row.outgoingQuantity !== null) exact(row.outgoingQuantity, true); nullableStamp(row.updatedAt);
     if ([row.quantity, row.incomingQuantity, row.outgoingQuantity].some(value => value === null)) { if (![row.quantity, row.incomingQuantity, row.outgoingQuantity].every(value => value === null)) invalid(); }
     else if (BigInt(row.quantity as string) !== BigInt(row.outgoingQuantity as string) - BigInt(row.incomingQuantity as string)) invalid();
-    nullableText(row.hallName); if (row.hallId !== null && row.hallName === null) invalid(); for (const label of [row.warehouseName, row.customerName]) text(label); nullableText(row.salespersonName); nullableText(row.responsibleName); nullableText(row.createdByName);
+    nullableText(row.hallName); if (row.hallId !== null && row.hallName === null) invalid(); for (const label of [row.warehouseName, row.customerName]) text(label); nullableText(row.salespersonName); nullableText(row.responsibleName); nullableText(row.createdByName); nullableText(row.approvedByName);
     const f = parameters.filter;
     for (const [expected, actual] of [[f.statuses, row.status], [f.businessTypes, row.businessType], [f.hallIds, row.hallId], [f.salespersonIds, row.salespersonId], [f.customerIds, row.customerId], [f.warehouseIds, row.warehouseId]] as const) {
       if (expected.length && !(expected as readonly unknown[]).includes(actual)) invalid();

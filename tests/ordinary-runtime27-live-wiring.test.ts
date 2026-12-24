@@ -14,7 +14,7 @@ test('runtime27 ordinary count and page bind one authorized snapshot; only the v
     let connections = 0, releases = 0;
     const evidence = buildHistoricalSalesHallEvidence({ originalHallId: null, warehouseId: id(7), warehouseHallId: id(2), warehouseVersion: 3, capturedAt: '2026-01-01T00:00:00Z' });
     const historicalRow = { id: id(5), stock_basis: 'CUTOFF_HISTORY', number: '合成旧单', business_type: 'SALE', business_date: '2026-01-02',
-        hall_id: id(2), customer_id: id(6), salesperson_id: null, warehouse_id: id(7), status: 'DRAFT', version: 1, responsible_staff_id: null, responsible_name: null, created_by_name: null,
+        hall_id: id(2), customer_id: id(6), salesperson_id: null, warehouse_id: id(7), status: 'DRAFT', version: 1, responsible_staff_id: null, responsible_name: null, approved_by_name: null, created_by_name: null,
         gross_amount: '2.00', order_discount: '0.00', net_due: '2.00', updated_at: null, hall_name: '合成厅', warehouse_name: '合成仓', customer_name: '合成客户', salesperson_name: null,
         quantity: '2', incoming_quantity: '0', outgoing_quantity: '2', product_count: '0', product_items: [], product_has_more: false,
         historical_hall_proofs: [{ verified: true, evidence }] };
