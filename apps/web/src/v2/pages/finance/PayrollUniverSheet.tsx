@@ -907,7 +907,9 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         const sHint = !isHeader && !isTotalRow && c === seniorityColIdx ? seniorityByEmp.get(empName) : undefined;
         const isSeniorityDue = Boolean(sHint?.suggestedAmount != null && (Number(cell?.v) || 0) < sHint.suggestedAmount);
         const headerFmt = isHeader ? formatCompactHeader(String(cell?.v ?? '')) : null;
-        const displayText = isHeader
+        const emptyTotal = isTotalRow && cell?.v === 0 && bodyRows.every(i =>
+          i < 2 || i >= r || (matrix[String(i)]?.[String(c)]?.v ?? '') === '');
+        const displayText = emptyTotal ? '' : isHeader
           ? parsed.timesheet ? headerFmt!.full : headerFmt!.short
           : formatDisplayVal(cell?.v, isNet && kind === 'mall');
         const numVal = typeof cell?.v === 'number' ? cell.v : Number.NaN;

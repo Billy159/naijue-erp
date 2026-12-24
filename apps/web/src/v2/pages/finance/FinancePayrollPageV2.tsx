@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Drawer, Dropdown, Input, Menu, Message, Modal, Select, Table, Tag } from '@arco-design/web-react';
+import { Drawer, Dropdown, Input, Menu, Message, Modal, Tag } from '@arco-design/web-react';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiFilterInput, UiButton, UiCellLink, UiPageHeader, UiSegmented } from '../../ui/index.ts';
+import { UiSelect, UiDataTable, UiFilterInput, UiButton, UiCellLink, UiPageHeader, UiSegmented } from '../../ui/index.ts';
 import { FinanceMonthPickerV2, FinanceTabs } from './finance-v2-shared.tsx';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
 import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle, type SeniorityHintItem } from './PayrollUniverSheet.tsx';
@@ -79,7 +79,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const activeTargetRef = useRef(key);
   activeTargetRef.current = key;
   const [sheetData, setSheetData] = useState<SheetRes>({}); const [tab, setTab] = useState('sheet');
-  const [storesExpanded,setStoresExpanded] = useState(true);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({ 在营门店: true, 仓库: true });
+  const [historyWh, setHistoryWh] = useState<'annual' | 'timesheet' | 'fixed'>('annual');
+  const historyAnnual = !isMall && historyWh === 'annual', historyTime = !isMall && historyWh === 'timesheet';
+  const historyRequest = useRef(0);
   const [railSearch, setRailSearch] = useState(''); const [railCollapsed, setRailCollapsed] = useState(false);
   const [newStoreTplSource, setNewStoreTplSource] = useState(''); const [forceBlankNewStore, setForceBlankNewStore] = useState(false);
   const [cellRef, setCellRef] = useState('A1');
@@ -276,17 +279,20 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     await addQuestionForCell({ cellRef, rowLabel: '', colLabel: '', note: questionNote.trim() });
     setQuestionNote('');
   };
-  const submitResolve = async () => { if (!resolvingId) return; await resolveQuestionById(resolvingId, resolutionNote); }; const loadHistory = async (targetYm: string, mode: 'recent' | 'yoy' = historyMode, append = false) => {
+  const submitResolve = async () => { if (!resolvingId) return; await resolveQuestionById(resolvingId, resolutionNote); };
+  const loadHistory = async (targetYm: string, mode: 'recent' | 'yoy' = historyMode, append = false, view = historyWh) => {
     if (!selectedId || (isMall && !/^20\d{2}-(0[1-9]|1[0-2])$/.test(targetYm))) return;
-    if (!append) { setHistoryHasMore(false); setHistoryItems([]); setHistoryMonth(targetYm); setHistoryMode(mode); setHistoryOpen(true); }
+    const request = ++historyRequest.current;
+    if (!append) { setHistoryWh(view); setHistoryHasMore(false); setHistoryItems([]); setHistoryMonth(targetYm); setHistoryMode(mode); setHistoryOpen(true); }
     setHistoryLoading(true);
     try {
       const r = await client.post<{ items: Array<{ periodMonth: string; title: string; workbookJson: unknown; staffCount: number; salesMinor: number; netMinor: number }>; hasMore: boolean }>(
         isMall ? PAYROLL_ENDPOINTS.mallHistory : PAYROLL_ENDPOINTS.warehouseHistory,
-        isMall ? { storeId: selectedId, beforeMonth: targetYm, limit: 6 } : { employeeId: selectedId, mode: whMode, beforePeriod: targetYm, limit: 6 },
+        isMall ? { storeId: selectedId, beforeMonth: targetYm, limit: 6 } : { employeeId: selectedId, mode: view, beforePeriod: targetYm, limit: 6 },
       );
+      if (request !== historyRequest.current) return;
       setHistoryItems(prev => (append ? [...prev, ...(r.items ?? [])] : (r.items ?? []))); setHistoryHasMore(Boolean(r.hasMore));
-    } catch (e) { Message.error(String(e)); } finally { setHistoryLoading(false); }
+    } catch (e) { if (request === historyRequest.current) Message.error(String(e)); } finally { if (request === historyRequest.current) setHistoryLoading(false); }
   };
   const syncHistoryScrollX = useCallback((sourceIdx: number, left: number) => {
     if (!historySyncScroll || historySyncingRef.current) return;
@@ -299,10 +305,36 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     try { const res = await client.post<SalesDetailRes>(PAYROLL_ENDPOINTS.hallSales, { storeId: selectedId, periodMonth: month }); setSalesDetail(res); setSalesOpen(true); } catch (e) { Message.error(String(e)); }
   };
   const openStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status === 'OPEN')), [boot.stores]); const closedStores = useMemo(() => sortStoresByInventoryOrder((boot.stores ?? []).filter(s => s.status !== 'OPEN')), [boot.stores]);
-  const activeWh = useMemo(() => [...(boot.warehouseFixed ? [boot.warehouseFixed] : []), ...(boot.warehouse ?? []).filter(w => !w.is_fixed_group && w.employment_status !== 'LEFT')], [boot]); const resignedWh = useMemo(() => (boot.warehouse ?? []).filter(w => !w.is_fixed_group && w.employment_status === 'LEFT' && w.name.includes(railSearch.trim())), [boot.warehouse,railSearch]);
+  const activeWh = useMemo(() => [...(boot.warehouseFixed ? [boot.warehouseFixed] : []), ...(boot.warehouse ?? []).filter(w => !w.is_fixed_group && w.employment_status !== 'LEFT')], [boot]); const resignedWh = useMemo(() => (boot.warehouse ?? []).filter(w => !w.is_fixed_group && w.employment_status === 'LEFT'), [boot.warehouse]);
   const currentStore = boot.stores?.find(x => x.id === selectedId); const currentWh = fixed ? boot.warehouseFixed : boot.warehouse?.find(x => x.id === selectedId);
   const sc = sheetData.salesCheck; const railQ = railSearch.trim().toLowerCase();
-  const filteredOpenStores = useMemo( () => (railQ ? openStores.filter(s => s.name.toLowerCase().includes(railQ)) : openStores), [openStores, railQ], ); const filteredActiveWh = useMemo( () => (railQ ? activeWh.filter(w => w.name.toLowerCase().includes(railQ)) : activeWh), [activeWh, railQ], );
+  const hourly = !isMall && currentWh?.kind === 'WAREHOUSE_HOURLY';
+  function railGroup(title: string, rows: (StoreRow | WhRow)[], mall: boolean, verified?: number) {
+    const matches = rows.filter(row => row.name.toLowerCase().includes(railQ));
+    if (!matches.length && verified === undefined) return null;
+    const open = Boolean(railQ || expanded[title]);
+    const selected = (row: StoreRow | WhRow) => isMall === mall && selectedId === row.id;
+    return <>
+      <button type="button" className="payroll-group" aria-expanded={open} onClick={() => setExpanded(prev => ({ ...prev, [title]: !open }))}>
+        <svg className="nj-nav-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transform: `rotate(${open ? 90 : 0}deg)` }} aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+        {title} ({matches.length})
+        {!open && matches.some(selected) && <span className="payroll-group-dot" aria-label="包含当前选择" />}
+        {!!verified && <span className="payroll-rail-prog">已核 {verified}/{rows.length}</span>}
+      </button>
+      {open && matches.map(row => (
+        <button key={row.id} type="button" className={selected(row) ? 'is-active' : ''} onClick={() => void switchTarget(mall, row.id)}>
+          <span className="payroll-list-name" title={row.name}>{row.name}
+            {!('status' in row) && <em className="payroll-wh-kind">{row.count ? `${row.count}人` : row.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em>}
+          </span>
+          {verified !== undefined && <small className="payroll-list-meta">
+            <span>{Number(row.paid_minor ?? 0) !== 0 ? `¥${mall ? fmtYuanInt(row.paid_minor) : (Number(row.paid_minor) / 100).toLocaleString('zh-CN')}` : ''}</span>
+            {row.is_verified && <span className="payroll-verified-check" title="本月已核对完成">✓</span>}
+            {(row.open_questions ?? 0) > 0 && <Tag color="red" size="small">{row.open_questions}</Tag>}
+          </small>}
+        </button>
+      ))}
+    </>;
+  }
   const openQuestionCount = (sheetData.questions ?? []).filter(q => q.status === 'OPEN').length; const currentVerified = isMall ? Boolean(sheetData.isVerified ?? currentStore?.is_verified) : Boolean(sheetData.verifiedMonths?.includes(month) ?? currentWh?.is_verified);
   const verifiedStoreCount = openStores.filter(s => s.is_verified).length; const verifiedWhCount = activeWh.filter(w => w.is_verified).length;
   const applyTemplateForNewStore = async () => {
@@ -325,52 +357,14 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           {!railCollapsed && (
             <aside className="payroll-list">
               <div className="payroll-rail-head">
-                <UiFilterInput aria-label="搜门店 / 人员" placeholder="搜门店 / 人员" value={railSearch} onChange={v => { setRailSearch(v); if (v.trim()) setStoresExpanded(true); }} />
+                <UiFilterInput aria-label="搜门店 / 人员" placeholder="搜门店 / 人员" value={railSearch} onChange={setRailSearch} />
                 <button type="button" className="payroll-rail-toggle" title="收起门店栏，扩大表格视野" onClick={() => setRailCollapsed(true)}>‹</button>
               </div>
               <div className="payroll-rail-scroll">
-                <h3><button type="button" aria-expanded={storesExpanded} onClick={() => setStoresExpanded(v => !v)}><span>{storesExpanded ? '▾' : '▸'} 在营门店 ({filteredOpenStores.length})</span>{verifiedStoreCount > 0 && <span className="payroll-rail-prog">已核 {verifiedStoreCount}/{openStores.length}</span>}</button></h3>
-                {storesExpanded && filteredOpenStores.map(s => (
-                  <button key={s.id} type="button" className={isMall && selectedId === s.id ? 'is-active' : ''} onClick={() => { void switchTarget(true, s.id); }} >
-                    <span className="payroll-list-name" title={s.name}>{s.name}</span>
-                    <small className="payroll-list-meta">
-                      <span>{Number(s.paid_minor ?? 0) !== 0 ? `¥${fmtYuanInt(s.paid_minor)}` : ''}</span>
-                      {s.is_verified && <span className="payroll-verified-check" title="本月已核对完成">✓</span>}
-                      {(s.open_questions ?? 0) > 0 && <Tag color="red" size="small">{s.open_questions}</Tag>}
-                    </small>
-                  </button>
-                ))}
-                {closedStores.length > 0 && !railQ && (
-                  <details>
-                    <summary>已关闭门店 ({closedStores.length})</summary>
-                    {closedStores.map(s => (
-                      <button key={s.id} type="button" className={isMall && selectedId === s.id ? 'is-active' : ''} onClick={() => { void switchTarget(true, s.id); }}>
-                        <span className="payroll-list-name" title={s.name}>{s.name}</span>
-                      </button>
-                    ))}
-                  </details>
-                )}
-                <h3>仓库 ({filteredActiveWh.length}){verifiedWhCount > 0 && <span className="payroll-rail-prog">已核 {verifiedWhCount}/{activeWh.length}</span>}</h3>
-                {filteredActiveWh.map(w => (
-                  <button key={w.id} type="button" className={!isMall && selectedId === w.id ? 'is-active' : ''} onClick={() => { void switchTarget(false, w.id); }} >
-                    <span className="payroll-list-name" title={w.name}>{w.name}<em className="payroll-wh-kind">{w.count ? `${w.count}人` : w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em></span>
-                    <small className="payroll-list-meta">
-                      <span>{Number(w.paid_minor ?? 0) !== 0 ? `¥${(Number(w.paid_minor) / 100).toLocaleString('zh-CN')}` : ''}</span>
-                      {w.is_verified && <span className="payroll-verified-check" title="本月已核对完成">✓</span>}
-                      {(w.open_questions ?? 0) > 0 && <Tag color="red" size="small">{w.open_questions}</Tag>}
-                    </small>
-                  </button>
-                ))}
-                {resignedWh.length > 0 && (
-                  <details>
-                    <summary>已离职人员 ({resignedWh.length})</summary>
-                    {resignedWh.map(w => (
-                      <button key={w.id} type="button" className={!isMall && selectedId === w.id ? 'is-active' : ''} onClick={() => { void switchTarget(false, w.id); }} >
-                        <span className="payroll-list-name" title={w.name}>{w.name}<em className="payroll-wh-kind">{w.count ? `${w.count}人` : w.kind === 'WAREHOUSE_HOURLY' ? '计时' : '正式'}</em></span>
-                      </button>
-                    ))}
-                  </details>
-                )}
+                {railGroup('在营门店', openStores, true, verifiedStoreCount)}
+                {railGroup('已关闭门店', closedStores, true)}
+                {railGroup('仓库', activeWh, false, verifiedWhCount)}
+                {railGroup('已离职人员', resignedWh, false)}
               </div>
             </aside>
           )}
@@ -379,7 +373,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
               <div className="payroll-work-strip-left">
                 {railCollapsed && ( <UiButton type="default" onClick={() => setRailCollapsed(false)}>☰ 门店列表</UiButton> )}
                 <strong className="payroll-store-title">{isMall ? (currentStore?.name ?? '请选择门店') : fixed ? '仓库固定薪资（8人）' : currentWh?.name}</strong>
-                {!isMall && currentWh?.kind === 'WAREHOUSE_HOURLY' && <UiSegmented ariaLabel="计时视图" value={attendance ? 'ts' : 'annual'}
+                {hourly && <UiSegmented className="payroll-mode" ariaLabel="计时视图" value={attendance ? 'ts' : 'annual'}
                   items={[{ value: 'annual', label: '年度工资明细' }, { value: 'ts', label: `${Number(month.slice(5))}月计时出勤表` }]}
                   onChange={v => { void canSwitch().then(ok => { if (ok) setAttendance(v === 'ts'); }); }} />}
                 {saveState === 'saving' && <span className="payroll-save-status">自动保存中…</span>}
@@ -392,7 +386,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
               </div>
               <div className="payroll-work-strip-right">
                 <UiButton type="default" onClick={() => setQuestionOpen(true)}>疑问{openQuestionCount > 0 ? ` (${openQuestionCount})` : ''}</UiButton>
-                <UiButton type="default" onClick={() => void loadHistory(annual ? year : shiftMonth(month, -1), 'recent', false)}>历史对照</UiButton>
+                <UiButton type="default" onClick={() => void loadHistory(annual ? year : shiftMonth(month, -1), 'recent', false, whMode)}>历史对照</UiButton>
                 <Dropdown
                   trigger="click" position="br"
                   droplist={
@@ -417,10 +411,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 <h3>「{currentStore?.name}」还没有配置工资模板</h3>
                 <p>可以直接复制一家已有门店的表头和公式，或者从标准模板开始录入。</p>
                 <div className="payroll-newstore-actions">
-                  <Select
-                    placeholder="选择要复制的已有门店模板" style={{ width: 220 }} {...(newStoreTplSource ? { value: newStoreTplSource } : {})}
+                  <UiSelect
+                    placeholder="选择要复制的已有门店模板" className="payroll-template" {...(newStoreTplSource ? { value: newStoreTplSource } : {})}
                     onChange={v => setNewStoreTplSource(v)}
-                    options={openStores.filter(s => s.id !== selectedId).map(s => ({ label: s.name, value: s.id }))}
+                    choices={openStores.filter(s => s.id !== selectedId).map(s => ({ label: s.name, value: s.id }))}
                   />
                   <UiButton type="primary" disabled={!newStoreTplSource} onClick={() => void applyTemplateForNewStore()}>一键复制并开始</UiButton>
                   <UiButton type="default" onClick={() => setForceBlankNewStore(true)}>用标准空白模板开始</UiButton>
@@ -453,16 +447,19 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       )}
       {tab === 'summary' && <PayrollSummaryTabV2 key={month} cache={tabs} invalidate={invalidate} client={client} month={month} />}
       {tab === 'staff' && <PayrollStaffTabV2 cache={tabs} invalidate={invalidate} client={client} stores={openStores} />}
-      <Drawer title={`${currentStore?.name ?? currentWh?.name ?? ''} · 历史对照（当前：${annual ? year : month}）`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null} width="82%" unmountOnExit>
+      <Drawer title={`${currentStore?.name ?? currentWh?.name ?? ''} · 历史对照（当前：${historyAnnual ? year : month}）`} visible={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null} width="82%" unmountOnExit>
         <div className="payroll-hist-bar">
           <div className="payroll-hist-bar-left">
+            {hourly && <UiSegmented className="payroll-mode" ariaLabel="历史计时视图" value={historyTime ? 'timesheet' : 'annual'}
+              items={[{ value: 'annual', label: '年度工资明细' }, { value: 'timesheet', label: '计时出勤表' }]}
+              onChange={v => void loadHistory(v === 'annual' ? year : shiftMonth(month, -1), 'recent', false, v)} />}
             {isMall ? <><UiButton type={historyMode === 'recent' ? 'primary' : 'default'} onClick={() => void loadHistory(shiftMonth(month, -1), 'recent', false)}>
               近期连续（{shiftMonth(month, -1)} 往下）
             </UiButton>
             <UiButton type={historyMode === 'yoy' ? 'primary' : 'default'} onClick={() => void loadHistory(shiftMonth(month, -12), 'yoy', false)}>
               去年同期（{shiftMonth(month, -12)} 往下）
             </UiButton>
-            <FinanceMonthPickerV2 value={historyMonth} onChange={v => void loadHistory(v, historyMode, false)} /></> : annual ? null : `近期连续（${shiftMonth(month,-1)} 往下）`}
+            <FinanceMonthPickerV2 value={historyMonth} onChange={v => void loadHistory(v, historyMode, false)} /></> : historyAnnual ? null : `近期连续（${shiftMonth(month,-1)} 往下）`}
           </div>
           <div className="payroll-hist-bar-right">
             <label className="payroll-hist-chk"><input type="checkbox" checked={historySyncScroll} onChange={e => setHistorySyncScroll(e.target.checked)} />多表同步横滚</label>
@@ -476,14 +473,14 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
               <div key={item.periodMonth} className="payroll-hist-card">
                 <div className="payroll-hist-card-head">
                   <div className="payroll-hist-card-title">
-                    <strong>{annual ? item.periodMonth + '年' : item.periodMonth.replace('-', '年') + '月'}</strong>
+                    <strong>{historyAnnual ? item.periodMonth + '年' : item.periodMonth.replace('-', '年') + '月'}</strong>
                     {item.periodMonth === shiftMonth(month, -1) && <Tag size="small" color="arcoblue">上月</Tag>}
                     {isMall && item.periodMonth === shiftMonth(month, -12) && <Tag size="small" color="orangered">去年同月</Tag>}
-                    {!attendance && !annual && <span className="payroll-hist-card-meta">{item.staffCount} 人</span>}
+                    {!historyTime && !historyAnnual && <span className="payroll-hist-card-meta">{item.staffCount} 人</span>}
                   </div>
                   <div className="payroll-hist-card-stats">
                     {isMall && <span>实际销售 <strong>¥{fmtYuan(item.salesMinor)}</strong></span>}
-                    {!attendance && <span>实发合计 <strong className="is-net">¥{fmtYuan(item.netMinor)}</strong></span>}
+                    {!historyTime && <span>实发合计 <strong className="is-net">¥{fmtYuan(item.netMinor)}</strong></span>}
                   </div>
                 </div>
                 <PayrollReadOnlyGrid
@@ -495,8 +492,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
             ))}
             {historyHasMore && historyItems.length > 0 && (
               <div className="payroll-hist-more">
-                <UiButton type="default" loading={historyLoading} onClick={() => void loadHistory(annual ? historyItems.at(-1)!.periodMonth : shiftMonth(historyItems[historyItems.length - 1]!.periodMonth, -1), historyMode, true)}>
-                  + 继续加载更早 6 {annual ? '年' : '个月'}
+                <UiButton type="default" loading={historyLoading} onClick={() => void loadHistory(historyAnnual ? historyItems.at(-1)!.periodMonth : shiftMonth(historyItems[historyItems.length - 1]!.periodMonth, -1), historyMode, true)}>
+                  + 继续加载更早 6 {historyAnnual ? '年' : '个月'}
                 </UiButton>
               </div>
             )}
@@ -508,21 +505,19 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           <div>
             <p style={{ marginBottom: 10 }}>周期：{salesDetail.startDate} ~ {salesDetail.endDate} · 合计实销 <strong>¥{fmtYuan(salesDetail.totalNetMinor)}</strong></p>
             <h4 style={{ margin: '10px 0 6px' }}>按开单人汇总</h4>
-            <Table
-              size="small" pagination={false} rowKey="staffName" data={salesDetail.byStaff}
+            <UiDataTable ariaLabel="按开单人汇总" rows={salesDetail.byStaff} rowKey={r => r.staffName}
               columns={[
-                { title: '开单人', dataIndex: 'staffName' },
-                { title: '单据数', dataIndex: 'docCount' },
-                { title: '实销净额', render: (_, r) => `¥${fmtYuan((r as { netMinor: number }).netMinor)}` },
+                { key: 'staffName', header: '开单人', render: r => r.staffName },
+                { key: 'docCount', header: '单据数', render: r => r.docCount },
+                { key: 'netMinor', header: '实销净额', render: r => `¥${fmtYuan(r.netMinor)}` },
               ]}
             />
             <h4 style={{ margin: '14px 0 6px' }}>按日期汇总</h4>
-            <Table
-              size="small" pagination={false} rowKey="businessDate" data={salesDetail.byDay}
+            <UiDataTable ariaLabel="按业务日期汇总" rows={salesDetail.byDay} rowKey={r => r.businessDate}
               columns={[
-                { title: '业务日期', dataIndex: 'businessDate' },
-                { title: '单据数', dataIndex: 'docCount' },
-                { title: '实销净额', render: (_, r) => `¥${fmtYuan((r as { netMinor: number }).netMinor)}` },
+                { key: 'businessDate', header: '业务日期', render: r => r.businessDate },
+                { key: 'docCount', header: '单据数', render: r => r.docCount },
+                { key: 'netMinor', header: '实销净额', render: r => `¥${fmtYuan(r.netMinor)}` },
               ]}
             />
           </div>
@@ -559,10 +554,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       </Drawer>
       <Modal title={`${currentStore?.name ?? '门店'} · 工资设置`} visible={settingOpen} onCancel={() => setSettingOpen(false)} onOk={() => void saveSettings()}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <Select
+          <UiSelect
             value={cfgCycleType}
-            onChange={v => setCfgCycleType(v)}
-            options={[{ label: '自然月（1日 ~ 月末）', value: 'NATURAL_MONTH' }, { label: '自定义起止日', value: 'CUSTOM_DAY_RANGE' }]}
+            onChange={v => setCfgCycleType(v === 'CUSTOM_DAY_RANGE' ? v : 'NATURAL_MONTH')}
+            choices={[{ label: '自然月（1日 ~ 月末）', value: 'NATURAL_MONTH' }, { label: '自定义起止日', value: 'CUSTOM_DAY_RANGE' }]}
           />
           {cfgCycleType === 'CUSTOM_DAY_RANGE' && (
             <div style={{ display: 'flex', gap: 8 }}>
@@ -570,11 +565,11 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
               <Input prefix="本月截止日" value={cfgEndDay} onChange={setCfgEndDay} />
             </div>
           )}
-          <Select value={cfgDaysMode} onChange={v => setCfgDaysMode(v)} options={[{ label: '按本月自然天数（可改）', value: 'NATURAL_DAYS' }, { label: '手填实际天数', value: 'MANUAL' }]} />
-          <Select
+          <UiSelect value={cfgDaysMode} onChange={v => setCfgDaysMode(v === 'MANUAL' ? v : 'NATURAL_DAYS')} choices={[{ label: '按本月自然天数（可改）', value: 'NATURAL_DAYS' }, { label: '手填实际天数', value: 'MANUAL' }]} />
+          <UiSelect
             allowClear placeholder="可选：从已有门店复制工资模板" {...(cfgCopyFrom ? { value: cfgCopyFrom } : {})}
             onChange={v => setCfgCopyFrom(v ?? '')}
-            options={(boot.stores ?? []).filter(s => s.id !== selectedId).map(s => ({ label: s.name, value: s.id }))}
+            choices={(boot.stores ?? []).filter(s => s.id !== selectedId).map(s => ({ label: s.name, value: s.id }))}
           />
         </div>
       </Modal>
