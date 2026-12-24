@@ -86,9 +86,16 @@ for (const sheet of sheets.filter(s=>s.name.endsWith('计时'))) {
     if (month) grid = group(clocks,month+name);
     if (!grid) continue;
     // 保留同月多段以及备注、夜班和小计列。Excel 时间以日为单位。
+    const prevRow = grid.at(-1);
+    const isNoteAfterTotal = a[0] === '备注' && prevRow && /每日合计工时|合计上班时间/.test(String(prevRow[0] ?? ''));
     grid.push(a.map((v,j) => {
       if (!j) return v.replace(/^合计上班时间/,'每日合计工时');
       if (j<2 || v==='' || !Number.isFinite(+v) || a[0]==='上班时间') return v;
+      if (isNoteAfterTotal) {
+        const prev = Number(prevRow[j]);
+        const n = Number(v);
+        if (Number.isFinite(prev) && ((n === 0 && prev === 0) || (n > 0 && prev > 0 && Math.round(n * 2400) / 100 === Math.round(prev * 100) / 100))) return '';
+      }
       if (/^(上班|下班)$/.test(a[1])) { const m=Math.round(+v*1440); return m ? Math.floor(m/60)+':'+String(m%60).padStart(2,'0') : ''; }
       return /小计|合计/.test(a[0]+a[1]) ? Math.round(+v*2400)/100 : v;
     }));

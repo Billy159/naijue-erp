@@ -462,6 +462,36 @@ export function formatCompactHeader(raw: string): { short: string; full: string 
   return { short: s || full, full };
 }
 
+function stripRedundantTimesheetNoteDays(matrix: CellMatrix): CellMatrix {
+  let out: CellMatrix | null = null;
+  for (const key of Object.keys(matrix)) {
+    const r = Number(key);
+    if (!Number.isFinite(r) || r <= 0) continue;
+    const row = matrix[key], prevRow = matrix[String(r - 1)];
+    if (!row || !prevRow) continue;
+    if (String(row['0']?.v ?? '').trim() !== '备注') continue;
+    if (!/每日合计工时|合计上班时间/.test(String(prevRow['0']?.v ?? '').trim())) continue;
+    let nextRow: CellMatrix[string] | null = null;
+    for (const [colKey, cell] of Object.entries(row)) {
+      if (Number(colKey) < 2 || cell.f || cell.v === undefined || cell.v === null || cell.v === '') continue;
+      const isNum = typeof cell.v === 'number' || (typeof cell.v === 'string' && /^-?\d+(?:\.\d+)?$/.test(cell.v.trim()));
+      if (!isNum) continue;
+      const n = Number(cell.v), prevRaw = prevRow[colKey]?.v;
+      if (prevRaw === undefined || prevRaw === null || prevRaw === '' || !Number.isFinite(Number(prevRaw))) continue;
+      const prev = Number(prevRaw);
+      const isEquivalentDays = (n === 0 && prev === 0) || (n > 0 && prev > 0 && Math.round(n * 2400) / 100 === Math.round(prev * 100) / 100);
+      if (!isEquivalentDays) continue;
+      nextRow ??= { ...row };
+      nextRow[colKey] = { ...cell, v: '' };
+    }
+    if (nextRow) {
+      out ??= { ...matrix };
+      out[key] = nextRow;
+    }
+  }
+  return out ?? matrix;
+}
+
 // 已保存的旧仓库模板缺少合并信息，只兼容已知表头和原始合计公式。
 export function payrollSnapshot(data: CellMatrix) {
   const top = data['0'] ?? {}, title = String(top['0']?.v ?? '');
@@ -471,7 +501,9 @@ export function payrollSnapshot(data: CellMatrix) {
   const total = data['10']?.['2'];
   if (title === '人员' && data['1']?.['2']?.v === '补扣' && total?.f === '=SUM(C3:C10)')
     data = { ...data, 10: { ...data['10'], 2: { ...total, f: adjustmentTotal } } };
-  return { matrix: recalculateMatrix(data), timesheet, fallback: warehouseHeaderMerges(header, timesheet && !top['1']?.v) };
+  const computed = recalculateMatrix(data);
+  const matrix = timesheet ? stripRedundantTimesheetNoteDays(computed) : computed;
+  return { matrix, timesheet, fallback: warehouseHeaderMerges(header, timesheet && !top['1']?.v) };
 }
 
 const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外|报销|实发|实付|总工时|时薪|计时)/;
@@ -527,6 +559,23 @@ export function gridSpans(matrix: CellMatrix, visible: number[], merges: Merge[]
     if (!m.startRow && !m.endRow) groupStarts.add(first);
     mergeStart.set(key, {rowSpan: !hasSubHeader && !m.startRow ? 1 : m.endRow-m.startRow+1, colSpan: cols.length});
     for (let r=m.startRow; r<=m.endRow; r++) for (const c of cols) if (r!==m.startRow || c!==first) mergeCovered.add(`${r}:${c}`);
+  }
+  if (timesheet && visible.length > 1) {
+    const first = visible[0]!;
+    for (const key of Object.keys(matrix)) {
+      const r = Number(key);
+      if (!Number.isFinite(r) || r <= 0) continue;
+      const row = matrix[key];
+      if (!row || timeBand(row, r) !== 'time-note') continue;
+      const noteText = String(row[first]?.v ?? '').trim();
+      if (!noteText || noteText === '备注') continue;
+      const startKey = `${r}:${first}`;
+      if (mergeStart.has(startKey) || mergeCovered.has(startKey)) continue;
+      const hasOtherCell = visible.slice(1).some(c => Boolean(row[c]?.f || String(row[c]?.v ?? '').trim()));
+      if (hasOtherCell) continue;
+      mergeStart.set(startKey, { rowSpan: 1, colSpan: visible.length });
+      for (const c of visible.slice(1)) mergeCovered.add(`${r}:${c}`);
+    }
   }
   if (hasSubHeader && !timesheet) for (const c of visible) {
     const top = `0:${c}`, sub = `1:${c}`;

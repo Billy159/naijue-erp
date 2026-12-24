@@ -614,3 +614,38 @@ test("annualBook preserves unit-rate headers and auto-calculates future fulltime
   assert.equal(partial[3]?.[3]?.v, 3616.07);
   assert.equal(partial[3]?.[6]?.v, 800);
 });
+
+test("timesheet long note rows span full width and redundant Excel day-fraction totals in note rows are stripped", () => {
+  const rows = [
+    ['多立方员工2026年10月份临时工计时出勤记录 汪文花'],
+    ['上班时间', '', 1, 2, '小计', '累计上班时间'],
+    ['上午', '上班', '8:30', '', '/', '/'],
+    ['', '下班', '12:10', '', '/', '/'],
+    ['', '小计', 3.67, 0, 3.67, ''],
+    ['每日合计工时', '', 9.08, 0, 35.22, 108.08],
+    ['备注', '', '', '-40分', '', '4.50347222222222'],
+    ['原图备注：扣120分钟搞卫生；累计上班时间为打卡时长，未扣此项。', '', '', '', '', ''],
+    ['每日合计工时', '', 0, 0, 0, 0],
+    ['备注', '', '', '-8.85', '请假', '0'],
+  ];
+  const sheet = warehouseBook('仓库计时出勤表', rows).sheets.payroll;
+  const { matrix, timesheet } = payrollSnapshot(sheet.cellData);
+  assert.equal(timesheet, true);
+  // 4.50347222222222 * 24 ≈ 108.08 matches row above and is cleared, while genuine remarks remain intact
+  assert.equal(matrix[6]?.[5]?.v, '');
+  assert.equal(matrix[6]?.[3]?.v, '-40分');
+  assert.equal(matrix[9]?.[5]?.v, '');
+  assert.equal(matrix[9]?.[3]?.v, '-8.85');
+  assert.equal(matrix[9]?.[4]?.v, '请假');
+
+  const { visibleCols } = gridColumns(matrix, rows.map((_, r) => r), true, false, true);
+  const spans = gridSpans(matrix, visibleCols, sheet.mergeData, true);
+  // Standalone long note row spans the full visible table width instead of stretching column 0
+  assert.equal(spans.mergeStart.get('7:0')?.colSpan, visibleCols.length);
+  assert.equal(spans.mergeCovered.has('7:1'), true);
+  // Regular '备注' row stays unmerged so column-aligned remarks stay under their columns
+  assert.equal(spans.mergeStart.has('6:0'), false);
+
+  const roSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/pages/finance/PayrollReadOnlyGrid.tsx'), 'utf8');
+  assert.ok(roSrc.includes('c === 0 && !timesheet && !(span?.colSpan && span.colSpan > 1)'), 'Read-only timesheet grid must not freeze column 0 over subsequent columns');
+});

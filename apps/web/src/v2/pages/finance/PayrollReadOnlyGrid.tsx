@@ -30,7 +30,7 @@ export function PayrollReadOnlyGrid({ workbookJson, roundNet = true, hideEmptyCo
             const TagName = isHeader ? 'th' : 'td';
             const grpAccent = !timesheet && r === 0 ? groupAccentClass(String(top?.v ?? '').trim() || String(cellData['1']?.[String(c)]?.v ?? '')) : '';
             cells.push(
-              <TagName key={c} rowSpan={!hasSubHeader && !r ? 1 : span?.rowSpan} colSpan={span?.colSpan} title={isHeader && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined} className={[c === 0 ? 'is-sticky-col' : '', isNet ? 'is-sticky-right is-net-col' : '', grpAccent, timesheet && text === '0' ? 'time-zero' : '', !isHeader && text !== '' && !Number.isNaN(Number(text)) ? 'is-num' : ''].filter(Boolean).join(' ')} style={bold ? { fontWeight: 600 } : undefined}>{text}</TagName>,
+              <TagName key={c} rowSpan={!hasSubHeader && !r ? 1 : span?.rowSpan} colSpan={span?.colSpan} title={isHeader && headerFmt!.full !== headerFmt!.short ? headerFmt!.full : undefined} className={[c === 0 && !timesheet && !(span?.colSpan && span.colSpan > 1) ? 'is-sticky-col' : '', isNet ? 'is-sticky-right is-net-col' : '', grpAccent, timesheet && text === '0' ? 'time-zero' : '', !isHeader && text !== '' && !Number.isNaN(Number(text)) ? 'is-num' : ''].filter(Boolean).join(' ')} style={bold ? { fontWeight: 600 } : undefined}>{text}</TagName>,
             );
           }
           return <tr key={r} className={`${timesheet ? timeBand(row,r) : ''} ${isHeader ? 'is-header-row' : ''} ${isTotal ? 'is-total-row' : ''}`.trim()}>{cells}</tr>;
