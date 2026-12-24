@@ -596,3 +596,21 @@ test("timesheet JSON aligns all 3 blocks and sums cumulative hours in O27", () =
   assert.equal(cells[26]?.[14]?.v,27);
   assert.equal(result.totalHours,27);
 });
+
+test("annualBook preserves unit-rate headers and auto-calculates future fulltime rows from attendance", () => {
+  const sheet = annualBook('2026', false, [['2026-10',29,2,4050,400,'',928,50,1000,'',6428,6,19,114,6542,-1879.77,-449.1,'',4213,'']], 11, '陈建华 仓库年度工资',
+    { base: 4050, noRest: 400, mealPerDay: 32, phone: 50, social: 1000, hourly: 19 }).sheets.payroll;
+  assert.equal(sheet.cellData[1]?.[3]?.v, '基本工资 4050元');
+  assert.equal(sheet.cellData[1]?.[6]?.v, '伙食补贴 32元/天');
+  assert.equal(sheet.cellData[1]?.[12]?.v, '时薪 19元/时');
+  sheet.cellData[3]![1] = { v: 29 };
+  sheet.cellData[3]![2] = { v: 2 };
+  const calc = recalculateMatrix(sheet.cellData);
+  assert.equal(calc[3]?.[3]?.v, 4050);
+  assert.equal(calc[3]?.[6]?.v, 928);
+  assert.equal(calc[3]?.[10]?.v, 6428);
+  sheet.cellData[3]![1] = { v: 25 };
+  const partial = recalculateMatrix(sheet.cellData);
+  assert.equal(partial[3]?.[3]?.v, 3616.07);
+  assert.equal(partial[3]?.[6]?.v, 800);
+});

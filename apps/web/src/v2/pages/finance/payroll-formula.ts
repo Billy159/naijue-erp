@@ -449,7 +449,7 @@ export function extractFormulaRefColors(formula: string, visibleCols?: readonly 
 export function formatCompactHeader(raw: string): { short: string; full: string } {
   const full = raw.replace(/\s+/g, ' ').trim();
   if (!full) return { short: '', full: '' };
-  let s = full.replace(/[（(][^）)]*[）)]/g, '').replace(/\d+(?:\.\d+)?\s*元\s*\/\s*[月天班小时次]/g, '').replace(/\s+/g, ' ').trim();
+  let s = full.replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, ' ').trim();
   const rewrites: Array<[RegExp, string]> = [
     [/^营业员$/, '姓名'], [/^薪资合计$/, '基础+社保'], [/^基础薪资及社保合计$/, '基础+社保'], [/^垫付费用报销$/, '报销费用'],
     [/^其他款$/, '其他费用'], [/^全勤\/无休\/其他补贴$/, '全勤/无休'], [/^餐补\/交通\/通讯\/化妆$/, '餐交通讯补'], [/^社保补贴\/社保个人部分扣款$/, '社保补/扣'],
