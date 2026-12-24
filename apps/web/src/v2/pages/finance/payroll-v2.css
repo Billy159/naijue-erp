@@ -271,6 +271,8 @@ table[data-single] td { height: 36px; padding: 6px 14px; }
 .payroll-grid-table[data-warehouse] tr > :last-child, .payroll-ro-table tr > :last-child { border-right: 0; }
 .payroll-hist-card .payroll-ro-table tr:last-child td { border-bottom: 0; }
 .payroll-hist-card .payroll-ro-table td { height: 30px; box-sizing: border-box; }
+table[data-timesheet] .payroll-grid-thead { position: static; }
+table[data-timesheet] tr.is-col-letters th { position: sticky; top: 0; z-index: 12; }
 table[data-timesheet] tr:not(.is-col-letters) > :not(.payroll-row-num) { background: var(--band,#fff); text-align: center; min-width: 52px; height: 30px; padding: 4px 7px; font-size: var(--nj-font-size-body); font-variant-numeric: tabular-nums; }
 table[data-timesheet] tr.time-title > :not(.payroll-row-num) { background: #f7f8fa; text-align: left; padding: 8px 12px; color: #1d2129; font-weight: 600; }
 table[data-timesheet] tr.time-date { --band: #f2f3f5; }
