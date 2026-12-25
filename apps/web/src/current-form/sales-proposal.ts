@@ -4,7 +4,7 @@ import type { CurrentFormPage, CurrentFormProduct, CurrentFormSku, CurrentSalesR
 import { minorAmount, quantity } from '../../../../packages/domain/src/values.ts';
 import { allocateSalesDiscount, discountUnitPrice } from '../../../../packages/domain/src/sales-money.ts';
 
-export type SalesProposalPicker = CurrentSalesReferenceQuery['kind'] | 'product' | 'sku';
+type SalesProposalPicker = CurrentSalesReferenceQuery['kind'] | 'product' | 'sku';
 
 interface SalesProposalLineFields {
   readonly key: string;
@@ -19,37 +19,27 @@ interface SalesProposalLineFields {
   readonly zeroConfirmed: boolean | null;
 }
 
-export interface SalesSpecChoice {
+interface SalesSpecChoice {
   readonly id: string;
   readonly name: string;
 }
 
-export interface SalesProposalSpecification {
+interface SalesProposalSpecification {
   readonly color: SalesSpecChoice;
   readonly fit: SalesSpecChoice;
   readonly size: SalesSpecChoice;
   readonly sizeGroup: SalesSpecChoice;
 }
 
-export type SalesProposalLine = SalesProposalLineFields & (
+type SalesProposalLine = SalesProposalLineFields & (
   | { readonly sku: CurrentFormSku; readonly specification?: never }
   | { readonly sku: null; readonly specification: SalesProposalSpecification }
 );
 
-export type SalesProposalPricingLine = Omit<SalesProposalLine, 'sku' | 'specification' | 'sourceSnapshot'>;
+type SalesProposalPricingLine = Omit<SalesProposalLine, 'sku' | 'specification' | 'sourceSnapshot'>;
 
-export function salesProposalLineSelection(line: SalesProposalLine) {
-  return line.sku
-    ? {
-        color: { id: line.sku.colorId, name: line.sku.colorName },
-        fit: { id: line.sku.fitId, name: line.sku.fitName },
-        size: { id: line.sku.sizeId, name: line.sku.sizeName },
-        sizeGroup: null,
-      }
-    : line.specification;
-}
 
-export interface SalesProposalEntry {
+interface SalesProposalEntry {
   readonly key: string;
   readonly order: number | null;
   readonly pricingRule: SalesProposalLine['pricingRule'];
@@ -69,7 +59,7 @@ export interface SalesProposalEntry {
   readonly dealPrice: string;
 }
 
-export interface SalesProposal {
+interface SalesProposal {
   readonly responsible?: { readonly id: string; readonly name: string } | null;
   readonly settlementFactsMissing?: boolean;
   readonly isCutoffHistory?: boolean;
@@ -94,7 +84,7 @@ export interface SalesProposal {
 
 type Candidate = CurrentSalesReferenceItem | CurrentFormProduct | CurrentFormSku;
 
-export interface SalesProposalSnapshot {
+interface SalesProposalSnapshot {
   readonly draft: SalesProposal;
   readonly dirty: boolean;
   readonly disposed: boolean;
@@ -149,7 +139,7 @@ export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailP
   return product.retailPrice !== null ? product.retailPrice : (product.customerPrice ?? null);
 }
 
-export function effectiveLineEditProduct(edit: NonNullable<SalesProposalSnapshot['lineEdit']>): CurrentFormProduct {
+function effectiveLineEditProduct(edit: NonNullable<SalesProposalSnapshot['lineEdit']>): CurrentFormProduct {
   return edit.original.sourceLine && edit.sku?.id === edit.original.sourceLine.skuId ? edit.original.product : edit.product;
 }
 
@@ -172,7 +162,7 @@ export function defaultDealPriceForProduct(
   return '';
 }
 
-export interface BelowMinimumPriceLine {
+interface BelowMinimumPriceLine {
   readonly lineIndex: number;
   readonly productLabel: string;
   readonly dealPrice: string;
@@ -259,16 +249,8 @@ export function salesProposalCreditStatus(
   return { showBalance, balanceMinor, creditLimitMinor, thisUnpaidMinor, projectedDebtMinor, overLimit, shortfallMinor };
 }
 
-export function salesProposalMoneyInputDisplay(raw: string): string {
-  try {
-    const value = amount(raw);
-    return `${value / 100n}.${(value % 100n).toString().padStart(2, '0')}`;
-  } catch {
-    return raw;
-  }
-}
 
-export function salesUnchangedSourceLine(row: SalesProposalPricingLine): SalesDraftDto['lines'][number] | null {
+function salesUnchangedSourceLine(row: SalesProposalPricingLine): SalesDraftDto['lines'][number] | null {
   const old = row.sourceLine;
   if (
     !old

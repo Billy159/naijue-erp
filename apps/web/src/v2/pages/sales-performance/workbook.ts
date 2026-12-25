@@ -2,8 +2,8 @@ import type { SalesPerformanceHallDetail, SalesPerformanceHallRow, SalesPerforma
 import { createTypedWorkbook, type TypedWorkbookCell } from '../../../workbook/xlsx-workbook.ts';
 import { formatHallLabel, MODE_LABELS } from './core.ts';
 
-export type PerformanceWorkbookCell = TypedWorkbookCell;
-export const moneyCell = (num: string): PerformanceWorkbookCell => ({ num, money: true }), intCell = (num: string): PerformanceWorkbookCell => ({ num });
+type PerformanceWorkbookCell = TypedWorkbookCell;
+const moneyCell = (num: string): PerformanceWorkbookCell => ({ num, money: true }), intCell = (num: string): PerformanceWorkbookCell => ({ num });
 export function buildMainReportWorkbookSpec(input: { readonly report: SalesPerformanceReport; readonly exportRows: readonly SalesPerformanceHallRow[]; readonly summary: SalesPerformanceSummary; readonly isHallSubset: boolean }) {
   const title = MODE_LABELS[input.report.period.mode];
   return { title, filename: `${title}_${input.report.period.periodKey}.xlsx`, rows: [['营业厅', '销售额', '件数', '退货件数', '退货金额', '净销售额', '净件数'], ...input.exportRows.map(r => [formatHallLabel(r), moneyCell(r.salesAmount), intCell(String(r.salesQty)), intCell(String(r.returnQty)), moneyCell(r.returnAmount), moneyCell(r.netSalesAmount), intCell(String(r.netQty))]), [input.isHallSubset ? '所选营业厅合计' : '全公司合计', moneyCell(input.summary.salesAmount), intCell(String(input.summary.salesQty)), intCell(String(input.summary.returnQty)), moneyCell(input.summary.returnAmount), moneyCell(input.summary.netSalesAmount), intCell(String(input.summary.netQty))]] as PerformanceWorkbookCell[][] };

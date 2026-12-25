@@ -4,7 +4,7 @@ import type { FundAccountGroup } from '../../../../../../packages/domain/src/fin
 import { ACCOUNT_GROUP_LABELS, createFinanceHttpClient, todayIso } from '../../../finance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterRegion, UiFilterSelect, UiListPage, UiPageHeader, UiPagination, UiSegmented, UiSelect, UiStatusTag, UiSwitch, type UiDataColumn, type UiFilterChoice } from '../../ui/index.ts';
-import { absDecimal, formatExactMoney, formatPlainMinor, formatPlainMoneyExact, formatSignedExactPlain, formatYuanExact, groupLedgerEntriesByDay, isZeroDecimal, resolveCrossModuleHash, toMinorBig, type AccountsRouteState } from './finance-v2-core.ts';
+import { absDecimal, formatExactMoney, formatMinorDecimal, formatPlainMoneyExact, formatSignedExactPlain, formatYuanExact, groupLedgerEntriesByDay, isZeroDecimal, resolveCrossModuleHash, toMinorBig, type AccountsRouteState } from './finance-v2-core.ts';
 import { FinanceKpiStrip, FinanceSingleFilterSelect, buildAccountChoices, buildPaymentMethodChoices, dispatchFinanceError, exportFinanceXlsx, navigateV2Hash, useAbortableRef, useExportGuard, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
 
 const FUND_LABELS: Readonly<Record<FundAccountLedgerEntry['sourceKind'], string>> = { OPENING: '期初余额', SALES: '销货单', SALES_DAILY: '销货日合计', PURCHASE: '进货现付', PAYMENT: '付款单', RECEIPT: '收款单', EXPENSE: '费用单', OTHER_INCOME: '收入单', ACCOUNT_TRANSFER: '账户转账' };
@@ -166,7 +166,7 @@ export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: 
         const dM = toMinorBig(e.delta);
         rows.push([e.businessDate, FUND_LABELS[e.sourceKind], e.number, e.scopeLabel ?? e.counterpartyOrSummary, e.note ?? '', e.inflow !== undefined ? (isZeroDecimal(e.inflow) ? '' : e.inflow) : dM > 0n ? e.delta : '', e.outflow !== undefined ? (isZeroDecimal(e.outflow) ? '' : e.outflow) : dM < 0n ? absDecimal(e.delta) : '', formatSignedExactPlain(dM), e.runningBalance]);
       }
-      rows.push(['', '日合计', '', '', '', day.inflowMinor > 0n ? formatPlainMinor(day.inflowMinor) : '', day.outflowMinor > 0n ? formatPlainMinor(day.outflowMinor) : '', day.netMinor === 0n ? '0.00' : formatSignedExactPlain(day.netMinor), formatPlainMinor(day.closingBalanceMinor)]);
+      rows.push(['', '日合计', '', '', '', day.inflowMinor > 0n ? formatMinorDecimal(day.inflowMinor) : '', day.outflowMinor > 0n ? formatMinorDecimal(day.outflowMinor) : '', day.netMinor === 0n ? '0.00' : formatSignedExactPlain(day.netMinor), formatMinorDecimal(day.closingBalanceMinor)]);
     }
     await exportFinanceXlsx(rows, `${full.accountName}流水`, `${full.accountName}_流水_${todayIso()}.xlsx`);
   }) : undefined;

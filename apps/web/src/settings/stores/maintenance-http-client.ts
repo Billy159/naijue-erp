@@ -35,7 +35,7 @@ const organizationPaths: Readonly<Record<OrganizationMaintenanceKind, string>> =
   HALL: '/organization/halls', WAREHOUSE: '/organization/warehouses', STAFF: '/staff',
   ACCOUNT: '/accounts', PAYMENT_METHOD: '/payment/methods', PAYMENT_ACCOUNT: '/payment/accounts',
 });
-export interface OrganizationSettingsReadClient {
+interface OrganizationSettingsReadClient {
   readList(kind: OrganizationMaintenanceKind, parameters: OrganizationReadListQuery, signal: AbortSignal): Promise<OrganizationMaintenancePage>;
   readDetail(kind: OrganizationMaintenanceKind, id: string, signal: AbortSignal): Promise<OrganizationMaintenanceRecord | null>;
 }

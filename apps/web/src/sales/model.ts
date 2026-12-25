@@ -1,13 +1,7 @@
-import { parseSalesDetailQuery, parseSalesListQuery } from '../../../../packages/application/src/sales-query-validation.ts';
-import type { DocumentStatus, SalesBusinessType } from '../../../../packages/domain/src/documents.ts';
-import { LatestQuery } from '../loading/latest-query.ts';
-import type { ReadScope } from '../loading/read-scope.ts';
-import type { SalesDetailDto, SalesDetailQuery, SalesFilterDraft, SalesListDto, SalesListQuery, SalesQueryPageSize, SalesReader } from './contracts.ts';
+import { parseSalesListQuery } from '../../../../packages/application/src/sales-query-validation.ts';
+import type { SalesFilterDraft, SalesListQuery, SalesQueryPageSize } from './contracts.ts';
 
-export const salesStatusLabels: Readonly<Record<DocumentStatus, string>> = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已删除' };
-export const salesTypeLabels: Readonly<Record<SalesBusinessType, string>> = { SALE: '销售', RETURN: '退货', EXCHANGE: '换货' };
-export const salesTypeGroupLabels = { SALE: '销售', RETURN_EXCHANGE: '退货/换货' } as const;
-export const salesPageSizes = [20, 50, 100, 200] as const;
+const salesTypeGroupLabels = { SALE: '销售', RETURN_EXCHANGE: '退货/换货' } as const;
 export function salesParameters(draft: SalesFilterDraft, pageSize: SalesQueryPageSize): SalesListQuery {
   if (!Array.isArray(draft.businessTypes) || draft.businessTypes.length > 2 || new Set(draft.businessTypes).size !== draft.businessTypes.length || !Array.from(draft.businessTypes).every(value => typeof value === 'string' && Object.hasOwn(salesTypeGroupLabels, value))) throw new TypeError('Invalid sales business type group.');
   return parseSalesListQuery({ filter: { startDate: draft.startDate || null, endDate: draft.endDate || null,
@@ -17,13 +11,6 @@ export function salesParameters(draft: SalesFilterDraft, pageSize: SalesQueryPag
     customerIds: draft.customer.map(item => item.id), warehouseIds: draft.warehouse.map(item => item.id), ...(draft.products?.length ? { productIds: draft.products.map(item => item.id) } : {}),
     number: draft.number.trim() || null }, page: 1, pageSize });
 }
-export function createSalesListQuery(scope: ReadScope, reader: SalesReader): LatestQuery<SalesListQuery, SalesListDto> {
-  return new LatestQuery({ scope, execute: read => reader.readList(read) });
-}
-export function createSalesDetailQuery(scope: ReadScope, reader: SalesReader): LatestQuery<SalesDetailQuery, SalesDetailDto> {
-  return new LatestQuery({ scope, execute: read => reader.readDetail(read), versionOf: data => BigInt(data.document.header.version) });
-}
-export const salesTarget = (salesId: string): SalesDetailQuery => parseSalesDetailQuery({ salesId });
 export function salesMoney(value: string): string {
   if (!/^(?:0|[1-9]\d*|-[1-9]\d*)$/.test(value)) throw new TypeError('Invalid exact sales amount.');
   const negative = value.startsWith('-'); const digits = negative ? value.slice(1) : value;

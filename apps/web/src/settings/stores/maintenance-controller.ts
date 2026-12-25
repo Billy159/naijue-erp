@@ -14,15 +14,15 @@ function immutable<T>(value: T): T {
 import type { StoreSettingsEntry, StoreSettingsKind } from './contracts.ts';
 import { StoreCommandError, type StoreCommand, type StoreCommandClient, type StoreCommandResult, type StoreMaintenanceDraft } from './maintenance-contracts.ts';
 import { storeMaintenanceDraft, validateStoreMaintenanceDraft, validateStoreCommand, validateStoreResult, validateStoreReceipt } from './maintenance-validation.ts';
-export interface StoreWriteState {
+interface StoreWriteState {
   readonly phase: 'idle' | 'submitting' | 'uncertain' | 'recovering' | 'rejected' | 'committed';
   readonly command: StoreCommand | null; readonly result: StoreCommandResult | null; readonly error: StoreCommandError | null;
 }
-export interface StoreEditorSnapshot {
+interface StoreEditorSnapshot {
   readonly draft: Readonly<StoreMaintenanceDraft> | null; readonly errors: SettingsErrors;
   readonly dirty: boolean; readonly closePrompt: boolean; readonly disposed: boolean; readonly write: StoreWriteState;
 }
-export interface StoreEditorOptions {
+interface StoreEditorOptions {
   readonly client: StoreCommandClient; readonly newRequestKey: () => string;
   readonly writesEnabled: () => boolean;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
@@ -144,12 +144,12 @@ export class StoreMaintenanceController {
   }
 }
 
-export interface StoreSettingsQueryUi {
+interface StoreSettingsQueryUi {
   draft: StoreSettingsListQuery; applied: StoreSettingsListQuery;
   hallSelection: { id: string; name: string } | null;
   readonly tableScroll: { top: number; left: number };
 }
-export interface StoreSettingsViewState {
+interface StoreSettingsViewState {
   tab: StoreSettingsKind;
   readonly tabs: Record<StoreSettingsKind, StoreSettingsQueryUi>;
 }
@@ -157,7 +157,7 @@ export function createStoreSettingsViewState(tab: StoreSettingsKind = 'stores'):
   const empty = (): StoreSettingsQueryUi => ({ draft: { ...initialStoreSettingsQuery }, applied: { ...initialStoreSettingsQuery }, hallSelection: null, tableScroll: { top: 0, left: 0 } });
   return { tab, tabs: { stores: empty(), warehouses: empty() } };
 }
-export interface StoreWorkspaceOptions extends Omit<StoreEditorOptions, 'hasOtherUnresolvedWrite'> { readonly scope: ReadScope }
+interface StoreWorkspaceOptions extends Omit<StoreEditorOptions, 'hasOtherUnresolvedWrite'> { readonly scope: ReadScope }
 export function createStoreMaintenanceWorkspace(options: StoreWorkspaceOptions) {
   let snapshot: Readonly<Record<StoreSettingsKind, StoreMaintenanceController | null>> = Object.freeze({ stores: null, warehouses: null });
   let viewState: StoreSettingsViewState | null = null;

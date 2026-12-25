@@ -77,7 +77,7 @@ export function formatBufferCountdown(printReadyAt: string, nowMs: number) {
   return { active: true, remainingMs, shortText: mins > 0 ? `${mins}:${String(secs).padStart(2, '0')}` : `${secs}秒`, longText: mins > 0 ? (secs > 0 ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`) : `${secs} 秒` };
 }
 
-export interface ReplenishEditorSize { readonly skuId: string; readonly sizeName: string; readonly stock: string | null; readonly otherStock?: string | null; readonly otherStoreCount?: number }
+interface ReplenishEditorSize { readonly skuId: string; readonly sizeName: string; readonly stock: string | null; readonly otherStock?: string | null; readonly otherStoreCount?: number }
 export interface ReplenishEditorRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly sizes: readonly ReplenishEditorSize[] }
 export const DEFAULT_EMPTY_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL'] as const;
 const TOP_ORDER = [...DEFAULT_EMPTY_SIZES, 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL', '无尺码'];
@@ -85,7 +85,7 @@ const sizeRank = (name: string) => { const idx = TOP_ORDER.indexOf(name); if (id
 const sizeBucketKey = (sizes: readonly { readonly sizeName: string }[]): 'tops' | 'numeric' | 'other' => (sizes.length > 0 && sizes.every(s => /^\d{2}$/.test(s.sizeName)) ? 'numeric' : sizes.some(s => TOP_ORDER.includes(s.sizeName)) ? 'tops' : 'other');
 export const editorRowIdentity = (r: ReplenishEditorRow) => `${r.productId}|${r.colorName}|${r.fitName ?? ''}|${r.sizes[0]?.skuId ?? ''}`;
 
-export function groupEditorRows(rows: readonly ReplenishEditorRow[]) {
+function groupEditorRows(rows: readonly ReplenishEditorRow[]) {
   const labels = { tops: '常规尺码', numeric: '数字尺码', other: '其他尺码' } as const;
   const buckets = new Map<'tops' | 'numeric' | 'other', { sizes: Set<string>; items: { row: ReplenishEditorRow; index: number }[] }>();
   rows.forEach((row, index) => {
@@ -170,7 +170,7 @@ export function buildEditorMatrixSections(rows: readonly ReplenishEditorRow[], q
   return { sections, rowByKey, primarySkuByRowAndSize, skuIdsByRowAndSize };
 }
 
-export interface ReplenishDetailTransferRef {
+interface ReplenishDetailTransferRef {
   readonly key: string;
   readonly productCode: string;
   readonly productName: string;
@@ -275,7 +275,7 @@ export function readErpRetryWithdraws(aid: string): RetryWithdrawItem[] {
 export const addErpRetryWithdraw = (aid: string, item: RetryWithdrawItem) => { try { window.localStorage.setItem(`${erpRetryPrefix(aid)}${item.id}`, JSON.stringify(item)); } catch {} return readErpRetryWithdraws(aid); };
 export const removeErpRetryWithdraw = (aid: string, id: string) => { try { window.localStorage.removeItem(`${erpRetryPrefix(aid)}${id}`); } catch {} return readErpRetryWithdraws(aid); };
 
-export interface PendingErpCreate { readonly key: string; readonly hallId: string; readonly authorName: string; readonly note: string; readonly rows: ReplenishEditorRow[]; readonly qtyBySku: Record<string, number> }
+interface PendingErpCreate { readonly key: string; readonly hallId: string; readonly authorName: string; readonly note: string; readonly rows: ReplenishEditorRow[]; readonly qtyBySku: Record<string, number> }
 const erpPendingCreatePrefix = (aid: string) => `naijue.replenish.erp.pendingCreate.${aid}.`;
 export function loadErpPendingCreate(aid: string): PendingErpCreate | null {
   try {
@@ -301,7 +301,7 @@ export {
   type PendingMobileCreate,
 } from './store-order.ts';
 
-export interface ReplenishListViewMemory {
+interface ReplenishListViewMemory {
   readonly draft: ReplenishmentListFilter;
   readonly applied: ReplenishmentListFilter;
   readonly productLabel?: string;

@@ -96,7 +96,7 @@ interface MetadataOverride {
   readonly displayOrder: number;
 }
 
-export interface V2PhotoItem extends ProductImageSummary {
+interface V2PhotoItem extends ProductImageSummary {
   readonly uploading?: boolean;
 }
 

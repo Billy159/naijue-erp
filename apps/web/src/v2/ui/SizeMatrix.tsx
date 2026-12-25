@@ -21,7 +21,7 @@ export {
   sumMatrixRow,
 } from './size-matrix-math.ts';
 
-export interface UiSizeMatrixSize {
+interface UiSizeMatrixSize {
   id: string;
   name: string;
 }
@@ -55,7 +55,7 @@ export interface UiSizeMatrixSection {
   rows: readonly UiSizeMatrixRow[];
 }
 
-export interface UiSizeMatrixEntryRow {
+interface UiSizeMatrixEntryRow {
   sizeGroupId: string;
   sizes: readonly UiSizeMatrixSize[];
   productNode: ReactNode;
@@ -90,7 +90,7 @@ export interface UiSizeMatrixExtraColumn {
   readonly renderEntry?: () => ReactNode;
 }
 
-export interface UiSizeMatrixProps {
+interface UiSizeMatrixProps {
   sections: readonly UiSizeMatrixSection[];
   editable?: boolean;
   disabled?: boolean;

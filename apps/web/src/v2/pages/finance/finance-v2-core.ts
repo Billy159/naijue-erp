@@ -1,3 +1,4 @@
+import { formatMinorMoney } from '../../../../../../packages/domain/src/finance.ts';
 import type { FinanceDocumentDetail, FinanceDocumentDraftValues, FinanceDocumentListItem, FinanceReferencesResult, FundAccountLedgerEntry } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceAdjustDirection, FinanceDocKind, FinancePartyKind, FinanceScopeKind } from '../../../../../../packages/domain/src/finance.ts';
 import { ADJUST_DIRECTION_LABELS, DOC_KIND_LABELS, todayIso } from '../../../finance/client.ts';
@@ -37,10 +38,10 @@ export {
   type ReconciliationRouteState,
 };
 
-export type ProfitDatePreset = 'THIS_MONTH' | 'LAST_MONTH' | 'THIS_QUARTER' | 'YTD';
-export type FinanceCrossLinkKind = 'SALES' | 'PURCHASE' | 'PAYMENT' | 'RECEIPT' | 'EXPENSE' | 'OTHER_INCOME' | 'ACCOUNT_TRANSFER' | 'PRODUCT_EDIT';
+type ProfitDatePreset = 'THIS_MONTH' | 'LAST_MONTH' | 'THIS_QUARTER' | 'YTD';
+type FinanceCrossLinkKind = 'SALES' | 'PURCHASE' | 'PAYMENT' | 'RECEIPT' | 'EXPENSE' | 'OTHER_INCOME' | 'ACCOUNT_TRANSFER' | 'PRODUCT_EDIT';
 export interface LineDraft { readonly key: string; readonly categoryId: string; readonly amount: string; readonly purpose: string; readonly clearedDisabledRef?: boolean; }
-export interface SettlementDraft { readonly key: string; readonly paymentAccountId: string; readonly paymentMethodId?: string | null | undefined; readonly amount: string; readonly clearedDisabledRef?: boolean; }
+interface SettlementDraft { readonly key: string; readonly paymentAccountId: string; readonly paymentMethodId?: string | null | undefined; readonly amount: string; readonly clearedDisabledRef?: boolean; }
 export interface BookkeepingEditorState {
   readonly id: string | null; readonly version: number | null; readonly status: 'DRAFT' | 'APPROVED' | 'VOID' | null;
   readonly mode: 'CREATE' | 'VIEW' | 'EDIT'; readonly copiedFromNumber: string | null; readonly copyWarning: string | null; readonly copySeq: number;
@@ -52,7 +53,7 @@ export interface BookkeepingEditorState {
   readonly transferAmount: string; readonly discountAmount: string;
   readonly excludeFromProfit: boolean; readonly note: string; readonly lines: readonly LineDraft[]; readonly settlements: readonly SettlementDraft[];
 }
-export interface FundLedgerDayGroup { readonly businessDate: string; readonly entries: readonly FundAccountLedgerEntry[]; readonly inflowMinor: bigint; readonly outflowMinor: bigint; readonly netMinor: bigint; readonly closingBalanceMinor: bigint; }
+interface FundLedgerDayGroup { readonly businessDate: string; readonly entries: readonly FundAccountLedgerEntry[]; readonly inflowMinor: bigint; readonly outflowMinor: bigint; readonly netMinor: bigint; readonly closingBalanceMinor: bigint; }
 
 export const nextDraftKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 export function resolveCrossModuleHash(kind: FinanceCrossLinkKind, id: string | null | undefined, canViewPurchase: boolean): string | null {
@@ -80,10 +81,9 @@ export const formatExactQuantity = (raw: string | undefined | null): string => {
 export const parseExactMoneyMinor = (raw: string): bigint | null => { const m = EXACT_MONEY_RE.exec(raw.trim()); return m ? (m[1] ? -1n : 1n) * (BigInt(m[2]!) * 100n + BigInt((m[3] ?? '').padEnd(2, '0'))) : null; };
 export const toMinorBig = (s: string | undefined | null): bigint => parseExactMoneyMinor(s ?? '0') ?? 0n;
 export const absBigInt = (v: bigint): bigint => (v < 0n ? -v : v);
-export const formatMinorDecimal = (minor: bigint): string => { const abs = absBigInt(minor); return `${minor < 0n ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`; };
+export const formatMinorDecimal = formatMinorMoney;
 export const formatExactMoney = (minor: bigint): string => { const abs = absBigInt(minor); return `${minor < 0n ? '-' : ''}${(abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100n).padStart(2, '0')}`; };
 export const formatSignedExactPlain = (minor: bigint): string => (minor === 0n ? '0.00' : minor > 0n ? `+${formatExactMoney(minor)}` : formatExactMoney(minor));
-export const formatPlainMinor = (m: bigint): string => formatMinorDecimal(m);
 export const formatPlainMoneyExact = (val: string | undefined | null, plusPos = false): string => {
   const m = toMinorBig(val);
   return m < 0n ? `-${formatExactMoney(-m)}` : m === 0n ? '0.00' : plusPos ? `+${formatExactMoney(m)}` : formatExactMoney(m);

@@ -304,7 +304,7 @@ export function useRemoteProductSearch(p: {
   return { products, cache, searchIds, searchPage, readDetail };
 }
 
-export interface ProductArchiveData {
+interface ProductArchiveData {
   basics: ProductBasics | null;
   specs: ProductSpecifications | null;
   groups: ProductPhotoGroup[];

@@ -21,7 +21,7 @@ import {
   type LabelSizeDraftEntry,
 } from './labels-core.ts';
 
-export interface SizeDefaultsDrawerV2Props {
+interface SizeDefaultsDrawerV2Props {
   readonly visible: boolean;
   readonly api: LabelApiClient;
   readonly canManageTemplates: boolean;

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CurrentFormProduct, CurrentFormSku, CurrentTransferWarehouse } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
-import { effectiveOperationalRole, isSalespersonOnly } from '../../../../../../packages/domain/src/roles.ts';
+import { isSalespersonOnly } from '../../../../../../packages/domain/src/roles.ts';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import { entityId, quantity } from '../../../../../../packages/domain/src/values.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
-import type { DocumentResponsibleStaffCapability } from '../../../application/contracts.ts';
+import type { DocumentResponsibleStaffCapability } from '../../../documents/responsible-capability.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { documentSpecOptions } from '../../../current-form/document-fit-default.ts';
 import { transferProposalLineIdentity, transferProposalRowKey, type TransferPendingRow, type TransferProposalSession } from '../../../current-form/transfer-proposal.ts';
@@ -1189,4 +1189,3 @@ export function TransferProposalBodyV2(p: {
     </>
   );
 }
-

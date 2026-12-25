@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ReplenishmentLineDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto } from '../../../packages/application/src/replenishment-contracts.ts';
 import { createReplenishmentHttpClient, replenishmentChanged } from '../src/replenishment/http-client.ts';
-import { buildReplenishmentA4PrintHtml, buildReplenishmentA4Sections, formatReplenishSizeHeader } from '../src/replenishment/print-a4.ts';
+import { buildReplenishmentA4PrintHtml, buildReplenishmentA4Sections, formatBeijingTime, formatReplenishSizeHeader } from '../src/replenishment/print-a4.ts';
 import { PrintBatch } from '../src/replenishment/print-batch.ts';
 import { inferCourierLabel } from '../src/v2/pages/replenish/model.ts';
 import { listUnprinted, loadPrintDetails } from '../src/v2/pages/replenish/print-selection.ts';
@@ -188,4 +188,10 @@ test('createReplenishmentHttpClient sends unprintedOnly=1, queries reminders, an
   } finally {
     (globalThis as unknown as { window: unknown }).window = origWindow;
   }
+});
+
+test('Beijing timestamps handle missing and invalid instants and date rollover', () => {
+  assert.equal(formatBeijingTime(null), '—');
+  assert.equal(formatBeijingTime('invalid'), '—');
+  assert.equal(formatBeijingTime('2026-12-24T16:00:00Z'), '2026-12-25 00:00');
 });

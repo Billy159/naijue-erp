@@ -22,10 +22,10 @@ export interface SalesCommandClient {
   execute(command: SalesCommandDto, signal: AbortSignal): Promise<SalesCommandResultDto>;
   receipt(command: SalesCommandDto, signal: AbortSignal): Promise<SalesCommandReceiptDto>;
 }
-export type SalesCommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
-export type SalesCommandOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
-export interface SalesSettlementDiagnostic { readonly netDue: string; readonly settled: string; readonly difference: string }
-export function validatedSettlementDiagnostic(value: unknown): SalesSettlementDiagnostic | null {
+type SalesCommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
+type SalesCommandOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
+interface SalesSettlementDiagnostic { readonly netDue: string; readonly settled: string; readonly difference: string }
+function validatedSettlementDiagnostic(value: unknown): SalesSettlementDiagnostic | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   const keys = ['netDue', 'settled', 'difference'] as const;
@@ -34,8 +34,8 @@ export function validatedSettlementDiagnostic(value: unknown): SalesSettlementDi
   if (BigInt(netDue) - BigInt(settled) !== BigInt(difference) || difference === '0') return null;
   return Object.freeze({ netDue, settled, difference });
 }
-export interface SalesCreditLimitDiagnostic { readonly creditLimit: string }
-export function validatedCreditLimitDiagnostic(value: unknown): SalesCreditLimitDiagnostic | null {
+interface SalesCreditLimitDiagnostic { readonly creditLimit: string }
+function validatedCreditLimitDiagnostic(value: unknown): SalesCreditLimitDiagnostic | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   if (Object.keys(row).length !== 1 || !Object.hasOwn(row, 'creditLimit')) return null;
@@ -43,7 +43,7 @@ export function validatedCreditLimitDiagnostic(value: unknown): SalesCreditLimit
   if (typeof raw !== 'string' || !/^-?(0|[1-9][0-9]{0,39})$/.test(raw) || raw === '-0') return null;
   return Object.freeze({ creditLimit: raw });
 }
-export interface NegativeStockShortageDiagnostic {
+interface NegativeStockShortageDiagnostic {
   readonly warehouseId: string;
   readonly skuId: string;
   readonly currentQuantity: string;
@@ -95,7 +95,6 @@ export interface SalesFormPreparationProvider {
   prepareCreate(signal: AbortSignal): Promise<SalesDraftDto>;
   prepareEdit(detail: SalesDetailDto, signal: AbortSignal): Promise<SalesDraftDto>;
 }
-export const salesCommandUiActivation = Object.freeze({ available: false, reason: 'NATIVE_FORM_PROVIDERS_UNAVAILABLE' } as const);
 export interface SalesCommandWorkspaceOptions {
   readonly documentListProfile?: 'source-confirmed-ordinary-documents-v1';
   readonly scope: ReadScope;
@@ -110,7 +109,7 @@ export interface SalesCommandWriteState {
   readonly receipt: SalesCommandReceiptDto | null;
   readonly recovery: 'unqueried' | 'absent' | 'failed' | 'found'; readonly error: SalesCommandError | null;
 }
-export interface SalesCommandEditor {
+interface SalesCommandEditor {
   readonly mode: 'CREATE' | 'EXISTING'; readonly salesId: string;
   readonly phase: 'ready' | 'loading' | 'error';
   readonly detail: SalesDetailDto | null; readonly draft: SalesDraftDto | null;

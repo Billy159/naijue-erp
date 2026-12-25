@@ -176,14 +176,6 @@ export function combineAbortSignalsWithCleanup(signals: Iterable<AbortSignal>): 
   return combineAbortSignalsFallbackInternal(signals);
 }
 
-/**
- * Combines multiple AbortSignals into one that aborts as soon as any input aborts.
- * Uses native AbortSignal.any when available; otherwise uses a leak-free fallback.
- */
-export function combineAbortSignals(signals: Iterable<AbortSignal>): AbortSignal {
-  return combineAbortSignalsWithCleanup(signals).signal;
-}
-
 export function combineAbortSignalsFallback(signals: Iterable<AbortSignal>): AbortSignal {
   return combineAbortSignalsFallbackInternal(signals).signal;
 }

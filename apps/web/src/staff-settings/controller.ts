@@ -7,16 +7,16 @@ import { primaryStaffRole, tryNormalizeStaffRoles } from '../../../../packages/d
 import { safeStaffEditorRecord, staffReceiptIdentity, validateStaffCommand, validateStaffReadback, validateStaffReceipt, validateStaffResult, validateStaffSettingsDraft } from './response-validation.ts';
 
 export type StaffEditorIntent = 'edit' | 'LEAVE' | 'REINSTATE';
-export interface StaffWriteState {
+interface StaffWriteState {
   readonly phase: 'idle' | 'submitting' | 'uncertain' | 'recovering' | 'rejected' | 'committed';
   readonly original: StaffReceiptIdentity | null; readonly result: StaffCommandResult | null; readonly error: StaffClientError | null;
 }
-export interface StaffEditorSnapshot {
+interface StaffEditorSnapshot {
   readonly draft: Readonly<StaffSettingsDraft> | null; readonly errors: SettingsErrors; readonly dirty: boolean;
   readonly closePrompt: boolean; readonly disposed: boolean; readonly write: StaffWriteState; readonly needsPasswordReentry: boolean; readonly passwordIntent: boolean;
   readonly readback: { readonly phase: 'idle' | 'loading' | 'ready' | 'error'; readonly record: StaffSettingsRecord | null; readonly error: StaffClientError | null };
 }
-export interface StaffEditorOptions {
+interface StaffEditorOptions {
   readonly client: StaffCommandClient; readonly reader: StaffSettingsReader; readonly newRequestKey: () => string;
   readonly writesEnabled: () => boolean;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
@@ -193,14 +193,14 @@ export class StaffSettingsController {
     for (const listener of [...this.#listeners]) { try { listener(); } catch { /* Cleanup must finish. */ } }
   }
 }
-export interface StaffSettingsViewState {
+interface StaffSettingsViewState {
   draft: StaffSettingsQuery; executed: StaffSettingsQuery; hall: SettingsReference | null;
   readonly tableScroll: { top: number; left: number };
 }
 export function createStaffSettingsViewState(): StaffSettingsViewState {
   return { draft: { ...initialStaffSettingsQuery }, executed: { ...initialStaffSettingsQuery }, hall: null, tableScroll: { top: 0, left: 0 } };
 }
-export interface StaffWorkspaceOptions extends StaffEditorOptions { readonly scope: ReadScope; readonly roles: readonly StaffRoleOption[] }
+interface StaffWorkspaceOptions extends StaffEditorOptions { readonly scope: ReadScope; readonly roles: readonly StaffRoleOption[] }
 export function createStaffSettingsWorkspace(options: StaffWorkspaceOptions) {
   let snapshot: StaffSettingsController | null = null, viewState: StaffSettingsViewState | null = null;
   const listeners = new Set<() => void>();
@@ -225,7 +225,7 @@ export function createStaffSettingsWorkspace(options: StaffWorkspaceOptions) {
     dispose: () => options.scope.dispose(),
   });
 }
-export type StaffSettingsWorkspace = ReturnType<typeof createStaffSettingsWorkspace>;
+
 export function staffRejectionMessage(code: string): string {
   return ({ VERSION_CONFLICT: '资料已被他人修改，请关闭后重新打开填写，不能强制覆盖。',
     ACCOUNT_LOGIN_CONFLICT: '登录账号已被使用，请更换账号名称。', LAST_AVAILABLE_ADMIN: '必须保留至少一名可正常登录的在职管理员。',

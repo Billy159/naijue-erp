@@ -18,12 +18,7 @@ import { PurchaseCommandError, type PurchaseHttpClient } from '../../../purchase
 import { transferCount } from '../../../transfers/format.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { formatExactMoney } from '../../../documents/document-list-totals.tsx';
-import {
-  UiActionMenu, UiAlertBar, UiButton, UiDatePicker, UiDocumentHistoryModal, UiDocumentStatus, UiDrawer, UiFilterInput,
-  UiModal, UiProductPhotos, UiProductPicker, UiScanToggleButton, UiSelect, UiSizeMatrix, UiWarehousePicker,
-  type ProductChoice, type UiProductSearchPageResult, type UiSizeMatrixExtraColumn,
-  type UiSizeMatrixRow, type UiSizeMatrixRowError, type UiSizeMatrixSection,
-} from '../../ui/index.ts';
+import { UiActionMenu, UiAlertBar, UiButton, UiDatePicker, UiDocumentHistoryModal, UiDocumentStatus, UiDrawer, UiFilterInput, UiModal, UiProductPhotos, UiProductPicker, UiScanToggleButton, UiSelect, UiSizeMatrix, UiWarehousePicker, type ProductChoice, type UiProductSearchPageResult, type UiSizeMatrixExtraColumn, type UiSizeMatrixRowError, type UiSizeMatrixSection } from '../../ui/index.ts';
 import {
   buildSupplierChoice, buildWarehouseOptions, groupRetouchedImages, isSameResponsibleHall, orderedResponsibleStaff,
   pickDefaultPurchaseWarehouse, useProductArchive, usePurchaseResponsibleStaff, usePurchaseSuppliers, usePurchaseWarehouses,

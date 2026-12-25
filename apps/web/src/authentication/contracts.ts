@@ -10,7 +10,7 @@ export interface AuthClient {
   logout(signal: AbortSignal): Promise<void>;
   changeOwnPassword(input: PasswordChangeInput, signal: AbortSignal): Promise<LoginResult | void>;
 }
-export type AuthErrorKind = 'invalid-input' | 'credentials' | 'unauthenticated' | 'password-rejected'
+type AuthErrorKind = 'invalid-input' | 'credentials' | 'unauthenticated' | 'password-rejected'
   | 'default-password' | 'same-password' | 'forbidden' | 'busy' | 'network' | 'aborted' | 'timeout' | 'invalid-response' | 'client' | 'server';
 const messages: Readonly<Record<AuthErrorKind, string>> = {
   'invalid-input': '请检查登录账号和密码。', credentials: '账号或密码不正确，请重新输入。',
@@ -28,7 +28,7 @@ export class AuthClientError extends Error {
     super(messages[kind]); this.name = kind === 'aborted' ? 'AbortError' : 'AuthClientError'; this.kind = kind;
   }
 }
-export const passwordByteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
+const passwordByteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
 export function validLoginInput(input: LoginInput): boolean {
   return typeof input?.loginName === 'string' && input.loginName.length > 0 && passwordByteLength(input.loginName) <= 256
     && validPasswordInput(input.password);

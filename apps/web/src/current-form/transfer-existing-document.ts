@@ -11,7 +11,7 @@ import { checkedExistingTransferPreparation, type TransferExistingPreparation } 
 import { TransferProposalSession, type TransferProposal } from './transfer-proposal.ts';
 
 type Reader = ReturnType<typeof createCurrentFormHttpReader>;
-export interface TransferExistingDocumentSnapshot { readonly phase: 'idle' | 'loading' | 'ready' | 'unavailable'; readonly proposal: TransferProposalSession | null; readonly preparing: boolean; readonly notice: string | null; readonly disposed: boolean }
+interface TransferExistingDocumentSnapshot { readonly phase: 'idle' | 'loading' | 'ready' | 'unavailable'; readonly proposal: TransferProposalSession | null; readonly preparing: boolean; readonly notice: string | null; readonly disposed: boolean }
 export class TransferExistingDocumentSession {
   readonly owner: TransferCommandWorkspace; #original: TransferDetailDto | null;
   get original(): TransferDetailDto | null { return this.#original; }

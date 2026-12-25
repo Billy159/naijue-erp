@@ -2,7 +2,7 @@ import type {
   AllocationRoute, AnalysisItem, AnalysisProduct, AnalysisRole, GroupFilter, Hall, HallAnalysis, Option,
   ProductTag, Spec, StockCell, WarehouseActionCode,
 } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
-import { donorPolicy, routeQuantity } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
+import { routeQuantity } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
 import { hasAnyStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import type { Filters } from '../../../dispatch/api.ts';
 import { formatDispatchRouteHash, parseDispatchRouteHash, type DispatchRouteState } from '../../app/route-specs.ts';
@@ -15,12 +15,11 @@ export type DispatchFilters = Filters;
 export type DispatchSortCol = DispatchFilters['sortCol'];
 export type DispatchHallSortOrder = 'action' | 'sold' | 'stock' | 'avgPrice';
 export type DispatchDeltaMetric = 'revenue' | 'sold';
-export type DispatchDrawerScope = 'all' | 'stocked' | 'unstocked';
 export type DrawerActionKey = WarehouseActionCode | 'can_stock';
 
 export const ALL_HALLS_SENTINEL = '__ALL_HALLS__';
 export const ALL_CATS_SENTINEL = '__ALL_CATS__';
-export const TREND_MIN_BASE = 5;
+const TREND_MIN_BASE = 5;
 
 export const DEFAULT_DISPATCH_FILTERS: DispatchFilters = {
   hallId: null, seasonIds: [], period: '30d', startDate: '', endDate: '', keyword: '',
@@ -49,10 +48,6 @@ export const DRAWER_ACTION_META: readonly { readonly key: DrawerActionKey; reado
   { key: 'can_stock', label: '可直接铺货', tone: 'success' },
 ];
 
-export const ROLE_TABS: readonly { readonly key: AnalysisRole; readonly label: string }[] = [
-  { key: 'best', label: '畅销款' }, { key: 'profit', label: '利润款' },
-  { key: 'shortage', label: '缺货款' }, { key: 'overstock', label: '压货款' },
-];
 
 export const canAccessDispatchAnalysis = (subject: RoleSubject): boolean => hasAnyStaffRole(subject, 'ADMIN', 'WAREHOUSE', 'FINANCE');
 
@@ -127,7 +122,6 @@ export function sumCellsStock(cells: readonly StockCell[]): bigint | null {
   return total;
 }
 export const formatCellsStock = (cells: readonly StockCell[]): string => sumCellsStock(cells)?.toString() ?? '—';
-export const sumCellsSold = (cells: readonly StockCell[]): bigint => cells.reduce((acc, c) => acc + BigInt(c.sold), 0n);
 
 export type SpecMatcher = (spec: Spec) => boolean;
 export function filterVisibleRoutes(routes: readonly AllocationRoute[], match: SpecMatcher, filtered: boolean): readonly AllocationRoute[] {
@@ -167,13 +161,13 @@ export function pickDefaultColorId(product: AnalysisProduct): string {
   return (hit ?? ordered[0]!).id;
 }
 
-export interface ComputedHallRow {
+interface ComputedHallRow {
   readonly kind: 'stocked'; readonly hall: HallAnalysis; readonly cells: readonly StockCell[]; readonly stock: bigint | null;
   readonly sold: number; readonly avgPrice: number | null; readonly broken: boolean; readonly actions: readonly DrawerActionKey[];
   readonly incomingRoutes: readonly AllocationRoute[]; readonly outgoingRoutes: readonly AllocationRoute[];
 }
-export interface ComputedUnstockedRow { readonly kind: 'unstocked'; readonly hall: AnalysisProduct['unstockedHalls'][number]; readonly actions: readonly DrawerActionKey[] }
-export type UnifiedHallRow = ComputedHallRow | ComputedUnstockedRow;
+interface ComputedUnstockedRow { readonly kind: 'unstocked'; readonly hall: AnalysisProduct['unstockedHalls'][number]; readonly actions: readonly DrawerActionKey[] }
+type UnifiedHallRow = ComputedHallRow | ComputedUnstockedRow;
 
 function rowActionPriority(row: UnifiedHallRow): number {
   if (row.kind === 'unstocked') return row.hall.isCrowded ? 0 : 1;

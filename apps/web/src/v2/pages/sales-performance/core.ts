@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { beijingTodayIso, formatExactMoney, resolvePerformancePeriod, type PerformancePeriodMode, type PerformancePeriodResolved, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SalesPerformanceSummary, type WecomHighReturnAlert, type WecomPerformanceSettingsView, type WecomPosterData, type WecomPosterStoreRow, type WecomPosterZeroHall, type WecomZeroStreakAlert } from '../../../../../../packages/application/src/sales-performance-ports.ts';
+import { beijingTodayIso, formatExactMoney, resolvePerformancePeriod, type PerformancePeriodMode, type PerformancePeriodResolved, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SalesPerformanceSummary, type WecomHighReturnAlert, type WecomPerformanceSettingsView, type WecomPosterStoreRow, type WecomPosterZeroHall, type WecomZeroStreakAlert } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { hasStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import { canAccessRoute } from '../../app/route-registry-core.ts';
 import {
@@ -19,7 +19,7 @@ export {
   type SalesPerformanceRouteState,
 };
 export type SalesPerformanceSortKey = 'netSalesAmount' | 'salesAmount' | 'salesQty' | 'returnAmount' | 'returnQty' | 'netQty';
-export type SalesPerformanceSortDirection = 'descending' | 'ascending';
+type SalesPerformanceSortDirection = 'descending' | 'ascending';
 export interface SalesPerformanceSortState { readonly key: SalesPerformanceSortKey; readonly direction: SalesPerformanceSortDirection; }
 export interface CachedHallChoiceInfo { readonly label: string; readonly display: string; readonly closed: boolean; }
 export const DEFAULT_SORT_STATE: SalesPerformanceSortState = Object.freeze({ key: 'netSalesAmount', direction: 'descending' });
@@ -68,15 +68,15 @@ export function buildHallChoicesWithCache(rows: readonly SalesPerformanceHallRow
   }
   return out;
 }
-export const isZeroHallRow = (row: Pick<SalesPerformanceHallRow, 'salesQty' | 'returnQty' | 'salesAmount' | 'returnAmount'>): boolean => BigInt(row.salesQty) === 0n && BigInt(row.returnQty) === 0n && parseMinorCents(row.salesAmount) === 0n && parseMinorCents(row.returnAmount) === 0n;
+const isZeroHallRow = (row: Pick<SalesPerformanceHallRow, 'salesQty' | 'returnQty' | 'salesAmount' | 'returnAmount'>): boolean => BigInt(row.salesQty) === 0n && BigInt(row.returnQty) === 0n && parseMinorCents(row.salesAmount) === 0n && parseMinorCents(row.returnAmount) === 0n;
 export function summarizePerformanceRows(rows: readonly SalesPerformanceHallRow[]): SalesPerformanceSummary {
   let sC = 0n, sQ = 0n, rQ = 0n, rC = 0n, nC = 0n, nQ = 0n, z = 0;
   for (const r of rows) { const s = parseMinorCents(r.salesAmount), ret = parseMinorCents(r.returnAmount), net = parseMinorCents(r.netSalesAmount), sq = BigInt(r.salesQty), rq = BigInt(r.returnQty), nq = BigInt(r.netQty); sC += s; sQ += sq; rQ += rq; rC += ret; nC += net; nQ += nq; if (sq === 0n && rq === 0n && s === 0n && ret === 0n) z++; }
   return { salesAmount: formatMinorCents(sC), salesQty: sQ.toString(), returnQty: rQ.toString(), returnAmount: formatMinorCents(rC), netSalesAmount: formatMinorCents(nC), netQty: nQ.toString(), hallCount: rows.length, zeroHallCount: z };
 }
-export const filterRowsBySelectedHalls = (rows: readonly SalesPerformanceHallRow[], keys: readonly string[]): readonly SalesPerformanceHallRow[] => { if (keys.length === 0) return rows; const set = new Set(keys); return rows.length > 0 && rows.every(r => set.has(r.hallKey)) ? rows : rows.filter(r => set.has(r.hallKey)); };
+const filterRowsBySelectedHalls = (rows: readonly SalesPerformanceHallRow[], keys: readonly string[]): readonly SalesPerformanceHallRow[] => { if (keys.length === 0) return rows; const set = new Set(keys); return rows.length > 0 && rows.every(r => set.has(r.hallKey)) ? rows : rows.filter(r => set.has(r.hallKey)); };
 const readSortMetric = (r: SalesPerformanceHallRow, k: SalesPerformanceSortKey): bigint => k === 'netSalesAmount' ? parseMinorCents(r.netSalesAmount) : k === 'salesAmount' ? parseMinorCents(r.salesAmount) : k === 'returnAmount' ? parseMinorCents(r.returnAmount) : k === 'salesQty' ? BigInt(r.salesQty) : k === 'returnQty' ? BigInt(r.returnQty) : BigInt(r.netQty);
-export function sortPerformanceRows(rows: readonly SalesPerformanceHallRow[], sort: SalesPerformanceSortState = DEFAULT_SORT_STATE): readonly SalesPerformanceHallRow[] {
+function sortPerformanceRows(rows: readonly SalesPerformanceHallRow[], sort: SalesPerformanceSortState = DEFAULT_SORT_STATE): readonly SalesPerformanceHallRow[] {
   const dir = sort.direction === 'descending' ? -1 : 1;
   return [...rows].sort((a, b) => {
     const aZ = isZeroHallRow(a), bZ = isZeroHallRow(b); if (aZ !== bZ) return aZ ? 1 : -1; if (aZ && bZ) return a.hallName.localeCompare(b.hallName, 'zh-CN');
@@ -85,7 +85,7 @@ export function sortPerformanceRows(rows: readonly SalesPerformanceHallRow[], so
     const salesTie = parseMinorCents(b.salesAmount) - parseMinorCents(a.salesAmount); return salesTie !== 0n ? (salesTie > 0n ? 1 : -1) : a.hallName.localeCompare(b.hallName, 'zh-CN');
   });
 }
-export interface MainTableProjection { readonly exportRows: readonly SalesPerformanceHallRow[]; readonly activeRows: readonly SalesPerformanceHallRow[]; readonly zeroRows: readonly SalesPerformanceHallRow[]; readonly visibleZeroRows: readonly SalesPerformanceHallRow[]; readonly hiddenZeroCount: number; readonly summary: SalesPerformanceSummary; readonly isHallSubset: boolean; readonly canHideZero: boolean; }
+interface MainTableProjection { readonly exportRows: readonly SalesPerformanceHallRow[]; readonly activeRows: readonly SalesPerformanceHallRow[]; readonly zeroRows: readonly SalesPerformanceHallRow[]; readonly visibleZeroRows: readonly SalesPerformanceHallRow[]; readonly hiddenZeroCount: number; readonly summary: SalesPerformanceSummary; readonly isHallSubset: boolean; readonly canHideZero: boolean; }
 export function buildMainTableProjection(allRows: readonly SalesPerformanceHallRow[], selectedHallKeys: readonly string[], hideZeroHalls: boolean, sort: SalesPerformanceSortState = DEFAULT_SORT_STATE): MainTableProjection {
   const scoped = filterRowsBySelectedHalls(allRows, selectedHallKeys), isHallSubset = selectedHallKeys.length > 0 && scoped.length < allRows.length, exportRows = sortPerformanceRows(scoped, sort), activeRows: SalesPerformanceHallRow[] = [], zeroRows: SalesPerformanceHallRow[] = [];
   for (const row of exportRows) { if (isZeroHallRow(row)) zeroRows.push(row); else activeRows.push(row); }
@@ -95,8 +95,8 @@ export function buildMainTableProjection(allRows: readonly SalesPerformanceHallR
 export const filterDetailStyles = (byStyle: readonly SalesPerformanceStyleItem[], search: string): readonly SalesPerformanceStyleItem[] => { const q = search.trim().toLowerCase(); return q ? byStyle.filter(it => it.productCode.toLowerCase().includes(q) || it.productName.toLowerCase().includes(q) || it.colorName.toLowerCase().includes(q) || it.sizeName.toLowerCase().includes(q)) : byStyle; };
 export const filterDetailLines = (lines: readonly SalesPerformanceLineItem[], kind: 'all' | 'SALE' | 'RETURN', search: string): readonly SalesPerformanceLineItem[] => { const q = search.trim().toLowerCase(); return lines.filter(it => (kind === 'all' || it.kind === kind) && (!q || it.productCode.toLowerCase().includes(q) || it.productName.toLowerCase().includes(q) || it.colorName.toLowerCase().includes(q) || it.sizeName.toLowerCase().includes(q) || it.documentNumber.toLowerCase().includes(q))); };
 export const buildV2SalesViewHash = (salesId: string | null | undefined): string | null => { const id = (salesId ?? '').trim(); return id ? `#sales/view/${encodeURIComponent(id)}` : null; };
-export const formatWecomLogTime = (iso: string): string => { const d = dayjs(iso); return d.isValid() ? d.format('MM-DD HH:mm') : iso.slice(0, 16); };
-export interface WecomStatusSummary { readonly tone: 'success' | 'neutral' | 'danger'; readonly scheduleText: string; readonly lastLogText: string | null; readonly lastFailedReason: string | null; }
+const formatWecomLogTime = (iso: string): string => { const d = dayjs(iso); return d.isValid() ? d.format('MM-DD HH:mm') : iso.slice(0, 16); };
+interface WecomStatusSummary { readonly tone: 'success' | 'neutral' | 'danger'; readonly scheduleText: string; readonly lastLogText: string | null; readonly lastFailedReason: string | null; }
 export function describeWecomStatus(settings: WecomPerformanceSettingsView | null): WecomStatusSummary {
   if (!settings) return { tone: 'neutral', scheduleText: '读取中…', lastLogText: null, lastFailedReason: null };
   let scheduleText = '未配置群机器人', scheduled = false;
@@ -115,8 +115,8 @@ export function describeWecomStatus(settings: WecomPerformanceSettingsView | nul
   return { tone: lastFailedReason ? 'danger' : scheduled ? 'success' : 'neutral', scheduleText, lastLogText, lastFailedReason };
 }
 export type SalesPerformanceViewMode = 'board' | 'table';
-export interface PosterStoreItem extends WecomPosterStoreRow { readonly closed?: boolean; }
-export interface PosterHqItem { readonly hallKey: string; readonly hallName: string; readonly salesAmount: string; readonly returnAmount: string; readonly netSalesAmount: string; readonly netQty: string; }
+interface PosterStoreItem extends WecomPosterStoreRow { readonly closed?: boolean; }
+interface PosterHqItem { readonly hallKey: string; readonly hallName: string; readonly salesAmount: string; readonly returnAmount: string; readonly netSalesAmount: string; readonly netQty: string; }
 export interface ProjectedPosterView { readonly mode: PerformancePeriodMode; readonly dateBadge: string; readonly isHallSubset: boolean; readonly netSalesAmount: string; readonly salesAmount: string; readonly salesQty: string; readonly returnAmount: string; readonly returnQty: string; readonly returnRatePct: string | null; readonly periodDeltaLabel: string; readonly periodDeltaPct: string | null; readonly breakdownText: string; readonly retailActiveCount: number; readonly retailTotalCount: number; readonly mtdCompact: string | null; readonly mtdMomPct: string | null; readonly mtdYoyPct: string | null; readonly highReturnAlerts: readonly WecomHighReturnAlert[]; readonly zeroStreakAlerts: readonly WecomZeroStreakAlert[]; readonly stores: readonly PosterStoreItem[]; readonly zeroHalls: readonly WecomPosterZeroHall[]; readonly hqHalls: readonly PosterHqItem[]; readonly hiddenZeroCount: number; readonly canHideZero: boolean; }
 export interface HallDrawerMonthlyMetrics { readonly mtdRank: number | null; readonly mtdRankDelta: number | null; readonly mtdIsNew: boolean; readonly momPct: string | null; readonly yoyPct: string | null; readonly zeroDays: number | null; readonly isHq?: boolean; }
 const formatDateBadgeFallback = (p: PerformancePeriodResolved): string => { if (p.mode !== 'DAY') return p.displayLabel; const [y, m, d] = p.dateFrom.split('-').map(Number) as [number, number, number]; return `${m}月${d}日 ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}`; };

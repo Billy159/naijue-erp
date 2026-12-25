@@ -1,5 +1,4 @@
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
-import type { DocumentResponsibleStaffCapability } from '../../../application/contracts.ts';
 import { createTransferExistingPreparationHttpClient } from '../../../current-form/existing-document-preparation.ts';
 import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import { createTransferPreparationHttpClient, TransferNewDocumentSession } from '../../../current-form/transfer-create.ts';
@@ -12,7 +11,7 @@ import type { TransferListQuery } from '../../../transfers/contracts.ts';
 import { createTransferHttpReader, createTransferWarehouseHttpReader } from '../../../transfers/http-reader.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { createOrdinaryListReader, type NormalTransferPage, type NormalTransferRow, type OrdinaryTransferPage } from '../../../documents/normal-list-reader.ts';
-import { createResponsibleCapability } from '../../../documents/responsible-capability.ts';
+import { createResponsibleCapability, type DocumentResponsibleStaffCapability } from '../../../documents/responsible-capability.ts';
 import type { V2Session } from '../../app/runtime.ts';
 
 export type { NormalTransferRow };

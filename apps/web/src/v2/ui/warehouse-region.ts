@@ -49,7 +49,7 @@ export function findMainWarehouseId(warehouses: readonly { id: string; name: str
     ?? '';
 }
 
-export interface StaffOrderOption {
+interface StaffOrderOption {
   readonly id: string;
   readonly name: string;
   readonly hallId: string | null;

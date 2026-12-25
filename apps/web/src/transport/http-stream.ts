@@ -72,7 +72,7 @@ export function isJsonContentType(response: Response): boolean {
   return response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/json';
 }
 
-export interface DeadlineContext {
+interface DeadlineContext {
   readonly signal: AbortSignal;
   readonly isTimedOut: () => boolean;
   readonly interrupted: () => Error;
@@ -118,7 +118,7 @@ export function createDeadlineContext(
   };
 }
 
-export interface BoundedJsonReadOptions {
+interface BoundedJsonReadOptions {
   readonly signal: AbortSignal;
   readonly limit: number;
   readonly maxChunks?: number;

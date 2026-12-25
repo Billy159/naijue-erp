@@ -11,18 +11,18 @@ export interface PartyEditor {
   readonly readError: PartyClientError | null;
   readonly closePrompt: boolean; readonly current: PartyRecord | null;
 }
-export interface PartyWriteState {
+interface PartyWriteState {
   readonly phase: 'idle' | 'submitting' | 'uncertain' | 'checking' | 'replaying' | 'rejected' | 'committed';
   readonly command: PartyCommand | null; readonly result: PartyResult | null; readonly error: PartyClientError | null;
   readonly receipt: 'unchecked' | 'absent' | 'failed' | 'found';
 }
-export interface PartyFilterDraft { readonly search: string; readonly enabled: PartySearch['enabled'] }
-export interface PartySnapshot { readonly filterDraft: PartyFilterDraft; readonly editor: PartyEditor | null; readonly write: PartyWriteState; readonly listStale: boolean; readonly disposed: boolean; readonly notice: string | null }
+interface PartyFilterDraft { readonly search: string; readonly enabled: PartySearch['enabled'] }
+interface PartySnapshot { readonly filterDraft: PartyFilterDraft; readonly editor: PartyEditor | null; readonly write: PartyWriteState; readonly listStale: boolean; readonly disposed: boolean; readonly notice: string | null }
 let controllerInstance = 0;
 const defaultFilterDraft = (): PartyFilterDraft => Object.freeze({ search: '', enabled: 'ENABLED' });
 const initialListQuery = (): PartySearch => ({ ...defaultFilterDraft(), page: 1, pageSize: 20 });
 const idleWrite = (): PartyWriteState => Object.freeze({ phase: 'idle', command: null, result: null, error: null, receipt: 'unchecked' });
-export interface PartyWorkspaceOptions {
+interface PartyWorkspaceOptions {
   readonly scope: ReadScope; readonly client: PartyClient;
   readonly newRequestKey: () => string;
   readonly onAccessFailure: (error: PartyClientError) => void;

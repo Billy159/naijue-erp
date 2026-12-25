@@ -4,7 +4,7 @@ import { computeProductTagCount } from './product-tag-layout.ts';
 import { popupAlign } from './tokens.ts';
 
 export type ProductPhotoRole = 'MAIN' | 'WHITE_BACKGROUND' | 'HANG_TAG' | 'DETAIL';
-export interface ProductPhotoItem {
+interface ProductPhotoItem {
   url: string;
   label?: string;
   filename?: string;
@@ -28,7 +28,7 @@ export interface UiProductBatchResolveResult {
   readonly matchedIds: readonly string[];
   readonly unmatchedCodes?: readonly string[];
 }
-export interface UiProductPickerProps {
+interface UiProductPickerProps {
   id?: string; products: readonly ProductChoice[]; value: string[];
   onChange: (ids: string[]) => void;
   historyKey: string;
@@ -51,7 +51,7 @@ const PHOTO_ROLE_LABELS: Record<ProductPhotoRole, string> = {
   DETAIL: '详情图',
 };
 
-export interface UiProductPhotosProps {
+interface UiProductPhotosProps {
   photos?: string[];
   groups?: ProductPhotoGroup[];
   styleCode?: string;
@@ -186,10 +186,6 @@ function ProductInfo({item,read,cache}:{item:ProductChoice;read:UiProductPickerP
     {groupPhotoCount > 0 ? <UiProductPhotos groups={d.photoGroups!} styleCode={d.styleCode} zoomPosition="right"/> : !!d.photos?.length && <UiProductPhotos photos={d.photos} zoomPosition="right"/>}
     <dl className={photoCount ? "with-photos" : undefined}>{Object.entries(fields).map(([key,val])=><div key={key}><dt>{key}</dt><dd>{val || '未提供'}</dd></div>)}</dl>
   </aside>;
-}
-export interface UiProductInfoProps { item:ProductChoice; read?:UiProductPickerProps['readDetail'] }
-export function UiProductInfo({item,read}:UiProductInfoProps){
-  return <div className="nj-products" style={{width:'fit-content'}}><ProductInfo key={item.id} item={item} read={read}/></div>;
 }
 function memory(key:string):string[] {
   try {

@@ -200,7 +200,7 @@ export function filterColorsSignature(filter: InventoryFilter): string {
   });
 }
 
-export interface CategoryTreeLeaf {
+interface CategoryTreeLeaf {
   readonly id: string;
   readonly label: string;
 }

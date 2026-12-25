@@ -14,7 +14,7 @@ import { parseNativeTransferSaveProposal, type NativeTransferSaveProposal } from
 
 export type TransferProposalReader = Pick<ReturnType<typeof createCurrentFormHttpReader>, 'readTransferWarehouses' | 'readProducts' | 'readProductSkus'>
   & Partial<Pick<ReturnType<typeof createCurrentFormHttpReader>, 'readBarcode' | 'readSizeGroups' | 'readFits'>>;
-export type TransferProposalPicker = 'FROM' | 'TO' | 'PRODUCT' | 'SKU';
+type TransferProposalPicker = 'FROM' | 'TO' | 'PRODUCT' | 'SKU';
 type Candidate = CurrentTransferWarehouse | CurrentFormProduct | CurrentFormSku;
 interface TransferProposalLineFields { readonly quantity: string; readonly product?: CurrentFormProduct; readonly existingLineId?: string }
 export type TransferProposalLine = TransferProposalLineFields & (
@@ -27,9 +27,9 @@ export function transferProposalLineIdentity(line: TransferProposalLine): { read
   return { productId: product.id, productCode: product.code, productName: product.name, colorId: spec.color.id, colorName: spec.color.name, fitId: spec.fit.id, fitName: spec.fit.name, sizeId: spec.size.id, sizeName: spec.size.name, sizeGroupId: spec.sizeGroup.id };
 }
 const lineCoordinate = (line: TransferProposalLine) => { const item = transferProposalLineIdentity(line); return JSON.stringify([item.productId, item.colorId, item.fitId, item.sizeId]); };
-export type TransferWarehouseSelection = Pick<CurrentTransferWarehouse, 'id' | 'name'>;
+type TransferWarehouseSelection = Pick<CurrentTransferWarehouse, 'id' | 'name'>;
 export function transferProposalRowKey(sku: { readonly productId: string; readonly colorId: string; readonly fitId: string; readonly sizeGroupId: string }): string { return JSON.stringify([sku.productId, sku.colorId, sku.fitId, sku.sizeGroupId]); }
-export interface TransferPendingEntry {
+interface TransferPendingEntry {
   readonly query: string; readonly product: CurrentFormProduct | null;
   readonly color: { readonly id: string; readonly name: string } | null; readonly fit: { readonly id: string; readonly name: string } | null;
   readonly defaultFit?: NonNullable<TransferPendingEntry['fit']> | null;

@@ -51,7 +51,7 @@ const fmtBits = (m: number) => { let r = m << 10; for (let i = 14; i >= 10; i--)
 const verBits = (v: number) => { let r = v << 12; for (let i = 17; i >= 12; i--) if ((r >>> i) & 1) r ^= 0x1f25 << (i - 12); return (v << 12) | r; };
 const maskOn = (m: number, r: number, c: number) => [((r + c) % 2) === 0, r % 2 === 0, c % 3 === 0, (r + c) % 3 === 0, ((r >> 1) + Math.floor(c / 3)) % 2 === 0, ((r * c) % 2) + ((r * c) % 3) === 0, (((r * c) % 2) + ((r * c) % 3)) % 2 === 0, (((r + c) % 2) + ((r * c) % 3)) % 2 === 0][m]!;
 
-export interface QrMatrix { readonly version: number; readonly size: number; readonly modules: Uint8Array }
+interface QrMatrix { readonly version: number; readonly size: number; readonly modules: Uint8Array }
 export function encodeQrMatrix(text: string): QrMatrix {
   const bytes = new TextEncoder().encode(text);
   const spec = SPECS.find(s => Math.ceil(((s.v <= 9 ? 12 : 20) + bytes.length * 8) / 8) <= s.blks.reduce((a, [c, d]) => a + c * d, 0));

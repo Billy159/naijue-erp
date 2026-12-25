@@ -12,7 +12,7 @@ import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferW
 import { formatPlainTableAmount } from '../../ui/size-matrix-math.ts';
 
 export const SETTINGS_ROLES: readonly StaffRoleOption[] = Object.freeze([{ value: 'ADMIN', label: '管理员', requiresHall: false }, { value: 'FINANCE', label: '财务人员', requiresHall: false }, { value: 'WAREHOUSE', label: '仓库人员', requiresHall: false }, { value: 'SALESPERSON', label: '营业员', requiresHall: true }]);
-export type SettingsWriteDomain = 'stores' | 'parties' | 'staff' | 'payments' | 'finance-categories';
+type SettingsWriteDomain = 'stores' | 'parties' | 'staff' | 'payments' | 'finance-categories';
 export const SETTINGS_PAGE_SIZES = [20, 50, 100] as const;
 export const toSettingsPageSize = (size: number): 20 | 50 | 100 => (size === 50 || size === 100 ? size : 20);
 export const makeRequestKey = (): string => typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;

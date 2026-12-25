@@ -1,15 +1,35 @@
-import type {DocumentResponsibleStaffCapability,DocumentResponsibleStaffPage} from '../application/contracts.ts';
+import type { QueryRead } from '../loading/latest-query.ts';
 import type {AuthenticationController} from '../authentication/model.ts';
 import type {HttpQueryOptions} from '../transport/http-query.ts';
-export interface ResponsibleCapabilitySession {
- readonly http: HttpQueryOptions;
- readonly auth: Pick<AuthenticationController, 'getSnapshot'>;
-}
 import type {ReadScope} from '../loading/read-scope.ts';
 import {createStaffSettingsHttpReader} from '../staff-settings/http-client.ts';
 import {createCurrentFormHttpReader} from '../current-form/http-reader.ts';
 import {HttpQueryError} from '../transport/http-query.ts';
 import {effectiveOperationalRole} from '../../../../packages/domain/src/roles.ts';
+
+export interface DocumentResponsibleStaffQuery {
+  readonly search: string;
+  readonly page: number;
+  readonly pageSize: 20;
+}
+
+export interface DocumentResponsibleStaffPage {
+  readonly page: number;
+  readonly pageSize: 20;
+  readonly total: number;
+  readonly items: readonly { readonly id: string; readonly name: string }[];
+}
+
+export interface DocumentResponsibleStaffCapability {
+  readonly allowedRoles?: readonly ('ADMIN' | 'WAREHOUSE' | 'SALESPERSON')[];
+  readonly readCandidates: (read: QueryRead<DocumentResponsibleStaffQuery>) => Promise<DocumentResponsibleStaffPage>;
+}
+
+interface ResponsibleCapabilitySession {
+ readonly http: HttpQueryOptions;
+ readonly auth: Pick<AuthenticationController, 'getSnapshot'>;
+}
+
 export function createResponsibleCapability(session:ResponsibleCapabilitySession,parent:ReadScope):DocumentResponsibleStaffCapability{
  const staff=createStaffSettingsHttpReader(session.http),current=createCurrentFormHttpReader(session.http);
  return Object.freeze({allowedRoles:Object.freeze(['ADMIN','WAREHOUSE','SALESPERSON'] as const),async readCandidates(read:Parameters<DocumentResponsibleStaffCapability['readCandidates']>[0]){

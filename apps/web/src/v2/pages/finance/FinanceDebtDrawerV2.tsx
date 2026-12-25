@@ -9,7 +9,7 @@ export interface DebtEditingTarget {
   readonly origDate: string; readonly origAmount: string; readonly origNote: string; readonly origIncludeInProfit: boolean;
 }
 
-export interface FinanceDebtDrawerV2Props {
+interface FinanceDebtDrawerV2Props {
   readonly visible: boolean; readonly editing: DebtEditingTarget | null; readonly viewOnly: boolean; readonly dirty: boolean;
   readonly copiedFrom: string | null; readonly copyWarning: string | null; readonly copySeq: number;
   readonly partyKey: string; readonly date: string; readonly side: 'RECEIVABLE' | 'PAYABLE' | null;

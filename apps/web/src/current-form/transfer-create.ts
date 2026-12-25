@@ -7,8 +7,8 @@ import { TransferCommandWorkspace } from '../transfers/commands/controller.ts';
 import type { TransferDraftDto } from '../transfers/commands/contracts.ts';
 import { validateTransferDraft, frozenSnapshot } from '../transfers/commands/validation.ts';
 import { TransferProposalSession, type TransferProposal } from './transfer-proposal.ts';
-export interface TransferCreatePreparation { prepareCreate(proposal: NativeTransferCreateProposal, signal: AbortSignal): Promise<TransferDraftDto> }
-export function transferPreparationIntent(proposal: TransferProposal): NativeTransferCreateProposal {
+interface TransferCreatePreparation { prepareCreate(proposal: NativeTransferCreateProposal, signal: AbortSignal): Promise<TransferDraftDto> }
+function transferPreparationIntent(proposal: TransferProposal): NativeTransferCreateProposal {
   if (!proposal.from || !proposal.to) throw new TypeError('Select both warehouses.');
   return frozenSnapshot({ ...(proposal.responsible ? { responsibleStaffId: proposal.responsible.id } : proposal.responsible === null ? { responsibleStaffId: null } : {}), businessDate: proposal.businessDate, note: proposal.note === '' ? null : proposal.note,
     fromWarehouseId: proposal.from.id, toWarehouseId: proposal.to.id,
@@ -65,7 +65,7 @@ export function createTransferPreparationHttpClient(options: HttpQueryOptions): 
 }
 export { createTransferExistingPreparationHttpClient } from './existing-document-preparation.ts';
 export type { TransferExistingPreparation } from './existing-document-preparation.ts';
-export interface TransferCreateSnapshot { readonly preparing: boolean; readonly notice: string | null; readonly disposed: boolean; readonly nativeHandoff: boolean }
+interface TransferCreateSnapshot { readonly preparing: boolean; readonly notice: string | null; readonly disposed: boolean; readonly nativeHandoff: boolean }
 export class TransferNewDocumentSession {
   readonly proposal: TransferProposalSession; readonly workspace: TransferCommandWorkspace;
   readonly #scope: ReadScope; readonly #preparation: TransferCreatePreparation; readonly #onAccessFailure: ((error: HttpQueryError) => void) | undefined;

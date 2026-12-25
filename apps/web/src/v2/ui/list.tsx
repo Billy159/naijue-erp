@@ -5,13 +5,13 @@ import { popupAlign } from './tokens.ts';
 
 const cx = (...classes: (string | false | undefined)[]) => classes.filter(Boolean).join(' ');
 
-export type UiListPageProps = React.HTMLAttributes<HTMLElement>;
+type UiListPageProps = React.HTMLAttributes<HTMLElement>;
 
 export function UiListPage({ className, ...props }: UiListPageProps) {
   return <main {...props} className={cx('nj-theme', 'nj-list-page', className)} />;
 }
 
-export interface UiPageHeaderProps {
+interface UiPageHeaderProps {
   title: React.ReactNode;
   actions?: React.ReactNode;
   className?: string;
@@ -27,13 +27,13 @@ export function UiPageHeader({ title, actions, className, actionsClassName }: Ui
   );
 }
 
-export type UiFilterRegionProps = React.HTMLAttributes<HTMLElement>;
+type UiFilterRegionProps = React.HTMLAttributes<HTMLElement>;
 
 export function UiFilterRegion({ className, ...props }: UiFilterRegionProps) {
   return <section {...props} className={cx('nj-theme', 'nj-filter-region', className)} />;
 }
 
-export interface UiBatchBarProps {
+interface UiBatchBarProps {
   label: React.ReactNode;
   children?: React.ReactNode;
   actions?: React.ReactNode;
@@ -54,7 +54,7 @@ export function UiBatchBar({ label, children, actions, tone = 'primary', classNa
   );
 }
 
-export type UiCellLinkProps = Omit<UiButtonProps, 'type'> & {
+type UiCellLinkProps = Omit<UiButtonProps, 'type'> & {
   variant?: 'number' | 'action';
 };
 
@@ -76,13 +76,13 @@ export function UiStatusTag({ tone, label, className }: UiStatusTagProps) {
   );
 }
 
-export interface UiCategoryItem {
+interface UiCategoryItem {
   key?: React.Key;
   label: string;
   count: number;
 }
 
-export interface UiCategorySummaryProps {
+interface UiCategorySummaryProps {
   items: readonly UiCategoryItem[];
   visibleLimit?: number;
   collapsedVisible?: number;
@@ -129,7 +129,7 @@ export function UiCategorySummary({
   );
 }
 
-export interface UiSortHeadingProps {
+interface UiSortHeadingProps {
   label: string;
   direction?: 'ascending' | 'descending';
   onClick: () => void;
@@ -168,7 +168,7 @@ export interface UiDataColumn<Row> {
   cellTitle?: (row: Row) => string | undefined;
 }
 
-export interface UiDataTableProps<Row> {
+interface UiDataTableProps<Row> {
   rows: readonly Row[];
   columns: readonly UiDataColumn<Row>[];
   rowKey: (row: Row) => React.Key;
@@ -246,7 +246,7 @@ export function UiDataTable<Row>({
   );
 }
 
-export interface UiEmptyProps {
+interface UiEmptyProps {
   message: React.ReactNode;
   actions?: React.ReactNode;
   className?: string;
@@ -266,7 +266,7 @@ export function UiEmpty({ message, actions, className }: UiEmptyProps) {
   );
 }
 
-export interface UiPaginationProps {
+interface UiPaginationProps {
   total: number;
   totalPages?: number;
   current: number;

@@ -4,9 +4,9 @@ import type { QueryRead } from '../loading/latest-query.ts';
 
 type ExactWire<T> = { readonly [K in keyof T]: T[K] extends bigint ? string : T[K] extends bigint | null ? string | null : T[K] };
 export type SalesSummaryDto = ExactWire<SalesSummary>;
-export type SalesHeaderDto = ExactWire<SalesHeaderRow>;
+type SalesHeaderDto = ExactWire<SalesHeaderRow>;
 export type SalesLineDto = ExactWire<SalesLineRow>;
-export type SalesSettlementDto = Omit<ExactWire<SalesSettlementRow>, 'paymentMethodId'> & { readonly paymentMethodId: string | null };
+type SalesSettlementDto = Omit<ExactWire<SalesSettlementRow>, 'paymentMethodId'> & { readonly paymentMethodId: string | null };
 export interface SalesListDto { readonly page: number; readonly pageSize: SalesQueryPageSize; readonly exactTotal: string; readonly items: readonly SalesSummaryDto[] }
 type SummaryWire<T> = T extends bigint ? string : T extends readonly (infer U)[] ? readonly SummaryWire<U>[] : T extends object ? {readonly [K in keyof T]:SummaryWire<T[K]>} : T;
 export interface SalesDetailDto extends Pick<SalesDetail, 'stockBasis' | 'referenceNames' | 'settlementNames' | 'historicalHallEvidence' | 'historicalHallDiffersFromCurrent' | 'customerPricing' | 'lineMinimumPrices' | 'printCatalog'> {

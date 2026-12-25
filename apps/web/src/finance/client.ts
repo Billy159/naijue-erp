@@ -1,3 +1,5 @@
+import { currentBusinessDate } from '../current-form/business-date.ts';
+import { createJsonClient } from '../transport/json-client.ts';
 import type { HttpQueryOptions } from '../transport/http-query.ts';
 import type {
   FinanceCategoryCommand,
@@ -151,8 +153,7 @@ export function formatSignedYuan(value: string, opts?: { readonly zeroText?: str
 }
 
 export function todayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return currentBusinessDate();
 }
 
 export async function downloadFinanceWorkbook(
@@ -177,58 +178,12 @@ export async function downloadFinanceWorkbook(
 }
 
 export function createFinanceHttpClient(http: HttpQueryOptions) {
-  const base = http.origin.replace(/\/$/, '') + http.basePath.replace(/\/$/, '');
-
-  async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-    let response: Response;
-    try {
-      response = await http.fetch(`${base}${path}`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify(body ?? {}),
-        ...(signal ? { signal } : {}),
-      });
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError' || signal?.aborted) {
-        throw new FinanceHttpError('aborted', 'ABORTED', '请求已取消');
-      }
-      throw new FinanceHttpError('network', 'NETWORK_ERROR', '网络连接中断，请检查网络后重试');
-    }
-
-    let payload: unknown = null;
-    let jsonParseFailed = false;
-    try {
-      payload = await response.json();
-    } catch {
-      payload = null;
-      jsonParseFailed = true;
-    }
-
-    if (!response.ok) {
-      const errObj = (payload as { error?: { code?: string; message?: string } } | null)?.error;
-      const code = typeof errObj?.code === 'string' ? errObj.code : `HTTP_${response.status}`;
-      const message = typeof errObj?.message === 'string' && errObj.message.trim()
-        ? errObj.message
-        : response.status === 401 ? '登录已失效，请重新登录'
-        : response.status === 403 ? '当前账号无权访问此财务功能'
-        : response.status === 409 ? '数据状态已发生变化，请刷新后再试'
-        : '操作失败，请稍后重试';
-      const kind = response.status === 401 ? 'unauthenticated'
-        : response.status === 403 ? 'forbidden'
-        : response.status === 404 ? 'not-found'
-        : response.status === 409 ? 'conflict'
-        : response.status === 400 || response.status === 422 ? 'invalid'
-        : 'server';
-      throw new FinanceHttpError(kind, code, message, response.status);
-    }
-
-    if (jsonParseFailed || payload === null) {
-      throw new FinanceHttpError('network', 'MALFORMED_RESPONSE', '服务端响应中断或不完整，请重试确认操作结果', response.status);
-    }
-    return payload as T;
-  }
-
+  const { post } = createJsonClient(http, {
+    ErrorType: FinanceHttpError,
+    kinds: { 404: 'not-found', 409: 'conflict' },
+    messages: { 403: '当前账号无权访问此财务功能', 409: '数据状态已发生变化，请刷新后再试' },
+    malformedMessage: '服务端响应中断或不完整，请重试确认操作结果',
+  });
   return Object.freeze({
     readReferences: (signal?: AbortSignal) => post<FinanceReferencesResult>('/finance/references/query', {}, signal),
     listDocuments: (query: Partial<FinanceDocumentListQuery>, signal?: AbortSignal) =>
@@ -255,5 +210,3 @@ export function createFinanceHttpClient(http: HttpQueryOptions) {
       post<ProfitReport>('/finance/reports/profit/query', query, signal),
   });
 }
-
-export type FinanceHttpClient = ReturnType<typeof createFinanceHttpClient>;

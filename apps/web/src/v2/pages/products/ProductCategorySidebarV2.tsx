@@ -19,7 +19,7 @@ import { UiAlertBar, UiButton, UiFilterInput, UiModal } from '../../ui/index.ts'
 import { buildCatalogueCapability } from './CataloguePanelsV2.tsx';
 import { computeCategorySubtreeCounts } from './routes-core.ts';
 
-export type CategoryModalState =
+type CategoryModalState =
   | { kind: 'create'; parentId: string | null }
   | { kind: 'rename'; item: CatalogueSettingsCategory }
   | { kind: 'delete'; item: CatalogueSettingsCategory }

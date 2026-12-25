@@ -36,7 +36,7 @@ function formatShanghaiDay(time: number): string {
   }).format(time);
 }
 
-export interface InventoryLedgerDrawerV2Props {
+interface InventoryLedgerDrawerV2Props {
   readonly target: InventoryCellTarget;
   readonly quantity: string | null;
   readonly scope: ReadScope;

@@ -5,7 +5,7 @@ import type { PerformancePeriodMode } from '../../../../../../packages/applicati
 import { popupAlign } from '../../ui/tokens.ts';
 import { formatPeriodTriggerLabel, getQuickPeriodAnchor, isSamePeriod, resolvePeriodBounds, shiftPeriodAnchor } from './core.ts';
 
-export interface PeriodDatePickerV2Props { readonly id?: string; readonly mode: PerformancePeriodMode; readonly value: string; readonly todayKey?: string; readonly onChange: (nextAnchorDate: string) => void; readonly disabled?: boolean; }
+interface PeriodDatePickerV2Props { readonly id?: string; readonly mode: PerformancePeriodMode; readonly value: string; readonly todayKey?: string; readonly onChange: (nextAnchorDate: string) => void; readonly disabled?: boolean; }
 const MONTHS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
 const PRESETS = { DAY: [['今天', 'CURRENT'], ['昨天', 'PREVIOUS'], ['前天', 'BEFORE_PREVIOUS']], WEEK: [['本周', 'CURRENT'], ['上周', 'PREVIOUS'], ['上上周', 'BEFORE_PREVIOUS']], MONTH: [['本月', 'CURRENT'], ['上月', 'PREVIOUS'], ['前月', 'BEFORE_PREVIOUS']] } as const;
 

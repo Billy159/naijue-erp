@@ -1,13 +1,13 @@
 import React from 'react';
 import { Button } from '@arco-design/web-react';
 
-export interface UiAppShellProps { sidebar?: React.ReactNode; children: React.ReactNode; className?: string; }
+interface UiAppShellProps { sidebar?: React.ReactNode; children: React.ReactNode; className?: string; }
 export function UiAppShell({ sidebar, children, className = '' }: UiAppShellProps) {
   return <div className={`nj-theme nj-app-shell ${className}`}>{sidebar}{children}</div>;
 }
-export interface UiNavigationItem { key: string; label: string; badge?: { count: number; description: string }; href?: string; disabled?: boolean; }
+interface UiNavigationItem { key: string; label: string; badge?: { count: number; description: string }; href?: string; disabled?: boolean; }
 export interface UiNavigationGroup { key: string; title: string; icon?: React.ReactNode; items: UiNavigationItem[]; }
-export interface UiSidebarProps {
+interface UiSidebarProps {
   brandMark: React.ReactNode; brandName: string; groups: UiNavigationGroup[];
   selectedKey: string; expandedGroups: string[]; onExpandedGroupsChange: (keys: string[]) => void;
   onNavigate?: (key: string) => void;
@@ -102,7 +102,7 @@ export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedG
     </aside>
   );
 }
-export interface UiAccountSummaryProps {
+interface UiAccountSummaryProps {
   avatar: React.ReactNode;
   name: string;
   role?: string;

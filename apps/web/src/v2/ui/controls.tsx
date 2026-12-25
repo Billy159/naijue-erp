@@ -19,7 +19,7 @@ export function UiButton({ className = '', ...props }: UiButtonProps) {
   return <Button {...(props as any)} className={`nj-theme nj-button ${className}`} />;
 }
 
-export interface UiCheckboxProps extends Omit<React.LabelHTMLAttributes<HTMLLabelElement>, 'onChange'> {
+interface UiCheckboxProps extends Omit<React.LabelHTMLAttributes<HTMLLabelElement>, 'onChange'> {
   checked?: boolean;
   defaultChecked?: boolean;
   indeterminate?: boolean;
@@ -32,7 +32,7 @@ export function UiCheckbox({ className = '', ...props }: UiCheckboxProps) {
   return <Checkbox {...(props as any)} className={`nj-theme nj-checkbox ${className}`} />;
 }
 
-export interface UiSwitchProps {
+interface UiSwitchProps {
   checked: boolean;
   disabled?: boolean;
   size?: 'default' | 'small';
@@ -76,7 +76,7 @@ export function UiSwitch({
   );
 }
 
-export interface UiModalProps {
+interface UiModalProps {
   visible: boolean;
   title?: ReactNode;
   children?: ReactNode;
@@ -111,7 +111,7 @@ export function UiModal({ className = '', wrapClassName = '', width, style, ...p
   );
 }
 
-export interface UiDescriptionsProps {
+interface UiDescriptionsProps {
   data: { label: ReactNode; value: ReactNode; span?: number }[];
   column?: number;
   size?: 'small' | 'default' | 'large';
@@ -134,7 +134,7 @@ export interface UiSelectChoice {
   disabled?: boolean;
 }
 
-export interface UiSelectProps {
+interface UiSelectProps {
   id?: string;
   value?: string;
   onChange: (value: string) => void;
@@ -323,14 +323,14 @@ export function UiSelect({
   );
 }
 
-export interface UiSegmentedItem<T extends string> {
+interface UiSegmentedItem<T extends string> {
   readonly value: T;
   readonly label: ReactNode;
   readonly tone?: 'primary' | 'danger';
   readonly disabled?: boolean;
 }
 
-export interface UiSegmentedProps<T extends string> {
+interface UiSegmentedProps<T extends string> {
   items: readonly UiSegmentedItem<T>[];
   value: T | null;
   onChange: (value: T) => void;
@@ -381,7 +381,7 @@ export function UiSegmented<T extends string>({
   );
 }
 
-export interface UiMoneyInputProps {
+interface UiMoneyInputProps {
   id?: string;
   value: string;
   onChange: (value: string) => void;

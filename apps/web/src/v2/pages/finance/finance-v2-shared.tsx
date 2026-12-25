@@ -21,7 +21,7 @@ import {
 import { popupAlign } from '../../ui/tokens.ts';
 import { absBigInt, currentMonthKey, resolveSingleFilterChange, shiftMonthKey, toMinorBig } from './finance-v2-core.ts';
 
-export interface FinanceTabSpec { readonly key: string; readonly label: string; readonly count?: number | undefined; }
+interface FinanceTabSpec { readonly key: string; readonly label: string; readonly count?: number | undefined; }
 export function FinanceTabs(p: { readonly activeKey: string; readonly items: readonly FinanceTabSpec[]; readonly disabled?: boolean; readonly onChange: (key: string) => void }) {
   return (
     <Tabs className="nj-theme fin-v2-tabs" type="line" headerPadding={false} activeTab={p.activeKey} onChange={k => { if (!p.disabled && k !== p.activeKey) p.onChange(k); }}>
@@ -95,7 +95,7 @@ export function buildFinanceScopeFilterChoices(
 }
 
 /** Single-choice filter dropdown built directly on public V2 UiFilterSelect (matches TransferListV2 with 全部 / 全选). */
-export interface FinanceSingleFilterSelectProps {
+interface FinanceSingleFilterSelectProps {
   readonly id?: string;
   readonly label: string;
   readonly value: string;
@@ -234,7 +234,7 @@ export function buildAccountFilterChoices(
 }
 
 /** Separated two-control (or three-control with amount) payment method + fund account picker for finance drawers. */
-export interface FinanceAccountPairFieldsV2Props {
+interface FinanceAccountPairFieldsV2Props {
   readonly refs: FinanceReferencesResult | null;
   readonly methodId: string;
   readonly accountId: string;
@@ -350,7 +350,7 @@ export function FinanceAccountPairFieldsV2(p: FinanceAccountPairFieldsV2Props) {
 
 const MONTH_INDEXES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
 
-export interface FinanceMonthPickerV2Props {
+interface FinanceMonthPickerV2Props {
   readonly id?: string;
   readonly value: string; // YYYY-MM
   readonly disabled?: boolean;

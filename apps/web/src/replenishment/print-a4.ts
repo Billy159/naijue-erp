@@ -1,6 +1,7 @@
 import type { ReplenishmentLineDto, ReplenishmentOrderDetailDto } from '../../../../packages/application/src/replenishment-contracts.ts';
-export interface ReplenishmentMatrixRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly colorLabel: string; readonly qtyBySize: Readonly<Record<string, number>>; readonly qtyDisplayBySize: Readonly<Record<string, string>>; readonly skusBySize: Readonly<Record<string, readonly string[]>>; readonly totalQuantity: number }
-export interface ReplenishmentMatrixGroup { readonly groupKey: 'tops' | 'numeric' | 'other'; readonly label: string; readonly sizes: readonly string[]; readonly rows: readonly ReplenishmentMatrixRow[] }
+import { beijingDateTimeMinute } from '../../../../packages/domain/src/values.ts';
+interface ReplenishmentMatrixRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly colorLabel: string; readonly qtyBySize: Readonly<Record<string, number>>; readonly qtyDisplayBySize: Readonly<Record<string, string>>; readonly skusBySize: Readonly<Record<string, readonly string[]>>; readonly totalQuantity: number }
+interface ReplenishmentMatrixGroup { readonly groupKey: 'tops' | 'numeric' | 'other'; readonly label: string; readonly sizes: readonly string[]; readonly rows: readonly ReplenishmentMatrixRow[] }
 const ALPHA: Readonly<Record<string, number>> = { XXS: 1, XS: 2, S: 3, M: 4, L: 5, XL: 6, '2XL': 7, XXL: 7, '3XL': 8, XXXL: 8, '4XL': 9, '5XL': 10, '6XL': 11 };
 const classify = (s: string): 'tops' | 'numeric' | 'other' => /^\d{3}\//.test(s.trim()) || /^(?:XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL)$/i.test(s.trim()) ? 'tops' : /^\d{2}$/.test(s.trim()) && parseInt(s, 10) >= 24 && parseInt(s, 10) <= 48 ? 'numeric' : 'other';
 const cmpSize = (a: string, b: string) => a === '无尺码' ? 1 : b === '无尺码' ? -1 : (() => { const na = /^(\d+)/.exec(a.trim()), nb = /^(\d+)/.exec(b.trim()); if (na && nb) { const d = parseInt(na[1]!, 10) - parseInt(nb[1]!, 10); if (d !== 0) return d; } const ra = ALPHA[a.trim().toUpperCase()] ?? 99, rb = ALPHA[b.trim().toUpperCase()] ?? 99; return ra !== rb ? ra - rb : a.localeCompare(b, 'zh-CN'); })();
@@ -23,11 +24,11 @@ export function buildReplenishmentMatrixGroups(lines: readonly ReplenishmentLine
   return (['tops', 'numeric', 'other'] as const).flatMap(gk => { const b = buckets.get(gk); return b && b.rows.size ? [{ groupKey: gk, label: labels[gk], sizes: [...b.sizes].sort(cmpSize), rows: [...b.rows.values()] }] : []; });
 }
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-export const formatBeijingTime = (iso: string | null) => { if (!iso) return '—'; const d = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString(); return `${d.slice(0, 10)} ${d.slice(11, 16)}`; };
+export const formatBeijingTime = (iso: string | null): string => beijingDateTimeMinute(iso);
 
 type Order = ReplenishmentOrderDetailDto;
 
-export interface ReplenishmentA4TablePayload {
+interface ReplenishmentA4TablePayload {
   readonly columns: readonly string[];
   readonly widthsRatio: readonly number[];
   readonly rows: readonly (readonly string[])[];

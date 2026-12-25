@@ -1,14 +1,14 @@
 import { InventoryWindowModel, validateInventoryWindowViewport, type InventoryLogicalCell, type InventoryWindowColumn, type InventoryWindowRow, type InventoryWindowSection, type InventoryWindowViewport } from './model.ts';
 
 export type InventoryColumnPart = { readonly kind: 'column'; readonly column: InventoryWindowColumn } | { readonly kind: 'gap'; readonly start: number; readonly count: number; readonly width: number };
-export type InventoryBodyPart = { readonly kind: 'row'; readonly row: InventoryWindowRow } | { readonly kind: 'gap'; readonly start: number; readonly height: number };
-export interface InventoryRenderSection {
+type InventoryBodyPart = { readonly kind: 'row'; readonly row: InventoryWindowRow } | { readonly kind: 'gap'; readonly start: number; readonly height: number };
+interface InventoryRenderSection {
   readonly section: InventoryWindowSection;
   readonly top: number;
   readonly columns: readonly InventoryColumnPart[];
   readonly body: readonly InventoryBodyPart[];
 }
-export interface InventoryRenderPlan {
+interface InventoryRenderPlan {
   readonly height: number;
   readonly sections: readonly InventoryRenderSection[];
 }

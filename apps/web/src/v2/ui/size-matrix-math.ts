@@ -49,7 +49,7 @@ export function sumMatrixRow(
   return total;
 }
 
-export function parseExtraColumnPx(width?: number | string): number {
+function parseExtraColumnPx(width?: number | string): number {
   if (typeof width === 'number' && Number.isFinite(width) && width > 0) return Math.round(width);
   if (typeof width === 'string') {
     const m = /^(\d+(?:\.\d+)?)px$/i.exec(width.trim());

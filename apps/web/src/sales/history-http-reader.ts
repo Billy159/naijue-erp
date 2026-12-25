@@ -4,7 +4,7 @@ import type { HttpQueryOptions } from '../transport/http-query.ts';
 import { createDocumentHistoryHttpReader } from '../transport/document-history-reader.ts';
 import type { QueryRead } from '../loading/latest-query.ts';
 
-export interface SalesHistoryPageDto {
+interface SalesHistoryPageDto {
   readonly salesId: string;
   readonly page: number;
   readonly pageSize: SalesQueryPageSize;

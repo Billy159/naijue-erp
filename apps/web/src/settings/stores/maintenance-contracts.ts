@@ -1,13 +1,12 @@
-import type { ReadScope } from '../../loading/read-scope.ts';
-import type { StoreSettingsEntry, StoreSettingsKind } from './contracts.ts';
+import type { StoreSettingsKind } from './contracts.ts';
 
 export interface SettingsReference { readonly id: string; readonly name: string | null }
-export type SettingsDirectoryKind = 'halls' | 'customers' | 'warehouses' | 'payment-methods';
-export interface SettingsDirectoryParameters {
+type SettingsDirectoryKind = 'halls' | 'customers' | 'warehouses' | 'payment-methods';
+interface SettingsDirectoryParameters {
   readonly search: string; readonly page: number; readonly pageSize: 20 | 50 | 100;
   readonly hallId: string | null;
 }
-export interface SettingsDirectoryPage {
+interface SettingsDirectoryPage {
   readonly items: readonly SettingsReference[]; readonly total: number;
   readonly page: number; readonly pageSize: 20 | 50 | 100;
 }
@@ -25,16 +24,7 @@ export interface StoreMaintenancePreparation {
   readonly directory?: SettingsDirectoryReader;
   readonly workspace?: import('./maintenance-controller.ts').StoreMaintenanceWorkspace;
 }
-export interface StoreMaintenanceFormProps {
-  readonly scope: ReadScope; readonly kind: StoreSettingsKind;
-  readonly record: StoreSettingsEntry | null; readonly directory: SettingsDirectoryReader | undefined;
-  readonly close: () => void;
-}
 export type SettingsErrors = Readonly<Record<string, string>>;
-export const settingsSaveUnavailable = '此版本暂未开放保存，填写的内容不会保存。';
-export function settingsReferenceName(value: SettingsReference | null): string {
-  return value === null ? '未配置' : value.name ?? '名称未提供';
-}
 
 export type StoreCommand = import('../../../../../packages/application/src/organization-maintenance-ports.ts').OrganizationWriteCommand;
 export interface StoreCommandResult {
@@ -49,7 +39,7 @@ export interface StoreCommandClient {
   execute(kind: StoreSettingsKind, command: StoreCommand, signal: AbortSignal): Promise<StoreCommandResult>;
   receipt(kind: StoreSettingsKind, originalCommand: StoreCommand, signal: AbortSignal): Promise<StoreCommandReceipt>;
 }
-export type StoreCommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
+type StoreCommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
 export class StoreCommandError extends Error {
   readonly kind: StoreCommandErrorKind; readonly code: string;
   readonly outcome: 'not-sent' | 'rejected' | 'uncertain' | 'read'; readonly status: number | null;

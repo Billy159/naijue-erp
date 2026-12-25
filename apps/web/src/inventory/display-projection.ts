@@ -1,7 +1,7 @@
 import type { InventoryColorFit, InventoryProduct, InventoryRow, InventorySize, Selection, StockCell, StockTotal } from './contracts.ts';
 import { sumTotals, totalOf } from './model.ts';
 
-export interface InventoryDisplaySource {
+interface InventoryDisplaySource {
   readonly productId: string;
   readonly color: Selection;
   readonly fit: Selection;
@@ -12,7 +12,7 @@ export interface InventoryDisplaySource {
 export type InventoryDisplayCell =
   | { readonly state: 'known'; readonly quantity: string; readonly sources: readonly InventoryDisplaySource[] }
   | { readonly state: 'unknown'; readonly knownQuantity: string; readonly unknownCells: number; readonly sources: readonly InventoryDisplaySource[] };
-export interface InventoryDisplayRow {
+interface InventoryDisplayRow {
   readonly warehouse: Selection;
   readonly cells: Readonly<Record<string, InventoryDisplayCell>>;
   readonly total: StockTotal;
@@ -26,8 +26,8 @@ export interface InventoryDisplayColor {
   readonly total: StockTotal;
   readonly sources: readonly InventoryColorFit[];
 }
-export type InventoryKnownDisplaySource = InventoryDisplaySource & { readonly cell: Extract<StockCell, { state: 'known' }> };
-export type InventoryIdentifiedDisplaySource = InventoryDisplaySource & { readonly cell: StockCell & { readonly skuId: string } };
+type InventoryKnownDisplaySource = InventoryDisplaySource & { readonly cell: Extract<StockCell, { state: 'known' }> };
+type InventoryIdentifiedDisplaySource = InventoryDisplaySource & { readonly cell: StockCell & { readonly skuId: string } };
 export function identifiedDisplaySources(cell: InventoryDisplayCell): readonly InventoryIdentifiedDisplaySource[] { return cell.sources.filter((s): s is InventoryIdentifiedDisplaySource => s.cell.skuId !== null); }
 export function knownDisplaySources(cell: InventoryDisplayCell): readonly InventoryKnownDisplaySource[] {
   return cell.sources.filter((source): source is InventoryKnownDisplaySource => source.cell.state === 'known');

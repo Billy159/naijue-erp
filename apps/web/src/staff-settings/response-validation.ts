@@ -26,13 +26,6 @@ export function projectStaffSettingsRecord(item: import('../../../../packages/ap
     contact: item.contact, employmentStatus: item.employmentStatus, version: item.version,
     account: item.account ? { id: item.account.id, staffId: item.id, loginName: item.account.loginName, loginEnabled: item.account.loginEnabled, version: item.account.version, ...(Object.hasOwn(item.account, 'loginPassword') ? { loginPassword: item.account.loginPassword ?? null } : {}) } : null };
 }
-export function projectAccountSettingsRecord(item: import('../../../../packages/application/src/organization-maintenance-ports.ts').OrganizationMaintenanceRecord): import('./contracts.ts').AccountSettingsRecord {
-  if (item.kind !== 'ACCOUNT' || item.createdAt === null || item.updatedAt === null) throw new TypeError('Expected native account record');
-  const roles = tryNormalizeStaffRoles(item.staff.roles) ?? tryNormalizeStaffRoles([item.staff.role]) ?? [item.staff.role];
-  return { id: item.id, version: item.version, loginName: item.loginName, loginEnabled: item.loginEnabled, ...(Object.hasOwn(item, 'loginPassword') ? { loginPassword: item.loginPassword ?? null } : {}),
-    createdAt: item.createdAt, updatedAt: item.updatedAt,
-    staff: { id: item.staff.id, name: item.staff.name, role: item.staff.role, roles: [...roles], employmentStatus: item.staff.employmentStatus, hallId: item.staff.hallId } };
-}
 
 import type { StaffCommand, StaffCommandReceipt, StaffCommandResult, StaffReceiptIdentity } from './contracts.ts';
 import { exactRecord, isLowercaseUuid, isRequestKey, isSafeVersion, validateMaintenanceCommandReceipt, validateMaintenanceMutationResult } from '../transport/response-validation.ts';

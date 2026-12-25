@@ -1,6 +1,6 @@
 import React from 'react';
 
-export interface UiSlipPrintMeta {
+interface UiSlipPrintMeta {
   label: string;
   value: string;
 }
@@ -22,7 +22,7 @@ export interface UiSlipPrintSection {
   rows: readonly UiSlipPrintRow[];
 }
 
-export interface UiSlipPrintPreviewProps {
+interface UiSlipPrintPreviewProps {
   title: string;
   meta: readonly UiSlipPrintMeta[];
   sections: readonly UiSlipPrintSection[];

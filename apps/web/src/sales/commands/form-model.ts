@@ -9,7 +9,7 @@ export interface SalesFormInput {
     readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null; readonly discount: string; readonly isGift: boolean | null; readonly zeroConfirmed: boolean | null }[];
   readonly settlements: readonly { readonly id: string; readonly direction: 'RECEIVE' | 'REFUND'; readonly amount: string }[];
 }
-export type SalesFormResult = { readonly ok: true; readonly draft: SalesDraftDto }
+type SalesFormResult = { readonly ok: true; readonly draft: SalesDraftDto }
   | { readonly ok: false; readonly errors: Readonly<Record<string, string>> };
 
 export function salesInputMoney(value: string): string {

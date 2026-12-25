@@ -1,18 +1,11 @@
-import { useEffect, useState } from 'react';
 import { parseCatalogueMaintenanceCommand } from '../../../../packages/application/src/catalogue-maintenance-validation.ts';
 import { snapshotQueryParameters } from '../loading/query-parameters.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
 import { CatalogueMaintenanceError, validateCatalogueResult, type CatalogueMaintenanceKind, type CatalogueMaintenanceClient, type CatalogueMaintenanceCommand, type CatalogueMaintenanceResult, type CatalogueMaintenanceReceipt } from './catalogue-maintenance-http-client.ts';
-import type { CatalogueMaintenanceCapability } from './colors/contracts.ts';
 type WithoutKey<T> = T extends unknown ? Omit<T,'requestKey'> : never;
 export type CatalogueEditorDraft=WithoutKey<CatalogueMaintenanceCommand>;
-export interface CatalogueEditorOptions {readonly kind:CatalogueMaintenanceKind;readonly scope:ReadScope;readonly client:CatalogueMaintenanceClient;readonly newRequestKey:()=>string;readonly onRecoveryRequired:(command:CatalogueMaintenanceCommand)=>void;readonly onAccessFailure:(error:CatalogueMaintenanceError)=>void}
-export interface CatalogueWriteState {readonly phase:'idle'|'submitting'|'checking'|'uncertain'|'rejected'|'committed'|'disposed';readonly command:CatalogueMaintenanceCommand|null;readonly result:CatalogueMaintenanceResult|null;readonly receipt:CatalogueMaintenanceReceipt|null;readonly recovery:'unqueried'|'absent'|'failed'|'found';readonly error:CatalogueMaintenanceError|null}
-export function useCatalogueEditor(scope:ReadScope,capability:CatalogueMaintenanceCapability,onAccessFailure:(kind:'unauthenticated'|'forbidden')=>void){
- const [owner,setOwner]=useState<{scope:ReadScope;capability:CatalogueMaintenanceCapability;controller:CatalogueEditorController}|null>(null);
- useEffect(()=>{const controller=new CatalogueEditorController({...capability,scope,onAccessFailure:error=>{scope.dispose();onAccessFailure(error.kind==='unauthenticated'?'unauthenticated':'forbidden');}});setOwner({scope,capability,controller});return()=>controller.dispose();},[scope,capability,onAccessFailure]);
- return owner?.scope===scope&&owner.capability===capability?owner.controller:null;
-}
+interface CatalogueEditorOptions {readonly kind:CatalogueMaintenanceKind;readonly scope:ReadScope;readonly client:CatalogueMaintenanceClient;readonly newRequestKey:()=>string;readonly onRecoveryRequired:(command:CatalogueMaintenanceCommand)=>void;readonly onAccessFailure:(error:CatalogueMaintenanceError)=>void}
+interface CatalogueWriteState {readonly phase:'idle'|'submitting'|'checking'|'uncertain'|'rejected'|'committed'|'disposed';readonly command:CatalogueMaintenanceCommand|null;readonly result:CatalogueMaintenanceResult|null;readonly receipt:CatalogueMaintenanceReceipt|null;readonly recovery:'unqueried'|'absent'|'failed'|'found';readonly error:CatalogueMaintenanceError|null}
 const initial = (): CatalogueWriteState => Object.freeze({ phase: 'idle', command: null, result: null, receipt: null, recovery: 'unqueried', error: null });
 export class CatalogueEditorController {
   readonly #options: CatalogueEditorOptions;

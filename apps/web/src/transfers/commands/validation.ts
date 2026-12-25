@@ -11,7 +11,7 @@ const version = (value: unknown): value is number => typeof value === 'number' &
 function text(value: unknown): asserts value is string { if (typeof value !== 'string') invalid(); }
 function id(value: unknown): asserts value is string { if (!validTransferId(value)) invalid(); }
 function array(value: unknown, maximum: number): readonly unknown[] { if (!Array.isArray(value) || value.length > maximum) invalid(); return value; }
-export interface TransferDraftValidationContext {
+interface TransferDraftValidationContext {
   readonly previous?: TransferDraftDto;
   readonly existingWire?: true;
 }

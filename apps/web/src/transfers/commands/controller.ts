@@ -4,8 +4,7 @@ import { entityId } from '../../../../../packages/domain/src/values.ts';
 import { parseNativeTransferSaveProposal, type NativeTransferSaveProposal } from '../../../../../packages/application/src/native-transfer-preparation.ts';
 import { transferDetailResponse } from '../response-validation.ts';
 import type { TransferDetailDto } from '../contracts.ts';
-import { TransferCommandError, type TransferCommandDto, type TransferCommandEditor, type TransferCommandReceiptDto, type TransferCommandResultDto,
-  type TransferCommandSnapshot, type TransferCommandWorkspaceOptions, type TransferCommandWriteState, type TransferDraftDto, type TransferFormInput } from './contracts.ts';
+import { TransferCommandError, type TransferCommandDto, type TransferCommandReceiptDto, type TransferCommandResultDto, type TransferCommandSnapshot, type TransferCommandWorkspaceOptions, type TransferCommandWriteState, type TransferDraftDto, type TransferFormInput } from './contracts.ts';
 import { draftFromTransferDetail, frozenSnapshot, validRequestKey, validTransferId, validateTransferCommand, validateTransferDraft, validateTransferReceipt, validateTransferResult, inputFromTransferDraft, draftFromTransferInput } from './validation.ts';
 
 const idle = (): TransferCommandWriteState => Object.freeze({ phase: 'idle', command: null, result: null, receipt: null, recovery: 'unqueried', error: null });
@@ -18,7 +17,7 @@ function safeReadError(error: unknown): TransferCommandError {
 }
 
 export class TransferCommandWorkspace {
-  get responsibleStaff(): import('../../application/contracts.ts').DocumentResponsibleStaffCapability | undefined { return this.#options.responsibleStaff; }
+  get responsibleStaff(): import('../../documents/responsible-capability.ts').DocumentResponsibleStaffCapability | undefined { return this.#options.responsibleStaff; }
   readonly responsibleAccessFailure = (kind: 'unauthenticated' | 'forbidden'): void => { this.#access(new TransferCommandError(kind, kind === 'unauthenticated' ? 'UNAUTHENTICATED' : 'FORBIDDEN', 'read', kind === 'unauthenticated' ? 401 : 403)); };
   readonly #options: TransferCommandWorkspaceOptions;
   readonly #listeners = new Set<() => void>();

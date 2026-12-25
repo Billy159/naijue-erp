@@ -9,15 +9,15 @@ import { SalesCommandWorkspace } from './controller.ts';
 import { compileSalesForm, salesFormInput, type SalesFormInput } from './form-model.ts';
 import type { CurrentSalesReferenceItem } from '../../../../../packages/application/src/current-form-ports.ts';
 import { frozenSnapshot } from './validation.ts';
-import type { DocumentResponsibleStaffCapability } from '../../application/contracts.ts';
+import type { DocumentResponsibleStaffCapability } from '../../documents/responsible-capability.ts';
 
-export interface SalesEditorSnapshot {
+interface SalesEditorSnapshot {
   readonly command: SalesCommandSnapshot; readonly input: SalesFormInput | null;
   readonly errors: Readonly<Record<string, string>>; readonly preparing: boolean; readonly notice: string | null;
   readonly commitRevision: number;
   readonly viewOnly: boolean;
 }
-export interface SalesEditorSessionOptions extends SalesCommandWorkspaceOptions {
+interface SalesEditorSessionOptions extends SalesCommandWorkspaceOptions {
   readonly responsibleStaff?: DocumentResponsibleStaffCapability;
   readonly principal: AuthenticationPrincipal; readonly preparation?: SalesFormPreparationProvider;
   readonly existingReader?: ReturnType<typeof createCurrentFormHttpReader>;

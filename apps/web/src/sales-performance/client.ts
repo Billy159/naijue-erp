@@ -1,3 +1,4 @@
+import { createJsonClient } from '../transport/json-client.ts';
 import type { HttpQueryOptions } from '../transport/http-query.ts';
 import type { WecomPushPreviewView, PerformancePeriodMode, PushWecomPerformanceInput, PushWecomPerformanceResult, SalesPerformanceHallDetail, SalesPerformanceReport, SaveWecomPerformanceSettingsInput, WecomPerformanceSettingsView } from '../../../../packages/application/src/sales-performance-ports.ts';
 
@@ -9,27 +10,11 @@ export class SalesPerformanceHttpError extends Error {
   }
 }
 export function createSalesPerformanceHttpClient(http: HttpQueryOptions) {
-  const base = http.origin.replace(/\/$/, '') + http.basePath.replace(/\/$/, '');
-  async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-    let response: Response;
-    try {
-      response = await http.fetch(`${base}${path}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body ?? {}), ...(signal ? { signal } : {}) });
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError' || signal?.aborted) throw new SalesPerformanceHttpError('aborted', 'ABORTED', '请求已取消');
-      throw new SalesPerformanceHttpError('network', 'NETWORK_ERROR', '网络连接中断，请检查网络后重试');
-    }
-    let payload: unknown = null, jsonParseFailed = false;
-    try { payload = await response.json(); } catch { payload = null; jsonParseFailed = true; }
-    if (!response.ok) {
-      const errObj = (payload as { error?: { code?: string; message?: string } } | null)?.error;
-      const code = typeof errObj?.code === 'string' ? errObj.code : `HTTP_${response.status}`;
-      const message = typeof errObj?.message === 'string' && errObj.message.trim() ? errObj.message : response.status === 401 ? '登录已失效，请重新登录' : response.status === 403 ? '当前账号无权访问业绩报告' : '操作失败，请稍后重试';
-      const kind = response.status === 401 ? 'unauthenticated' : response.status === 403 ? 'forbidden' : response.status === 400 || response.status === 422 ? 'invalid' : 'server';
-      throw new SalesPerformanceHttpError(kind, code, message, response.status);
-    }
-    if (jsonParseFailed || payload === null) throw new SalesPerformanceHttpError('network', 'MALFORMED_RESPONSE', '服务端响应不完整，请重试', response.status);
-    return payload as T;
-  }
+  const { post } = createJsonClient(http, {
+    ErrorType: SalesPerformanceHttpError,
+    messages: { 403: '当前账号无权访问业绩报告' },
+    malformedMessage: '服务端响应不完整，请重试',
+  });
   return Object.freeze({
     queryReport: (input: { readonly mode: PerformancePeriodMode; readonly date?: string | null }, signal?: AbortSignal) => post<SalesPerformanceReport>('/sales/performance/query', input, signal),
     queryHallDetail: (input: { readonly mode: PerformancePeriodMode; readonly date?: string | null; readonly hallKey: string }, signal?: AbortSignal) => post<SalesPerformanceHallDetail>('/sales/performance/hall-detail/query', input, signal),
@@ -39,4 +24,3 @@ export function createSalesPerformanceHttpClient(http: HttpQueryOptions) {
     pushWecom: (input: PushWecomPerformanceInput, signal?: AbortSignal) => post<PushWecomPerformanceResult>('/sales/performance/wecom/push', input, signal),
   });
 }
-export type SalesPerformanceHttpClient = ReturnType<typeof createSalesPerformanceHttpClient>;

@@ -1,6 +1,6 @@
 import type { GarmentScope } from './api.ts';
 
-export interface SizeReferenceEntry {
+interface SizeReferenceEntry {
   readonly offlineModel: string;
   readonly offlineSpec: string;
 }

@@ -2,7 +2,7 @@ import type { ReplenishmentStoreOption } from '../../../../../../packages/applic
 import { ReplenishmentHttpError } from '../../../replenishment/public-http-client.ts';
 import { inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
-export interface OrderedStoreChoice {
+interface OrderedStoreChoice {
   readonly value: string;
   readonly label: string;
   readonly meta?: string;

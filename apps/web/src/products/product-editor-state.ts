@@ -1,6 +1,6 @@
 import { parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2 } from '../../../../packages/application/src/product-maintenance-validation.ts';
 import { snapshotQueryParameters } from '../loading/query-parameters.ts';
-import { ProductMaintenanceError, type ProductEditorDraft, type ProductEditorOptions, type ProductEditorWriteState, type ProductMaintenanceCommand, type ProductMaintenanceResult, type ProductWriteValues, type ProductSkuInput, type ProductBarcodeInput } from './product-editor-contracts.ts';
+import { ProductMaintenanceError, type ProductEditorDraft, type ProductEditorOptions, type ProductEditorWriteState, type ProductMaintenanceCommand, type ProductMaintenanceResult, type ProductSkuInput } from './product-editor-contracts.ts';
 
 const initial = (): ProductEditorWriteState => Object.freeze({ phase: 'idle', command: null, result: null, receipt: null, recovery: 'unqueried', error: null });
 export class ProductEditorController {
@@ -90,11 +90,7 @@ export class ProductEditorController {
   }
 }
 
-export function productEditorDraftFingerprint(draft:{readonly values:ProductWriteValues;readonly skus:readonly ProductSkuInput[];readonly barcodes:readonly ProductBarcodeInput[]}):string {
- const values={...draft.values,seasonIds:draft.values.seasonIds===null?null:draft.values.seasonIds.toSorted()};
- return JSON.stringify({values,skus:draft.skus,barcodes:draft.barcodes});
-}
 
-export interface ProductSpecSelection {readonly colors:readonly string[];readonly fits:readonly string[]}
+interface ProductSpecSelection {readonly colors:readonly string[];readonly fits:readonly string[]}
 export function actualSpecSelection(skus:readonly ProductSkuInput[]):ProductSpecSelection {const active=skus.filter(s=>s.enabled);return {colors:[...new Set(active.map(s=>s.colorId))],fits:[...new Set(active.map(s=>s.fitId))]};}
 export function hasUnresolvedSpecSelection(selection:ProductSpecSelection,skus:readonly ProductSkuInput[]):boolean {const actual=actualSpecSelection(skus);return selection.colors.some(id=>!actual.colors.includes(id))||selection.fits.some(id=>!actual.fits.includes(id));}

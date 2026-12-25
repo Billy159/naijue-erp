@@ -29,7 +29,7 @@ import {
   type ProductSizeSchemeValue,
 } from './labels-core.ts';
 
-export interface ProductTemplateDrawerV2Props {
+interface ProductTemplateDrawerV2Props {
   readonly visible: boolean;
   readonly productId: string | null;
   readonly api: LabelApiClient;

@@ -1,10 +1,10 @@
 import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Button, Calendar, Drawer, Dropdown, Menu, Slider, Trigger } from '@arco-design/web-react';
+import { Button, Calendar, Drawer, Dropdown, Menu, Trigger } from '@arco-design/web-react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { UiAlertBar, UiButton, type UiAlertBarProps } from './controls.tsx';
 import { popupAlign } from './tokens.ts';
 
-export interface UiDrawerProps {
+interface UiDrawerProps {
   visible: boolean;
   title?: ReactNode;
   extra?: ReactNode;
@@ -162,7 +162,7 @@ export function UiDrawer({
 
 export { UiAlertBar, type UiAlertBarProps };
 
-export interface UiActionMenuItem {
+interface UiActionMenuItem {
   key: string;
   label: ReactNode;
   disabled?: boolean;
@@ -171,7 +171,7 @@ export interface UiActionMenuItem {
   title?: string;
 }
 
-export interface UiActionMenuProps {
+interface UiActionMenuProps {
   label: ReactNode;
   items: readonly UiActionMenuItem[];
   onSelect: (key: string) => void;
@@ -237,7 +237,7 @@ const SCAN_TOGGLE_ICON = (
   </svg>
 );
 
-export interface UiScanToggleButtonProps {
+interface UiScanToggleButtonProps {
   mode: 'edit' | 'readonly';
   open: boolean;
   disabled?: boolean;
@@ -270,7 +270,7 @@ export function UiScanToggleButton({
   );
 }
 
-export interface UiDatePickerProps {
+interface UiDatePickerProps {
   id?: string;
   value: string;
   onChange: (value: string) => void;
@@ -489,40 +489,5 @@ export function UiDatePicker({
         ) : null}
       </div>
     </Trigger>
-  );
-}
-
-export interface UiNumberRangeProps {
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  disabled?: boolean;
-  ariaLabel?: string;
-  onChange: (value: number) => void;
-  className?: string;
-}
-
-export function UiNumberRange({
-  value,
-  min,
-  max,
-  step = 1,
-  disabled = false,
-  ariaLabel,
-  onChange,
-  className = '',
-}: UiNumberRangeProps) {
-  return (
-    <div className={`nj-theme nj-number-range ${className}`} aria-label={ariaLabel}>
-      <Slider
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        disabled={disabled}
-        onChange={val => onChange(typeof val === 'number' ? val : val[0] ?? min)}
-      />
-    </div>
   );
 }

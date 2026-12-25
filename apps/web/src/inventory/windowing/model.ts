@@ -44,7 +44,7 @@ export interface InventoryWindowViewport {
   readonly overscanRows: number;
   readonly overscanColumns: number;
 }
-export interface AxisWindow {
+interface AxisWindow {
   readonly start: number;
   readonly end: number;
   readonly before: number;
@@ -52,14 +52,14 @@ export interface AxisWindow {
   readonly totalExtent: number;
 }
 export interface InventoryWindowColumn { readonly index: number; readonly size: InventorySize; readonly left: number; readonly width: number }
-export interface InventorySectionWindow {
+interface InventorySectionWindow {
   readonly section: InventoryWindowSection;
   readonly range: AxisWindow;
   readonly columns: readonly InventoryWindowColumn[];
   readonly fixedLeadingWidth: number;
   readonly fixedTrailingWidth: number;
 }
-export interface InventoryViewportWindow {
+interface InventoryViewportWindow {
   readonly range: AxisWindow;
   readonly rows: readonly InventoryWindowRow[];
   readonly sections: readonly InventorySectionWindow[];
@@ -72,7 +72,7 @@ export interface InventoryLogicalCell {
   readonly warehouseId: string;
   readonly sizeId: string;
 }
-export interface InventoryCellLocation {
+interface InventoryCellLocation {
   readonly address: InventoryLogicalCell;
   readonly product: InventoryProduct;
   readonly group: InventoryColorFit;
@@ -84,12 +84,12 @@ export interface InventoryCellLocation {
   readonly rowIndex: number | null;
   readonly reveal: { readonly productId: string | null; readonly colorFitKey: string | null };
 }
-export type InventoryScrollPlan =
+type InventoryScrollPlan =
   | { readonly kind: 'hidden'; readonly location: InventoryCellLocation }
   | { readonly kind: 'visible'; readonly location: InventoryCellLocation; readonly scrollTop: number; readonly scrollLeft: number };
-export type ScrollAlignment = 'nearest' | 'start' | 'center' | 'end';
-export type InventoryFocusDirection = 'left' | 'right' | 'up' | 'down' | 'row-start' | 'row-end';
-export interface InventoryScrollAnchor {
+type ScrollAlignment = 'nearest' | 'start' | 'center' | 'end';
+type InventoryFocusDirection = 'left' | 'right' | 'up' | 'down' | 'row-start' | 'row-end';
+interface InventoryScrollAnchor {
   readonly rowKey: string;
   readonly sectionKey: string;
   readonly productId: string | null;
@@ -383,7 +383,7 @@ export function inventorySectionScrollLeft(viewport: InventoryWindowViewport, si
   return Math.min(viewport.scrollLeft, Math.max(0, sizeExtent - available));
 }
 
-export type InventoryWindowRowContent = InventoryWindowRow extends infer Row ? Row extends InventoryWindowRow ? Omit<Row, keyof RowBase> & Pick<Row, 'key'> : never : never;
+type InventoryWindowRowContent = InventoryWindowRow extends infer Row ? Row extends InventoryWindowRow ? Omit<Row, keyof RowBase> & Pick<Row, 'key'> : never : never;
 function positive(value: number, name: string): void { if (!Number.isFinite(value) || value <= 0) throw new RangeError(`${name} must be finite and positive.`); }
 function nonnegative(value: number, name: string): void { if (!Number.isFinite(value) || value < 0) throw new RangeError(`${name} must be finite and nonnegative.`); }
 function validateViewport(viewport: InventoryWindowViewport): void {

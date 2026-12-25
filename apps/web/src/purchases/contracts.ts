@@ -43,7 +43,7 @@ export interface PurchaseTotalsDto {
   readonly documentCount: string; readonly incomingQuantity: string; readonly returnQuantity: string;
   readonly netQuantity: string; readonly totalAmount: string;
 }
-export interface PurchaseLineDto {
+interface PurchaseLineDto {
   readonly id: string; readonly purchaseId: string; readonly lineNo: number;
   readonly skuId: string; readonly quantity: string; readonly unitPrice: string; readonly lineAmount: string;
   readonly isCurrent: boolean;
@@ -52,7 +52,7 @@ export interface PurchaseLineDto {
     readonly fitName: string | null; readonly sizeName: string | null; readonly barcode: string | null;
   };
 }
-export interface PurchaseHeaderDto {
+interface PurchaseHeaderDto {
   readonly id: string; readonly number: string; readonly businessType: PurchaseBusinessType;
   readonly businessDate: string; readonly supplierId: string; readonly warehouseId: string;
   readonly status: PurchaseStatus; readonly version: number; readonly totalAmount: string;
@@ -70,7 +70,7 @@ export interface PurchaseDetailDto {
   readonly catalog: { readonly skus: readonly TransferCatalogSku[]; readonly sizeGroups: readonly TransferCatalogSizeGroup[] };
   readonly categorySummary?: PurchaseCategorySummaryDto;
 }
-export interface PurchaseHistoryEntryDto {
+interface PurchaseHistoryEntryDto {
   readonly id: string; readonly operationId: string; readonly actorAccountId: string;
   readonly actorName: string | null; readonly action: 'SAVE' | 'APPROVE' | 'UNAPPROVE' | 'VOID';
   readonly occurredAt: string; readonly oldVersion: number | null; readonly newVersion: number;
@@ -116,13 +116,8 @@ export interface PurchaseSaveInput {
   readonly note: string | null;
   readonly lines: readonly PurchaseSaveLineInput[];
 }
-export const purchaseStatusLabels: Readonly<Record<PurchaseStatus, string>> = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已删除' };
 export const purchaseBusinessTypeLabels: Readonly<Record<PurchaseBusinessType, string>> = { PURCHASE: '普通采购', RETURN: '采购退货' };
 
-export function formatPurchaseMoney(minor: string): string {
-  const n = BigInt(minor), neg = n < 0n, abs = neg ? -n : n;
-  return `${neg ? '-' : ''}${(abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100n).padStart(2, '0')}`;
-}
 export function formatPurchaseDecimal(minor: string): string {
   const n = BigInt(minor), neg = n < 0n, abs = neg ? -n : n;
   return `${neg ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;

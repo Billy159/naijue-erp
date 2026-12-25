@@ -18,7 +18,7 @@ export function categoryPath(index: CategoryTreeIndex, id: string): readonly Cat
   while (current && !seen.has(current.id)) { path.push(current); seen.add(current.id); current = current.parentId === null ? undefined : index.byId.get(current.parentId); }
   return path.reverse();
 }
-export interface CategoryTreeRow { readonly item: CatalogueSettingsCategory; readonly depth: number; readonly position: number; readonly siblings: number; readonly expanded: boolean }
+interface CategoryTreeRow { readonly item: CatalogueSettingsCategory; readonly depth: number; readonly position: number; readonly siblings: number; readonly expanded: boolean }
 function matchingCategoryPaths(index: CategoryTreeIndex, query: string): ReadonlySet<string> {
   const prefix = Array<number>(query.length).fill(0);
   for (let offset = 1, matched = 0; offset < query.length; offset++) {

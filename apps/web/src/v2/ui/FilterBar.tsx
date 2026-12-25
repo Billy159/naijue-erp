@@ -1,4 +1,4 @@
-import React, { useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Button } from '@arco-design/web-react';
 import { UiFilterActions, UiFilterDisclosure, UiFilterField, UiFilterGrid } from './filters.tsx';
 
@@ -11,7 +11,7 @@ export interface UiFilterBarField {
   active?: boolean;
 }
 
-export interface UiFilterBarProps {
+interface UiFilterBarProps {
   actionHint?: ReactNode;
   fields: readonly UiFilterBarField[];
   advancedFields?: readonly UiFilterBarField[];

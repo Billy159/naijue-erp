@@ -28,7 +28,7 @@ import {
 import { UiButton, UiModal, UiSelect } from './controls.tsx';
 import { UiAlertBar } from './Drawer.tsx';
 
-export interface UiSlipPrintRenderContext {
+interface UiSlipPrintRenderContext {
   readonly slip: SlipPrintDocument;
   readonly pages: readonly SlipRenderedPage[];
   readonly config: SlipPrintConfig;

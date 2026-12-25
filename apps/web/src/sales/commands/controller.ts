@@ -3,9 +3,8 @@ import { entityId } from '../../../../../packages/domain/src/values.ts';
 import { parseNativeSalesSaveProposal, type NativeSalesSaveProposal } from '../../../../../packages/application/src/native-sales-preparation.ts';
 import { salesDetailResponse } from '../response-validation.ts';
 import type { SalesDetailDto } from '../contracts.ts';
-import { SalesCommandError, type SalesCommandDto, type SalesCommandEditor, type SalesCommandReceiptDto, type SalesCommandResultDto,
-  type SalesCommandSnapshot, type SalesCommandWorkspaceOptions, type SalesCommandWriteState, type SalesDraftDto } from './contracts.ts';
-import { draftFromSalesDetail, frozenSnapshot, settlementBalanced, validRequestKey, validSalesId, validateSalesCommand, validateSalesDraft, validateSalesReceipt, validateSalesResult } from './validation.ts';
+import { SalesCommandError, type SalesCommandDto, type SalesCommandReceiptDto, type SalesCommandResultDto, type SalesCommandSnapshot, type SalesCommandWorkspaceOptions, type SalesCommandWriteState, type SalesDraftDto } from './contracts.ts';
+import { draftFromSalesDetail, frozenSnapshot, validRequestKey, validSalesId, validateSalesCommand, validateSalesDraft, validateSalesReceipt, validateSalesResult } from './validation.ts';
 
 const idle = (): SalesCommandWriteState => Object.freeze({ phase: 'idle', command: null, result: null, receipt: null, recovery: 'unqueried', error: null });
 const unresolved = (write: SalesCommandWriteState) => ['submitting', 'checking', 'replaying', 'uncertain'].includes(write.phase);

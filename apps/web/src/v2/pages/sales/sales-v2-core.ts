@@ -1,5 +1,4 @@
-import type { CurrentFormProduct, CurrentFormSku, CurrentSalesReferenceItem } from '../../../../../../packages/application/src/current-form-ports.ts';
-import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
+import type { CurrentFormProduct, CurrentSalesReferenceItem } from '../../../../../../packages/application/src/current-form-ports.ts';
 import { effectiveOperationalRole, hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import { allocateSalesDiscount, discountUnitPrice } from '../../../../../../packages/domain/src/sales-money.ts';
 import { minorAmount, quantity } from '../../../../../../packages/domain/src/values.ts';
@@ -32,7 +31,7 @@ export {
 
 export type SalesOperationalRole = 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON' | 'FINANCE';
 
-export function resolveSalesOpRole(principal: Pick<AuthenticationPrincipal, 'role' | 'roles'>): SalesOperationalRole {
+function resolveSalesOpRole(principal: Pick<AuthenticationPrincipal, 'role' | 'roles'>): SalesOperationalRole {
   const op = effectiveOperationalRole(principal) ?? principal.role;
   if (op === 'ADMIN' || op === 'WAREHOUSE' || op === 'SALESPERSON' || op === 'FINANCE') return op;
   return 'FINANCE';
@@ -193,7 +192,6 @@ export function formatMinorToYuan(minor: bigint): string {
 }
 
 export const formatSalesTableMoney = (minor: bigint | string): string => formatPlainTableAmount(minor, { minor: true });
-export const formatGroupedMoney = (minor: bigint): string => minor < 0n ? `-¥${formatPlainTableAmount(-minor, { minor: true })}` : `¥${formatPlainTableAmount(minor, { minor: true })}`;
 
 export function formatBalanceText(balanceMinor: bigint): string {
   if (balanceMinor > 0n) return `欠款 ¥${salesInputMoney(balanceMinor.toString())}`;
@@ -261,7 +259,7 @@ export function formatSalesSettlementInputDisplay(
   return (payment.direction === 'REFUND' ? '-' : '') + payment.amount;
 }
 
-export interface SalesMatrixPricingFields {
+interface SalesMatrixPricingFields {
   readonly product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice' | 'minimumPrice' | 'code' | 'name'>;
   readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
   readonly dealPrice: string;
@@ -588,7 +586,7 @@ export interface SalesSettlementInputLike {
   readonly amount: string;
 }
 
-export interface SalesMoneySummary {
+interface SalesMoneySummary {
   readonly grossMinor: bigint;
   readonly orderDiscountMinor: bigint;
   readonly netDueMinor: bigint;
@@ -833,7 +831,7 @@ export function computeSalesMatrixLiveSummary(params: {
   };
 }
 
-export interface SalesCreditStatusSummary {
+interface SalesCreditStatusSummary {
   readonly showBalance: boolean;
   readonly balanceMinor: bigint;
   readonly creditLimitMinor: bigint | null;
@@ -953,7 +951,7 @@ export function salesMatrixMergeKey(input: {
  * Group read-only detail lines into size-group sections without losing distinct prices,
  * gift flags, or positive/negative directions for the same product+color+fit.
  */
-export interface SalesReadOnlyMatrixRow {
+interface SalesReadOnlyMatrixRow {
   readonly key: string;
   readonly productId: string;
   readonly productCode: string;
@@ -970,7 +968,7 @@ export interface SalesReadOnlyMatrixRow {
   readonly lines: readonly SalesLineDto[];
 }
 
-export interface SalesReadOnlyMatrixSection {
+interface SalesReadOnlyMatrixSection {
   readonly sizeGroupId: string;
   readonly sizeGroupName: string;
   readonly sizes: readonly { readonly id: string; readonly name: string }[];
@@ -1123,24 +1121,6 @@ export function buildSalesReadOnlySections(detail: SalesDetailDto): readonly Sal
   }));
 }
 
-export function resolveEditableSectionSizes(
-  group: DictionarySizeGroup | undefined,
-  rows: readonly { readonly skus: readonly CurrentFormSku[]; readonly sizeQuantities: Readonly<Record<string, string>> }[],
-): { readonly id: string; readonly name: string }[] {
-  const sizes: { id: string; name: string }[] = [];
-  const seen = new Set<string>();
-  const add = (id: string, name: string | null | undefined) => {
-    if (!id || seen.has(id)) return;
-    seen.add(id);
-    sizes.push({ id, name: name?.trim() || '未记录尺码' });
-  };
-  for (const sz of group?.sizes ?? []) add(sz.id, sz.name);
-  for (const row of rows) {
-    for (const sku of row.skus) add(sku.sizeId, sku.sizeName);
-    for (const sid of Object.keys(row.sizeQuantities)) add(sid, sid);
-  }
-  return sizes;
-}
 
 export function describeSalesBatchApproveImpact(rows: readonly Pick<NormalSalesRow, 'businessType' | 'incomingQuantity' | 'dataset' | 'currentPureReturn'>[]): string {
   const allSale = rows.length > 0 && rows.every(r => r.businessType === 'SALE' && r.incomingQuantity === '0');
@@ -1154,7 +1134,7 @@ export function describeSalesBatchApproveImpact(rows: readonly Pick<NormalSalesR
   return '审核后将按各单明细数量逐张更新库存（售出明细扣减库存、退入明细增加库存）并生成对应流水（仍校验最低售价与结算一致）；单张未通过不会影响其他单据正常审核。';
 }
 
-export type SalesListDisplayKind = 'SALE' | 'RETURN' | 'EXCHANGE';
+type SalesListDisplayKind = 'SALE' | 'RETURN' | 'EXCHANGE';
 
 function parseNonNegBigInt(raw: string | null | undefined): bigint | null {
   if (!raw) return null;

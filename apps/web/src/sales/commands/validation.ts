@@ -27,7 +27,7 @@ function positive(value: unknown): asserts value is number { if (!version(value)
 function array(value: unknown, maximum: number): readonly unknown[] { if (!Array.isArray(value) || value.length > maximum) invalid(); return value; }
 function choice(value: unknown, choices: readonly unknown[]): void { if (!choices.includes(value)) invalid(); }
 
-export interface SalesDraftValidationContext {
+interface SalesDraftValidationContext {
   readonly previous?: SalesDraftDto;
   readonly existingWire?: true;
   readonly requireCompletePricing?: true;
@@ -165,7 +165,4 @@ export function draftFromSalesDetail(detail: SalesDetailDto, requireCompletePric
   return validateSalesDraft({ header: { id: h.id, number: h.number, businessType: h.businessType, businessDate: h.businessDate, hallId: h.hallId, customerId: h.customerId,
     salespersonId: h.salespersonId, warehouseId: h.warehouseId, grossAmount: h.grossAmount, orderDiscount: h.orderDiscount, netDue: h.netDue, note: h.note },
   lines: detail.document.lines, settlements: detail.document.settlements }, { existingWire: true, ...(detail.historicalSaleOrigin ? { historicalSaleOrigin: detail.historicalSaleOrigin } : {}), ...(requireCompletePricing ? { requireCompletePricing: true } : {}) });
-}
-export function settlementBalanced(draft: SalesDraftDto): boolean {
-  return draft.settlements.reduce((sum, row) => sum + (row.direction === 'RECEIVE' ? BigInt(row.amount) : -BigInt(row.amount)), 0n) === BigInt(draft.header.netDue);
 }

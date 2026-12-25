@@ -81,7 +81,6 @@
 .td-scan-head-btn.nj-button.arco-btn-disabled, .td-scan-record-btn.nj-button.arco-btn-disabled { background: var(--nj-color-fill); border-color: var(--nj-color-border); color: var(--nj-color-text-disabled); }
 .td-scan-btn-icon { flex-shrink: 0; }
 
-.nj-number-range { width: 100%; padding: 0 4px; }
 .td-drawer-body { padding: 14px var(--nj-page-inset) 16px; gap: 12px; }
 .td-head-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .td-doc-no { font-size: 16px; font-weight: var(--nj-font-weight-bold); font-variant-numeric: tabular-nums; color: var(--nj-color-text); letter-spacing: -0.01em; }

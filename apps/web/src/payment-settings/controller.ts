@@ -3,15 +3,15 @@ import type { SettingsErrors, SettingsReference } from '../settings/stores/maint
 import { initialPaymentSettingsQuery, PaymentClientError, type PaymentCommand, type PaymentCommandClient, type PaymentCommandResult, type PaymentSettingsDraft, type PaymentSettingsKind, type PaymentSettingsRecord, type PaymentSettingsQuery } from './contracts.ts';
 import { validatePaymentCommand, validatePaymentResult, validatePaymentReceipt, validatePaymentSettingsDraft } from './response-validation.ts';
 
-export interface PaymentWriteState {
+interface PaymentWriteState {
   readonly phase: 'idle' | 'submitting' | 'uncertain' | 'recovering' | 'rejected' | 'committed';
   readonly command: PaymentCommand | null; readonly result: PaymentCommandResult | null; readonly error: PaymentClientError | null;
 }
-export interface PaymentEditorSnapshot {
+interface PaymentEditorSnapshot {
   readonly draft: Readonly<PaymentSettingsDraft> | null; readonly errors: SettingsErrors;
   readonly dirty: boolean; readonly closePrompt: boolean; readonly disposed: boolean; readonly write: PaymentWriteState;
 }
-export interface PaymentEditorOptions {
+interface PaymentEditorOptions {
   readonly client: PaymentCommandClient; readonly newRequestKey: () => string;
   readonly writesEnabled: () => boolean;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
@@ -131,7 +131,7 @@ export class PaymentSettingsController {
   }
 }
 
-export interface PaymentSettingsViewState {
+interface PaymentSettingsViewState {
   tab: PaymentSettingsKind;
   drafts: Record<PaymentSettingsKind, PaymentSettingsQuery>;
   executed: Record<PaymentSettingsKind, PaymentSettingsQuery>;
@@ -143,7 +143,7 @@ export function createPaymentSettingsViewState(tab: PaymentSettingsKind = 'metho
     executed: { methods: { ...initialPaymentSettingsQuery }, accounts: { ...initialPaymentSettingsQuery } },
     method: null, tableScroll: { top: 0, left: 0 } };
 }
-export interface PaymentWorkspaceOptions extends Omit<PaymentEditorOptions, 'hasOtherUnresolvedWrite'> { readonly scope: ReadScope }
+interface PaymentWorkspaceOptions extends Omit<PaymentEditorOptions, 'hasOtherUnresolvedWrite'> { readonly scope: ReadScope }
 export function createPaymentSettingsWorkspace(options: PaymentWorkspaceOptions) {
   let snapshot: Readonly<Record<PaymentSettingsKind, PaymentSettingsController | null>> = Object.freeze({ methods: null, accounts: null });
   let viewState: PaymentSettingsViewState | null = null;

@@ -1,9 +1,8 @@
 import type { QueryRead } from '../loading/latest-query.ts';
-import type { ReadScope } from '../loading/read-scope.ts';
-import type { SettingsDirectoryReader, SettingsReference } from '../settings/stores/maintenance-contracts.ts';
+import type { SettingsReference } from '../settings/stores/maintenance-contracts.ts';
 export type PaymentSettingsKind = 'methods' | 'accounts';
 interface PaymentSettingsBase { readonly id: string; readonly name: string; readonly enabled: boolean; readonly version: number }
-export interface PaymentMethodRecord extends PaymentSettingsBase { readonly kind: 'methods' }
+interface PaymentMethodRecord extends PaymentSettingsBase { readonly kind: 'methods' }
 export interface PaymentAccountRecord extends PaymentSettingsBase {
   readonly kind: 'accounts'; readonly paymentMethod: SettingsReference;
   readonly halls: readonly SettingsReference[];
@@ -26,14 +25,6 @@ export interface PaymentSettingsDraft {
   readonly name: string; readonly enabled: boolean; readonly method: SettingsReference | null;
   readonly halls: readonly SettingsReference[];
 }
-export interface PaymentSettingsProps {
-  readonly audit?: import('../settings/audit/contracts.ts').SettingsAuditCapability;
-  readonly scope: ReadScope; readonly reader?: PaymentSettingsReader;
-  readonly directory?: SettingsDirectoryReader; readonly canPrepare: boolean;
-  readonly initialTab?: PaymentSettingsKind;
-  readonly workspace?: import('./controller.ts').PaymentSettingsWorkspace;
-  readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
-}
 export type PaymentCommand = import('../../../../packages/application/src/payment-maintenance-service.ts').PaymentMaintenanceCommand;
 export interface PaymentCommandResult {
   readonly operationId: string; readonly kind: 'PAYMENT_METHOD' | 'PAYMENT_ACCOUNT';
@@ -47,7 +38,7 @@ export interface PaymentCommandClient {
   execute(kind: PaymentSettingsKind, command: PaymentCommand, signal: AbortSignal): Promise<PaymentCommandResult>;
   receipt(kind: PaymentSettingsKind, originalCommand: PaymentCommand, signal: AbortSignal): Promise<PaymentCommandReceipt>;
 }
-export type PaymentErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
+type PaymentErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
 export class PaymentClientError extends Error {
   readonly kind: PaymentErrorKind; readonly code: string;
   readonly outcome: 'not-sent' | 'rejected' | 'uncertain' | 'read'; readonly status: number | null;

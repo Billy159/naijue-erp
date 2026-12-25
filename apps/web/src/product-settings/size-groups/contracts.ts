@@ -1,7 +1,6 @@
 import type {DictionaryBarcodeSchemeDetail} from '../../../../../packages/application/src/dictionary-scheme-detail.ts';
 export type {DictionaryBarcodeSchemeDetail} from '../../../../../packages/application/src/dictionary-scheme-detail.ts';
 import type { QueryRead } from '../../loading/latest-query.ts';
-import type { ReadScope } from '../../loading/read-scope.ts';
 import type { DictionaryBarcodeScheme, DictionaryListQuery, DictionaryPage, DictionarySchemeQuery, DictionarySeason, DictionarySizeGroup } from '../../../../../packages/application/src/dictionary-read-ports.ts';
 export type { DictionaryBarcodeScheme, DictionaryKind, DictionaryListQuery, DictionaryPage, DictionaryPageSize, DictionarySchemeQuery, DictionarySeason, DictionarySizeGroup } from '../../../../../packages/application/src/dictionary-read-ports.ts';
 export interface DictionaryBrowserReader {
@@ -11,12 +10,3 @@ export interface DictionaryBrowserReader {
   readBarcodeScheme(read: QueryRead<DictionarySchemeQuery>): Promise<DictionaryBarcodeSchemeDetail | null>;
 }
 export type ProductSettingTab = 'colors' | 'groups' | 'fits' | 'seasons';
-export interface DictionaryPageProps {
-  readonly scope: ReadScope; readonly reader: DictionaryBrowserReader;
-  readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
-}
-export interface ReadOnlySettingPageProps extends DictionaryPageProps {
-  readonly onSettingTab?: (tab: ProductSettingTab) => void;
-  readonly focusSettingTab?: boolean;
-  readonly allowedSettingTabs?: readonly ProductSettingTab[];
-}

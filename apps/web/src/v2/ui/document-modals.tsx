@@ -17,7 +17,7 @@ export {
   formatDocumentHistoryVersionChange,
 };
 
-export interface UiDocumentHistoryItem {
+interface UiDocumentHistoryItem {
   readonly id: string;
   readonly occurredAt: string;
   readonly action: string;
@@ -27,7 +27,7 @@ export interface UiDocumentHistoryItem {
   readonly operationId: string;
 }
 
-export interface UiDocumentHistoryPage {
+interface UiDocumentHistoryPage {
   readonly items: readonly UiDocumentHistoryItem[];
   readonly exactTotal: string | number | bigint;
 }
@@ -157,7 +157,7 @@ export function UiDocumentHistoryModal(p: {
   );
 }
 
-export interface UiBatchApprovePreviewRow {
+interface UiBatchApprovePreviewRow {
   readonly id: string;
   readonly number: string;
   readonly summary: string;

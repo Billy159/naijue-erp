@@ -126,7 +126,7 @@ export function usePurchaseSuppliers(p: { client: PurchaseHttpClient; scope: Rea
   const byId = useMemo(() => new Map(suppliers.map(s => [s.id, s])), [suppliers]);
   return { suppliers, byId, loading, error, retry: () => setAttempt(n => n + 1) };
 }
-export interface PurchaseResponsibleOption { readonly id: string; readonly name: string; readonly hallId: string | null; readonly hallName: string | null; readonly hallKnown?: boolean }
+interface PurchaseResponsibleOption { readonly id: string; readonly name: string; readonly hallId: string | null; readonly hallName: string | null; readonly hallKnown?: boolean }
 export function usePurchaseResponsibleStaff(p: { client: PurchaseHttpClient; http: HttpQueryOptions; principal: AuthenticationPrincipal; scope: ReadScope; enabled?: boolean; denied: (error: HttpQueryError) => void }) {
   const enabled = p.enabled ?? true;
   const [staff, setStaff] = useState<readonly PurchaseResponsibleOption[]>([]);

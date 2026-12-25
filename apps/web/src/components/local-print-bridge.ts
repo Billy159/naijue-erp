@@ -1,10 +1,10 @@
 import type { ReplenishmentA4SectionPayload } from '../replenishment/print-a4.ts';
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
 import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, SLIP_PRINTABLE_WIDTH_MM, slipBodyFontPt, slipColumnWidths, slipMetadata, slipVoidNotice } from './slip-print.ts';
-export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
+const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
 export const CURRENT_WIN_HELPER_VERSION = 16;
-export const REPLENISH_PRINT_PRINTER_KEY = 'naijue.erp.replenishPrintPrinter.v1';
-export interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
+const REPLENISH_PRINT_PRINTER_KEY = 'naijue.erp.replenishPrintPrinter.v1';
+interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
 export interface LocalPrintBridgeStatus {
   readonly connected: boolean;
   readonly outdated?: boolean;
@@ -15,7 +15,7 @@ export interface LocalPrintBridgeStatus {
   readonly canSelfUpdate?: boolean;
   readonly printers: readonly LocalPrinterInfo[];
 }
-export interface ReplenishmentA4BridgeRequest {
+interface ReplenishmentA4BridgeRequest {
   readonly printerName: string;
   readonly jobTitle: string;
   readonly separatePages: boolean;
@@ -35,22 +35,22 @@ export function saveReplenishPrintPrinter(printerName: string): void {
 export function isLocalPrintHelperOutdated(bridge: LocalPrintBridgeStatus): boolean {
   return bridge.connected && bridge.platform === 'win32' && (bridge.version ?? 0) < CURRENT_WIN_HELPER_VERSION;
 }
-export interface LabelBridgePrintItem { readonly sha256: string; readonly barcode: string | null; readonly sizeText: string; readonly modelText?: string; readonly specText?: string; readonly colorText: string; readonly fitText: string; readonly quantity: number; }
-export interface LabelBridgePrintRequest { readonly jobKey?: string; readonly printerName: string; readonly labelKind: 'PRICE_TAG' | 'CARE_LABEL'; readonly items: readonly LabelBridgePrintItem[]; }
-export interface LabelBridgePreviewRequest { readonly sha256: string; readonly printerName?: string; readonly barcode: string | null; readonly sizeText: string; readonly modelText?: string; readonly specText?: string; readonly colorText: string; readonly fitText: string; }
-export interface LabelBridgeOpenEditResult {
+interface LabelBridgePrintItem { readonly sha256: string; readonly barcode: string | null; readonly sizeText: string; readonly modelText?: string; readonly specText?: string; readonly colorText: string; readonly fitText: string; readonly quantity: number; }
+interface LabelBridgePrintRequest { readonly jobKey?: string; readonly printerName: string; readonly labelKind: 'PRICE_TAG' | 'CARE_LABEL'; readonly items: readonly LabelBridgePrintItem[]; }
+interface LabelBridgePreviewRequest { readonly sha256: string; readonly printerName?: string; readonly barcode: string | null; readonly sizeText: string; readonly modelText?: string; readonly specText?: string; readonly colorText: string; readonly fitText: string; }
+interface LabelBridgeOpenEditResult {
   readonly editId: string;
   readonly filePath: string;
   readonly initialSha256: string;
 }
-export interface LabelBridgePollEditResult {
+interface LabelBridgePollEditResult {
   readonly changed: boolean;
   readonly sha256?: string;
   readonly byteSize?: number;
   readonly bytesBase64?: string;
   readonly fileName?: string;
 }
-export interface LocalPrintBridgePagePayload {
+interface LocalPrintBridgePagePayload {
   readonly title: string; readonly voidNotice: string; readonly pageLabel: string; readonly isGoodsPage: boolean;
   readonly meta: readonly (readonly [string, string])[]; readonly columns: readonly string[];
   readonly alignments: readonly ('left' | 'center' | 'right')[]; readonly widthsRatio: readonly number[];
@@ -59,7 +59,7 @@ export interface LocalPrintBridgePagePayload {
   readonly amountSummary: readonly string[]; readonly transferSummary: readonly [string, string] | null;
   readonly address: string; readonly bodyFontPt: number;
 }
-export interface LocalPrintBridgeRequest {
+interface LocalPrintBridgeRequest {
   readonly printerName: string; readonly jobTitle: string; readonly paperWidthMm: number; readonly paperHeightMm: number;
   readonly offsetXMm: number; readonly offsetYMm: number; readonly pages: readonly LocalPrintBridgePagePayload[];
 }

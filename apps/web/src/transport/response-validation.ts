@@ -19,7 +19,7 @@ export function expectedPageRowCount(total: string | number | bigint, page: numb
   const remaining = BigInt(total) - BigInt(page - 1) * BigInt(pageSize), limit = BigInt(pageSize);
   return Number(remaining < 0n ? 0n : remaining > limit ? limit : remaining);
 }
-export interface MaintenanceMutationCommandShape { readonly action: string; readonly id?: string; readonly expectedVersion?: number; }
+interface MaintenanceMutationCommandShape { readonly action: string; readonly id?: string; readonly expectedVersion?: number; }
 export function validateMaintenanceMutationResult<K extends string>(value: unknown, expectedKind: K, original: MaintenanceMutationCommandShape, options?: { readonly allowNullPrototype?: boolean; readonly message?: string }): { readonly operationId: string; readonly kind: K; readonly targetId: string; readonly version: number } {
   const message = options?.message ?? 'Invalid maintenance result', row = exactRecord(value, ['operationId', 'kind', 'targetId', 'version'], message, options?.allowNullPrototype), expectedVersion = original.action === 'CREATE' ? 1 : (original.expectedVersion ?? 0) + 1;
   if (!isLowercaseUuid(row.operationId) || !isLowercaseUuid(row.targetId) || row.kind !== expectedKind || !isSafeVersion(row.version) || row.version !== expectedVersion || (original.action !== 'CREATE' && row.targetId !== original.id)) throw new TypeError(message);

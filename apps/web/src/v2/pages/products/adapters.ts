@@ -50,7 +50,7 @@ export function readProductsErrorMessage(err: unknown, fallback = '读取失败�
 }
 
 /* 跨路由返回记忆：从商品页跳库存状况表再后退回来，原筛选、树选中和页码不丢失 */
-export interface ProductsListSnapshot {
+interface ProductsListSnapshot {
   readonly draft: ProductFilterDraft;
   readonly selectedTreeCatId: string | null;
   readonly page: number;
@@ -109,7 +109,7 @@ export function clearPendingProductCommand(accountId: string, requestKey: string
   }
 }
 
-export async function fetchAllProductCandidates(
+async function fetchAllProductCandidates(
   reader: Pick<ProductManagementReader, 'readCandidates'>,
   kind: ProductManagementCandidateKind,
   scope: ReadScope,

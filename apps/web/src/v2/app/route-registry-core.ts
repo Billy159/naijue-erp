@@ -1,6 +1,6 @@
 import { subjectRoles, type RoleSubject } from '../../../../../packages/domain/src/roles.ts';
 
-export interface V2LeaveGuardResult {
+interface V2LeaveGuardResult {
   readonly canLeave: boolean;
   readonly blockedTitle?: string;
   readonly blockedReason?: string;
@@ -32,7 +32,7 @@ export interface V2RouteDefinition<TRouteState = unknown, TComponent = unknown> 
   readonly component: TComponent;
 }
 
-export type V2HashResolution<TEntry extends V2RouteDefinition<any, any>> =
+type V2HashResolution<TEntry extends V2RouteDefinition<any, any>> =
   | {
       readonly kind: 'v2';
       readonly entry: TEntry;
@@ -104,7 +104,7 @@ export const canAccessRoute = (target: string, subject: RoleSubject): boolean =>
 const V2_EXACT_PATHS = new Set(['inventory', 'dispatch-reference', 'sales-performance', 'product-categories', 'product-settings', 'barcode-schemes', 'label-printing', 'settings/stores', 'settings/warehouses', 'settings/parties', 'customers', 'suppliers', 'settings/staff', 'settings/accounts', 'settings/payments', 'settings/fundAccounts', 'settings/finance-categories']);
 const V2_SEG_PREFIXES = ['transfer', 'purchase', 'sales', 'replenish', 'finance', 'products'] as const;
 
-export function isV2ManagedPath(rawPath: string): boolean {
+function isV2ManagedPath(rawPath: string): boolean {
   const raw = splitHashPath(rawPath).path;
   if (!raw) return true;
   const p = getLegacyV2RouteAlias(raw)?.path ?? raw;

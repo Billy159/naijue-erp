@@ -3,13 +3,13 @@ import { ReadScope } from '../../loading/read-scope.ts';
 import { HttpQueryError } from '../../transport/http-query.ts';
 import { auditModules, blankAuditDraft, type SettingsAuditDraft, type SettingsAuditModule, type SettingsAuditPage, type SettingsAuditQuery, type SettingsAuditReader, type SettingsAuditTarget } from './contracts.ts';
 import { parseSettingsAuditQuery, validAuditDate, validateSettingsAuditPage } from './http-reader.ts';
-export interface SettingsAuditControllerOptions {
+interface SettingsAuditControllerOptions {
   readonly scope: ReadScope; readonly reader?: SettingsAuditReader; readonly allowedModules: readonly SettingsAuditModule[]; readonly target?: SettingsAuditTarget;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void; readonly hasUnresolvedWrite?: () => boolean;
   readonly retainedView?: SettingsAuditViewState;
 }
-export interface SettingsAuditSnapshot { readonly draft: SettingsAuditDraft | null; readonly errors: Readonly<Record<string, string>>; readonly disposed: boolean; readonly readDenied: boolean }
-export interface SettingsAuditViewState { readonly draft: SettingsAuditDraft; readonly applied: SettingsAuditQuery | null }
+interface SettingsAuditSnapshot { readonly draft: SettingsAuditDraft | null; readonly errors: Readonly<Record<string, string>>; readonly disposed: boolean; readonly readDenied: boolean }
+interface SettingsAuditViewState { readonly draft: SettingsAuditDraft; readonly applied: SettingsAuditQuery | null }
 export class SettingsAuditController {
   readonly scope: ReadScope; readonly query: LatestQuery<SettingsAuditQuery, SettingsAuditPage>; readonly allowedModules: readonly SettingsAuditModule[];
   readonly #options: SettingsAuditControllerOptions; readonly #listeners = new Set<() => void>(); readonly #initial: SettingsAuditDraft; readonly #unwatchQuery: () => void;
