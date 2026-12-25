@@ -7,7 +7,7 @@ import { invalidSalesQuery } from "../../../packages/application/src/sales-query
 import { observeSalesDetailMode } from "./request-diagnostics.ts";
 import { exactJson, hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export type SalesQueryAuthenticationInput = HttpAuthenticationInput;
+type SalesQueryAuthenticationInput = HttpAuthenticationInput;
 export interface SalesQueryHttpOptions {
   readonly authenticate: (input: SalesQueryAuthenticationInput) => Promise<ActorContext | null>;
   readonly listProfile?: "ordinary-v1";

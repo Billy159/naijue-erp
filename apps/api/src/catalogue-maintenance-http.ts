@@ -5,7 +5,7 @@ import { createCatalogueMaintenanceService } from "../../../packages/application
 import { assertNoQuery } from "./input.ts";
 import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface CatalogueMaintenanceHttpOptions {
+interface CatalogueMaintenanceHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: CatalogueMaintenanceDependencies;
   readonly categoryOnly?: true;

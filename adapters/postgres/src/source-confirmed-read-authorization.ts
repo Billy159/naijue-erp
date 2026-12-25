@@ -22,9 +22,9 @@ import type { EntityId } from "../../../packages/domain/src/values.ts";
 
 export type PgReadAuthorizationResult = PgQueryResult;
 export type PgReadAuthorizationClient = PgClient;
-export type PgReadAuthorizationPool = PgPool;
+type PgReadAuthorizationPool = PgPool;
 
-export interface SourceConfirmedPostgresReadAuthorization {
+interface SourceConfirmedPostgresReadAuthorization {
   readonly inventory: InventoryQueryAuthorization;
   readonly sales: SalesQueryAuthorization;
   readonly products: ProductQueryAuthorization;

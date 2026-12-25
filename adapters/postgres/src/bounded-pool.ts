@@ -24,7 +24,7 @@ export interface BoundedPostgresConfig {
 }
 
 export interface BoundedPostgresResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface BoundedPostgresClient {
+interface BoundedPostgresClient {
   query(text: string, values?: unknown[]): Promise<BoundedPostgresResult>;
   getTransactionStatus?(): string | null;
   release(error?: Error | boolean): void;
@@ -127,7 +127,7 @@ const queryPhases = {
   'ordinary-document:maintained-installed':'TM',
   'ordinary-document:maintained-certified':'TM',
 } as const;
-export type PostgresDiagnosticPhase = 'P' | 'Q' | typeof queryPhases[keyof typeof queryPhases];
+type PostgresDiagnosticPhase = 'P' | 'Q' | typeof queryPhases[keyof typeof queryPhases];
 export interface PostgresDiagnosticSample {
   readonly phase: PostgresDiagnosticPhase;
   readonly elapsedMs: number;

@@ -16,7 +16,7 @@ import { resolveAnalysisDates } from "../../../packages/application/src/merchand
 import type { TransferActor, TransferCommand, TransferResult } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole, type RoleSubject } from "../../../packages/domain/src/roles.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
+import { beijingDateIso, entityId } from "../../../packages/domain/src/values.ts";
 import { resolveSessionPrincipal, type AuthenticationHttpOptions } from "./authentication.ts";
 export interface DispatchTransferWarehouseCheck {
   readonly hallId: string;
@@ -25,13 +25,12 @@ export interface DispatchTransferWarehouseCheck {
   readonly isRetry: boolean;
   readonly qtyBySku: ReadonlyMap<string, number>;
 }
-export interface DispatchReferenceHttpOptions {
+interface DispatchReferenceHttpOptions {
   readonly authentication: AuthenticationHttpOptions;
   readonly store: DispatchReferenceStorePort;
   readonly now: () => string;
   readonly executeTransferCommand?: (command: TransferCommand, warehouseCheck?: DispatchTransferWarehouseCheck) => Promise<TransferResult>;
 }
-const beijingDate = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 function parseDays(raw: unknown): DispatchDays {
   if (raw === undefined || raw === null || raw === "") return 90;
   if (typeof raw !== "number" && typeof raw !== "string") {
@@ -394,7 +393,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         if (isRetry && (!rawReqKey || !/^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) || !rawNote)) {
           throw new DispatchReferenceError("INVALID_RETRY_PAYLOAD", "重试请求缺少原始单据日期、备注或提交编号，请点击「核对并解锁」后重新提交", 400);
         }
-        const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) ? rawBizDate : beijingDate(now());
+        const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) ? rawBizDate : beijingDateIso(now());
         const note = rawNote
           ? rawNote.slice(0, 200)
           : `调拨合单（发往${hallName}）`;

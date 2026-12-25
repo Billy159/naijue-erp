@@ -6,7 +6,7 @@ import { assertNoQuery } from "./input.ts";
 import { PasswordWorkRejected } from "../../../packages/authentication/src/password-work-gate.ts";
 import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface StaffMaintenanceHttpOptions {
+interface StaffMaintenanceHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: StaffMaintenanceDependencies;
 }

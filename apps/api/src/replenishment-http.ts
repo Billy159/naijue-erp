@@ -1,14 +1,12 @@
-import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { ReplenishmentError, type ReplenishmentStorePort, type ReplenishmentTrackingResultDto } from "../../../packages/application/src/replenishment-contracts.ts";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { effectiveOperationalRole, hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { businessDate } from "../../../packages/domain/src/values.ts";
-import type { HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { createFixedWindowRateLimiter, timingSafeEqualText, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { buildDirectTrackingUrl, fetchUpstreamTracking, inferCourierCarrier } from "./replenishment-tracking.ts";
-export interface ReplenishmentHttpOptions { readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>; readonly store: ReplenishmentStorePort; readonly now: () => string; }
-const eqToken = (a: string, b: string) => { const ba = Buffer.from(a, "utf8"), bb = Buffer.from(b, "utf8"); return ba.length === bb.length && timingSafeEqual(ba, bb); };
+interface ReplenishmentHttpOptions { readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>; readonly store: ReplenishmentStorePort; readonly now: () => string; }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function reqUuid(raw: unknown, code: string, message: string): string {
   const s = typeof raw === "string" ? raw.trim() : String(raw ?? "").trim();
@@ -44,27 +42,6 @@ function parsePageSize(raw: unknown): 20 | 50 | 100 | 200 {
   if (n !== 20 && n !== 50 && n !== 100 && n !== 200) throw new ReplenishmentError("INVALID_PAGE_SIZE", "每页条数仅支持 20、50、100、200", 400);
   return n;
 }
-function limiter(max: number, windowMs = 60_000, maxEntries = 4096) {
-  const m = new Map<string, { c: number; r: number }>();
-  return (k: string, t = Date.now()) => {
-    const cur = m.get(k);
-    if (!cur || t >= cur.r) {
-      if (cur) m.delete(k);
-      else if (m.size >= maxEntries) {
-        for (const [ek, ev] of m) if (t >= ev.r) m.delete(ek);
-        if (m.size >= maxEntries) {
-          const oldest = m.keys().next().value;
-          if (oldest !== undefined) m.delete(oldest);
-        }
-      }
-      m.set(k, { c: 1, r: t + windowMs });
-      return true;
-    }
-    if (cur.c >= max) return false;
-    cur.c++;
-    return true;
-  };
-}
 const parseItems = (raw: unknown) => {
   if (!Array.isArray(raw)) return [];
   return raw.map(x => {
@@ -92,7 +69,7 @@ function requireAuthor(value: unknown): string {
   return value.trim();
 }
 export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions): FastifyPluginAsync {
-  const { authenticate, store, now } = options, allowRead = limiter(600), allowWrite = limiter(60), allowProbe = limiter(600), allowBadToken = limiter(30);
+  const { authenticate, store, now } = options, allowRead = createFixedWindowRateLimiter(600), allowWrite = createFixedWindowRateLimiter(60), allowProbe = createFixedWindowRateLimiter(600), allowBadToken = createFixedWindowRateLimiter(30);
   async function resolveTracking(trackingNo: string): Promise<ReplenishmentTrackingResultDto> {
     const cleaned = trackingNo.trim().toUpperCase(), inferred = inferCourierCarrier(cleaned), queryUrl = buildDirectTrackingUrl(cleaned), nowIso = now(), nowMs = new Date(nowIso).getTime();
     const cached = await store.getTrackingCache(cleaned);
@@ -144,7 +121,7 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
         return false;
       }
       const t = String((req.params as { token?: string }).token ?? "").trim(), cfg = await store.getConfig();
-      if (!t || !eqToken(t, cfg.publicToken)) {
+      if (!t || !timingSafeEqualText(t, cfg.publicToken)) {
         if (!allowBadToken(`bad:${clientIp}`, nowMs)) {
           await reply.code(429).send({ error: { code: "RATE_LIMITED", message: "操作过于频繁，请稍后再试" } });
           return false;

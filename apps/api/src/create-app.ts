@@ -8,7 +8,6 @@ import { MvccDomainCache } from "../../../adapters/postgres/src/mvcc-domain-cach
 import {
   createSourceConfirmedApplicationReadAuthorization,
   createSourceConfirmedPostgresReadAuthorization,
-  type SourceConfirmedApplicationReadAuthorization,
 } from "../../../adapters/postgres/src/source-confirmed-read-authorization.ts";
 import { createDbRuntimeSession, createDbMaintenanceCapabilities, verifyDatabaseSchemaReady } from "../../../adapters/postgres/src/db-runtime-session.ts";
 import { createSourceConfirmedTransferQueryAuthorization } from "../../../packages/application/src/transfer-query-service.ts";
@@ -35,27 +34,13 @@ import { registerSalesPerformanceRoutes } from "./routes/sales-performance-route
 import type {
   PostgresApplicationApi,
   PostgresApplicationApiOptions,
-  PostgresDocumentCommandsCapability,
-  PostgresReadApi,
-  PostgresReadApiAuthorization,
-  PostgresReadApiExplicitAuthorization,
-  PostgresReadApiNativeAuthorization,
-  PostgresReadApiOptions,
   ProductMediaConfiguration,
 } from "./routes/types.ts";
 
 export {
   createSourceConfirmedApplicationReadAuthorization,
-  type SourceConfirmedApplicationReadAuthorization,
   type PostgresApplicationApi,
   type PostgresApplicationApiOptions,
-  type PostgresDocumentCommandsCapability,
-  type PostgresReadApi,
-  type PostgresReadApiAuthorization,
-  type PostgresReadApiExplicitAuthorization,
-  type PostgresReadApiNativeAuthorization,
-  type PostgresReadApiOptions,
-  type ProductMediaConfiguration,
 };
 
 function exactHttpsOrigin(value: unknown): value is string {

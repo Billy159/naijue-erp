@@ -10,7 +10,7 @@ import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { rejectInventoryInput } from "../../../packages/application/src/inventory-query-validation.ts";
 import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export type InventoryAuthenticationInput = HttpAuthenticationInput;
+type InventoryAuthenticationInput = HttpAuthenticationInput;
 export interface InventoryHttpOptions {
   readonly authenticate: (input: InventoryAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: InventoryQueryDependencies;

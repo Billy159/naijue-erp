@@ -19,7 +19,7 @@ export function historicalCustomerExclusionEnabled(target: object, capability: H
   if (result !== undefined) { if (result instanceof Promise) void result.catch(() => {}); throw new TypeError("Synchronous exact2 source proof required"); }
   return true;
 }
-export interface PartyCoreReadCapability {
+interface PartyCoreReadCapability {
   readonly profile: "COMMITTED_CORE_SETTINGS_V14";
   assertReady(client: PgClient, read: PartyScopedRead): Promise<readonly string[]>;
 }

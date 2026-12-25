@@ -14,8 +14,8 @@ import type { PostgresApplicationApi } from "./create-app.ts";
 import { parseProductionHostConfiguration } from "./production-provider-composition.ts";
 import type { ProductionRuntimeConfiguration, ProductionServerConfiguration } from "./production-provider-composition.ts";
 
-export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration | ProductionServerConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: boolean }
-export interface ProductionApplicationHost { readonly publicOrigin: string; close(): Promise<void> }
+interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration | ProductionServerConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: boolean }
+interface ProductionApplicationHost { readonly publicOrigin: string; close(): Promise<void> }
 function hostLog(write?: (line: string) => void) {
   let window = performance.now(), emitted = 0, dropped = 0;
   return (record: {requestId: string; route: "API" | "HEALTH" | "STATIC" | "HOST"; operation: "READ" | "WRITE" | "CLOSE";

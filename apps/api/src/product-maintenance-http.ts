@@ -5,7 +5,7 @@ import { createProductMaintenanceService } from "../../../packages/application/s
 import { assertNoQuery } from "./input.ts";
 import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface ProductMaintenanceHttpOptions {
+interface ProductMaintenanceHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: ProductMaintenanceDependencies;
 }

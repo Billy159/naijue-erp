@@ -20,7 +20,7 @@ import { createSalesQueryHttpPlugin } from "../sales-query-http.ts";
 import { createCurrentFormHttpPlugin } from "../current-form-http.ts";
 import { createSalesHttpPlugin } from "../sales-http.ts";
 
-export interface SalesRoutesOptions {
+interface SalesRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
   readonly authorization: SalesQueryAuthorization;

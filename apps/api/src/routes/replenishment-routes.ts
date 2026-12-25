@@ -4,7 +4,7 @@ import { PostgresReplenishmentStore } from "../../../../adapters/postgres/src/re
 import { createReplenishmentHttpPlugin } from "../replenishment-http.ts";
 import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 
-export interface ReplenishmentRoutesOptions {
+interface ReplenishmentRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
   readonly now: () => string;

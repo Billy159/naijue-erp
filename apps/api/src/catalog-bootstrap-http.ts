@@ -15,7 +15,7 @@ import {
 } from "./http-plugin-helpers.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 
-export interface CatalogBootstrapHttpOptions {
+interface CatalogBootstrapHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly reader: CatalogBootstrapReader;
 }

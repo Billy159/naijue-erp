@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PartyKind } from "../../../packages/application/src/party-maintenance-ports.ts";
@@ -7,6 +8,33 @@ import { DomainError } from "../../../packages/domain/src/errors.ts";
 import type { StaffRole } from "../../../packages/domain/src/roles.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 import { observeRequestStage } from "./request-diagnostics.ts";
+
+export function timingSafeEqualText(a: string, b: string): boolean {
+  const left = Buffer.from(a, "utf8"), right = Buffer.from(b, "utf8");
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export function createFixedWindowRateLimiter(max: number, windowMs = 60_000, maxEntries = 4096) {
+  const entries = new Map<string, { count: number; expires: number }>();
+  return (key: string, now = Date.now()) => {
+    const current = entries.get(key);
+    if (current && now < current.expires) {
+      if (current.count >= max) return false;
+      current.count++;
+      return true;
+    }
+    if (current) entries.delete(key);
+    else if (entries.size >= maxEntries) {
+      for (const [id, entry] of entries) if (now >= entry.expires) entries.delete(id);
+      if (entries.size >= maxEntries) {
+        const oldest = entries.keys().next().value;
+        if (oldest !== undefined) entries.delete(oldest);
+      }
+    }
+    entries.set(key, { count: 1, expires: now + windowMs });
+    return true;
+  };
+}
 
 export function exactJson(value: unknown): string {
   const encoded = JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? item.toString() : item);
@@ -46,7 +74,7 @@ export function partyPricingWire(value: unknown, kind: PartyKind, version: unkno
 
 export const SESSION_REQUEST_RAW = Symbol.for("naijue.httpRequestRaw");
 
-export function attachSessionRequestRaw<T extends object>(target: T, raw: object | undefined): T {
+function attachSessionRequestRaw<T extends object>(target: T, raw: object | undefined): T {
   if (raw && typeof raw === "object") {
     Object.defineProperty(target, SESSION_REQUEST_RAW, { value: raw, enumerable: false, configurable: false, writable: false });
   }
@@ -60,7 +88,7 @@ export interface HttpAuthenticationInput {
   readonly url: string;
 }
 
-export interface HttpRequestContext<TActor> {
+interface HttpRequestContext<TActor> {
   actor: TActor | null;
   readonly controller: AbortController;
   readonly cleanup: () => void;
@@ -70,7 +98,7 @@ export interface HttpRequestContext<TActor> {
 const REQUEST_CTX = Symbol("naijue.httpRequestContext");
 type RequestWithCtx<TActor> = FastifyRequest & { [REQUEST_CTX]?: HttpRequestContext<TActor> };
 
-export interface AuthenticatedPluginConfig<TActor> {
+interface AuthenticatedPluginConfig<TActor> {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TActor | null>;
   readonly mapActor?: (actor: TActor) => TActor;
   readonly authFailureMessage?: string;
@@ -98,7 +126,7 @@ export function hasUnexpectedQuery(query: unknown): boolean {
   return !query || typeof query !== "object" || Array.isArray(query) || Object.keys(query).length > 0;
 }
 
-export function sendTransportError(error: unknown, reply: FastifyReply, internalMessage: string, includeJsonErrors = true) {
+function sendTransportError(error: unknown, reply: FastifyReply, internalMessage: string, includeJsonErrors = true) {
   if (includeJsonErrors) {
     const code = (error as { code?: string })?.code;
     if (code === "FST_ERR_CTP_BODY_TOO_LARGE") {
@@ -204,5 +232,23 @@ export function installAuthenticatedPlugin<TActor>(app: FastifyInstance, config:
     if (!ctx?.actor) throw new Error(missingContextMessage);
     return ctx as HttpRequestContext<TActor> & { readonly actor: TActor };
   };
-  return { getContext, getActor: (request: FastifyRequest): TActor => getContext(request).actor };
+  function postJson(
+    path: string,
+    handler: (actor: TActor, body: unknown, signal: AbortSignal, reply: FastifyReply) => Promise<unknown>,
+    options: { bodyLimit?: number; onUnexpectedQuery?: (reply: FastifyReply) => FastifyReply; jsonReply?: boolean } = {},
+  ) {
+    const { bodyLimit, onUnexpectedQuery, jsonReply } = options;
+    app.post(path, bodyLimit === undefined ? {} : { bodyLimit }, async (request, reply) => {
+      if (hasUnexpectedQuery(request.query)) {
+        if (onUnexpectedQuery) return onUnexpectedQuery(reply);
+        return reply.code(400).send({ error: { code: "INVALID_HTTP_INPUT", message: "Unexpected query string" } });
+      }
+      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
+      const { actor, controller } = getContext(request);
+      const result = await handler(actor, request.body, controller.signal, reply);
+      return jsonReply ? reply.type("application/json").send(result) : result;
+    });
+  }
+
+  return { postJson, getContext, getActor: (request: FastifyRequest): TActor => getContext(request).actor };
 }

@@ -7,7 +7,7 @@ import { createTransferService } from "../../../../packages/application/src/tran
 import { createDispatchReferenceHttpPlugin, type DispatchTransferWarehouseCheck } from "../dispatch-reference-http.ts";
 import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 
-export interface DispatchReferenceRoutesOptions {
+interface DispatchReferenceRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
   readonly now: () => string;

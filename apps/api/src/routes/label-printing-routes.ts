@@ -5,7 +5,7 @@ import { PostgresLabelPrintingStore } from "../../../../adapters/postgres/src/la
 import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import { createLabelPrintingHttpPlugin } from "../label-printing-http.ts";
 
-export interface LabelPrintingRoutesOptions {
+interface LabelPrintingRoutesOptions {
   readonly pool: PgSalesPool;
   readonly auth: RegisteredAuthRoutes;
   readonly issuer: DbRuntimeSession | null;

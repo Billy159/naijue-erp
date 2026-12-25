@@ -12,7 +12,7 @@ import type { DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 import { loadActiveAccountIdentitySnapshot, loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import { sqlUtcTimestamp, versionToSql } from "./codec.ts";
-import { runReadCommittedTransaction } from "./pg-transactions.ts";
+import { runReadCommittedTransaction, runRepeatableReadSnapshot } from "./pg-transactions.ts";
 
 type Row = Record<string, unknown>;
 function monotonicPostIso(nowIso: string, priorIsos: readonly (string | null | undefined)[]): string {
@@ -86,14 +86,11 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
   }
 
   private async runRead<T>(actor: ActorContext, work: (client: PgSalesClient, auth: StocktakeActor) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect(); let began = false;
-    try {
-      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      if (this.ordinaryRead) await this.ordinaryRead.assertReady(client, "ORDINARY_DOCUMENT_READ");
-      const auth = await this.resolveActor(client, actor);
-      const result = await work(client, auth);
-      await client.query("ROLLBACK"); began = false; return result;
-    } finally { if (began) await client.query("ROLLBACK").catch(() => {}); client.release(began ? true : undefined); }
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => {},
+      label: "Stocktake",
+      beforeWork: async client => { await this.ordinaryRead?.assertReady(client, "ORDINARY_DOCUMENT_READ"); },
+    }, async (_query, client) => work(client, await this.resolveActor(client, actor)));
   }
 
   private async runWrite<T>(actor: ActorContext, work: (client: PgSalesClient, auth: StocktakeActor, assertActive: () => void) => Promise<T>): Promise<T> {

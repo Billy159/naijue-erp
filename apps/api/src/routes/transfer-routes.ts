@@ -17,7 +17,7 @@ import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import { createTransferQueryHttpPlugin } from "../transfer-query-http.ts";
 import { createTransferHttpPlugin } from "../transfer-http.ts";
 
-export interface TransferRoutesOptions {
+interface TransferRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
   readonly authorization: TransferQueryAuthorization;

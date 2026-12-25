@@ -3,9 +3,9 @@ import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { StoreSettingsReadDependencies } from "../../../packages/application/src/store-settings-read-ports.ts";
 import { createStoreSettingsReadService } from "../../../packages/application/src/store-settings-read-service.ts";
 import { invalidStoreSettingsQuery } from "../../../packages/application/src/store-settings-read-validation.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { installAuthenticatedPlugin, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export type StoreSettingsReadAuthenticationInput = HttpAuthenticationInput;
+type StoreSettingsReadAuthenticationInput = HttpAuthenticationInput;
 export interface StoreSettingsReadHttpOptions {
   readonly authenticate: (input: StoreSettingsReadAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: StoreSettingsReadDependencies;
@@ -17,7 +17,7 @@ export function createStoreSettingsReadHttpPlugin(options: StoreSettingsReadHttp
   if (typeof options?.authenticate !== "function") throw new TypeError("Store settings HTTP requires explicit trusted authentication");
   const service = createStoreSettingsReadService(options.dependencies), authenticate = options.authenticate;
   return async app => {
-    const { getContext } = installAuthenticatedPlugin(app, {
+    const { postJson } = installAuthenticatedPlugin(app, {
       authenticate, abortSignal: true, statuses,
       authFailureMessage: "Trusted store settings authentication failed",
       missingContextMessage: "Missing trusted store settings context",
@@ -25,12 +25,9 @@ export function createStoreSettingsReadHttpPlugin(options: StoreSettingsReadHttp
       internalErrorMessage: "The store settings read could not be completed",
     });
     for (const kind of ["stores", "warehouses"] as const) for (const operation of ["list", "detail"] as const) {
-      app.post(`/store-settings-read/${kind}/${operation === "list" ? "" : "detail/"}query`, { bodyLimit: 8192 }, async (request, reply) => {
-        if (hasUnexpectedQuery(request.query)) invalidStoreSettingsQuery();
-        if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
-        const { actor, controller } = getContext(request);
-        return reply.type("application/json").send(await (operation === "list" ? service.readList(actor, kind, request.body, controller.signal) : service.readDetail(actor, kind, request.body, controller.signal)));
-      });
+      postJson(`/store-settings-read/${kind}/${operation === "list" ? "" : "detail/"}query`, (actor, body, signal) =>
+        operation === "list" ? service.readList(actor, kind, body, signal) : service.readDetail(actor, kind, body, signal),
+        { bodyLimit: 8192, onUnexpectedQuery: invalidStoreSettingsQuery, jsonReply: true });
     }
   };
 }

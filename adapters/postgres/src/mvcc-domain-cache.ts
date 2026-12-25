@@ -1,7 +1,7 @@
 import type { PgQuery } from "./pg-transactions.ts";
 
-export type SystemDomain = "CATALOG" | "FINANCE" | "INVENTORY" | "LABELS" | "PHOTOS" | "PURCHASES" | "REPLENISH" | "SALES" | "TRANSFERS";
-export interface MvccStampProbe { readonly ready: boolean; readonly snapshot: string; readonly stamp: string; readonly hasPerfSummary: boolean; }
+type SystemDomain = "CATALOG" | "FINANCE" | "INVENTORY" | "LABELS" | "PHOTOS" | "PURCHASES" | "REPLENISH" | "SALES" | "TRANSFERS";
+interface MvccStampProbe { readonly ready: boolean; readonly snapshot: string; readonly stamp: string; readonly hasPerfSummary: boolean; }
 
 const ALL_SYSTEM_DOMAINS: readonly SystemDomain[] = ["CATALOG", "FINANCE", "INVENTORY", "LABELS", "PHOTOS", "PURCHASES", "REPLENISH", "SALES", "TRANSFERS"];
 

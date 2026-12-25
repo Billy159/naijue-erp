@@ -6,7 +6,7 @@ import { invalidProductDetailsQuery } from "../../../packages/application/src/pr
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface ProductDetailsQueryHttpOptions {
+interface ProductDetailsQueryHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: ProductDetailsQueryDependencies;
 }

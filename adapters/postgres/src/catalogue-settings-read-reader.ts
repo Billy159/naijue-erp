@@ -9,8 +9,8 @@ import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capab
 
 export type PgCatalogueSettingsResult = PgQueryResult;
 export type PgCatalogueSettingsClient = PgClient;
-export type PgCatalogueSettingsPool = PgPool;
-export interface CatalogueSettingsCoreReadCapability {
+type PgCatalogueSettingsPool = PgPool;
+interface CatalogueSettingsCoreReadCapability {
   readonly profile: 'COMMITTED_CORE_SETTINGS_V14';
   assertReady(client: PgCatalogueSettingsClient, read: CatalogueSettingsScopedRead): Promise<readonly string[]>;
 }

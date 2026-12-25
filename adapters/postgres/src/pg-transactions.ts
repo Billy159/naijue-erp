@@ -20,7 +20,7 @@ type PgPoolCompatibility = Pool extends PgPool ? true : never;
 const pgPoolCompatibility: PgPoolCompatibility = true;
 void pgPoolCompatibility;
 
-export interface RepeatableReadSnapshotOptions {
+interface RepeatableReadSnapshotOptions {
   readonly assertActive: () => void;
   readonly label?: string;
   readonly checkAfterQuery?: boolean;
@@ -106,7 +106,7 @@ export async function runRepeatableReadSnapshot<T>(
   }
 }
 
-export interface ReadCommittedTransactionOptions {
+interface ReadCommittedTransactionOptions {
   readonly label?: string;
 }
 

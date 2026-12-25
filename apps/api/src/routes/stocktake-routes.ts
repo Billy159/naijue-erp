@@ -6,7 +6,7 @@ import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import type { PostgresDocumentCommandsCapability } from "./types.ts";
 import { createStocktakeHttpPlugin } from "../stocktake-http.ts";
 
-export interface StocktakeRoutesOptions {
+interface StocktakeRoutesOptions {
   readonly pool: PgSalesPool;
   readonly auth: RegisteredAuthRoutes;
   readonly issuer: DbRuntimeSession | null;

@@ -10,7 +10,7 @@ import { entityId, type EntityId } from "../../../packages/domain/src/values.ts"
 import { booleanValue, stringValue } from "./codec.ts";
 import type { PgQuery } from "./pg-transactions.ts";
 
-export interface ActiveAccountIdentity {
+interface ActiveAccountIdentity {
   readonly accountId: EntityId<"account">;
   readonly staffId: EntityId<"staff"> | null;
   readonly staffName: string | null;
@@ -20,7 +20,7 @@ export interface ActiveAccountIdentity {
   readonly hallId: EntityId<"hall"> | null;
 }
 
-export interface SnapshotIdentityOptions {
+interface SnapshotIdentityOptions {
   readonly tag: string;
   readonly expectedHallId?: string | null;
   readonly requireActorHallMatch?: boolean;
@@ -32,7 +32,7 @@ export interface SnapshotIdentityOptions {
   readonly forbiddenMessage?: string;
 }
 
-export interface LockedAccountIdentityRecord {
+interface LockedAccountIdentityRecord {
   readonly accountId: EntityId<"account">;
   readonly staffId: EntityId<"staff">;
   readonly loginEnabled: boolean;
@@ -45,7 +45,7 @@ export interface LockedAccountIdentityRecord {
   readonly hallEnabled: boolean | null;
 }
 
-export interface LockedIdentityOptions {
+interface LockedIdentityOptions {
   readonly tagPrefix: string;
   readonly lockRows?: boolean;
   readonly verifyAccountMatch?: boolean;

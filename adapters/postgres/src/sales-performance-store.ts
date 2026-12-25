@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole, hasStaffRole } from "../../../packages/domain/src/roles.ts";
+import { beijingTimeHhmm } from "../../../packages/domain/src/values.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
   beijingTodayIso, buildWecomPosterData, buildWecomSummaryCard, isWecomActiveHall, publicWecomOrigin, shiftMonthClamped, wecomPercent,
@@ -30,8 +31,8 @@ async function assertPerformanceActor(query: PgQuery, actor: ActorContext, admin
   if (!allowed) throw new DomainError("FORBIDDEN", forbiddenMessage);
   return { accountId: loaded.accountId, role: loaded.primaryRole as PerformanceActor["role"] };
 }
-export type WecomWebhookPayload = string | WecomWebhookMessage | readonly WecomWebhookMessage[];
-export type WecomWebhookSender = (webhookUrl: string, payload: WecomWebhookPayload) => Promise<{ ok: boolean; errorMessage: string | null }>;
+type WecomWebhookPayload = string | WecomWebhookMessage | readonly WecomWebhookMessage[];
+type WecomWebhookSender = (webhookUrl: string, payload: WecomWebhookPayload) => Promise<{ ok: boolean; errorMessage: string | null }>;
 async function sendOneWecomMessage(webhookUrl: string, msg: WecomWebhookMessage): Promise<{ ok: boolean; errorMessage: string | null }> {
   try {
     const res = await fetch(webhookUrl, { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(msg), signal: AbortSignal.timeout(15_000) });
@@ -40,13 +41,13 @@ async function sendOneWecomMessage(webhookUrl: string, msg: WecomWebhookMessage)
     return body && body.errcode === 0 ? { ok: true, errorMessage: null } : { ok: false, errorMessage: `企业微信返回错误 (${body?.errcode ?? "unknown"}): ${typeof body?.errmsg === "string" ? body.errmsg : "未知错误"}` };
   } catch (err) { return { ok: false, errorMessage: `发送失败：${(err instanceof Error ? err.message : "网络请求失败").slice(0, 180)}` }; }
 }
-export async function defaultWecomWebhookSender(webhookUrl: string, payload: WecomWebhookPayload): Promise<{ ok: boolean; errorMessage: string | null }> {
+async function defaultWecomWebhookSender(webhookUrl: string, payload: WecomWebhookPayload): Promise<{ ok: boolean; errorMessage: string | null }> {
   const list: readonly WecomWebhookMessage[] = typeof payload === "string" ? [{ msgtype: "markdown", markdown: { content: payload } }] : Array.isArray(payload) ? payload : [payload as WecomWebhookMessage];
   for (const msg of list) { const res = await sendOneWecomMessage(webhookUrl, msg); if (!res.ok) return res; }
   return { ok: true, errorMessage: null };
 }
-export interface SalesPerformanceStoreOptions { readonly posterRenderer?: ((data: WecomPosterData) => Promise<Buffer>) | undefined; readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
-export interface WecomRawConfig { readonly webhookUrl: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly pushDayMode: WecomPushDayMode; readonly updatedAt: string; }
+interface SalesPerformanceStoreOptions { readonly posterRenderer?: ((data: WecomPosterData) => Promise<Buffer>) | undefined; readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
+interface WecomRawConfig { readonly webhookUrl: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly pushDayMode: WecomPushDayMode; readonly updatedAt: string; }
 
 export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort {
   readonly #posterRenderer: SalesPerformanceStoreOptions["posterRenderer"];
@@ -100,10 +101,6 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   #snapshot<T>(signal: AbortSignal | undefined, work: (query: PgQuery) => Promise<T>): Promise<T> {
     return runRepeatableReadSnapshot(this.#pool, { assertActive: () => { if (signal?.aborted) throw new DomainError("PERFORMANCE_READ_ABORTED", "业绩查询已取消"); } }, work);
   }
-  #beijingHhmm(date: Date): string {
-    const bj = new Date(date.getTime() + 8 * 3600 * 1000);
-    return `${String(bj.getUTCHours()).padStart(2, "0")}:${String(bj.getUTCMinutes()).padStart(2, "0")}`;
-  }
   async #assertBusinessReadyAndSnapshotAt(query: PgQuery): Promise<Date> {
     const res = await query(`/* sales_performance:ready */ SELECT naijue_erp.standard_business_ready() AS ready, transaction_timestamp() AS snapshot_at`);
     if (res.rows[0]?.ready !== true) throw new DomainError("PERFORMANCE_UNAVAILABLE", "业务数据尚未就绪，暂不可查询业绩报告");
@@ -119,7 +116,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       await assertPerformanceActor(query, actor, false);
       const { report } = await this.#computeReportWithSnapshot(query, period, signal, true);
       const insights = await this.#computeWecomPushInsights(query, period, report, snapshotAt);
-      const cutoffNote = `截至 ${this.#beijingHhmm(snapshotAt)}`;
+      const cutoffNote = `截至 ${beijingTimeHhmm(snapshotAt)}`;
       return { ...report, cutoffNote, insights, poster: buildWecomPosterData(report, insights, cutoffNote) };
     });
   }
@@ -210,7 +207,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       await assertPerformanceActor(query, actor, true);
       const { report, snapshotAt } = await this.#computeReportWithSnapshot(query, period, signal);
       const insights = await this.#computeWecomPushInsights(query, period, report, snapshotAt);
-      const cutoffNote = `截至 ${this.#beijingHhmm(snapshotAt)}`;
+      const cutoffNote = `截至 ${beijingTimeHhmm(snapshotAt)}`;
       return { period, cutoffNote, insights, poster: buildWecomPosterData(report, insights, cutoffNote), card: this.#buildSummaryCard(report, insights, cutoffNote) };
     });
   }
@@ -303,7 +300,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       this.#staleSendingCleaned = false;
       this.#sendingWritesInFlight -= 1;
     }
-    const hhmm = this.#beijingHhmm(snapshotAt);
+    const hhmm = beijingTimeHhmm(snapshotAt);
     try {
       const sendRes = await this.#sender(webhookUrl, await this.#buildPushMessages(report, insights, `截至 ${hhmm}`)), status = sendRes.ok ? "SENT" : "FAILED";
       const sentAt = this.#now().toISOString();
@@ -326,7 +323,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     let computed: { readonly report: SalesPerformanceReport; readonly snapshotAt: Date; readonly insights: WecomPushInsights };
     try { computed = await this.#snapshot(undefined, async query => { const result = await this.#computeReportWithSnapshot(query, period); return { ...result, insights: await this.#computeWecomPushInsights(query, period, result.report, result.snapshotAt) }; }); }
     catch (err) { if (err instanceof DomainError && err.code === "PERFORMANCE_UNAVAILABLE") return false; throw err; }
-    const actualHhmm = this.#beijingHhmm(computed.snapshotAt);
+    const actualHhmm = beijingTimeHhmm(computed.snapshotAt);
     this.#sendingEpoch += 1;
     this.#sendingWritesInFlight += 1;
     this.#staleSendingCleaned = false;

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { CapacityAdmissionRejected } from './capacity-admission.ts';
 import type { CapacityAdmission, CapacityAdmissionLease, CapacityWriteKind } from './capacity-admission.ts';
 
-export interface LocalDiskCapacityOptions {
+interface LocalDiskCapacityOptions {
   readonly paths: readonly string[];
   readonly minimumFreeBytes?: bigint;
   readonly maxConcurrent?: number;

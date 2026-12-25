@@ -14,21 +14,21 @@ import type { LoginAdmission } from "../login-admission.ts";
 import type { CapacityAdmission } from "../capacity-admission.ts";
 import type { InventoryOutputSpoolOptions } from "../inventory-http.ts";
 
-export interface PostgresReadApiExplicitAuthorization {
+interface PostgresReadApiExplicitAuthorization {
   readonly mode?: never;
   readonly inventory: InventoryQueryAuthorization;
   readonly sales: SalesQueryAuthorization;
   readonly transfers: TransferQueryAuthorization;
   readonly products: ProductQueryAuthorization;
 }
-export interface PostgresReadApiNativeAuthorization {
+interface PostgresReadApiNativeAuthorization {
   readonly mode: "source-confirmed-native";
   readonly inventory?: never;
   readonly sales?: never;
   readonly transfers?: never;
   readonly products?: never;
 }
-export type PostgresReadApiAuthorization = PostgresReadApiExplicitAuthorization | PostgresReadApiNativeAuthorization;
+type PostgresReadApiAuthorization = PostgresReadApiExplicitAuthorization | PostgresReadApiNativeAuthorization;
 
 export interface PostgresReadApiOptions {
   readonly capacityAdmission?: CapacityAdmission;
@@ -46,7 +46,7 @@ export interface PostgresReadApiOptions {
   readonly currentForms?: { readonly authorization: CurrentFormAuthorization };
 }
 
-export interface PostgresReadApi {
+interface PostgresReadApi {
   readonly app: FastifyInstance;
   close(): Promise<void>;
   readonly postgresBackgroundFailureCount: number;

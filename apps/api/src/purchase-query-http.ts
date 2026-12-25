@@ -3,7 +3,7 @@ import type { PurchaseActor, TrustedPurchaseQueryReader } from "../../../package
 import { createPurchaseQueryService, invalidPurchaseQuery } from "../../../packages/application/src/purchase-service.ts";
 import { exactJson, hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface PurchaseQueryHttpOptions {
+interface PurchaseQueryHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<PurchaseActor | null>;
   readonly reader: TrustedPurchaseQueryReader;
 }

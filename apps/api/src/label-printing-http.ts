@@ -6,7 +6,7 @@ import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { assertNoQuery } from "./input.ts";
 import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface LabelPrintingHttpOptions {
+interface LabelPrintingHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
   readonly store: LabelPrintingStorePort;
 }

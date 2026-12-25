@@ -26,12 +26,12 @@ export interface ProductMediaWriteCapability {
   readonly assertReady: (context: PgProductMaintenanceContext) => Promise<void>;
   readonly assertPrepared: (context: PgProductMaintenanceContext, completion: Parameters<ProductMaintenanceEvidence["complete"]>[0]) => Promise<void>;
 }
-export interface HistoricalBarcodeReadCapability {
+interface HistoricalBarcodeReadCapability {
   readonly profile: "historical-barcode-local-declaration-v2";
   readonly assertVerified: (driver: object) => void;
   readonly assertReady: (context: PgProductMaintenanceContext) => Promise<void>;
 }
-export interface ProductFitVisibilityCapability {
+interface ProductFitVisibilityCapability {
  readonly profile: "product-fit-complete-visibility-v1";
  readonly assertVerified: (driver: object) => void;
  readonly assertReady: (context: PgProductMaintenanceContext) => Promise<void>;
@@ -67,7 +67,7 @@ function mediaCapability(driver: object, proof: ProductMediaWriteCapability | nu
 }
 type SharedDriverCompatibility = MaintenancePgUnitOfWork extends PgProductMaintenanceDriver ? true : never;
 const sharedDriverCompatible: SharedDriverCompatibility = true; void sharedDriverCompatible;
-export interface ProductDeletionGuard { assertCanDelete(context: PgProductMaintenanceContext, product: ProductAggregate): Promise<void> }
+interface ProductDeletionGuard { assertCanDelete(context: PgProductMaintenanceContext, product: ProductAggregate): Promise<void> }
 const uuid = (value: unknown): string => entityId("product", stringValue(value));
 function imageFingerprint(i: ProductMaintenanceImageMetadata): string {
   const milliseconds = Date.parse(i.createdAt), fraction = i.createdAt.match(/\.(\d{1,6})(?:Z|[+-]\d\d:\d\d)$/)?.[1] ?? "";

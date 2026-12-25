@@ -11,7 +11,7 @@ import { createPurchaseQueryHttpPlugin } from "../purchase-query-http.ts";
 import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import type { PostgresDocumentCommandsCapability } from "./types.ts";
 
-export interface PurchaseRoutesOptions {
+interface PurchaseRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
   readonly issuer: DbRuntimeSession | null;

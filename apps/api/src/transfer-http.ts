@@ -13,7 +13,7 @@ import { assertNoQuery, parseRequestKey } from "./input.ts";
 import { parseTransferCommand } from "./transfer-input.ts";
 import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export type TransferAuthenticationInput = HttpAuthenticationInput;
+type TransferAuthenticationInput = HttpAuthenticationInput;
 export interface TransferHttpOptions {
   readonly authenticate: (input: TransferAuthenticationInput) => Promise<TransferActor | null>;
   readonly dependencies: TransferDependencies;

@@ -10,7 +10,7 @@ import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } 
 import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
 
-export interface PurchaseHttpOptions {
+interface PurchaseHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<PurchaseActor | null>;
   readonly dependencies: PurchaseDependencies;
 }

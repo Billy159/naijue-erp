@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
@@ -7,8 +7,8 @@ import { PRODUCT_IMAGE_UPLOAD_MAX_BYTES } from "../../../packages/application/sr
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
-import type { HttpAuthenticationInput } from "./http-plugin-helpers.ts";
-export interface ProductColorPhotoHttpOptions {
+import { createFixedWindowRateLimiter, timingSafeEqualText, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+interface ProductColorPhotoHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
   readonly store: ProductColorPhotoStorePort;
   readonly codec: ColorPhotoCodecPort;
@@ -18,21 +18,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const VALID_SLOTS = new Set<ColorPhotoSlot>(["FRONT", "BACK", "HANG_TAG", "DETAIL"]);
 const MIME_EXT: Readonly<Record<string, string>> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const isInside = (root: string, target: string) => { const rel = path.relative(root, target); return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel); };
-const eqToken = (a: string, b: string) => { const ba = Buffer.from(a, "utf8"), bb = Buffer.from(b, "utf8"); return ba.length === bb.length && timingSafeEqual(ba, bb); };
 const canMaintain = (a: TransferActor) => hasAnyStaffRole(a, "ADMIN", "WAREHOUSE");
-function createLimiter(max: number, windowMs = 60_000, maxEntries = 4096) {
-  const m = new Map<string, { c: number; r: number }>();
-  return (k: string, t = Date.now()) => {
-    const cur = m.get(k);
-    if (!cur || t >= cur.r) {
-      if (cur) m.delete(k);
-      else if (m.size >= maxEntries) { for (const [ek, ev] of m) if (t >= ev.r) m.delete(ek); if (m.size >= maxEntries) { const o = m.keys().next().value; if (o !== undefined) m.delete(o); } }
-      m.set(k, { c: 1, r: t + windowMs }); return true;
-    }
-    if (cur.c >= max) return false;
-    cur.c++; return true;
-  };
-}
 const reqUuid = (raw: string, label: string) => { const s = (raw ?? "").trim().toLowerCase(); if (!UUID_RE.test(s)) throw new ProductColorPhotoError("INVALID_ID", `${label}格式无效`, 400); return s; };
 const reqSlot = (raw: string) => { const s = (raw ?? "").trim().toUpperCase() as ColorPhotoSlot; if (!VALID_SLOTS.has(s)) throw new ProductColorPhotoError("INVALID_SLOT", "图片位置仅支持 FRONT、BACK、HANG_TAG、DETAIL", 400); return s; };
 const fmtPhoto = (r: ProductColorPhotoRow, prefix: string) => ({ id: r.id, productId: r.productId, colorId: r.colorId, slot: r.slot, mime: r.mime, byteSize: r.byteSize, displayOrder: r.displayOrder, source: r.source, createdAt: r.createdAt, thumbnailUrl: `${prefix}/${r.id}/thumbnail`, originalUrl: `${prefix}/${r.id}/original` });
@@ -40,7 +26,7 @@ const fmtRetouched = (r: RetouchedProductImageRow, prefix: string) => ({ id: r.i
 const fmtGroup = (g: ProductColorGroup, prefix: string) => ({ colorId: g.colorId, colorName: g.colorName, isComplete: g.isComplete, front: g.front ? fmtPhoto(g.front, prefix) : null, back: g.back ? fmtPhoto(g.back, prefix) : null, hangTag: g.hangTag ? fmtPhoto(g.hangTag, prefix) : null, details: g.details.map(d => fmtPhoto(d, prefix)) });
 export function createProductColorPhotoMediaUploadHandler(options: ProductColorPhotoHttpOptions) {
   const { authenticate, store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
-  const allowPubWrite = createLimiter(600), allowBadToken = createLimiter(60);
+  const allowPubWrite = createFixedWindowRateLimiter(600), allowBadToken = createFixedWindowRateLimiter(60);
   const safeUnlink = async (rel: string) => { const abs = path.resolve(mediaRoot, rel); if (!isInside(mediaRoot, abs)) return; try { await unlink(abs); } catch { /* ignore */ } };
   const writeAtomic = async (rel: string, bytes: Buffer) => {
     const abs = path.resolve(mediaRoot, rel);
@@ -60,7 +46,7 @@ export function createProductColorPhotoMediaUploadHandler(options: ProductColorP
         const ip = (req.ip || req.raw.socket.remoteAddress || "unknown").trim() || "unknown";
         if (!allowPubWrite(ip)) return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "操作过于频繁，请稍后再试" } });
         const expected = await store.getPublicToken();
-        if (!eqToken(mobileTokenRaw, expected)) {
+        if (!timingSafeEqualText(mobileTokenRaw, expected)) {
           if (!allowBadToken(ip)) return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "链接校验失败次数过多" } });
           return reply.code(404).send({ error: { code: "INVALID_TOKEN", message: "拍照链接无效或已失效" } });
         }
@@ -106,7 +92,7 @@ export function createProductColorPhotoMediaUploadHandler(options: ProductColorP
 }
 export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttpOptions): FastifyPluginAsync {
   const { authenticate, store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
-  const allowPubRead = createLimiter(6000), allowPubWrite = createLimiter(600), allowBadToken = createLimiter(60);
+  const allowPubRead = createFixedWindowRateLimiter(6000), allowPubWrite = createFixedWindowRateLimiter(600), allowBadToken = createFixedWindowRateLimiter(60);
   const safeUnlink = async (rel: string) => { const abs = path.resolve(mediaRoot, rel); if (!isInside(mediaRoot, abs)) return; try { await unlink(abs); } catch { /* ignore */ } };
   const writeAtomic = async (rel: string, bytes: Buffer) => {
     const abs = path.resolve(mediaRoot, rel);
@@ -203,7 +189,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
       const ip = (req.ip || req.raw.socket.remoteAddress || "unknown").trim() || "unknown";
       if (!(write ? allowPubWrite(ip) : allowPubRead(ip))) { await reply.code(429).send({ error: { code: "RATE_LIMITED", message: "操作过于频繁，请稍后再试" } }); return null; }
       const token = (req.params.token ?? "").trim(), expected = await store.getPublicToken();
-      if (!token || !eqToken(token, expected)) {
+      if (!token || !timingSafeEqualText(token, expected)) {
         if (!allowBadToken(ip)) { await reply.code(429).send({ error: { code: "RATE_LIMITED", message: "链接校验失败次数过多" } }); return null; }
         await reply.code(404).send({ error: { code: "INVALID_TOKEN", message: "拍照链接无效或已失效" } }); return null;
       }

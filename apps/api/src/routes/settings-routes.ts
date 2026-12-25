@@ -32,7 +32,7 @@ import { createStaffMaintenanceHttpPlugin } from "../staff-maintenance-http.ts";
 import { createOrganizationMaintenanceHttpPlugin, createOrganizationMaintenanceReadHttpPlugin } from "../organization-maintenance-http.ts";
 import { createSettingsAuditHttpPlugin } from "../settings-audit-http.ts";
 
-export interface SettingsRoutesOptions {
+interface SettingsRoutesOptions {
   readonly pool: PgPool;
   readonly options: PostgresApplicationApiOptions;
   readonly auth: RegisteredAuthRoutes;

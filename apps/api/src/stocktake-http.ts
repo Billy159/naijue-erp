@@ -7,7 +7,7 @@ import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import { assertNoQuery } from "./input.ts";
 import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface StocktakeHttpOptions {
+interface StocktakeHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
   readonly store: StocktakeStorePort;
   readonly enableCommands?: boolean;

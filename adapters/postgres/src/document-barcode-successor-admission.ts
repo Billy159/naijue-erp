@@ -1,5 +1,5 @@
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-export const DOCUMENT_BARCODE_SUCCESSOR_SQL = `/* document-append:barcode-successor-v1 */ SELECT
+const DOCUMENT_BARCODE_SUCCESSOR_SQL = `/* document-append:barcode-successor-v1 */ SELECT
  NOT EXISTS(SELECT 1 FROM unnest(ARRAY[
   'guard_maintenance_before_root()',
   'validate_maintenance_root_commit()',

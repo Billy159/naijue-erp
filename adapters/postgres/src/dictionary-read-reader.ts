@@ -7,7 +7,7 @@ import { integerValue, stringValue } from './codec.ts';
 
 export type PgDictionaryResult = PgQueryResult;
 export type PgDictionaryClient = PgClient;
-export type PgDictionaryPool = PgPool;
+type PgDictionaryPool = PgPool;
 export const DICTIONARY_MAX_GROUP_MEMBERS = 1000;
 type Query = (sql: string, values?: unknown[]) => Promise<PgDictionaryResult>;
 const TABLES = { 'size-groups': 'size_group', seasons: 'season', 'barcode-schemes': 'barcode_scheme' } as const;

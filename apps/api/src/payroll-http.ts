@@ -1,12 +1,9 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { PayrollStorePort } from "../../../packages/application/src/payroll-ports.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import {
   installAuthenticatedPlugin,
-  hasUnexpectedQuery,
-  isJsonContentType,
-  replyUnsupportedMediaType,
   type HttpAuthenticationInput,
 } from "./http-plugin-helpers.ts";
 import { buildFinancePayrollXlsx, buildOriginalStructureXlsx } from "./payroll-xlsx.ts";
@@ -16,7 +13,7 @@ export function createPayrollHttpPlugin(options: {
   readonly store: PayrollStorePort;
 }): FastifyPluginAsync {
   return async app => {
-    const { getContext } = installAuthenticatedPlugin(app, {
+    const { postJson } = installAuthenticatedPlugin(app, {
       authenticate: options.authenticate,
       mapActor: a => checkedActor(a, "Invalid payroll actor"),
       abortSignal: true,
@@ -33,11 +30,10 @@ export function createPayrollHttpPlugin(options: {
       internalErrorMessage: "工资请求处理失败",
     });
 
-    const post = (path: string, fn: (a: ActorContext, b: any) => Promise<unknown>, bodyLimit?: number) =>
-      app.post(path, bodyLimit ? { bodyLimit } : {}, async (req, reply) => {
-        if (hasUnexpectedQuery(req.query)) return reply.code(400).send({ error: { code: "INVALID_HTTP_INPUT" } });
-        if (!isJsonContentType(req)) return replyUnsupportedMediaType(reply);
-        return fn(getContext(req).actor, (req.body ?? {}) as any);
+    const post = (path: string, fn: (actor: ActorContext, body: any, reply: FastifyReply) => Promise<unknown>, bodyLimit?: number) =>
+      postJson(path, (actor, body, _signal, reply) => fn(actor, body ?? {}, reply), {
+        ...(bodyLimit === undefined ? {} : { bodyLimit }),
+        onUnexpectedQuery: reply => reply.code(400).send({ error: { code: "INVALID_HTTP_INPUT" } }),
       });
 
     const SHEET_BODY_LIMIT = 5 * 1024 * 1024;
@@ -61,11 +57,8 @@ export function createPayrollHttpPlugin(options: {
     post("/payroll/employees/save", (a, b) => options.store.upsertEmployee(a, b));
     post("/payroll/employees/history", (a, b) => options.store.getEmployeeHistory(a, b.employeeId));
 
-    app.post("/payroll/export/full", async (req, reply) => {
-      if (hasUnexpectedQuery(req.query)) return reply.code(400).send({ error: { code: "INVALID_HTTP_INPUT" } });
-      if (!isJsonContentType(req)) return replyUnsupportedMediaType(reply);
-      const b = (req.body ?? {}) as any;
-      const data = (await options.store.getFullExportData(getContext(req).actor, b.periodMonth)) as any;
+    post("/payroll/export/full", async (actor, b, reply) => {
+      const data = (await options.store.getFullExportData(actor, b.periodMonth)) as any;
       const seenNames = new Set<string>();
       const sheets = Array.isArray(data)
         ? data.map((s: any, idx: number) => {
@@ -87,11 +80,8 @@ export function createPayrollHttpPlugin(options: {
         .send(buf);
     });
 
-    app.post("/payroll/export/finance", async (req, reply) => {
-      if (hasUnexpectedQuery(req.query)) return reply.code(400).send({ error: { code: "INVALID_HTTP_INPUT" } });
-      if (!isJsonContentType(req)) return replyUnsupportedMediaType(reply);
-      const b = (req.body ?? {}) as any;
-      const preview = (await options.store.getFinanceExportPreview(getContext(req).actor, b.periodMonth)) as any;
+    post("/payroll/export/finance", async (actor, b, reply) => {
+      const preview = (await options.store.getFinanceExportPreview(actor, b.periodMonth)) as any;
       const buf = buildFinancePayrollXlsx(String(b.periodMonth || ""), preview);
       const fname = encodeURIComponent(`${b.periodMonth || "当月"}财务工资表.xlsx`);
       return reply
