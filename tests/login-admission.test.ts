@@ -7,7 +7,6 @@ import { createAuthenticationHttpPlugin } from '../apps/api/src/authentication.t
 import type { AuthenticationService } from '../packages/authentication/src/service.ts';
 import { createAuthenticationPasswordWork, createPasswordWorkGate, gatePasswordCodec } from '../packages/authentication/src/password-work-gate.ts';
 import { createNodeScryptPasswords, isNodeScryptPasswordHash, NODE_SCRYPT_DUMMY_HASH } from '../packages/authentication/src/passwords.ts';
-import { isNodeMigratedPasswordHash } from '../packages/authentication/src/legacy-passwords.ts';
 
 const rate = (burst: number) => ({burst, tokens: burst, intervalMillis: 1000});
 const budgets = () => ({global: rate(100), source: rate(100), sourceAccount: rate(100), entryTtlMillis: 1000, maxEntries: 100, maxRetryAfterSeconds: 2});
@@ -92,9 +91,8 @@ test('authentication and maintenance codec facades consume the same global budge
   assert.equal(calls,1);held.resolve('encoded');assert.equal(await hashing,'encoded');assert.equal(await auth.verify('synthetic','known','login'),true);
 });
 test('pure format recognizers preserve exact fixed costs and reject hostile/unknown work parameters', () => {
-  assert.equal(isNodeScryptPasswordHash(NODE_SCRYPT_DUMMY_HASH),true);assert.equal(isNodeMigratedPasswordHash(NODE_SCRYPT_DUMMY_HASH),true);
-  for(const cost of ['600000','210000'])assert.equal(isNodeMigratedPasswordHash(`naijue:pbkdf2-sha256:1:${cost}:${'a'.repeat(48)}:${'b'.repeat(64)}`),true);
-  for(const value of [NODE_SCRYPT_DUMMY_HASH+'\n',NODE_SCRYPT_DUMMY_HASH.replace(':32768:',':1048576:'),'plaintext',`naijue:pbkdf2-sha256:1:999999999:${'a'.repeat(48)}:${'b'.repeat(64)}`])assert.equal(isNodeMigratedPasswordHash(value),false);
+  assert.equal(isNodeScryptPasswordHash(NODE_SCRYPT_DUMMY_HASH),true);
+  for(const value of [NODE_SCRYPT_DUMMY_HASH+'\n',NODE_SCRYPT_DUMMY_HASH.replace(':32768:',':1048576:'),'plaintext'])assert.equal(isNodeScryptPasswordHash(value),false);
 });
 test('fixed dummy is an actual unchanged-cost scrypt vector; matching this public vector still cannot authenticate an absent account',async()=>{
   const raw=createNodeScryptPasswords(),value='naijue-authentication-dummy-v1-not-an-account';

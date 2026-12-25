@@ -1,11 +1,10 @@
 import { SalesCreditLimitExceededError } from '../../../packages/domain/src/sales-settlement-error.ts';
 import { minorAmount as parseMinorAmount } from '../../../packages/domain/src/values.ts';
-import { readPublishedDocumentInventoryAnchor, type PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
+import { readPublishedDocumentInventoryAnchor } from './published-document-inventory-anchor-reader.ts';
 import { readSalesRetainedApprovalEvidence } from './sales-retained-approval-reader.ts';
 import { isHistoricalReceiveAmountCorrection, type SalesRetainedApprovalHistory } from '../../../packages/application/src/sales-retained-approval.ts';
 import { checkedDbRuntimeCapability, type DbRuntimeCapability } from './db-runtime-capability.ts';
 import { createCatalogueTransactionGuard } from './catalogue-transaction-guard.ts';
-import { readDocumentInventoryAnchor } from './document-inventory-anchor-reader.ts';
 import type { DocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
 import type { HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
@@ -38,8 +37,7 @@ const HEADER_SELECT = `SELECT id, number, business_type, to_char(business_date, 
   responsible_staff_id, status, version, gross_amount::text, order_discount::text, net_due::text, note, created_by_account_id, created_hall_id,
   ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at,
   approved_by_account_id, ${sqlUtcTimestamp("approved_at")} AS approved_at, stock_basis,
-  to_jsonb(sales_header) ? 'created_by_staff_id' AS unified_staff_columns,
-  to_jsonb(sales_header)->>'created_by_staff_id' AS created_by_staff_id, to_jsonb(sales_header)->>'approved_by_staff_id' AS approved_by_staff_id
+  sales_header.created_by_staff_id, sales_header.approved_by_staff_id
   FROM naijue_erp.sales_header WHERE id = $1 FOR UPDATE`;
 const LINE_SELECT = `SELECT id, sales_id, line_no, sku_id, quantity::text, reference_price::text, deal_price::text,
   line_amount::text, allocated_discount::text, is_gift, pricing_rule, discount_tenths, zero_confirmed, product_code_snapshot, product_name_snapshot,
@@ -61,10 +59,8 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
   private readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier | undefined;
   private readonly historicalCustomers: NativeSalesHistoricalCustomers | undefined;
   private readonly runtime27: DbRuntimeCapability | undefined;
-  private readonly anchorProfile: PublishedDocumentAnchorProfile;
   private readonly enforceNegativeStockPolicy: boolean;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27: DbRuntimeCapability; readonly catalogueCompleteness?: never; readonly historicalCustomerExclusion?: never } | { readonly runtime27?: never; readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
-    this.anchorProfile = anchorProfile;
+  constructor(pool: PgSalesPool, options?: { readonly runtime27: DbRuntimeCapability; readonly catalogueCompleteness?: never; readonly historicalCustomerExclusion?: never } | { readonly runtime27?: never; readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability }, enforceNegativeStockPolicy = false) {
     this.enforceNegativeStockPolicy = enforceNegativeStockPolicy;
     this.pool = pool;
     if (options !== undefined && !("runtime27" in options) && typeof options.catalogueCompleteness?.assertComplete !== "function")
@@ -86,17 +82,12 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
     let tx: PostgresSalesTransaction | undefined;
     let began = false; let commitAttempted = false; let discard: Error | undefined;
     try {
-      tx = new PostgresSalesTransaction(client, this.catalogueCompleteness, this.historicalCustomers, this.pool, this.runtime27, this.anchorProfile, this.enforceNegativeStockPolicy);
+      tx = new PostgresSalesTransaction(client, this.catalogueCompleteness, this.historicalCustomers, this.pool, this.runtime27, this.enforceNegativeStockPolicy);
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
       if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      const schema = await client.query(`/* sales:current-schema */ SELECT EXISTS (
-        SELECT 1 FROM naijue_erp.schema_migration WHERE version = 10) AS current_sales_schema_ready`);
-      requireDomain(schema.rows.length === 1 && schema.rows[0]!.current_sales_schema_ready === true,
-        "SALES_SCHEMA_NOT_READY", "The current sales writer requires reviewed schema version 10");
       const result = await work(tx);
       tx.assertPostingComplete();
       tx.close();
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       commitAttempted = true; await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -166,8 +157,7 @@ class PostgresSalesTransaction implements SalesTransaction {
   private specificationResolved = false;
   private specificationResolving = false;
   readonly getWarehouseAllowNegativeStock?: (warehouseId: EntityId<"warehouse">) => Promise<boolean>;
-  constructor(client: PgSalesClient, verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, pool?: PgSalesPool, runtime27?: DbRuntimeCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
-    this.anchorProfile = anchorProfile;
+  constructor(client: PgSalesClient, verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, pool?: PgSalesPool, runtime27?: DbRuntimeCapability, enforceNegativeStockPolicy = false) {
     this.runtime27 = runtime27;
     if (enforceNegativeStockPolicy) {
       this.getWarehouseAllowNegativeStock = async (_warehouseId: EntityId<"warehouse">): Promise<boolean> => {
@@ -407,14 +397,11 @@ class PostgresSalesTransaction implements SalesTransaction {
     }
   }
   private readonly runtime27: DbRuntimeCapability | undefined;
-  private readonly anchorProfile: PublishedDocumentAnchorProfile;
   async getDocumentInventoryAnchor(kind: 'SALES' | 'TRANSFER', documentId: EntityId<'sales'> | EntityId<'transfer'>): Promise<DocumentInventoryAnchor | undefined> {
     requireDomain(this.active && kind === 'SALES' && this.sales?.id === documentId, 'TRANSACTION_SCOPE', 'Anchor must belong to the loaded ordinary sales document');
     if (!this.anchorRead) {
       const query = (sql: string, values?: unknown[]) => this.query(sql, values);
-      const anchor = this.runtime27
-        ? await readPublishedDocumentInventoryAnchor(query, kind, documentId, this.anchorProfile)
-        : await readDocumentInventoryAnchor(query, kind, documentId);
+      const anchor = await readPublishedDocumentInventoryAnchor(query, kind, documentId);
       requireDomain(this.active, 'TRANSACTION_CLOSED', 'Anchor read must remain on its original transaction');
       this.anchor = anchor; this.anchorRead = true;
     }
@@ -449,7 +436,7 @@ class PostgresSalesTransaction implements SalesTransaction {
         "TRANSACTION_SCOPE", "Retained approval needs the bound receipt actor, locked target and exact original version");
     };
     check();
-    const history = await readSalesRetainedApprovalEvidence((sql, values) => this.query(sql, values), salesId, expectedVersion, this.runtime27!==undefined, requireMigrationOrigin, this.anchorProfile);
+    const history = await readSalesRetainedApprovalEvidence((sql, values) => this.query(sql, values), salesId, expectedVersion, requireMigrationOrigin);
     check();
     if(history.inventoryAnchor){this.anchor=history.inventoryAnchor;this.anchorRead=true;}
     return Object.freeze({events:history.events,...(history.migrationOrigin?{migrationOrigin:history.migrationOrigin}:{}),assertCurrent:check});

@@ -28,7 +28,6 @@ test("SYNTHETIC protocol: bounded exact MAIN snapshot query locks all source ide
   const calls: string[] = [];
   const result = await loadNativeTransferSnapshots(async (sql, values) => {
     calls.push(sql);
-    if (sql.includes(":schema")) return { rows: [{ installed: true }], rowCount: 1 };
     assert.deepEqual(values, [[ids.sku]]);
     if (sql.includes(':main')) { assert.match(sql,/enabled AND barcode_kind='MAIN'/); return {rows:[{sku_id:ids.sku,barcode:native.barcode}],rowCount:1}; }
     for (const clause of ["s.enabled AND p.enabled AND c.enabled AND f.enabled",
@@ -36,13 +35,12 @@ test("SYNTHETIC protocol: bounded exact MAIN snapshot query locks all source ide
       assert.ok(sql.includes(clause));
     return { rows: [row], rowCount: 1 };
   }, [ids.sku, ids.sku]);
-  assert.deepEqual(result.get(ids.sku), native); assert.equal(calls.length, 3);
+  assert.deepEqual(result.get(ids.sku), native); assert.equal(calls.length, 2);
 });
 test("standard transfer repeats recheck targets and grants, reusing only a locked positive MAIN", async () => {
   let mainReads = 0, targetReads = 0, mainAccess = true, targetVisible = true;
   const denied = new Error("permission denied for table sku_barcode");
   const read = createStandardTransferSnapshotReader(async sql => {
-    if (sql.includes(":schema")) return { rows: [{ installed: true }], rowCount: 1 };
     if (sql.includes(":targets")) {
       targetReads++;
       if (targetReads > 1) {
@@ -74,7 +72,6 @@ test("one-line SAVE observes a newly inserted MAIN, rolls back mismatch, and ret
     unitOfWork: { transaction(work) { return f.store.transaction(tx => work({ ...tx,
       async resolveDocumentSkus() { return [ids.sku]; },
       getCurrentTransferSnapshots: createStandardTransferSnapshotReader(async sql => {
-        if (sql.includes(":schema")) return { rows: [{ installed: true }], rowCount: 1 };
         if (sql.includes(":targets")) {
           targetReads++;
           return { rows: [{ ...row, main_access: true }], rowCount: 1 };
@@ -97,14 +94,11 @@ test("one-line SAVE observes a newly inserted MAIN, rolls back mismatch, and ret
   assert.deepEqual(await service.execute(command), saved);
   assert.deepEqual([mainReads, targetReads], [3, 5]);
 });
-test("SYNTHETIC protocol: absent schema, missing/disabled/cross-group SKU, duplicate/foreign targets or invalid MAIN fail closed", async () => {
+test("SYNTHETIC protocol: missing/disabled/cross-group SKU, duplicate/foreign targets or invalid MAIN fail closed", async () => {
   for (const rows of [[], [row, row], [{ ...row, id: sid("sku", 9999) }], [{ ...row, barcode: null }]]) {
-    await assert.rejects(loadNativeTransferSnapshots(async sql => ({ rows: sql.includes(":schema") ? [{ installed: true }] : sql.includes(':main') ? rows.map(r=>({sku_id:r.id,barcode:r.barcode})):rows, rowCount: rows.length }), [ids.sku]));
+    await assert.rejects(loadNativeTransferSnapshots(async sql => ({ rows: sql.includes(':main') ? rows.map(r=>({sku_id:r.id,barcode:r.barcode})):rows, rowCount: rows.length }), [ids.sku]));
   }
   // The target JOIN/WHERE still excludes missing/disabled/cross-group SKU facts.
-  let calls = 0;
-  await assert.rejects(loadNativeTransferSnapshots(async () => { calls++; return { rows: [{ installed: false }], rowCount: 1 }; }, [ids.sku]), code("NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE"));
-  assert.equal(calls, 1);
 });
 test("SYNTHETIC native preparation makes no writes, gets actual labels/raw barcode and revalidates on SAVE", async () => {
   const h = setup(), before = h.store.snapshot(); const prepared = await h.prepare.prepareCreate(actor, proposal());

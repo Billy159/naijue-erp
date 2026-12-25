@@ -39,7 +39,7 @@ class Client {
             assert.match(sql, /b.status='IMPORTED'/);
             assert.match(sql, /fw.hall_id=\$\d+::uuid OR tw.hall_id=\$\d+::uuid OR \(h.created_hall_id=\$\d+::uuid AND h.created_role='SALESPERSON'\)/);
             assert.ok(values.includes(ids.hall));
-            rows = this.hidden ? [] : [{ ...header(), stock_basis: this.basis, created_by_account_id: null, created_by_name: null, created_at: null, updated_at: null, created_hall_id: null, created_role: null, unified_staff_columns: true, created_by_staff_id: null, approved_by_staff_id: null }];
+            rows = this.hidden ? [] : [{ ...header(), stock_basis: this.basis, created_by_account_id: null, created_by_name: null, created_at: null, updated_at: null, created_hall_id: null, created_role: null, created_by_staff_id: null, approved_by_staff_id: null }];
         }
         else if (sql.includes('FROM naijue_erp.transfer_line')) {
             assert.deepEqual(values, [ids.transfer, 2001]);

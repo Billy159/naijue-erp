@@ -18,7 +18,7 @@ for (const [kind, factory] of [
       return { async query(sql) {
         statements.push(sql);
         if (sql === failAt) throw failure;
-        return { rows: sql.includes('sales:current-schema') ? [{ current_sales_schema_ready: true }] : [], rowCount: 0 };
+        return { rows: [], rowCount: 0 };
       }, release(error) { released.push(error); } };
     } };
     return { pool, statements, released, failure, connections: () => connections };

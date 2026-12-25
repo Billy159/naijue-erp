@@ -109,8 +109,6 @@ const SKU_JOINS = `FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.p
   JOIN naijue_erp.size sz ON sz.id = s.size_id
   JOIN naijue_erp.size_group_member m ON m.size_group_id = p.size_group_id AND m.size_id = s.size_id`;
 const SKU_ENABLED = "s.enabled AND p.enabled AND c.enabled AND f.enabled";
-// Retained deletions are specific to the verified ordinary27 runtime. Earlier
-// schema profiles keep their existing enabled-only publication semantics.
 const PRODUCT_RETAINED27 = `p.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM naijue_erp.product_category pc_retained
   WHERE pc_retained.id=p.category_id AND pc_retained.deleted_at IS NOT NULL)`;
 const SKU_RETAINED27 = `${PRODUCT_RETAINED27} AND c.deleted_at IS NULL AND f.deleted_at IS NULL`;
@@ -499,7 +497,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       // Search only admitted native identities. EXISTS / semi-join keeps a product with many
       // matching SKUs/main/old codes as one row in both the count and the page.
       const trgmPat = `'%' || replace(replace(replace($1::text, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%'`;
-      const codes = parameters.search.length < 6 ? "" : (this.runtime27Ordinary && this.mvccCache)
+      const codes = parameters.search.length < 6 ? "" : this.mvccCache
         ? ` OR p.system_item_code ILIKE ${trgmPat} ESCAPE '\\' OR p.id IN (
           SELECT s.product_id FROM naijue_erp.sku s JOIN naijue_erp.product sp ON sp.id=s.product_id JOIN naijue_erp.color sc ON sc.id=s.color_id JOIN naijue_erp.fit sf ON sf.id=s.fit_id JOIN naijue_erp.size sz ON sz.id=s.size_id JOIN naijue_erp.size_group_member sm ON sm.size_group_id=sp.size_group_id AND sm.size_id=s.size_id
           WHERE s.enabled AND sc.enabled AND sf.enabled AND sc.deleted_at IS NULL AND sf.deleted_at IS NULL AND s.sku_code ILIKE ${trgmPat} ESCAPE '\\'
@@ -512,16 +510,10 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         JOIN naijue_erp.size sz ON sz.id=s.size_id
         JOIN naijue_erp.size_group_member sm ON sm.size_group_id=p.size_group_id AND sm.size_id=s.size_id
         WHERE s.product_id=p.id AND s.enabled AND sc.enabled AND sf.enabled
-          ${this.runtime27Ordinary ? "AND sc.deleted_at IS NULL AND sf.deleted_at IS NULL" : ""}
-          ${this.runtime27Ordinary ? '' : `AND NOT EXISTS (SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
-            WHERE ib.status<>'IMPORTED' AND src.entity_type='SKU'
-              AND src.field_provenance->'native_sku_import'->>'native_sku_id'=s.id::text)`}
+          AND sc.deleted_at IS NULL AND sf.deleted_at IS NULL
           AND (strpos(lower(s.sku_code), lower($1::text)) > 0 OR EXISTS (
             SELECT 1 FROM naijue_erp.sku_barcode b WHERE b.sku_id=s.id AND b.enabled AND b.barcode_kind IN ('MAIN','CONFIRMED_OLD')
-              AND strpos(lower(b.barcode), lower($1::text)) > 0
-              ${this.runtime27Ordinary ? '' : `AND NOT EXISTS (SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
-                WHERE ib.status<>'IMPORTED' AND src.entity_type='BARCODE'
-                  AND src.field_provenance->>'native_sku_id'=s.id::text AND src.field_provenance->>'native_barcode'=b.barcode)`})))`;
+              AND strpos(lower(b.barcode), lower($1::text)) > 0)))`;
       let customerTier: CustomerPriceTier | undefined;
       let includeWholesale = false;
       const productOrderValues: unknown[] = [];
@@ -547,9 +539,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         ? `, p.wholesale5_price::text, p.wholesale6_price::text, p.wholesale7_price::text, p.wholesale8_price::text, p.wholesale9_price::text, p.wholesale10_price::text, ${lastDealExprSql} AS last_deal_info`
         : "";
       return this.page(query, parameters, "FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id", `p.enabled AND
-        ${this.runtime27Ordinary ? `${PRODUCT_RETAINED27} AND` : ""}
-        ${this.runtime27Ordinary ? 'TRUE' : `NOT EXISTS (SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
-          WHERE ib.status<>'IMPORTED' AND src.entity_type='PRODUCT' AND src.field_provenance->>'native_product_id'=p.id::text)`} AND
+        ${PRODUCT_RETAINED27} AND
         (strpos(lower(p.product_code), lower($1::text)) > 0 OR strpos(lower(p.name), lower($1::text)) > 0${codes})`,
         `p.id, p.product_code, p.name, p.retail_price::text, p.minimum_price::text AS minimum_price${tierColSql}${wholesaleColsSql}, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name`, `(lower(p.product_code) = lower($1::text)) DESC, p.product_code COLLATE "C", p.id`, [parameters.search], row => product(row, customerTier, includeWholesale), productOrderValues);
       };
@@ -562,7 +552,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     const parameters = parseCurrentFormProductSkuQuery(input);
     return this.snapshot(actor, { kind: "product-skus", parameters }, signal, async (query, identity, grant) => {
       await this.formContext(query, identity, grant, parameters.context);
-      const runSkus = () => this.page(query, parameters, SKU_JOINS, `${SKU_ENABLED}${this.runtime27Ordinary ? ` AND ${SKU_RETAINED27}` : ""} AND s.product_id = $1::uuid`, includeStandardFit ? SKU_COLUMNS + ", (f.code = '5') IS TRUE AS standard_fit" : SKU_COLUMNS, SKU_ORDER, [parameters.productId], row => {
+      const runSkus = () => this.page(query, parameters, SKU_JOINS, `${SKU_ENABLED} AND ${SKU_RETAINED27} AND s.product_id = $1::uuid`, includeStandardFit ? SKU_COLUMNS + ", (f.code = '5') IS TRUE AS standard_fit" : SKU_COLUMNS, SKU_ORDER, [parameters.productId], row => {
         const result = sku(row); requireDomain(result.productId === parameters.productId, "INVALID_DATABASE_VALUE", "SKU does not match target product");
         return includeStandardFit ? { ...result, standardFit: row.standard_fit === true } : result;
       });
@@ -578,7 +568,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
   }
   private async skuBatchFacts(query: Query, parameters: CurrentFormSkuBatchQuery): Promise<readonly CurrentFormSku[]> {
     const rows = (await query(`/* current-form:sku-batch */ SELECT ${SKU_COLUMNS} ${SKU_JOINS}
-        WHERE ${SKU_ENABLED}${this.runtime27Ordinary ? ` AND ${SKU_RETAINED27}` : ""} AND s.id = ANY($1::uuid[]) ORDER BY s.id LIMIT $2`, [[...parameters.skuIds].sort(), parameters.skuIds.length + 1])).rows;
+        WHERE ${SKU_ENABLED} AND ${SKU_RETAINED27} AND s.id = ANY($1::uuid[]) ORDER BY s.id LIMIT $2`, [[...parameters.skuIds].sort(), parameters.skuIds.length + 1])).rows;
     requireDomain(rows.length === parameters.skuIds.length, "SKU_UNAVAILABLE", "Requested current SKU facts are unavailable");
     const items = rows.map(sku); const byId = new Map(items.map(row => [row.id, row]));
     requireDomain(byId.size === items.length && items.every(row => parameters.skuIds.includes(row.id)), "INVALID_DATABASE_VALUE", "Unexpected native SKU batch identity");
@@ -594,9 +584,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         p.retail_price::text, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name
         FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id
         WHERE p.id = ANY($1::uuid[]) AND p.enabled AND
-        ${this.runtime27Ordinary ? `${PRODUCT_RETAINED27} AND` : ""}
-        ${this.runtime27Ordinary ? 'TRUE' : `NOT EXISTS (SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
-          WHERE ib.status<>'IMPORTED' AND src.entity_type='PRODUCT' AND src.field_provenance->>'native_product_id'=p.id::text)`}
+        ${PRODUCT_RETAINED27}
         ORDER BY p.id LIMIT $2`, [[...productIds].sort(), productIds.length + 1])).rows;
       const admitted = new Map<EntityId<"product">, CurrentFormProduct>();
       for (const row of rows) {
@@ -616,19 +604,6 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
   readBarcode(actor: ActorContext, input: CurrentFormBarcodeQuery, signal: AbortSignal): Promise<CurrentFormBarcodeResult> {
     const parameters = parseCurrentFormBarcodeQuery(input);
     return this.snapshot(actor, { kind: "barcode", parameters }, signal, async (query, identity, grant) => {
-      const schema = (await query("/* current-form:barcode-schema */ SELECT array_agg(version ORDER BY version) versions FROM naijue_erp.schema_migration")).rows;
-      requireDomain(schema.length === 1, "CURRENT_FORM_READ_UNAVAILABLE", "Reviewed exact barcode source schema required");
-      // The default remains exact19. Only an explicit same-client runtime26
-      // proof admits exact1..26; neither path exposes unpublished bindings.
-      if (this.runtime27Ordinary) { const v=schema[0]!.versions; requireDomain(Array.isArray(v) && Object.getPrototypeOf(v)===Array.prototype && v.length===27 && Array.from({length:27},(_,i)=>Object.hasOwn(v,i) && v[i]===i+1).every(Boolean), "CURRENT_FORM_READ_UNAVAILABLE", "Exact complete independently reviewed barcode schema27 required"); }
-      else {
-        const v = schema[0]!.versions;
-        requireDomain(
-          Array.isArray(v) && v.length === 19 && v.every((n, i) => n === i + 1),
-          "HISTORY_PUBLICATION_SCHEMA_NOT_READY",
-          "Exact finite schema1–19 publication profile required",
-        );
-      }
       const context = parameters.context;
       if (context.kind === "SALES_DRAFT") await this.formContext(query, identity, grant, context);
       // The header-free variants authorize catalogue identity only. Never look up
@@ -653,10 +628,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       }
       const lookupBarcode = async (): Promise<CurrentFormBarcodeResult> => {
         const rows = (await query(`/* current-form:barcode */ SELECT b.id binding_id,b.barcode,b.barcode_kind,b.enabled binding_enabled,
-          ${SKU_COLUMNS}, ${this.runtime27Ordinary ? `(${SKU_RETAINED27})` : "TRUE"} references_retained,
-          ${this.runtime27Ordinary ? "NULL::boolean" : `NOT EXISTS(SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
-            WHERE ib.status<>'IMPORTED' AND ((src.entity_type='SKU' AND src.field_provenance->'native_sku_import'->>'native_sku_id'=s.id::text)
-              OR (src.entity_type='BARCODE' AND src.field_provenance->>'native_sku_id'=s.id::text AND src.field_provenance->>'native_barcode'=b.barcode)))`} source_published
+          ${SKU_COLUMNS}, (${SKU_RETAINED27}) references_retained
           ${SKU_JOINS.replace("JOIN naijue_erp.size_group_member", "LEFT JOIN naijue_erp.size_group_member")}
           JOIN naijue_erp.sku_barcode b ON b.sku_id=s.id
           WHERE b.barcode COLLATE "C"=$1::text COLLATE "C" LIMIT 2`, [parameters.barcode])).rows;
@@ -667,7 +639,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         requireDomain(row.barcode === parameters.barcode && (row.barcode_kind === "MAIN" || row.barcode_kind === "CONFIRMED_OLD"),
           "INVALID_DATABASE_VALUE", "Exact retained barcode identity changed");
         if (!booleanValue(row.binding_enabled) || !booleanValue(row.sku_enabled) || !booleanValue(row.product_enabled)
-          || !booleanValue(row.color_enabled) || !booleanValue(row.fit_enabled) || !booleanValue(row.references_retained) || (!this.runtime27Ordinary && !booleanValue(row.source_published))
+          || !booleanValue(row.color_enabled) || !booleanValue(row.fit_enabled) || !booleanValue(row.references_retained)
           || row.member_size_id !== row.size_id) return empty("UNAVAILABLE");
         return Object.freeze({ state: "FOUND", barcode: parameters.barcode, binding: Object.freeze({ id: bindingId, kind: row.barcode_kind }), sku: sku(row) });
       };

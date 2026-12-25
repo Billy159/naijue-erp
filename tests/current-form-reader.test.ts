@@ -429,7 +429,7 @@ test("current forms: exact bigint total and real out-of-range page remain empty 
 test("current forms: target product SKU page uses native enabled four-dimensional joins and no eager catalogue/barcode fabrication", async () => {
     const client = new Client([begin(), identity(), selectedHall(), total("1", (values, sql) => {
             assert.deepEqual(values, [productId]);
-            assert.match(sql, /s.enabled AND p.enabled AND c.enabled AND f.enabled AND s.product_id = \$1::uuid/);
+            assert.match(sql, /s.enabled AND p.enabled AND c.enabled AND f.enabled [\s\S]*s.product_id = \$1::uuid/);
             assert.match(sql, /m.size_group_id = p.size_group_id AND m.size_id = s.size_id/);
             assert.ok(!/CROSS JOIN|sales_line|transfer_line|barcode/.test(sql));
         }), page([sku()]), commit()]);
@@ -777,9 +777,7 @@ test("current product short search stays name/code only while explicit staged na
         const check = (values: unknown[], sql: string) => {
             assert.equal(values[0], value);
             assert.ok(!/sku_barcode|s.sku_code|p.system_item_code/.test(sql));
-            assert.match(sql, /NOT EXISTS \(SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib/);
-            assert.match(sql, /ib.status<>'IMPORTED' AND src.entity_type='PRODUCT'/);
-            assert.match(sql, /src.field_provenance->>'native_product_id'=p.id::text/);
+            assert.doesNotMatch(sql, /import_source_row/);
         };
         const client = new Client([begin(), identity(), total("0", check), page([], check), commit()]);
         const result = await reader(client).readProducts(actor, { ...search, search: value, context: transferContext }, signal());
@@ -788,13 +786,9 @@ test("current product short search stays name/code only while explicit staged na
         client.done();
     }
 });
-test("current product six-character code search excludes unpublished SKU/barcode bindings and preserves literal input/page offsets", async () => {
+test("current product six-character code search uses retained SKU/barcode bindings and preserves literal input/page offsets", async () => {
     const check = (values: unknown[], sql: string) => {
         assert.equal(values[0], "00%_Ab");
-        assert.match(sql, /src.entity_type='SKU'/);
-        assert.match(sql, /src.field_provenance->'native_sku_import'->>'native_sku_id'=s.id::text/);
-        assert.match(sql, /src.entity_type='BARCODE'/);
-        assert.match(sql, /src.field_provenance->>'native_sku_id'=s.id::text AND src.field_provenance->>'native_barcode'=b.barcode/);
         assert.ok(!/\bILIKE\b|\bLIKE\b/.test(sql));
         assert.ok(!sql.includes("00%_Ab"));
     };
@@ -843,14 +837,14 @@ test("exact27 current form products and saved edits use published ordinary rows 
     assert.equal(result.products[0]!.state, "ELIGIBLE");
     client.done();
 });
-test("exact27 current form proof failure rolls back before identity; legacy keeps source admission", async () => {
+test("exact27 current form proof failure rolls back before identity; without proof the same native SQL applies", async () => {
     const failure = new Error("SYNTHETIC proof failure");
     const deniedClient = new Client([begin(), rollback()]);
     const cap = { profile: "EXACT27" as const, contract: "UNIFIED_ORDINARY_RUNTIME27_V1" as const, async assertReady() { throw failure; } };
     const deniedReader = new PostgresCurrentFormReader({ async connect() { return deniedClient; } }, allow, { runtime27Ordinary: cap });
     await assert.rejects(deniedReader.readProducts(actor, { ...search, context: transferContext }, signal()), failure);
     deniedClient.done();
-    const legacy = new Client([begin(), identity(), total("0", (_values, sql) => assert.match(sql, /import_source_row/)), page([]), commit()]);
+    const legacy = new Client([begin(), identity(), total("0", (_values, sql) => assert.doesNotMatch(sql, /import_source_row/)), page([]), commit()]);
     await reader(legacy).readProducts(actor, { ...search, search: "SYNTHETIC", context: transferContext }, signal());
     legacy.done();
 });
@@ -859,7 +853,7 @@ test("exact27 ordinary barcode lookup uses same verified read lease and publishe
     const row = { ...sku(), binding_id: bindingId, barcode: input.barcode, barcode_kind: "MAIN", binding_enabled: true, references_retained: true, source_published: null };
     for (const [rows, expected] of [[[row], "FOUND"], [[], "NOT_FOUND"], [[{ ...row, binding_enabled: false }], "UNAVAILABLE"]] as const) {
         let proofs = 0;
-        const client = new Client([begin(), identity(), { sql: /barcode-schema/, rows: [{ versions: Array.from({ length: 27 }, (_, i) => i + 1) }] }, selectedHall(),
+        const client = new Client([begin(), identity(), selectedHall(),
             { sql: /barcode-warehouses/, rows: [{ id: warehouseId, hall_id: hall, native_hall_id: hall, enabled: true, has_nonzero_inventory: false }] },
             { sql: /current-form:barcode \*\//, rows: [...rows], inspect(values, sql) { assert.deepEqual(values, [input.barcode]); assert.doesNotMatch(sql, /import_source_row|import_record|import_batch/); assert.match(sql, /b.barcode COLLATE "C"=\$1::text COLLATE "C" LIMIT 2/); } }, commit()]);
         const runtime27Ordinary = { profile: "EXACT27" as const, contract: "UNIFIED_ORDINARY_RUNTIME27_V1" as const, async assertReady(c: object, purpose: "ORDINARY_DOCUMENT_READ") { assert.equal(c, client); assert.equal(purpose, "ORDINARY_DOCUMENT_READ"); assert.equal(client.calls.at(-1)!.sql, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); proofs++; } };
@@ -871,7 +865,7 @@ test("exact27 ordinary barcode lookup uses same verified read lease and publishe
         client.done();
     }
 });
-test("exact27 ordinary barcode rejects proof failure, incomplete schema and duplicate identities", async () => {
+test("exact27 ordinary barcode rejects proof failure and duplicate identities", async () => {
     const warehouseId = sid("warehouse", 1201), bindingId = sid("barcode", 1202), input = { context: { ...context, warehouseId }, barcode: "SYNTHETIC-BARCODE" };
     const row = { ...sku(), binding_id: bindingId, barcode: input.barcode, barcode_kind: "MAIN", binding_enabled: true, references_retained: true, source_published: null };
     const failed = new Client([begin(), rollback()]);
@@ -879,10 +873,7 @@ test("exact27 ordinary barcode rejects proof failure, incomplete schema and dupl
     await assert.rejects(new PostgresCurrentFormReader({ async connect() { return failed; } }, allow, { runtime27Ordinary: denied }).readBarcode(actor, input, signal()), /proof failed/);
     failed.done();
     const cap = { profile: "EXACT27" as const, contract: "UNIFIED_ORDINARY_RUNTIME27_V1" as const, async assertReady() { } };
-    const schema = new Client([begin(), identity(), { sql: /barcode-schema/, rows: [{ versions: Array.from({ length: 26 }, (_, i) => i + 1) }] }, rollback()]);
-    await assert.rejects(new PostgresCurrentFormReader({ async connect() { return schema; } }, allow, { runtime27Ordinary: cap }).readBarcode(actor, input, signal()), { code: "CURRENT_FORM_READ_UNAVAILABLE" });
-    schema.done();
-    const duplicate = new Client([begin(), identity(), { sql: /barcode-schema/, rows: [{ versions: Array.from({ length: 27 }, (_, i) => i + 1) }] }, selectedHall(),
+    const duplicate = new Client([begin(), identity(), selectedHall(),
         { sql: /barcode-warehouses/, rows: [{ id: warehouseId, hall_id: hall, native_hall_id: hall, enabled: true, has_nonzero_inventory: false }] }, { sql: /current-form:barcode \*\//, rows: [row, row] }, rollback()]);
     await assert.rejects(new PostgresCurrentFormReader({ async connect() { return duplicate; } }, allow, { runtime27Ordinary: cap }).readBarcode(actor, input, signal()), { code: "INVALID_DATABASE_VALUE" });
     duplicate.done();
@@ -940,7 +931,7 @@ test("exact27 enabled SKUs with retained-deleted dependencies are unavailable", 
 test("header-free barcode resolves identity in a read-only lease, never looks up arbitrary warehouses or stock", async () => {
     const bindingId = sid("barcode", 1202), barcode = "000DRAFT25";
     for (const kind of ["SALES_DRAFT", "TRANSFER_DRAFT"] as const) {
-        const steps: Step[] = [begin(), identity(), { sql: /barcode-schema/, rows: [{ versions: Array.from({ length: 19 }, (_, i) => i + 1) }] }];
+        const steps: Step[] = [begin(), identity()];
         if (kind === "SALES_DRAFT")
             steps.push(selectedHall());
         steps.push({ sql: /current-form:barcode \*\//, rows: [{ ...sku(), binding_id: bindingId, barcode, barcode_kind: "MAIN", binding_enabled: true, references_retained: true, source_published: true }], inspect(values, sql) { assert.deepEqual(values, [barcode]); assert.doesNotMatch(sql, /inventory_balance|naijue_erp\.warehouse/); } }, commit());
@@ -950,7 +941,7 @@ test("header-free barcode resolves identity in a read-only lease, never looks up
         readonly(client);
         client.done();
     }
-    const deniedClient = new Client([begin(), identity(), { sql: /barcode-schema/, rows: [{ versions: Array.from({ length: 19 }, (_, i) => i + 1) }] }, { sql: /current-form:sales-hall/, rows: [{ id: hall, enabled: false }] }, rollback()]);
+    const deniedClient = new Client([begin(), identity(), { sql: /current-form:sales-hall/, rows: [{ id: hall, enabled: false }] }, rollback()]);
     await assert.rejects(reader(deniedClient).readBarcode(actor, { context: { kind: "SALES_DRAFT" }, barcode }, signal()), { code: "FORBIDDEN" });
     deniedClient.done();
     for (const invalid of [{ kind: "SALES" }, { kind: "SALES_DRAFT", hallId: foreignHall }, { kind: "TRANSFER_DRAFT", fromWarehouseId: sid("warehouse", 900) }])

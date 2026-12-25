@@ -1,5 +1,5 @@
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-export const DOCUMENT_BARCODE_SUCCESSOR_SQL = `/* document-append:barcode-successor-v1 */ SELECT
+const DOCUMENT_BARCODE_SUCCESSOR_SQL = `/* document-append:barcode-successor-v1 */ SELECT
  NOT EXISTS(SELECT 1 FROM unnest(ARRAY[
   'guard_maintenance_before_root()',
   'validate_maintenance_root_commit()',
@@ -27,9 +27,8 @@ export const DOCUMENT_BARCODE_SUCCESSOR_SQL = `/* document-append:barcode-succes
  EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid='naijue_erp.sku_barcode'::regclass AND t.tgname='barcode_maintenance_write' AND t.tgenabled='O' AND NOT t.tgisinternal) AS barcode_guard,
  EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid='naijue_erp.sku_barcode'::regclass AND t.tgname='sku_barcode_retains_identity' AND t.tgenabled='O' AND NOT t.tgisinternal) AS barcode_identity
 `;
-export async function assertDocumentBarcodeSuccessor(client: {query(sql:string):Promise<{rows:Record<string,unknown>[]}>}, requireBarcode = true):Promise<void> {
- requireDomain(typeof requireBarcode === "boolean", "DOCUMENT_BARCODE_SCHEMA_NOT_READY", "Explicit barcode scope required");
+export async function assertDocumentBarcodeSuccessor(client: {query(sql:string):Promise<{rows:Record<string,unknown>[]}>}):Promise<void> {
  const r=await client.query(DOCUMENT_BARCODE_SUCCESSOR_SQL);
- requireDomain(r.rows.length===1 && ['guards','reference_guards','root_before_guard','root_final_guard','sku_write_guard','sku_insert_columns','product_version_update','deferred_guard','actor_guard','sku_guard','barcode_guard','barcode_identity'].every(k=>r.rows[0]![k]===true) && (!requireBarcode || r.rows[0]!.insert_columns===true),
+ requireDomain(r.rows.length===1 && ['guards','reference_guards','root_before_guard','root_final_guard','sku_write_guard','sku_insert_columns','product_version_update','deferred_guard','actor_guard','sku_guard','barcode_guard','barcode_identity'].every(k=>r.rows[0]![k]===true) && r.rows[0]!.insert_columns===true,
  'DOCUMENT_BARCODE_SCHEMA_NOT_READY','Exact document barcode guards and column permissions required');
 }

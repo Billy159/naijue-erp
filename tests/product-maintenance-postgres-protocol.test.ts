@@ -29,7 +29,7 @@ test("v17 selection leaf locks original group and enabled selected references an
                         return { rows, rowCount: rows.length };
                     } } });
         } };
-    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null });
+    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } });
     await uow.transaction(async (tx) => {
         await assert.rejects(tx.readSkuSelectionSizes!(product, group, { colorIds: [color], fitIds: [fit] }), { code: "TRANSACTION_SCOPE" });
         assert.equal(calls.length, 0);
@@ -48,7 +48,7 @@ test("v17 selection leaf locks original group and enabled selected references an
     await assert.rejects(uow.transaction(async (tx) => { await tx.load(product); return tx.readSkuSelectionSizes!(product, group, { colorIds: [color], fitIds: [fit] }); }), { code: "PRODUCT_REFERENCE_UNAVAILABLE" });
     assert.ok(!calls.slice(n).some(c => c.sql.includes("product-selection:members")));
 });
-test("product visibility: original load gates published imports and committed births before bounds; barcodes bind only returned SKUs", async () => {
+test("product visibility: original load locks bounded native rows; barcodes bind only returned SKUs", async () => {
     const calls: {
         sql: string;
         values: unknown[];
@@ -60,7 +60,7 @@ test("product visibility: original load gates published imports and committed bi
                         calls.push({ sql, values });
                         let rows: Record<string, unknown>[] = [];
                         if (sql.includes("FROM naijue_erp.product WHERE"))
-                            rows = [{ id: product, product_code: "VISIBLE", name: "RETAINED", category_id: id(1), supplier_id: null, season_id: null,
+                            rows = [{ id: product, product_code: "VISIBLE", name: "RETAINED", category_id: id(1), supplier_id: null, season_id: null, season_ids: null,
                                     size_group_id: id(3), year: null, system_item_code: null, thickness: null, collar_pants_type: null, default_barcode_scheme_id: null, enabled: false, version: 9,
                                     deleted_at: null, ...Object.fromEntries(CATALOGUE_PRICE_KEYS.map(k => [k, null])) }];
                         else if (sql.includes("FROM naijue_erp.sku WHERE"))
@@ -68,30 +68,20 @@ test("product visibility: original load gates published imports and committed bi
                         return { rows, rowCount: rows.length };
                     } } });
         } };
-    const result = await new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null }).transaction(tx => tx.load(product));
+    const result = await new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } }).transaction(tx => tx.load(product));
     assert.equal(result!.product.version, 9);
     assert.equal(result!.skus[0]!.skuCode, "KEEP-0001");
     assert.equal(result!.skus[0]!.enabled, false);
     const children = calls.filter(c => c.sql.includes("FROM naijue_erp.sku WHERE") || c.sql.includes("FROM naijue_erp.sku_barcode bc"));
     assert.equal(children.length, 2);
     for (const { sql, values } of children) {
-        assert.equal(values[0], product);
-        assert.equal(typeof values[2], "string");
-        assert.match(sql, /b.status='IMPORTED'/);
-        assert.match(sql, /HISTORY_TYPED_CLOSURE_V1/);
-        assert.match(sql, /IMPORT_PUBLISH/);
-        assert.match(sql, /f.decision_reason=\$3::text/);
-        assert.match(sql, /pg_current_xact_id_if_assigned/);
-        assert.ok(sql.indexOf("b.status='IMPORTED'") < sql.lastIndexOf(" LIMIT $2"));
+        assert.equal(values.length, 2);
+        assert.doesNotMatch(sql, /import_source_row|import_sku_alias|pg_current_xact_id/);
         assert.doesNotMatch(sql, /BEGIN|COMMIT;|ROLLBACK|INSERT INTO|UPDATE naijue|DELETE FROM/);
     }
-    assert.match(children[0]!.sql, /native_creation_operation_valid\('SKU',sku.id,sku.created_operation_id\)/);
-    assert.match(children[0]!.sql, /x.source_row_id=s.id AND x.canonical_sku_id=sku.id/);
     assert.match(children[0]!.sql, /ORDER BY id LIMIT \$2 FOR UPDATE$/);
-    assert.deepEqual(children[1]!.values[3], [sku]);
-    assert.match(children[1]!.sql, /bc.sku_id=ANY\(\$4::uuid\[\]\)/);
-    assert.match(children[1]!.sql, /a.before_values->'barcodes'/);
-    assert.match(children[1]!.sql, /item-'enabled'=to_jsonb\(bc\)-'enabled'/);
+    assert.deepEqual(children[1]!.values[0], [sku]);
+    assert.match(children[1]!.sql, /bc.sku_id=ANY\(\$1::uuid\[\]\)/);
     assert.match(children[1]!.sql, /ORDER BY bc.id LIMIT \$2 FOR UPDATE OF bc$/);
 });
 test("v19 barcode reference leaf reads actual scheme/color/fit/size codes on original locked context and refuses missing refs without writes", async () => {
@@ -113,7 +103,7 @@ test("v19 barcode reference leaf reads actual scheme/color/fit/size codes on ori
                         return { rows, rowCount: rows.length };
                     } } });
         } };
-    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null });
+    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } });
     const sku = { id: id(19101), productId: product, skuCode: "REAL", colorId: id(6), fitId: id(7), sizeId: id(8), enabled: true, version: 1, createdOperationId: id(19102) };
     await uow.transaction(async (tx) => {
         await assert.rejects(tx.readBarcodeGenerationReferences!(product, scheme, [sku]), { code: "TRANSACTION_SCOPE" });
@@ -150,7 +140,7 @@ test("v19 NULL native size code stays NULL through original leaf while color and
                         return { rows, rowCount: rows.length };
                     } } });
         } };
-    await new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null }).transaction(async (tx) => {
+    await new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } }).transaction(async (tx) => {
         await tx.load(product);
         const refs = await tx.readBarcodeGenerationReferences!(product, scheme, [{ id: id(19111), productId: product, skuCode: "NULL-SIZE", colorId: id(6), fitId: id(7), sizeId: id(8), enabled: true, version: 1, createdOperationId: id(19112) }]);
         assert.equal(refs.sizes[0]!.code, null);
@@ -180,9 +170,9 @@ function imageProtocol(options: {
                         return { rows, rowCount: rows.length };
                     } } });
         } };
-    return { calls, service: createProductMaintenanceService({ unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null }), now: () => "UNUSED", newId: () => "UNUSED" }) };
+    return { calls, service: createProductMaintenanceService({ unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } }), now: () => "UNUSED", newId: () => "UNUSED" }) };
 }
-const imageRow = () => ({ id: id(12002), product_id: id(12001), file_ref: "PRIVATE_REAL_REF", mime: "image/png", byte_size: "68", display_order: 0, version: 3, image_role: "COLOR", color_id: id(6), created_at: "2026-10-22T00:00:00.123456Z", created_by_account_id: null, valid_color: true });
+const imageRow = () => ({ id: id(12002), product_id: id(12001), file_ref: "PRIVATE_REAL_REF", mime: "image/png", byte_size: "68", display_order: 0, version: 3, image_role: "COLOR", color_id: id(6), created_at: "2026-10-22T00:00:00.123456Z", created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: null, valid_color: true });
 function imageWriteProtocol(options: {
     capability?: boolean;
     zeroCas?: boolean;
@@ -201,8 +191,8 @@ function imageWriteProtocol(options: {
     const row = imageRow(), rows = new Map<string, Record<string, unknown>>([[row.id, row]]), v = command.values;
     if (options.cycleCount)
         for (let n = 1; n < options.cycleCount; n++)
-            rows.set(id(12002 + n), { ...row, id: id(12002 + n), color_id: id(6 + n), created_by_account_id: actor.accountId });
-    const root = { id: id(12001), product_code: v.productCode, name: v.name, category_id: v.categoryId, supplier_id: v.supplierId, season_id: id(4), size_group_id: v.sizeGroupId, year: v.year,
+            rows.set(id(12002 + n), { ...row, id: id(12002 + n), color_id: id(6 + n), created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: actor.accountId });
+    const root = { id: id(12001), product_code: v.productCode, name: v.name, category_id: v.categoryId, supplier_id: v.supplierId, season_id: id(4), season_ids: [id(4)], size_group_id: v.sizeGroupId, year: v.year,
         system_item_code: v.systemItemCode, thickness: v.thickness, collar_pants_type: v.collarPantsType, default_barcode_scheme_id: v.defaultBarcodeSchemeId, enabled: true, version: 7, deleted_at: null, ...v.prices };
     const unused = async (): Promise<never> => { throw Error("UNEXPECTED_SHARED_WRITE"); };
     const driver: PgProductMaintenanceDriver = { async transaction(work) {
@@ -228,7 +218,7 @@ function imageWriteProtocol(options: {
                             if (sql.startsWith("INSERT INTO naijue_erp.product_image") || sql.startsWith("UPDATE naijue_erp.product_image"))
                                 rows.set(values[0] as string, { id: values[0] as string, product_id: values[1] as string,
                                     file_ref: values[2] as string, mime: values[3] as string, byte_size: values[4] as string, display_order: values[5] as number, created_at: (values[6] as string).replace(/\.(\d{1,6})Z$/, (_match, digits: string) => `.${digits.padEnd(6, "0")}Z`),
-                                    created_by_account_id: values[7] as null, version: values[8] as number, image_role: values[9] as string, color_id: values[10] as string, valid_color: true });
+                                    created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: values[7] as null, version: values[8] as number, image_role: values[9] as string, color_id: values[10] as string, valid_color: true });
                             return { rows: [], rowCount: 1 };
                         }
                         return { rows: [], rowCount: 0 };
@@ -253,13 +243,13 @@ function imageWriteProtocol(options: {
                 throw Object.assign(Error("SYNTHETIC_ACTUAL_V7_GUARD_UNAVAILABLE"), { code: "PRODUCT_MEDIA_NOT_READY" });
             calls.push({ sql: "PROVE_APPROVED_ACTUAL_COLOR_SWAP_GUARD", values: [] });
         } };
-    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null, ...(options.capability === false ? {} : { mediaWriteCapability: proof }), ...(options.swap ? { imageColorSwapCapability: swapProof } : {}) });
+    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, ...(options.capability === false ? {} : { mediaWriteCapability: proof }), ...(options.swap ? { imageColorSwapCapability: swapProof } : {}) });
     async function write(replace: boolean) {
         return uow.transaction(async (tx) => {
             await tx.assertImageWriteReady!();
             const aggregate = (await tx.load(id(12001)))!, previous = await tx.loadImages!(id(12001)), old = previous[0]!;
             const next: ProductMaintenanceImageMetadata = replace ? { ...old, version: 4, fileRef: "NEW_PRIVATE_REF", displayOrder: 2 } : { ...old, id: id(12003), version: 1, createdAt: "2026-10-22T01:00:00.000Z" };
-            const facts = (i: ProductMaintenanceImageMetadata) => ({ id: i.id, product_id: i.productId, file_ref: i.fileRef, mime: i.mime, byte_size: i.byteSize.toString(), display_order: i.displayOrder, version: i.version, image_role: i.role, color_id: i.colorId, created_at: i.createdAt, created_by_account_id: i.createdByAccountId });
+            const facts = (i: ProductMaintenanceImageMetadata) => ({ id: i.id, product_id: i.productId, file_ref: i.fileRef, mime: i.mime, byte_size: i.byteSize.toString(), display_order: i.displayOrder, version: i.version, image_role: i.role, color_id: i.colorId, created_at: i.createdAt, created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: i.createdByAccountId });
             const completion = { operationId: id(12100), actorAccountId: actor.accountId, requestKey: "media-protocol", requestHash: "a".repeat(64), kind: "PRODUCT" as const, action: "EDIT" as const, targetId: aggregate.product.id,
                 oldVersion: 7, newVersion: 8, beforeValues: { images: [facts(old)] }, afterValues: { images: [facts(next)] }, completedAt: "2026-10-22T01:00:00Z" };
             await tx.evidence.prepare!(completion);
@@ -274,7 +264,7 @@ function imageWriteProtocol(options: {
             await tx.assertImageWriteReady!();
             const aggregate = (await tx.load(id(12001)))!, before = await tx.loadImages!(id(12001));
             const after = before.map((i, n) => ({ ...i, version: i.version + 1, colorId: before[(n + 1) % before.length]!.colorId }));
-            const facts = (i: ProductMaintenanceImageMetadata) => ({ id: i.id, product_id: i.productId, file_ref: i.fileRef, mime: i.mime, byte_size: i.byteSize.toString(), display_order: i.displayOrder, version: i.version, image_role: i.role, color_id: i.colorId, created_at: i.createdAt, created_by_account_id: i.createdByAccountId });
+            const facts = (i: ProductMaintenanceImageMetadata) => ({ id: i.id, product_id: i.productId, file_ref: i.fileRef, mime: i.mime, byte_size: i.byteSize.toString(), display_order: i.displayOrder, version: i.version, image_role: i.role, color_id: i.colorId, created_at: i.createdAt, created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: i.createdByAccountId });
             const completion = { operationId: id(12100), actorAccountId: actor.accountId, requestKey: "color-swap-protocol", requestHash: "a".repeat(64), kind: "PRODUCT" as const, action: "EDIT" as const, targetId: aggregate.product.id,
                 oldVersion: 7, newVersion: 8, beforeValues: { images: before.map(facts) }, afterValues: { images: after.map(facts) }, completedAt: "2026-10-22T01:00:00Z" };
             await tx.evidence.prepare!(completion);
@@ -318,8 +308,8 @@ test("W18 absent or stale actual v7 swap proof rejects before root writes; omitt
     assert.ok(stale.calls.every(c => !/^(UPDATE|INSERT|DELETE)/.test(c.sql)));
     await assert.rejects(imageWriteProtocol({ cycleCount: 2, swap: true, skipReinsert: true }).swap(), { code: "INVALID_DATABASE_VALUE" });
     const f = imageWriteProtocol();
-    assert.throws(() => new PostgresProductMaintenanceUnitOfWork(f.driver, { deletionGuard: null, imageColorSwapCapability: { ...f.proof } as never }), /capability/);
-    assert.throws(() => new PostgresProductMaintenanceUnitOfWork(f.driver, { deletionGuard: null, imageColorSwapCapability: { ...f.swapProof, assertVerified() { throw Error("WRONG_SWAP_DRIVER"); } } }), /WRONG_SWAP_DRIVER/);
+    assert.throws(() => new PostgresProductMaintenanceUnitOfWork(f.driver, { imageColorSwapCapability: { ...f.proof } as never }), /capability/);
+    assert.throws(() => new PostgresProductMaintenanceUnitOfWork(f.driver, { imageColorSwapCapability: { ...f.swapProof, assertVerified() { throw Error("WRONG_SWAP_DRIVER"); } } }), /WRONG_SWAP_DRIVER/);
 });
 test("W17 image PG original-client proof/root lock/CAS and remove-before-add share exact native parameters and final snapshot", async () => {
     const f = imageWriteProtocol();
@@ -355,8 +345,8 @@ test("W17 image PG missing proof, stale CAS and wrong final rows fail without a 
     await assert.rejects(rejected.write(true), /SYNTHETIC_D1_PRIVATE_PROOF_REJECT/);
     assert.ok(rejected.calls.every(c => !/^(UPDATE|INSERT|DELETE)/.test(c.sql)));
     const f = imageWriteProtocol();
-    assert.throws(() => new PostgresProductMaintenanceUnitOfWork(f.driver, { deletionGuard: null, mediaWriteCapability: { profile: "product-media-write-v22" } as never }), /capability/);
-    assert.throws(() => new PostgresProductMaintenanceUnitOfWork(f.driver, { deletionGuard: null, mediaWriteCapability: { ...f.proof, assertVerified() { throw Error("WRONG_ACTUAL_DRIVER"); } } }), /WRONG_ACTUAL_DRIVER/);
+    assert.throws(() => new PostgresProductMaintenanceUnitOfWork(f.driver, { mediaWriteCapability: { profile: "product-media-write-v22" } as never }), /capability/);
+    assert.throws(() => new PostgresProductMaintenanceUnitOfWork(f.driver, { mediaWriteCapability: { ...f.proof, assertVerified() { throw Error("WRONG_ACTUAL_DRIVER"); } } }), /WRONG_ACTUAL_DRIVER/);
 });
 test("W15 product images SQL owns native root+image snapshot in one bounded ordered read without writes or original bytes", async () => {
     const f = imageProtocol({ rows: [imageRow()] }), result = await f.service.readImages(actor, { productId: id(12001) }, new AbortController().signal);
@@ -395,7 +385,7 @@ const command: Extract<ProductMaintenanceCommandV2, {
 function setup(options: {
     badSize?: boolean;
     barcodeCollision?: boolean;
-    seasonArray?: boolean;
+
     retained?: boolean;
     selectedGroup?: string;
     members?: readonly string[];
@@ -455,7 +445,7 @@ function setup(options: {
         } };
     const dependencies: ProductMaintenanceDependencies = { newId: kind => sid(kind, seq++), now: () => "2026-10-22T06:00:00Z",
         unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { ...(options.capacity === "missing" ? {} : { capacity: (context: PgProductMaintenanceContext) => async () => { assert.ok(context.client); assert.equal(prepared.length, 0); if (options.capacity === "full")
-                    throw Object.assign(Error("SYNTHETIC_CAPACITY_FULL"), { code: "PRODUCT_EVIDENCE_CAPACITY_EXCEEDED" }); } }), deletionGuard: null, ...(options.seasonArray !== false ? { seasonCapability: { profile: "product-season-array-v1" as const, assertVerified(target: object) { assert.equal(target, driver); } } } : {}) }) };
+                    throw Object.assign(Error("SYNTHETIC_CAPACITY_FULL"), { code: "PRODUCT_EVIDENCE_CAPACITY_EXCEEDED" }); } }) }) };
     return { service: createProductMaintenanceService(dependencies), calls, driver, prepared, completed: () => completed };
 }
 function borrowedAppendInput(): DocumentProductSkuAppendInput {
@@ -470,7 +460,7 @@ test("v11 borrowed product append PG: original leased context writes root/SKU on
     const saved = await f.driver.transaction(context => withProductMaintenanceTransaction(context, async (tx) => {
         escaped = tx;
         return appendProductSkusInTransaction(tx, borrowedAppendInput());
-    }, { seasonArray: true, assertPendingCapacity: async () => { } }));
+    }, { assertPendingCapacity: async () => { } }));
     assert.equal(saved.result.version, 8);
     assert.equal(f.completed(), 1);
     assert.equal(f.prepared.length, 1);
@@ -493,21 +483,21 @@ test("product maintenance readCandidates barcode-schemes only exposes CURRENT an
             return work({ evidence: { async assertAllowed() { }, async getReceipt() { return undefined; }, async complete() { throw Error("UNEXPECTED"); } },
                 client: { async query(sql) { sqls.push(sql); return { rows: [{ total: "1", items: [{ id: "0e70e45e-1a51-4d44-afe8-0002cf3fb7ef", name: "2026年条码方案", code: null, parent_id: null, version: null }] }], rowCount: 1 }; } } });
         } };
-    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null });
+    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } });
     const page = await uow.transaction(tx => tx.readCandidates({ kind: "barcode-schemes", search: "", page: 1, pageSize: 20 }));
     assert.equal(page.total, 1);
     assert.ok(sqls[0]!.includes("FROM naijue_erp.barcode_scheme m WHERE (m.status = 'CURRENT' OR m.id = '9c584ada-9d42-4159-9e51-208577657021'::uuid)"));
 });
 test("v11 borrowed product append PG: foreign/no-size outside actual product group and denied purpose cannot mutate", async () => {
     const f = setup({ retained: true, members: [id(8)] });
-    await assert.rejects(f.driver.transaction(context => withProductMaintenanceTransaction(context, tx => appendProductSkusInTransaction(tx, borrowedAppendInput()), { seasonArray: true, assertPendingCapacity: async () => { } })), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
+    await assert.rejects(f.driver.transaction(context => withProductMaintenanceTransaction(context, tx => appendProductSkusInTransaction(tx, borrowedAppendInput()), { assertPendingCapacity: async () => { } })), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
     assert.equal(f.prepared.length, 0);
     assert.ok(f.calls.every(c => !/^(INSERT|UPDATE|BEGIN|COMMIT|ROLLBACK)/.test(c.sql)));
     assert.equal(f.completed(), 0);
     let queries = 0;
     await assert.rejects(withProductMaintenanceTransaction({ client: { async query() { queries++; throw Error("Must not query"); } }, evidence: {
             async assertAllowed() { throw Object.assign(Error("SYNTHETIC_PARENT_DENIED"), { code: "FORBIDDEN" }); }, async getReceipt() { throw Error("Must not query"); }, async complete() { throw Error("Must not complete"); }
-        } }, tx => appendProductSkusInTransaction(tx, borrowedAppendInput()), { seasonArray: true, assertPendingCapacity: async () => { } }), { code: "FORBIDDEN" });
+        } }, tx => appendProductSkusInTransaction(tx, borrowedAppendInput()), { assertPendingCapacity: async () => { } }), { code: "FORBIDDEN" });
     assert.equal(queries, 0);
 });
 test("product leaf PG: actual root/SKU/raw-barcode inserts stay in injected D1 context with explicit nullable prices and creation operation", async () => {
@@ -539,7 +529,7 @@ test("all-size seam PG protocol: original EDIT appends a dictionary size and a b
     const values = { ...command.values, seasonIds: [], defaultBarcodeSchemeId: "0e70e45e-1a51-4d44-afe8-0002cf3fb7ef" };
     const added = { ...command.skus[0]!, skuCode: "EXPLICIT-SYNTHETIC-NEW-SIZE", sizeId: id(9) };
     const edit = { action: "EDIT", requestKey: "same-group-new-size", id: id(20), expectedVersion: 7, values, skus: [added], barcodes: [] };
-    const f = setup({ seasonArray: true, retained: true, members: [id(8), id(9)], barcode2026: true }), saved = await f.service.executeV2(actor, edit);
+    const f = setup({ retained: true, members: [id(8), id(9)], barcode2026: true }), saved = await f.service.executeV2(actor, edit);
     assert.equal(saved.version, 8);
     const writes = f.calls.filter(c => /^(INSERT|UPDATE)/.test(c.sql));
     assert.equal(writes.length, 3);
@@ -553,7 +543,7 @@ test("all-size seam PG protocol: original EDIT appends a dictionary size and a b
     assert.deepEqual(f.calls.find(c => c.sql.includes("FROM naijue_erp.size_group_member") && !c.sql.includes("product-selection:members"))!.values, [id(3), [id(8), id(9)]]);
     // Both dictionary groups exist. The original imported size remains retained,
     // and is not a member of the explicit synthetic no-size group.
-    const noSizeGroup = id(30), noSize = id(31), g = setup({ seasonArray: true, retained: true, selectedGroup: noSizeGroup, members: [noSize], barcode2026: true });
+    const noSizeGroup = id(30), noSize = id(31), g = setup({ retained: true, selectedGroup: noSizeGroup, members: [noSize], barcode2026: true });
     await assert.rejects(g.service.executeV2(actor, { ...edit, requestKey: "cross-to-no-size", values: { ...values, sizeGroupId: noSizeGroup }, skus: [{ ...added, sizeId: noSize }] }), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
     assert.equal(g.calls.filter(c => /^(INSERT|UPDATE)/.test(c.sql)).length, 0);
     assert.equal(g.completed(), 0);
@@ -591,7 +581,7 @@ test("product leaf PG: complete editable snapshot uses real IDs/versions/path; n
                             return { rows, rowCount: rows.length };
                         } } });
             } };
-        const service = createProductMaintenanceService({ unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null, seasonCapability: { profile: "product-season-array-v1", assertVerified(actual) { assert.equal(actual, driver); } } }), now: () => "unused", newId: () => "unused" });
+        const service = createProductMaintenanceService({ unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } }), now: () => "unused", newId: () => "unused" });
         const detail = await service.detailV2(actor, { productId: targetId });
         assert.equal(detail.version, 9);
         assert.equal(detail.skus[0]!.expectedVersion, 3);
@@ -616,7 +606,7 @@ test("product leaf PG: candidate count/page share one bounded statement and lite
                     async assertAllowed(_actor, _kind, action) { assert.equal(action, "CANDIDATES"); }, async getReceipt() { return undefined; }, async complete() { throw Error("No writes"); }
                 }, client: { async query(sql, values = []) { calls.push({ sql, values }); return { rows: [{ total: "1", items: [{ id: id(6), name: "EXACT COLOR", code: "00006", parent_id: null, version: 2 }] }], rowCount: 1 }; } } });
         } };
-    const service = createProductMaintenanceService({ unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null }), now: () => "unused", newId: () => "unused" });
+    const service = createProductMaintenanceService({ unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } }), now: () => "unused", newId: () => "unused" });
     const result = await service.candidates(actor, { kind: "colors", search, page: 1, pageSize: 20 });
     assert.equal(result.items[0]!.code, "00006");
     assert.equal(calls.length, 1);
@@ -645,7 +635,7 @@ test("year candidates: Demo 2015 through Shanghai current year plus one joins re
                         return { rows: [{ total: String(years.length), items: years.map(year => ({ id: String(year), name: String(year), code: null, parent_id: null, version: null })) }], rowCount: 1 };
                     } } });
         } };
-    const service = createProductMaintenanceService({ unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null }), now: () => "unused", newId: () => "unused" });
+    const service = createProductMaintenanceService({ unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } }), now: () => "unused", newId: () => "unused" });
     const result = await service.candidates(actor, { kind: "years", search: "", page: 1, pageSize: 20 });
     assert.deepEqual(result.items.map(i => i.id), ["2027", "2026", "2015", "2012"]);
     assert.equal(result.total, 4);
@@ -696,7 +686,7 @@ test("season v2 PG: actual array column and dictionary locks share driver; EDIT 
                             return { rows, rowCount: rows.length };
                         } } });
             } };
-        const unitOfWork = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null, seasonCapability: { profile: "product-season-array-v1", assertVerified(actual) { assert.equal(actual, driver); } } });
+        const unitOfWork = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } });
         const service = createProductMaintenanceService({ unitOfWork, newId: () => id(999), now: () => "2026-10-22T08:00:00Z" });
         const values = command.values;
         await service.executeV2(actor, { action: "EDIT", requestKey: "array-edit", id: target, expectedVersion: 1, values: { ...values, name: "CHANGED", seasonIds: [id(44), id(4)] }, skus: [], barcodes: [] });
@@ -721,14 +711,11 @@ test("season v2 PG: actual array column and dictionary locks share driver; EDIT 
     }
 });
 test("season v2 PG: missing dictionary, malformed stored array and mismatched proof reject rather than partial writes", async () => {
-    const f = setup({ seasonArray: false });
     const values = command.values;
-    await assert.rejects(f.service.executeV2(actor, { ...command, values: { ...values, seasonIds: [] } }), { code: "PRODUCT_SEASON_NOT_READY" });
-    assert.equal(f.calls.length, 0);
-    const missing = setup({ seasonArray: true });
+    const missing = setup({ });
     await assert.rejects(missing.service.executeV2(actor, { ...command, values: { ...values, seasonIds: [id(4), id(44)] } }), { code: "PRODUCT_REFERENCE_UNAVAILABLE" });
     assert.equal(missing.calls.filter(c => /^(INSERT|UPDATE)/.test(c.sql)).length, 0);
-    const empty = setup({ seasonArray: true });
+    const empty = setup({ });
     await empty.service.executeV2(actor, { ...command, values: { ...values, seasonIds: [] } });
     const insert = empty.calls.find(c => c.sql.startsWith("INSERT INTO naijue_erp.product("))!;
     assert.match(insert.sql, /season_ids/);
@@ -737,14 +724,12 @@ test("season v2 PG: missing dictionary, malformed stored array and mismatched pr
     const driver: PgProductMaintenanceDriver = { async transaction(work) {
             return work({ evidence: { async assertAllowed() { }, async getReceipt() { return undefined; }, async complete() { throw Error("No evidence"); } }, client: { async query(sql) {
                         if (sql.includes("FROM naijue_erp.product WHERE"))
-                            return { rows: [{ id: id(1), ...Object.fromEntries(CATALOGUE_PRICE_KEYS.map(k => [k, null])), product_code: "x", name: "x", category_id: id(2), supplier_id: null, season_id: null,
-                                        season_ids: [id(4), id(4)], size_group_id: id(3), year: null, system_item_code: null, thickness: null, collar_pants_type: null, default_barcode_scheme_id: null, enabled: true, version: 1, deleted_at: null }], rowCount: 1 };
+                            return { rows: [{ id: id(1), ...Object.fromEntries(CATALOGUE_PRICE_KEYS.map(k => [k, null])), product_code: "x", name: "x", category_id: id(2), supplier_id: null, season_id: null, season_ids: [id(4), id(4)], size_group_id: id(3), year: null, system_item_code: null, thickness: null, collar_pants_type: null, default_barcode_scheme_id: null, enabled: true, version: 1, deleted_at: null }], rowCount: 1 };
                         assert.ok(!/^(INSERT|UPDATE)/.test(sql));
                         return { rows: [], rowCount: 0 };
                     } } });
         } };
-    assert.throws(() => new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null, seasonCapability: { profile: "product-season-array-v1", assertVerified() { throw Error("UNVERIFIED TARGET"); } } }), /UNVERIFIED TARGET/);
-    const unitOfWork = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null, seasonCapability: { profile: "product-season-array-v1", assertVerified(target) { assert.equal(target, driver); } } });
+    const unitOfWork = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { } });
     const service = createProductMaintenanceService({ unitOfWork, now: () => "unused", newId: () => "unused" });
     await assert.rejects(service.detailV2(actor, { productId: id(1) }), { code: "INVALID_DATABASE_VALUE" });
 });
@@ -766,7 +751,7 @@ test('historical generation reads actual dictionary codes without invoking old V
                     rows = (values[0] as string[]).map(id => ({ id, code: sql.includes('naijue_erp.size') ? null : '0501' }));
                 else if (sql.includes('product-barcode:declared-v2'))
                     reads++; return { rows, rowCount: rows.length }; } } }); } };
-    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { deletionGuard: null, historicalBarcodeReadCapability: { profile: 'historical-barcode-local-declaration-v2', assertVerified() { throw Error('must not be called'); }, async assertReady() { proof++; throw Error('must not be called'); } } });
+    const uow = new PostgresProductMaintenanceUnitOfWork(driver, {});
     const refs = await uow.transaction(async (tx) => { await tx.load(product); return tx.readBarcodeGenerationReferences!(product, scheme, [sku]); });
     assert.equal(refs.colors[0]!.code, '0501');
     assert.equal(refs.sizes[0]!.code, null);
@@ -780,7 +765,7 @@ test('new barcode conflict lookup reads exact saved codes on the same transactio
         values: unknown[];
     }[] = [];
     const driver: PgProductMaintenanceDriver = { async transaction(work) { return work({ evidence: { async assertAllowed() { }, async getReceipt() { return undefined; }, async complete() { throw Error('UNEXPECTED'); } }, client: { async query(sql, values = []) { seen.push({ sql, values }); const rows = sql.includes('product-barcode:existing-values') ? [{ barcode: '0001' }] : []; return { rows, rowCount: rows.length }; } } }); } };
-    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { deletionGuard: null });
+    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { });
     await uow.transaction(async (tx) => { await assert.rejects(tx.readExistingBarcodeValues!(['0001']), { code: 'TRANSACTION_SCOPE' }); await tx.load(product); assert.deepEqual(await tx.readExistingBarcodeValues!(['0001', 'ABC02']), ['0001']); assert.deepEqual(await tx.readExistingBarcodeValues!([]), []); });
     const found = seen.filter(x => x.sql.includes('product-barcode:existing-values'));
     assert.equal(found.length, 1);
@@ -796,7 +781,7 @@ test('barcode collision lookup rejects malformed results and propagates database
                     const rows = mode === 'duplicate' ? [{ barcode: '0001' }, { barcode: '0001' }] : [{ barcode: 'other' }];
                     return { rows, rowCount: rows.length };
                 } return { rows: [], rowCount: 0 }; } } }); } };
-    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { deletionGuard: null });
+    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { });
     for (const scenario of ['unexpected', 'duplicate', 'denied'] as const) {
         mode = scenario;
         await assert.rejects(uow.transaction(async (tx) => { await tx.load(product); await tx.readExistingBarcodeValues!(['0001']); }), scenario === 'denied' ? /permission denied/ : { code: 'INVALID_DATABASE_VALUE' });
@@ -807,19 +792,18 @@ test('historical default fit requires exactly one visible active retained A or 5
     let rows: Record<string, unknown>[] = [{ id: id(22001), code: 'A' }];
     const driver: PgProductMaintenanceDriver = { async transaction(work) { return work({ evidence: { async assertAllowed() { }, async getReceipt() { return undefined; }, async complete() { throw Error('UNEXPECTED'); } }, client: { async query(sql) { calls.push(sql); if (sql.includes('product-barcode:default-fit'))
                     return { rows, rowCount: rows.length }; return { rows: [], rowCount: 0 }; } } }); } };
-    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { deletionGuard: null, defaultFitVisibility: { profile: 'product-fit-complete-visibility-v1', assertVerified(d) { assert.equal(d, driver); }, async assertReady() { } } });
+    const uow = new PostgresProductMaintenanceUnitOfWork(driver, {});
     await uow.transaction(async (tx) => { await assert.rejects(tx.readDefaultHistoricalFit!(), { code: 'TRANSACTION_SCOPE' }); await tx.load(product); assert.equal(await tx.readDefaultHistoricalFit!(), id(22001)); rows = [{ id: id(22001), code: 'A' }, { id: id(22002), code: '5' }]; assert.equal(await tx.readDefaultHistoricalFit!(), null); rows = []; assert.equal(await tx.readDefaultHistoricalFit!(), null); });
     assert.ok(calls.some(s => s.includes('product-barcode:default-fit') && s.includes('FOR SHARE')));
     assert.ok(calls.some(s => s.includes('pg_advisory_xact_lock')));
 });
 test('default historical fit never guesses without host visibility proof', async () => { let queried = false; const driver: PgProductMaintenanceDriver = { async transaction(work) { return work({ evidence: { async assertAllowed() { }, async getReceipt() { return undefined; }, async complete() { throw Error('UNEXPECTED'); } }, client: { async query(sql) { if (sql.includes('product-barcode:default-fit'))
-                queried = true; return { rows: [], rowCount: 0 }; } } }); } }; await new PostgresProductMaintenanceUnitOfWork(driver, { deletionGuard: null }).transaction(async (tx) => { await tx.load(id(22100)); assert.equal(await tx.readDefaultHistoricalFit!(), null); }); assert.equal(queried, false); });
-test('default fit requires same-client visibility proof and propagates proof failures', async () => { const driver: PgProductMaintenanceDriver = { async transaction(work) { return work({ evidence: { async assertAllowed() { }, async getReceipt() { return undefined; }, async complete() { throw Error('UNEXPECTED'); } }, client: { async query() { return { rows: [], rowCount: 0 }; } } }); } }; const uow = new PostgresProductMaintenanceUnitOfWork(driver, { deletionGuard: null, defaultFitVisibility: { profile: 'product-fit-complete-visibility-v1', assertVerified() { }, async assertReady() { throw Error('visibility proof failed'); } } }); await assert.rejects(uow.transaction(async (tx) => { await tx.load(id(22200)); return tx.readDefaultHistoricalFit!(); }), /visibility proof failed/); });
+                queried = true; return { rows: [], rowCount: 0 }; } } }); } }; await new PostgresProductMaintenanceUnitOfWork(driver, { }).transaction(async (tx) => { await tx.load(id(22100)); assert.equal(await tx.readDefaultHistoricalFit!(), null); }); assert.equal(queried, true); });
 test("explicit MAIN follows the locked EDIT SQL protocol and keeps the global database uniqueness guard", async () => {
     const barcode = "000ABC123", schemeId = command.values.defaultBarcodeSchemeId!;
     const input = { action: "EDIT", id: id(20), expectedVersion: 7, requestKey: "native-explicit-main",
         mainBarcodeAdditions: [{ skuId: id(21), barcode, schemeId }] };
-    const f = setup({ seasonArray: true, retained: true });
+    const f = setup({ retained: true });
     const saved = await f.service.executeV2(actor, input);
     assert.equal(saved.version, 8);
     const rootLock = f.calls.findIndex(c => c.sql.includes("FROM naijue_erp.product WHERE") && c.sql.endsWith("FOR UPDATE"));
@@ -838,7 +822,7 @@ test("explicit MAIN follows the locked EDIT SQL protocol and keeps the global da
     assert.deepEqual(writes[1]!.values.slice(1), [barcode, id(21), "MAIN", schemeId, true]);
     assert.equal(f.prepared.length, 1);
     assert.equal(f.completed(), 1);
-    const conflict = setup({ seasonArray: true, retained: true, barcodeCollision: true });
+    const conflict = setup({ retained: true, barcodeCollision: true });
     await assert.rejects(conflict.service.executeV2(actor, input), { code: "BARCODE_CONFLICT" });
     assert.equal(conflict.prepared.length, 1);
     assert.equal(conflict.completed(), 0);

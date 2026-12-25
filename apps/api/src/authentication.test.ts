@@ -370,7 +370,7 @@ test("SCRIPTED pg auth: login is parameterized, account/staff locked, token hash
   const service = createAuthenticationService({ store: pgStore(client), now: () => TIME, policy: createSourceAuthenticationPolicy(3600), passwords: passwordWork(SYNTHETIC_PASSWORDS) });
   const result = await service.login(account().loginName, OLD_PASSWORD); assert.match(result.token, /^[A-Za-z0-9_-]{43}$/); client.done(2);
 });
-test("SCRIPTED pg auth settles known commit and rollback and retains an uncertain commit", async () => {
+test("SCRIPTED pg auth releases capacity after commit, rollback or uncertain commit", async () => {
   for (const result of ["commit", "rollback", "unknown"] as const) {
     const failure = new Error("Synthetic failed acknowledgement");
     const client = new ProtocolClient([
@@ -383,13 +383,12 @@ test("SCRIPTED pg auth settles known commit and rollback and retains an uncertai
     const outcomes:boolean[] = [];
     const service = createAuthenticationService({
       store:pgStore(client),now:()=>TIME,policy:createSourceAuthenticationPolicy(3600),passwords:passwordWork(SYNTHETIC_PASSWORDS),
-      sessionAdmission:{async acquire(){return {assertValid(){},release(){assert.fail("Completion must report the outcome");},
-        async complete(known){client.done(2);outcomes.push(known);}};}}
+      sessionAdmission:{async acquire(){return {assertValid(){},release(){client.done(2);outcomes.push(true);}};}}
     });
     const login = service.login(account().loginName,OLD_PASSWORD);
     if(result === "commit")assert.match((await login).token,/^[A-Za-z0-9_-]{43}$/);
     else await assert.rejects(login,error=>error===failure);
-    assert.deepEqual(outcomes,[result !== "unknown"]);
+    assert.deepEqual(outcomes,[true]);
   }
 });
 test("SCRIPTED pg auth: password CAS and all-session revocation share the same transaction; closed handles reject", async () => {
@@ -494,13 +493,13 @@ test('forced password: optional current credential, default/same rejection, atom
   assert.ok(await createSalesSessionAuthenticator({service: f.service, trustedOrigin: ORIGIN})({...input, headers: {cookie: newCookie}}));
   assert.equal((await http.post('/auth/logout', {}, newCookie)).statusCode, 204);
 });
-test('forced password capacity admission fails before mutation and reports transaction completion', async () => {
+test('forced password capacity admission fails before mutation and releases after mutation', async () => {
   const f = setupService({account: account({mustChangePassword: true})}), login = await f.service.login(account().loginName, OLD_PASSWORD);
   const denied = createAuthenticationService({...f.dependencies, sessionAdmission: {async acquire() { throw Error('capacity'); }}});
   await assert.rejects(denied.changeOwnPassword(login.token, undefined, NEW_PASSWORD), /capacity/);
   assert.equal(f.store.accounts.get(ACCOUNT_ID)!.authVersion, 1);
   const completed: boolean[] = [];
-  const service = createAuthenticationService({...f.dependencies, sessionAdmission: {async acquire() { return {assertValid() {}, release() {}, async complete(known) { completed.push(known); }}; }}});
+  const service = createAuthenticationService({...f.dependencies, sessionAdmission: {async acquire() { return {assertValid() {}, release() { completed.push(true); }}; }}});
   const next = await service.changeOwnPassword(login.token, undefined, NEW_PASSWORD);
   assert.ok(next); assert.deepEqual(completed, [true]);
   assert.equal((await service.resolve(next.token))?.mustChangePassword, undefined);

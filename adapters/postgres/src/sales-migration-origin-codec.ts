@@ -7,7 +7,8 @@ import { decodeSalesHeader, decodeSalesLine, decodeSalesSettlement } from "./sal
 export function decodeSealedSalesMigration(snapshot: Record<string, unknown>, salesId: EntityId<"sales">): SalesDocument {
   const h = jsonObject(snapshot.header);
   requireDomain(h.id === salesId && h.stock_basis === "CUTOFF_HISTORY" && Array.isArray(snapshot.lines) && Array.isArray(snapshot.settlements), "INVALID_BASELINE_ANCHOR", "Complete same-target historical financial snapshot required");
-  const header = decodeSalesHeader({ ...h, unified_staff_columns: Object.hasOwn(h, "created_by_staff_id") });
+  // Immutable snapshots can predate the staff columns. Never infer staff from the current account.
+  const header = decodeSalesHeader({ created_by_staff_id: null, approved_by_staff_id: null, ...h });
   const lines = snapshot.lines.map(v => decodeSalesLine(jsonObject(v)));
   const settlements = snapshot.settlements.map(v => decodeSalesSettlement(jsonObject(v)));
   requireDomain(lines.every(l => l.salesId === salesId) && settlements.every(r => r.salesId === salesId) && new Set(lines.map(l => l.id)).size === lines.length && new Set(settlements.map(r => r.id)).size === settlements.length, "INVALID_BASELINE_ANCHOR", "Unique owned sealed rows required");

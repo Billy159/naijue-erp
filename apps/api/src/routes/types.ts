@@ -38,7 +38,6 @@ export interface PostgresReadApiOptions {
     readonly trustedOrigin: string;
     readonly now: () => string;
     readonly policy: AuthenticationPolicy;
-    readonly credentialCompatibility?: "legacy-pbkdf2-v1";
     readonly work?: { readonly passwordGate: PasswordWorkGate; readonly loginAdmission: LoginAdmission };
   };
   readonly authorization: PostgresReadApiAuthorization;

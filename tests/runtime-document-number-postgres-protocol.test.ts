@@ -54,8 +54,7 @@ test("SAVE mapping read binds exact family, UUID, actor and full number on calle
 for (const family of ["SALES", "TRANSFER"] as const) test(`adapter: ${family} numbering uses original bound lease and rejects another actor/closed handle`, async () => {
   let connects = 0, releases = 0; const calls: string[] = [];
   const n = family === "SALES" ? number : "AL-2026-10-0001";
-  const pool = { async connect() { connects++; return { async query(sql: string) { calls.push(sql); return { rows: sql.includes("sales:current-schema")
-    ? [{ current_sales_schema_ready: true }] : sql.includes("document-number:reserve") || sql.includes("document-number:validate")
+  const pool = { async connect() { connects++; return { async query(sql: string) { calls.push(sql); return { rows: sql.includes("document-number:reserve") || sql.includes("document-number:validate")
       ? [{ number: n, actor_account_id: input.actorAccountId }] : [], rowCount: 1 }; }, release() { releases++; } }; } };
   const uow = family === "SALES" ? new PostgresSalesUnitOfWork(pool) : new PostgresTransferUnitOfWork(pool);
   const value = { ...input, kind: family }; let escaped: SalesTransaction | TransferTransaction | undefined;
@@ -81,8 +80,7 @@ function actualTransferPreparationProtocol() {
   const failure = Error("SYNTHETIC_SAVE_HEADER_FAILURE");
   const pool = { async connect() { return { async query(sql: string, values: unknown[] = []) {
     calls.push({ sql, values }); let rows: Record<string, unknown>[] = [];
-    if (sql.includes("native-transfer-snapshots:schema")) rows = [{ installed: true }];
-    else if (sql.includes("native-transfer-snapshots:targets")) rows = [{ id: id(904), product_code: "SYNTHETIC_P", product_name: "SYNTHETIC", color_name: "C", fit_name: "F", size_name: "S", barcode: "000123" }];
+    if (sql.includes("native-transfer-snapshots:targets")) rows = [{ id: id(904), product_code: "SYNTHETIC_P", product_name: "SYNTHETIC", color_name: "C", fit_name: "F", size_name: "S", barcode: "000123" }];
     else if (sql.includes('native-transfer-snapshots:main')) rows = [{sku_id:id(904),barcode:'000123'}];
     else if (sql.includes("transfer-authorization:identity")) rows = [{ account_id: actor.accountId, staff_id: id(905), login_enabled: true, role: "ADMIN", employment_status: "在职", hall_id: actor.hallId }];
     else if (sql.includes("transfer-authorization:hall")) rows = [{ id: actor.hallId, enabled: true }];

@@ -1,3 +1,4 @@
+import { startupChecks } from './support/startup-checks.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -83,6 +84,9 @@ test('exact35 full maintenance composes application with owned bounded pool and 
       if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.startsWith('SET LOCAL ROLE')) {
         return { rows: [], rowCount: 0, command: 'SET' };
       }
+      if (/posting:guards|startup:anchor|barcode-successor-v1|ordinary27-product-(season|write)-contract|ordinary27-maintenance:retained-guards/.test(sql)) {
+        return { rows: [startupChecks], rowCount: 1, command: 'SELECT' };
+      }
       if (sql.includes('startup:schema-ready')) {
         return { rows: [{ existing_tables: [...REQUIRED_NAIJUE_TABLES], business_ready: true }], rowCount: 1, command: 'SELECT' };
       }
@@ -103,9 +107,7 @@ test('exact35 full maintenance composes application with owned bounded pool and 
             runtime_inherit: false,
             runtime_membership: false,
             can_create: false,
-            version_ok: true,
             gate_ok: true,
-            policies_ok: true,
             read_only: this.readonlyTx ? 'on' : 'off',
             isolation: this.readonlyTx ? 'repeatable read' : 'read committed',
           }],
@@ -130,7 +132,6 @@ test('exact35 full maintenance composes application with owned bounded pool and 
       const groupId = '00000000-0000-4000-8000-000000000105';
       const sizeId = '00000000-0000-4000-8000-000000000106';
       const product = { id: productId, product_code: 'SYNTHETIC', name: 'Synthetic product', retail_price: null, enabled: true, size_group_id: groupId, category_id: '00000000-0000-4000-8000-000000000107', category_name: null };
-      if (sql.includes('current-form:barcode-schema')) return { rows: [{ versions: Array.from({ length: 27 }, (_, i) => i + 1) }], rowCount: 1, command: 'SELECT' };
       if (sql.includes('current-form:barcode-warehouses')) {
         return { rows: (values[0] as string[]).map(id => ({ id, hall_id: '00000000-0000-4000-8000-000000000110', native_hall_id: '00000000-0000-4000-8000-000000000110', enabled: true, has_nonzero_inventory: false })), rowCount: 2, command: 'SELECT' };
       }

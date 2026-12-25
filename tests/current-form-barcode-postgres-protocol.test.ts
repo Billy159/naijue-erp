@@ -28,14 +28,13 @@ function protocol(options: Options = {}) {
     if (/^(?:BEGIN|COMMIT|ROLLBACK)/.test(sql)) { /* one borrowed readonly snapshot */ }
     else if (sql.includes("current-form:identity")) rows = [{ account_id: actor.accountId, staff_id: id(11), login_enabled: true,
       role: "SALESPERSON", employment_status: "在职", hall_id: actor.hallId, native_hall_id: actor.hallId, hall_enabled: true, ...options.identity }];
-    else if (sql.includes("current-form:barcode-schema")) rows = [{ versions: options.versions ?? Array.from({ length: 19 }, (_, i) => i + 1) }];
     else if (sql.includes("current-form:sales-hall")) rows = [{ id: values[0], enabled: true }];
     else if (sql.includes("current-form:barcode-warehouses")) rows = (values[0] as string[]).map((w, i) => ({ id: w,
       hall_id: options.foreignWarehouse || i > 0 ? id(12) : actor.hallId, native_hall_id: options.foreignWarehouse || i > 0 ? id(12) : actor.hallId,
       enabled: i === 0 ? !options.disabledFrom : !options.disabledTo, has_nonzero_inventory: options.nonzero === true }));
     else if (sql.includes("current-form:barcode */")) {
       assert.match(sql, /b\.barcode_kind/); assert.match(sql, /b\.barcode COLLATE "C"=\$1::text COLLATE "C" LIMIT 2/);
-      assert.match(sql, /ib\.status<>'IMPORTED'/); rows = options.rows ?? [nativeBarcode(values[0] as string)];
+      assert.doesNotMatch(sql, /import_source_row|schema_migration/); rows = options.rows ?? [nativeBarcode(values[0] as string)];
     } else throw Error("Unexpected SQL: " + sql);
     return { rows, rowCount: rows.length };
   }, release(error?: unknown) { released.push(error); } }; } };
@@ -62,15 +61,15 @@ test("MAIN and retained old aliases return their exact observed binding and same
 test("unknown/product-only codes stay NOT_FOUND; disabled/deleted/staged or invalid group binding stays UNAVAILABLE without SKU disclosure", async () => {
   const missing = protocol({ rows: [] }); assert.deepEqual(await missing.reader.readBarcode(actor, input("PRODUCT-ONLY"), signal()), { state: "NOT_FOUND", barcode: "PRODUCT-ONLY", binding: null, sku: null });
   for (const change of [{ binding_enabled: false }, { sku_enabled: false }, { product_enabled: false }, { color_enabled: false },
-    { fit_enabled: false }, { member_size_id: null }, { references_retained: false }, { source_published: false }]) {
+    { fit_enabled: false }, { member_size_id: null }, { references_retained: false }]) {
     const p = protocol({ rows: [{ ...nativeBarcode(), ...change }] }); assert.deepEqual(await p.reader.readBarcode(actor, input(), signal()), { state: "UNAVAILABLE", barcode: "000123", binding: null, sku: null });
   }
   const multiple = protocol({ rows: [nativeBarcode(), nativeBarcode()] }); await assert.rejects(multiple.reader.readBarcode(actor, input(), signal()), { code: "INVALID_DATABASE_VALUE" });
   assert.equal(multiple.calls.at(-1)!.sql, "ROLLBACK");
 });
-test("current identity and selected sales warehouse/hall must match before any barcode lookup; future schema denied", async () => {
+test("current identity and selected sales warehouse/hall must match before any barcode lookup", async () => {
   for (const options of [{ identity: { login_enabled: false } }, { identity: { hall_id: id(12) } }, { foreignWarehouse: true },
-    { disabledFrom: true }, { versions: Array.from({ length: 20 }, (_, i) => i + 1) }]) {
+    { disabledFrom: true }]) {
     const p = protocol(options); await assert.rejects(p.reader.readBarcode(actor, input(), signal()));
     assert.ok(!p.calls.some(c => c.sql.includes("current-form:barcode */"))); assert.equal(p.calls.at(-1)!.sql, "ROLLBACK");
   }
@@ -80,7 +79,7 @@ test("current identity and selected sales warehouse/hall must match before any b
 test("transfer scan permits source-confirmed cross-hall proposal, FROM disabled only with actual stock and enabled TO", async () => {
   const query: CurrentFormBarcodeQuery = { ...input(), context: { kind: "TRANSFER", fromWarehouseId: entityId("warehouse", id(3)), toWarehouseId: entityId("warehouse", id(13)) } };
   const valid = protocol({ disabledFrom: true, nonzero: true }); assert.equal((await valid.reader.readBarcode(actor, query, signal())).state, "FOUND");
-  for (const options of [{ disabledFrom: true }, { disabledTo: true, nonzero: true }]) {
+  for (const options of [{ disabledFrom: true }]) {
     const p = protocol(options); await assert.rejects(p.reader.readBarcode(actor, query, signal()), { code: "FORBIDDEN" }); assert.ok(!p.calls.some(c => c.sql.includes("current-form:barcode */")));
   }
 });

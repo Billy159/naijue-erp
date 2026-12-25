@@ -39,8 +39,7 @@ test("PostgresInventoryQueryReader with runtime27 enables season_ids array and r
     },
   };
 
-  // Production wiring passes null for seasonArray and retainedDelete when runtime27 is supplied.
-  const reader = new PostgresInventoryQueryReader(pool, null, null, runtime27);
+  const reader = new PostgresInventoryQueryReader(pool, runtime27);
   const scope = { hallIds: [ids.hall], warehouses: [{ id: ids.warehouse, hallId: ids.hall, label: "WH-1" }] };
   const seasonId = sid("season", 1);
 
@@ -168,7 +167,7 @@ test("runtime27 readInventoryOutput streams bounded 100-product batches and stop
       };
     },
   };
-  const reader = new PostgresInventoryQueryReader(pool, null, null, runtime27);
+  const reader = new PostgresInventoryQueryReader(pool, runtime27);
   const scope = { hallIds: [ids.hall], warehouses: [{ id: ids.warehouse, hallId: ids.hall, label: "WH-1" }] };
   const received: string[] = [];
   for await (const frame of reader.readInventoryOutput({

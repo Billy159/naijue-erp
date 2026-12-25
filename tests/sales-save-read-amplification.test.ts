@@ -42,11 +42,12 @@ test("formal SAVE existing-SKU composition preserves nine rule facts/four snapsh
   assert.equal(response.statusCode, 200, response.body);
   assert.deepEqual(f.logical, { facts: 9, snapshots: 4 });
   assert.equal(ruleCalls, 2); assert.equal(accessCalls, 2);
-  const measured = { logical: f.logical, fullFacts: f.count("native-sales-facts:schema"), snapshots: f.count("native-transfer-snapshots:schema"), proof: f.count("business-catalogue27:products") };
+  const measured = { logical: f.logical, fullFacts: f.count("native-sales-facts:warehouse"), snapshots: f.count("native-transfer-snapshots:targets"), proof: f.count("business-catalogue27:products") };
   const sqlByTag: Record<string, number> = {};
   for (const sql of f.calls) { const tag = /\/\* ([^*]+) \*\//.exec(sql)?.[1] ?? sql.split(" ")[0]!; sqlByTag[tag] = (sqlByTag[tag] ?? 0) + 1; }
   t.diagnostic(JSON.stringify({ ...measured, sqlStatements: f.calls.length, sqlByTag }));
   t.diagnostic("SYNTHETIC_EQUIVALENCE=" + JSON.stringify({ response: response.json(), writes: f.writes }));
+  assert.ok(f.calls.every(sql => !/schema_migration|pg_catalog\.pg_trigger/.test(sql)));
   assert.equal(measured.fullFacts, 1); assert.equal(measured.snapshots, 1); assert.equal(measured.proof, 1);
   assert.equal(f.calls.filter(sql => sql === "COMMIT").length, 1);
 });

@@ -88,7 +88,6 @@ export class PostgresPurchaseUnitOfWork implements PurchaseUnitOfWork {
       const value = await work(tx);
       tx.assertPostingComplete();
       tx.close();
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       commitAttempted = true; await client.query("COMMIT"); return value;
     } catch (error) {
       tx?.close();

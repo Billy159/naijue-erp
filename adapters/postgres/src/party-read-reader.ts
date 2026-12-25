@@ -19,19 +19,14 @@ export function historicalCustomerExclusionEnabled(target: object, capability: H
   if (result !== undefined) { if (result instanceof Promise) void result.catch(() => {}); throw new TypeError("Synchronous exact2 source proof required"); }
   return true;
 }
-export interface PartyCoreReadCapability {
-  readonly profile: "COMMITTED_CORE_SETTINGS_V14";
-  assertReady(client: PgClient, read: PartyScopedRead): Promise<readonly string[]>;
-}
 type Query = (text: string, values?: unknown[]) => Promise<PgQueryResult>;
 const columnsFor = (kind: "CUSTOMER" | "SUPPLIER") => kind === "CUSTOMER"
   ? `id, code, name, enabled, version, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at, price_tier, credit_limit::text AS credit_limit`
   : `id, code, name, enabled, version, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at`;
 /** Real read-only adapter. Abort checks are between bounded queries/acquisition; not in-flight PG cancellation. */
 export class PostgresPartyReadReader implements PartyReadReader {
-  private readonly coreRead: PartyCoreReadCapability | null;
   private readonly pool: PgPool; private readonly excludeHistorical: boolean;
-  constructor(pool: PgPool, capability: HistoricalCustomerExclusionCapability | null = null, coreRead: PartyCoreReadCapability | null = null) { this.coreRead = coreRead; if (typeof pool?.connect !== "function") throw TypeError("Explicit party read pool required"); this.pool = pool; this.excludeHistorical = historicalCustomerExclusionEnabled(pool, capability); }
+  constructor(pool: PgPool, capability: HistoricalCustomerExclusionCapability | null = null) { if (typeof pool?.connect !== "function") throw TypeError("Explicit party read pool required"); this.pool = pool; this.excludeHistorical = historicalCustomerExclusionEnabled(pool, capability); }
   private snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgClient) => Promise<T>): Promise<T> {
     return runRepeatableReadSnapshot(this.pool, {
       assertActive: () => activePartyRead(signal),
@@ -54,9 +49,8 @@ export class PostgresPartyReadReader implements PartyReadReader {
     const table = intent.kind === "CUSTOMER" ? "customer" : "supplier", p = intent.query;
     const basePredicate = "($1::text = '' OR strpos(code, $1) > 0 OR strpos(name, $1) > 0) AND ($2::boolean IS NULL OR enabled = $2)" + (this.excludeHistorical && intent.kind === "CUSTOMER" ? ` AND ${EXACT_HISTORICAL_CUSTOMER_EXCLUSION}` : "");
     return this.snapshot(read.signal, async (query, client) => {
-      const scopeIds = this.coreRead === null ? null : await this.coreRead.assertReady(client, read);
-      const predicate = basePredicate + (scopeIds === null ? "" : " AND id=ANY($3::uuid[])");
-      const parameters: unknown[] = [p.search, p.enabled === "ALL" ? null : p.enabled === "ENABLED", ...(scopeIds === null ? [] : [scopeIds])];
+      const predicate = basePredicate
+      const parameters: unknown[] = [p.search, p.enabled === "ALL" ? null : p.enabled === "ENABLED"];
       if (intent.kind === "CUSTOMER") {
         // One guarded dispatch. Keep separate plans so the bounded page can still use the name-order index.
         const rows = (await query(`/* party-read:customer-page */ WITH counted AS (
@@ -88,8 +82,7 @@ export class PostgresPartyReadReader implements PartyReadReader {
     if (intent.operation !== "DETAIL") throw Error("Invalid trusted party detail intent");
     const table = intent.kind === "CUSTOMER" ? "customer" : "supplier";
     return this.snapshot(read.signal, async (query, client) => {
-      const scopeIds = this.coreRead === null ? null : await this.coreRead.assertReady(client, read);
-      const rows = (await query(`SELECT ${columnsFor(intent.kind)} FROM naijue_erp.${table} WHERE id=$1${scopeIds === null ? "" : " AND id=ANY($2::uuid[])"}${this.excludeHistorical && intent.kind === "CUSTOMER" ? ` AND ${EXACT_HISTORICAL_CUSTOMER_EXCLUSION}` : ""}`, [intent.id, ...(scopeIds === null ? [] : [scopeIds])])).rows;
+      const rows = (await query(`SELECT ${columnsFor(intent.kind)} FROM naijue_erp.${table} WHERE id=$1${this.excludeHistorical && intent.kind === "CUSTOMER" ? ` AND ${EXACT_HISTORICAL_CUSTOMER_EXCLUSION}` : ""}`, [intent.id])).rows;
       requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Repeated party identity"); return rows[0] ? this.record(rows[0], read) : undefined;
     });
   }

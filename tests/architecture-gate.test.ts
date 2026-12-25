@@ -1267,3 +1267,14 @@ test("architecture gate: V2 document modals, local print bridge shell, and scan 
   }
   assert.deepEqual(violations, [], `Found V2 document UI duplication regressions:\n${violations.join("\n")}`);
 });
+
+test("architecture gate: retired password codecs and database compatibility probes stay removed", () => {
+  for (const file of collectFiles(REPO_ROOT, (_, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name))) {
+    const source = fs.readFileSync(file, "utf8");
+    assert.doesNotMatch(source, /legacy-passwords|naijue:pbkdf2-sha256/i, file);
+    if (!file.startsWith(path.join(REPO_ROOT, "adapters/postgres/src") + path.sep)) continue;
+    assert.doesNotMatch(source, /\b(?:import_source_row|import_history_closure_manifest|import_history_document_manifest|import_record_accounting_claim|import_sku_alias)\b/i, file);
+    assert.doesNotMatch(source, /to_jsonb\s*\([^)]*\)\s*\?\s*'(?:created|approved)_by_staff_id'/i, file);
+    assert.doesNotMatch(source, /"?naijue_erp"?\s*\.\s*"?schema_migration\b/i, file);
+  }
+});

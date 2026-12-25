@@ -10,7 +10,6 @@ import { booleanValue, nullableString, stringValue, versionFromSql } from "./cod
 import type { PgPool } from "./pg-transactions.ts";
 import { runRepeatableReadSnapshot } from "./pg-transactions.ts";
 import type { PgProductQueryClient, PgProductQueryPool, PgProductQueryResult } from "./product-query-reader.ts";
-import { catalogueRetainedDeleteEnabled, type CatalogueRetainedDeleteCapability } from "./product-query-reader.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 
 type Query = (sql: string, values?: unknown[]) => Promise<PgProductQueryResult>;
@@ -48,12 +47,10 @@ export async function isProductImageFileRefRetained(
 
 export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshotReader {
   private readonly pool: PgProductQueryPool;
-  private readonly retainedDelete: boolean;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgProductQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability) {
+  constructor(pool: PgProductQueryPool, runtime27?: OrdinaryDocumentRuntime27Capability) {
     if (typeof pool?.connect !== "function") throw new TypeError("Product details require an explicit PostgreSQL pool");
     this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
-    this.retainedDelete = this.runtime27 ? true : catalogueRetainedDeleteEnabled(pool, capability);
   }
   private snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgProductQueryClient) => Promise<T>): Promise<T> {
     return runRepeatableReadSnapshot(this.pool, {
@@ -67,7 +64,7 @@ export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshot
     checkedProductDetailsScope(read); requireDomain(read.intent.kind === "prices", "FORBIDDEN", "Price-tab grant required");
     return this.snapshot(read.signal, async query => {
       const rows = (await query(`SELECT p.id, p.version, ${CATALOGUE_PRICE_KEYS.map(key => `p.${key}::text AS ${key}`).join(", ")}
-        FROM naijue_erp.product p WHERE p.id = $1::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [read.parameters.productId])).rows;
+        FROM naijue_erp.product p WHERE p.id = $1::uuid AND p.deleted_at IS NULL`, [read.parameters.productId])).rows;
       const target = product(rows, read.parameters.productId); if (target === null) return null;
       const prices = {} as Record<CataloguePriceKey, string | null>;
       const hideConfidential = read.grant.hideConfidentialPrices === true;
@@ -132,13 +129,10 @@ export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshot
     checkedProductDetailsScope(read); requireDomain(read.intent.kind === "barcodes", "FORBIDDEN", "Barcode-tab grant required");
     const p = read.parameters;
     return this.snapshot(read.signal, async query => {
-      const hasScheme = this.runtime27 !== undefined;
-      const targets = (await query(`SELECT p.id, p.version${hasScheme ? ", p.default_barcode_scheme_id" : ""} FROM naijue_erp.product p WHERE p.id = $1::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [p.productId])).rows;
+      const targets = (await query(`SELECT p.id, p.version, p.default_barcode_scheme_id FROM naijue_erp.product p WHERE p.id = $1::uuid AND p.deleted_at IS NULL`, [p.productId])).rows;
       const target = product(targets, p.productId);
       if (target === null) return null;
-      const defaultScheme: ProductDefaultScheme = !hasScheme
-        ? { state: "UNAVAILABLE", reason: "NO_PRODUCT_SCHEME_FIELD" }
-        : targets[0]!.default_barcode_scheme_id === null ? { state: "NOT_SET" }
+      const defaultScheme: ProductDefaultScheme = targets[0]!.default_barcode_scheme_id === null ? { state: "NOT_SET" }
         : { state: "AVAILABLE", schemeId: entityId("product", stringValue(targets[0]!.default_barcode_scheme_id)) };
       if (p.view === "SKU") return this.skuPage(query, p, target, defaultScheme);
       if (p.skuId !== undefined) {

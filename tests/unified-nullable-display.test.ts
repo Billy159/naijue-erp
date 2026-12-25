@@ -127,12 +127,12 @@ test('scripted ordinary transfer read projects a known stored creator without in
     const reader = new PostgresTransferQueryReader({ async connect() { return { async query(sql: string) {
       calls.push(sql);
       if (sql.includes('FROM naijue_erp.transfer_header')) {
-        assert.match(sql, /creator.id = CASE WHEN to_jsonb\(h\) \? 'created_by_staff_id' THEN \(to_jsonb\(h\)->>'created_by_staff_id'\)::uuid ELSE ca.staff_id END/);
-        assert.match(sql, /approver.id = CASE WHEN to_jsonb\(h\) \? 'approved_by_staff_id' THEN \(to_jsonb\(h\)->>'approved_by_staff_id'\)::uuid ELSE aa.staff_id END/);
+        assert.match(sql, /creator.id = h.created_by_staff_id/);
+        assert.match(sql, /approver.id = h.approved_by_staff_id/);
         return { rows: [{ id: h.id, number: h.number, business_date: h.businessDate, from_warehouse_id: h.fromWarehouseId, to_warehouse_id: h.toWarehouseId,
           status: h.status, version: h.version, responsible_staff_id: null, note: null, created_by_account_id: null, created_hall_id: null, created_role: null,
           created_at: null, updated_at: null, approved_by_account_id: null, approved_at: null, stock_basis: 'RUNTIME_LEDGER',
-          unified_staff_columns: true, created_by_staff_id: staffId, approved_by_staff_id: null,
+          created_by_staff_id: staffId, approved_by_staff_id: null,
           from_warehouse_name: original.references.fromWarehouseName, to_warehouse_name: original.references.toWarehouseName,
           from_hall_name: original.references.fromHallName, to_hall_name: original.references.toHallName,
           created_by_name: creatorName, approved_by_name: null, responsible_name: null }], rowCount: 1 };
@@ -197,7 +197,6 @@ test('proven native MAIN absence round-trips fresh prepared rows as explicit nul
   const calls: string[] = [];
   const snapshots = await loadNativeTransferSnapshots(async sql => {
     calls.push(sql);
-    if (sql.includes(':schema')) return { rows: [{ installed: true }], rowCount: 1 };
     if (sql.includes(':targets')) {
       assert.match(sql, /FOR SHARE OF s, p, c, f, sz, m/);
       return { rows: [{ id: oldLine.skuId, product_code: 'SYNTHETIC proven code', product_name: 'SYNTHETIC proven product',
@@ -205,7 +204,7 @@ test('proven native MAIN absence round-trips fresh prepared rows as explicit nul
     }
     assert.match(sql, /enabled AND barcode_kind='MAIN'/); return { rows: [], rowCount: 0 };
   }, [oldLine.skuId]);
-  const snapshot = snapshots.get(oldLine.skuId); assert.ok(snapshot); assert.equal(snapshot.barcode, null); assert.equal(calls.length, 3);
+  const snapshot = snapshots.get(oldLine.skuId); assert.ok(snapshot); assert.equal(snapshot.barcode, null); assert.equal(calls.length, 2);
   const transfer = { ...base, lines: [{ ...base.lines[0]!, id: '00000000-0000-0000-0000-000000000907', lineNo: 1, quantity: '1', snapshot }] };
   const transferIntent = { transferId: base.header.id, expectedVersion: original.document.header.version, businessDate: base.header.businessDate,
     fromWarehouseId: base.header.fromWarehouseId, toWarehouseId: base.header.toWarehouseId, note: base.header.note,

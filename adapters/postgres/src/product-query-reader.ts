@@ -8,40 +8,9 @@ import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capab
 export type PgProductQueryResult = PgQueryResult;
 export type PgProductQueryClient = PgClient;
 export type PgProductQueryPool = PgPool;
-export interface CatalogueRetainedDeleteCapability {
-  readonly profile: "catalogue-retained-delete-v22";
-  readonly assertVerified: (pool: PgProductQueryPool) => void;
-}
-export function catalogueRetainedDeleteEnabled(pool: PgProductQueryPool, capability: CatalogueRetainedDeleteCapability | null): boolean {
-  if (capability === null) return false;
-  if (typeof capability !== "object" || Array.isArray(capability) || Object.getPrototypeOf(capability) !== Object.prototype
-    || Object.keys(capability).length !== 2 || capability.profile !== "catalogue-retained-delete-v22" || typeof capability.assertVerified !== "function")
-    throw new TypeError("Explicit verified catalogue schema capability required");
-  if (Object.prototype.toString.call(capability.assertVerified) === "[object AsyncFunction]") throw new TypeError("Catalogue schema proof must be synchronously verified by the host");
-  const result: unknown = capability.assertVerified(pool);
-  if (result !== undefined) {
-    if (result instanceof Promise) void result.catch(() => {});
-    throw new TypeError("Catalogue schema proof must be synchronously verified by the host");
-  }
-  return true;
-}
-export interface ProductSeasonArrayCapability {
-  readonly profile: "product-season-array-v1";
-  readonly assertVerified: (target: object) => void;
-}
-export function productSeasonArrayEnabled(target: object, capability: ProductSeasonArrayCapability | null): boolean {
-  if (capability === null) return false;
-  if (typeof capability !== "object" || Array.isArray(capability) || Object.getPrototypeOf(capability) !== Object.prototype
-    || Object.keys(capability).length !== 2 || capability.profile !== "product-season-array-v1" || typeof capability.assertVerified !== "function"
-    || Object.prototype.toString.call(capability.assertVerified) === "[object AsyncFunction]") throw new TypeError("Synchronous product season proof required");
-  const result: unknown = capability.assertVerified(target);
-  if (result !== undefined) { if (result instanceof Promise) void result.catch(() => {}); throw new TypeError("Synchronous product season proof required"); }
-  return true;
-}
-export function productSeasonLabelJoin(array: boolean): string {
-  return array ? `LEFT JOIN LATERAL (SELECT string_agg(d.name,'、' ORDER BY d.display_order,d.id) AS name
-    FROM naijue_erp.season d WHERE d.id=ANY(p.season_ids)) se ON true`
-    : "LEFT JOIN naijue_erp.season se ON se.id = p.season_id";
+export function productSeasonLabelJoin(): string {
+  return `LEFT JOIN LATERAL (SELECT string_agg(d.name,'、' ORDER BY d.display_order,d.id) AS name
+    FROM naijue_erp.season d WHERE d.id=ANY(p.season_ids)) se ON true`;
 }
 export const PRODUCT_READ_MAX_SKUS = 5000;
 export const PRODUCT_READ_MAX_GROUP_MEMBERS = 1000;
@@ -83,13 +52,11 @@ function metadata(row: Record<string, unknown>, productId: string, classified = 
 const IMAGE_COLUMNS = "i.id, i.product_id, i.file_ref, i.mime, i.byte_size::text, i.display_order";
 export class PostgresProductQueryReader implements TrustedProductSnapshotReader {
   private readonly pool: PgProductQueryPool;
-  private readonly retainedDelete: boolean; private readonly seasonArray: boolean;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
   private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
-  constructor(pool: PgProductQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, seasonCapability: ProductSeasonArrayCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) {
+  constructor(pool: PgProductQueryPool, runtime27?: OrdinaryDocumentRuntime27Capability, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) {
     if (typeof pool?.connect !== "function") throw new TypeError("Product query reader requires an explicit PostgreSQL pool");
     this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({profile:"source-confirmed-unified-native-v1",runtime27}).runtime27 : undefined;
-    this.retainedDelete = this.runtime27 ? true : catalogueRetainedDeleteEnabled(pool, capability); this.seasonArray = this.runtime27 ? true : productSeasonArrayEnabled(pool, seasonCapability);
     this.mvccCache = mvccCache;
   }
   private cached<T>(query: Query, bucket: string, key: string, fn: () => Promise<T>, max = 256): Promise<T> {
@@ -109,24 +76,24 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
   async readBasics(read: ProductScopedRead<ProductQuery>): Promise<ProductBasicsDto | null> {
     const parameters = parseProductQuery(read.parameters); this.validate(read, parameters);
     return this.snapshot(read.signal, query => this.cached(query, "pq:basics", parameters.productId, async () => {
-      const row = oneOrMissing((await query(`SELECT p.id, p.product_code, p.name, p.year, p.system_item_code, p.retail_price::text${this.retainedDelete ? ", p.thickness, p.collar_pants_type" : ""},
+      const row = oneOrMissing((await query(`SELECT p.id, p.product_code, p.name, p.year, p.system_item_code, p.retail_price::text, p.thickness, p.collar_pants_type,
         c.name AS category_name, se.name AS season_name, su.name AS supplier_name
         FROM naijue_erp.product p JOIN naijue_erp.product_category c ON c.id = p.category_id
-        ${productSeasonLabelJoin(this.seasonArray)} LEFT JOIN naijue_erp.supplier su ON su.id = p.supplier_id
-        WHERE p.id = $1::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [parameters.productId])).rows);
+        ${productSeasonLabelJoin()} LEFT JOIN naijue_erp.supplier su ON su.id = p.supplier_id
+        WHERE p.id = $1::uuid AND p.deleted_at IS NULL`, [parameters.productId])).rows);
       if (row === null) return null;
       requireDomain(id("product", row.id) === parameters.productId, "INVALID_DATABASE_VALUE", "Mismatched product target");
       return { productId: parameters.productId, code: text(row.product_code), name: text(row.name), categoryLabel: text(row.category_name),
         yearLabel: row.year === null ? null : String(integerValue(row.year)), systemCode: optionalText(row.system_item_code),
         seasonLabel: optionalText(row.season_name), supplierLabel: optionalText(row.supplier_name), retailPrice: retailPrice(row.retail_price),
-        ...(this.retainedDelete ? { thickness: optionalText(row.thickness), collarPantsType: optionalText(row.collar_pants_type) } : {}) };
+        thickness: optionalText(row.thickness), collarPantsType: optionalText(row.collar_pants_type) };
     }, 1024));
   }
   async readSpecifications(read: ProductScopedRead<ProductQuery>): Promise<ProductSpecificationsDto | null> {
     const parameters = parseProductQuery(read.parameters); this.validate(read, parameters);
     return this.snapshot(read.signal, query => this.cached(query, "pq:specs", parameters.productId, async () => {
       const row = oneOrMissing((await query(`SELECT p.id, p.size_group_id, g.name AS size_group_name
-        FROM naijue_erp.product p JOIN naijue_erp.size_group g ON g.id = p.size_group_id WHERE p.id = $1::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [parameters.productId])).rows);
+        FROM naijue_erp.product p JOIN naijue_erp.size_group g ON g.id = p.size_group_id WHERE p.id = $1::uuid AND p.deleted_at IS NULL`, [parameters.productId])).rows);
       if (row === null) return null;
       requireDomain(id("product", row.id) === parameters.productId, "INVALID_DATABASE_VALUE", "Mismatched product target");
       const groupId = id("sizeGroup", row.size_group_id);
@@ -166,13 +133,13 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
   async readImages(read: ProductScopedRead<ProductQuery>): Promise<ProductImageMetadataSet | null> {
     const parameters = parseProductQuery(read.parameters); this.validate(read, parameters);
     return this.snapshot(read.signal, query => this.cached(query, "pq:imgs", parameters.productId, async () => {
-      const product = oneOrMissing((await query(`SELECT p.id, p.name FROM naijue_erp.product p WHERE p.id = $1::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [parameters.productId])).rows);
+      const product = oneOrMissing((await query(`SELECT p.id, p.name FROM naijue_erp.product p WHERE p.id = $1::uuid AND p.deleted_at IS NULL`, [parameters.productId])).rows);
       if (product === null) return null;
       requireDomain(id("product", product.id) === parameters.productId, "INVALID_DATABASE_VALUE", "Mismatched product target");
-      const rows = (await query(`SELECT ${IMAGE_COLUMNS}${this.retainedDelete ? ", i.image_role, i.color_id" : ""} FROM naijue_erp.product_image i WHERE i.product_id = $1::uuid
+      const rows = (await query(`SELECT ${IMAGE_COLUMNS}, i.image_role, i.color_id FROM naijue_erp.product_image i WHERE i.product_id = $1::uuid
         ORDER BY i.display_order, i.id LIMIT $2`, [parameters.productId, PRODUCT_READ_MAX_IMAGES + 1])).rows;
       bounded(rows, PRODUCT_READ_MAX_IMAGES);
-      const images = rows.map(row => metadata(row, parameters.productId, this.retainedDelete));
+      const images = rows.map(row => metadata(row, parameters.productId, true));
       requireDomain(new Set(images.map(image => image.id)).size === images.length, "INVALID_DATABASE_VALUE", "Repeated image relation identity");
       return { productId: parameters.productId, productName: text(product.name), images };
     }, 512));
@@ -181,15 +148,13 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
     const parameters = parseProductImageQuery(read.parameters); this.validate(read, parameters);
     return this.snapshot(read.signal, query => this.cached(query, "pq:img", `${parameters.productId}:${parameters.imageId}`, async () => {
       const row = oneOrMissing((await query(`SELECT ${IMAGE_COLUMNS} FROM naijue_erp.product_image i
-        JOIN naijue_erp.product p ON p.id = i.product_id WHERE p.id = $1::uuid AND i.id = $2::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [parameters.productId, parameters.imageId])).rows);
+        JOIN naijue_erp.product p ON p.id = i.product_id WHERE p.id = $1::uuid AND i.id = $2::uuid AND p.deleted_at IS NULL`, [parameters.productId, parameters.imageId])).rows);
       if (row === null) return null;
       const result = metadata(row, parameters.productId);
       requireDomain(result.id === parameters.imageId, "INVALID_DATABASE_VALUE", "Mismatched image target"); return result;
     }, 1024));
   }
   async readCurrentImage(read: ProductScopedRead<ProductImageQuery>): Promise<ProductImageMetadata | null> {
-    // Capability was verified against this actual pool by the constructor. Legacy reads remain separate.
-    requireDomain(this.retainedDelete, "PRODUCT_MEDIA_NOT_READY", "Retained-delete-aware media reader unavailable");
     return this.readImage(read);
   }
 }

@@ -8,7 +8,7 @@ import type { SalesTransaction } from '../packages/application/src/ports.ts';
 import { actor, ids, sid, syntheticDraft, SYNTHETIC_RULES } from './support/synthetic-fixtures.ts';
 import { minorAmount, version, quantity } from '../packages/domain/src/values.ts';
 import { moneyToSql } from '../adapters/postgres/src/codec.ts';
-import { readDocumentInventoryAnchor } from '../adapters/postgres/src/document-inventory-anchor-reader.ts';
+import { readPublishedDocumentInventoryAnchor } from '../adapters/postgres/src/published-document-inventory-anchor-reader.ts';
 import { canonicalDocumentInventorySnapshot } from '../packages/domain/src/document-inventory-effects.ts';
 import { PostgresPostingBalances } from '../adapters/postgres/src/inventory-posting-balances.ts';
 import { PostgresTransferUnitOfWork } from '../adapters/postgres/src/transfer-unit-of-work.ts';
@@ -16,10 +16,6 @@ import { createTransferService } from '../packages/application/src/transfer-serv
 import { ids as transferIds, actor as transferActor, draft as transferDraft } from './support/synthetic-transfer.ts';
 
 const at='2026-11-02T00:00:00.000000Z';
-const guardDigest={
-  EXACT27:'fa51aa3c79074a829c685127f6638152e26def788d919c19eb38bfffcb50f961',
-  EXACT35:'ff462d6a8a30eadea0d98991818cf15c9fd907db0d00956b3be51193846d3e83',
-} as const;
 function salesRow(unknown=false):Record<string,unknown>{
   const h=syntheticDraft().header;
   return {id:h.id,number:h.number,business_type:h.businessType,business_date:h.businessDate,hall_id:h.hallId,customer_id:h.customerId,
@@ -32,19 +28,16 @@ class Client implements PgSalesClient {
   readonly calls:{sql:string;values:unknown[]}[]=[];
   readonly row:Record<string,unknown>; readonly settlements:Record<string,unknown>[];
   lines:Record<string,unknown>[]=[]; anchors:Record<string,unknown>[]=[]; balances:Record<string,unknown>[]=[]; ledger:Record<string,unknown>[]=[];
-  anchorGuardDigest?: string;
-  observeAnchorCatalog?: (sql:string,values:unknown[])=>boolean;
   constructor(row:Record<string,unknown>,settlements:Record<string,unknown>[]=[]){this.row=row;this.settlements=settlements;}
   async query(sql:string,values:unknown[]=[]):Promise<PgSalesResult>{
     this.calls.push({sql,values:structuredClone(values)});
     let rows:Record<string,unknown>[]=[];
     if(sql.includes('document-inventory:anchor')){
-      const catalogReady=this.observeAnchorCatalog?.(sql,values)??true;
-      rows=this.anchors.map(row=>({...row,schema_ready:row.schema_ready===true&&catalogReady}));
+      assert.doesNotMatch(sql,/pg_catalog|schema_migration/);
+      rows=this.anchors;
     }
     else if(sql.includes('sales-retained-approval:history'))rows=[];
     else if(sql.includes('FROM naijue_erp.operation_receipt WHERE actor_account_id'))rows=[];
-    else if(sql.includes('sales:current-schema'))rows=[{current_sales_schema_ready:true}];
     else if(sql.includes('FROM naijue_erp.sales_header WHERE id = $1 FOR UPDATE'))rows=[this.row];
     else if(sql.includes('FROM naijue_erp.sales_line WHERE sales_id'))rows=this.lines;
     else if(sql.includes('FROM naijue_erp.transfer_header WHERE id = $1 FOR UPDATE'))rows=[this.row];
@@ -62,8 +55,8 @@ class Client implements PgSalesClient {
 }
 const runtime27=(client:Client)=>({profile:'EXACT27' as const,contract:'STANDARD_RUNTIME27_COMMAND_V1' as const,
   async assertReady(actual:object,purpose:string){assert.equal(actual,client);assert.ok(['DOCUMENT_COMMAND','INVENTORY_ADMISSION','CATALOGUE_READ'].includes(purpose));}});
-const uow=(client:Client,profile?:keyof typeof guardDigest)=>
-  new PostgresSalesUnitOfWork({async connect(){return client;}},{runtime27:runtime27(client)},profile);
+const uow=(client:Client)=>
+  new PostgresSalesUnitOfWork({async connect(){return client;}},{runtime27:runtime27(client)});
 function salesLines():Record<string,unknown>[] {
   return syntheticDraft().lines.map(l=>({id:l.id,sales_id:l.salesId,line_no:l.lineNo,sku_id:l.skuId,quantity:l.quantity.toString(),
     reference_price:moneyToSql(l.referencePrice!),deal_price:moneyToSql(l.dealPrice),line_amount:moneyToSql(l.lineAmount),allocated_discount:null,is_gift:null,
@@ -76,13 +69,12 @@ function sealedRow(kind:'SALES'|'TRANSFER',header:Record<string,unknown>,lines:R
     completed_at:at,occurred_at:at,audit_operation_id:operation,audit_actor:actor.accountId,old_version:null,new_version:header.version,
     snapshot:{header:{...header,import_batch_id:batch},lines,settlements},batch_id:batch,source_record_id:source,
     source_system:'synthetic_only',source_entity_type:kind==='SALES'?'SALES_HEADER':'TRANSFER_HEADER',source_key:'original/001',source_record_hash:'1'.repeat(64),
-    baseline_batch_id:baseline,baseline_manifest_sha256:'2'.repeat(64),cutoff_at:at,schema_ready:true,anchor_valid:true};
+    baseline_batch_id:baseline,baseline_manifest_sha256:'2'.repeat(64),cutoff_at:at,anchor_valid:true};
 }
-for(const profile of ['EXACT27','EXACT35'] as const)test(`${profile} sales UOW uses the selected anchor for the first imported reversal`,async()=>{
-  const c=new Client({...salesRow(true),status:'APPROVED',version:4,unified_staff_columns:true});c.lines=salesLines();c.anchors=[sealedRow('SALES',c.row,c.lines)];
-  c.anchorGuardDigest=guardDigest[profile];
+test(`Published sales UOW uses the selected anchor for the first imported reversal`,async()=>{
+  const c=new Client({...salesRow(true),status:'APPROVED',version:4});c.lines=salesLines();c.anchors=[sealedRow('SALES',c.row,c.lines)];
   c.balances=[{warehouse_id:ids.warehouse,sku_id:ids.sku,quantity:'41',version:9,last_operation_id:null,updated_at:at}];
-  let n=1000;const service=createSalesService({unitOfWork:uow(c,profile==='EXACT35'?profile:undefined),rules:SYNTHETIC_RULES,authorization:{async assertAllowed(){}},now:()=>at,newId:kind=>sid(kind,n++)});
+  let n=1000;const service=createSalesService({unitOfWork:uow(c),rules:SYNTHETIC_RULES,authorization:{async assertAllowed(){}},now:()=>at,newId:kind=>sid(kind,n++)});
   const result=await service.execute({action:'UNAPPROVE',actor,requestKey:'synthetic-first-reversal',salesId:ids.sales,expectedVersion:version(4)});
   assert.equal(result.status,'DRAFT');assert.equal(result.ledgerEntryIds.length,1);
   const ledger=c.calls.filter(x=>/^INSERT INTO naijue_erp.inventory_ledger/.test(x.sql));assert.equal(ledger.length,1);
@@ -96,10 +88,10 @@ for(const profile of ['EXACT27','EXACT35'] as const)test(`${profile} sales UOW u
 test('historical RECEIVE correction updates the guarded original settlement row by amount only', async () => {
   const settlement={id:sid('settlement',900),sales_id:ids.sales,line_no:1,payment_account_id:ids.payment,
     payment_method_id_snapshot:sid('paymentMethod',901),direction:'RECEIVE',amount:'2950.00'};
-  const c=new Client({...salesRow(true),version:2,gross_amount:'2614.00',net_due:'2614.00',unified_staff_columns:true},[settlement]);
+  const c=new Client({...salesRow(true),version:2,gross_amount:'2614.00',net_due:'2614.00'},[settlement]);
   c.lines=salesLines();
   c.anchors=[sealedRow('SALES',{...c.row,status:'APPROVED',version:1},c.lines,c.settlements)];
-  await uow(c,'EXACT35').transaction(async tx=>{
+  await uow(c).transaction(async tx=>{
     await tx.getReceipt(actor.accountId,'cash-original-settlement');
     const {document}=(await tx.getSales(ids.sales))!;
     await tx.putRuntimeSales({...document,header:{...document.header,version:version(3),updatedAt:at},
@@ -115,14 +107,13 @@ test('historical RECEIVE correction updates the guarded original settlement row 
 function transferRow():Record<string,unknown>{const h=transferDraft().header;return {id:h.id,number:h.number,business_date:h.businessDate,
   from_warehouse_id:h.fromWarehouseId,to_warehouse_id:h.toWarehouseId,status:'APPROVED',version:7,note:null,responsible_staff_id:null,
   created_by_account_id:null,created_by_staff_id:sid('staff',899),created_hall_id:null,created_role:null,created_at:null,updated_at:null,
-  approved_by_account_id:null,approved_by_staff_id:null,approved_at:null,stock_basis:'CUTOFF_HISTORY',unified_staff_columns:true};}
+  approved_by_account_id:null,approved_by_staff_id:null,approved_at:null,stock_basis:'CUTOFF_HISTORY'};}
 function transferLines():Record<string,unknown>[]{return transferDraft().lines.map(l=>({id:l.id,transfer_id:l.transferId,line_no:l.lineNo,sku_id:l.skuId,quantity:l.quantity.toString(),is_current:true,
   product_code_snapshot:null,product_name_snapshot:null,color_name_snapshot:null,fit_name_snapshot:null,size_name_snapshot:null,barcode_snapshot:null}));}
-for(const profile of ['EXACT27','EXACT35'] as const)test(`${profile} transfer UOW uses the selected anchor on both reversal endpoints`,async()=>{
+test(`Published transfer UOW uses the selected anchor on both reversal endpoints`,async()=>{
   const c=new Client(transferRow());c.lines=transferLines();c.anchors=[sealedRow('TRANSFER',c.row,c.lines)];
-  c.anchorGuardDigest=guardDigest[profile];
   c.balances=[transferIds.fromWarehouse,transferIds.toWarehouse].map((warehouse_id,i)=>({warehouse_id,sku_id:transferIds.sku,quantity:i===0?'20':'8',version:9,last_operation_id:null,updated_at:at}));
-  let n=1000;const service=createTransferService({unitOfWork:new PostgresTransferUnitOfWork({async connect(){return c;}},{runtime27:runtime27(c)},profile==='EXACT35'?profile:undefined),
+  let n=1000;const service=createTransferService({unitOfWork:new PostgresTransferUnitOfWork({async connect(){return c;}},{runtime27:runtime27(c)}),
     authorization:{async assertAllowed(){}},references:{async assertValid(){}},now:()=>at,newId:kind=>sid(kind,n++)});
   const result=await service.execute({actor:transferActor,action:'UNAPPROVE',transferId:transferIds.transfer,expectedVersion:version(7),requestKey:'synthetic-transfer-first'});
   assert.equal(result.version,8);assert.equal(result.ledgerEntryIds.length,2);
@@ -135,27 +126,21 @@ for(const profile of ['EXACT27','EXACT35'] as const)test(`${profile} transfer UO
   assert.match(update.sql,/stock_basis = 'CUTOFF_HISTORY'/);
 });
 
-test('Exact35 transfer approval accepts verified anchor and rolls back when schema_ready or anchor_valid is false',async()=>{
+test('Published transfer approval accepts verified anchor and rolls back when anchor_valid is false',async()=>{
   for(const specimen of [
-    {profile:'EXACT35',schemaReady:true,anchorValid:true,ready:true},
-    {profile:'EXACT35',schemaReady:false,anchorValid:true,ready:false},
-    {profile:'EXACT35',schemaReady:true,anchorValid:false,ready:false},
+    {anchorValid:true,ready:true},
+    {anchorValid:false,ready:false},
   ] as const){
     const c=new Client({...transferRow(),status:'DRAFT',version:1});
     c.lines=transferLines();
-    c.anchors=[{...sealedRow('TRANSFER',c.row,c.lines),schema_ready:specimen.schemaReady,anchor_valid:specimen.anchorValid}];
+    c.anchors=[{...sealedRow('TRANSFER',c.row,c.lines),anchor_valid:specimen.anchorValid}];
     c.balances=[transferIds.fromWarehouse,transferIds.toWarehouse].map((warehouse_id,i)=>({
       warehouse_id,sku_id:transferIds.sku,quantity:i===0?'20':'8',version:9,last_operation_id:null,updated_at:at,
     }));
-    c.observeAnchorCatalog=(sql,values)=>{
-      assert.deepEqual(values,['TRANSFER',transferIds.transfer]);
-      assert.match(sql,/unified_ordinary_operation_consistency/);
-      assert.match(sql,/ledger_reversal_evidence_xor/);
-      return specimen.schemaReady;
-    };
+
     let n=1000;
     const service=createTransferService({
-      unitOfWork:new PostgresTransferUnitOfWork({async connect(){return c;}},{runtime27:runtime27(c)},specimen.profile),
+      unitOfWork:new PostgresTransferUnitOfWork({async connect(){return c;}},{runtime27:runtime27(c)}),
       authorization:{async assertAllowed(){}},references:{async assertValid(){}},now:()=>at,newId:kind=>sid(kind,n++),
     });
     const result=service.execute({actor:{...transferActor,role:'WAREHOUSE',hallId:null},action:'APPROVE',transferId:transferIds.transfer,
@@ -203,17 +188,17 @@ for(const spec of [false,true])test(`runtime27 sales SAVE selection ${spec?'reje
   assert.equal(c.calls.some(x=>x.sql.includes('business-catalogue27:')), !spec);
   assert.ok(c.calls.every(x=>!x.sql.includes('import_source_row')&&!x.sql.includes('import_history_closure_manifest')&&!/^INSERT|^UPDATE/.test(x.sql)));
 });
-test('EXACT35 retained approval binds the same anchor and rejects unready schema on the original transaction',async()=>{
-  for(const schemaReady of [true,false]){
-    const c=new Client({...salesRow(true),status:'APPROVED',version:4,unified_staff_columns:true});
-    c.lines=salesLines();c.anchors=[{...sealedRow('SALES',c.row,c.lines),schema_ready:schemaReady}];
-    const read=uow(c,'EXACT35').transaction(async tx=>{
+test('Published retained approval binds the same anchor and rejects invalid evidence on the original transaction',async()=>{
+  for(const anchorValid of [true,false]){
+    const c=new Client({...salesRow(true),status:'APPROVED',version:4});
+    c.lines=salesLines();c.anchors=[{...sealedRow('SALES',c.row,c.lines),anchor_valid:anchorValid}];
+    const read=uow(c).transaction(async tx=>{
       await tx.getReceipt(actor.accountId,'exact35-retained-approval');
       await tx.getSales(ids.sales);
       const evidence=await tx.getRetainedSalesApprovalHistory!(ids.sales,version(4),true);
       assert.equal(evidence.migrationOrigin?.header.version,4);
     });
-    if(schemaReady)await read;
+    if(anchorValid)await read;
     else{
       await assert.rejects(read,{code:'INVALID_BASELINE_ANCHOR'});
       assert.equal(c.calls.at(-1)?.sql,'ROLLBACK');
@@ -225,7 +210,6 @@ test('EXACT35 retained approval binds the same anchor and rejects unready schema
 });
 
 test('published runtime anchor never reads offline source mappings and preserves exact ordinary snapshot',async()=>{
-  const {readPublishedDocumentInventoryAnchor}=await import('../adapters/postgres/src/published-document-inventory-anchor-reader.ts');
   const row=sealedRow('SALES',{...salesRow(true),status:'APPROVED',version:4},salesLines());
   for(const key of ['source_record_id','source_system','source_entity_type','source_key','source_record_hash'])delete row[key];
   const anchor=await readPublishedDocumentInventoryAnchor(async sql=>{assert.doesNotMatch(sql,/import_record|source_key|source_record_hash|source_file_ref/);return{rows:[row],rowCount:1};},'SALES',ids.sales);

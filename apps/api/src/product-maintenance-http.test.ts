@@ -17,7 +17,7 @@ test("W15 richer images HTTP returns exact F2 metadata and distinguishes real em
       const rows = mode === "missing" ? [] : [{ id: id(12001), version: 7, images: mode === "empty" ? [] : [{ id: id(12002), product_id: id(12001), version: 3, image_role: null, color_id: null, file_ref: "PRIVATE_FILE", display_order: 0, mime: "image/png", byte_size: "68", created_at: "2026-10-22T00:00:00.123456Z", created_by_account_id: null, valid_color: true }] }];
       return { rows, rowCount: rows.length };
     } } });
-  } }, { deletionGuard: null }) };
+  } }, {  }) };
   const app = Fastify({ logger: false }); t.after(() => app.close()); app.register(createProductMaintenanceHttpPlugin({ authenticate: async () => actor, dependencies }));
   const send = (payload: unknown = { productId: id(12001) }) => app.inject({ method: "POST", url: "/products/maintenance/images/query", payload: JSON.stringify(payload), headers: { "content-type": "application/json" } });
   const response = await send(); assert.equal(response.statusCode, 200, response.body); assert.equal(response.headers["cache-control"], "no-store");

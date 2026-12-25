@@ -95,7 +95,6 @@ test("productionApplicationOptions isolates caller mutations and attaches explic
   cfg.postgres.target.database = "mutated";
   assert.equal(opts.postgres.target.database, "erp_fresh35_20261110_r3");
   assert.equal(opts.capacityAdmission, capacity);
-  assert.equal(opts.authentication.credentialCompatibility, "legacy-pbkdf2-v1");
   assert.ok(opts.documentCommands?.sales);
   assert.ok(opts.documentCommands?.transfers);
 });

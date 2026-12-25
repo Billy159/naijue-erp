@@ -41,7 +41,7 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
   if (issuer) {
     const ordinary: NativeOrdinaryDocumentListOptions = { profile: "source-confirmed-unified-native-v1", runtime27: issuer.ordinaryRead };
     const lists = new PostgresOrdinaryDocumentListReader(pool, ordinary, mvccCache);
-    const sales = new PostgresSalesQueryReader(pool, ordinary, "EXACT35");
+    const sales = new PostgresSalesQueryReader(pool, ordinary);
     app.register(createSalesQueryHttpPlugin({
       authenticate,
       listProfile: "ordinary-v1",
@@ -72,7 +72,7 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
     const baseSales: SalesDependencies = {
       ...documentCommands.sales,
       now,
-      unitOfWork: new PostgresSalesUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined, "EXACT35", true),
+      unitOfWork: new PostgresSalesUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined, true),
     };
     const nativeSalesRules = createNativeManualSalesBusinessRules();
     const originalSalesRules = baseSales.rules;

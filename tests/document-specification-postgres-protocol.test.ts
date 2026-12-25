@@ -117,18 +117,16 @@ function fixture(options: {
             }
             else if (sql.includes('FROM naijue_erp.product WHERE id=$1::uuid FOR UPDATE'))
                 rows = [{ ...root }];
-            else if (sql.startsWith('SELECT id, product_id, sku_code, color_id, fit_id, size_id, enabled, version, created_operation_id\n      FROM naijue_erp.sku WHERE product_id=$1::uuid AND ')) {
+            else if (sql.startsWith('SELECT id, product_id, sku_code, color_id, fit_id, size_id, enabled, version, created_operation_id\n      FROM naijue_erp.sku WHERE product_id=$1::uuid ')) {
                 assert.match(sql, / ORDER BY id LIMIT \$2 FOR UPDATE$/);
-                assert.deepEqual(values, [p, PRODUCT_MAINTENANCE_MAX_SKUS + 1, COMPLETE_SCOPE_DECISION]);
-                for (const predicate of (sql.includes("ordinary-business-skus") ? [] : ["native_creation_operation_valid('SKU',sku.id,sku.created_operation_id)", "b.status='IMPORTED'", "m.validator_version='HISTORY_TYPED_CLOSURE_V1'", "r.action='IMPORT_PUBLISH'", "r.status='COMMITTED'", 'f.decision_reason=$3::text', 'pg_current_xact_id_if_assigned()']))
-                    assert.ok(sql.includes(predicate), predicate);
+                assert.deepEqual(values, [p, PRODUCT_MAINTENANCE_MAX_SKUS + 1]);
+                assert.doesNotMatch(sql, /import_source_row|import_sku_alias/);
                 rows = skus;
             }
-            else if (sql.startsWith('SELECT bc.id,bc.barcode,bc.sku_id,bc.barcode_kind,bc.scheme_id,bc.enabled FROM naijue_erp.sku_barcode bc\n      WHERE bc.sku_id=ANY($4::uuid[]) AND ')) {
+            else if (sql.startsWith('SELECT bc.id,bc.barcode,bc.sku_id,bc.barcode_kind,bc.scheme_id,bc.enabled FROM naijue_erp.sku_barcode bc\n      WHERE bc.sku_id=ANY($1::uuid[]) ')) {
                 assert.match(sql, / ORDER BY bc.id LIMIT \$2 FOR UPDATE OF bc$/);
-                assert.deepEqual(values, [p, PRODUCT_MAINTENANCE_MAX_BARCODES + 1, COMPLETE_SCOPE_DECISION, skus.map(row => row.id)]);
-                for (const predicate of (sql.includes("ordinary-business-barcodes") ? [] : ["s.entity_type='BARCODE'", "b.status='IMPORTED'", "r.action='IMPORT_PUBLISH'", "a.action IN ('CREATE','EDIT')", "r.status='COMMITTED'", 'pg_current_xact_id_if_assigned()']))
-                    assert.ok(sql.includes(predicate), predicate);
+                assert.deepEqual(values, [skus.map(row => row.id), PRODUCT_MAINTENANCE_MAX_BARCODES + 1]);
+                assert.doesNotMatch(sql, /import_source_row|import_sku_alias/);
                 rows = [];
             }
             else if (sql.includes('FROM naijue_erp.barcode_scheme WHERE'))
@@ -190,14 +188,7 @@ test('document append writes generated barcode in the original transaction and r
     assert.deepEqual((f.audits[1]!.after_values as Row).barcodes, f.barcodes);
     assert.ok(!f.calls.some(s => /\b(?:BEGIN|COMMIT|ROLLBACK)\b/.test(s)));
 });
-test('document append without installed barcode successor fails before any product or SKU write', async () => {
-    const f = fixture({ zeroSku: true, barcode: true, denyBarcode: true });
-    await assert.rejects(resolveNativeDocumentSpecifications(v27(f), { scope: f.scope, selections: [{ spec }], newId: f.newId }), { code: 'DOCUMENT_BARCODE_SCHEMA_NOT_READY' });
-    assert.equal(f.skus.length, 0);
-    assert.equal(f.barcodes.length, 0);
-    assert.equal(f.root.version, 1);
-    assert.ok(!f.calls.some(s => s.includes('maintenance:audit')));
-});
+
 test('runtime27 document append uses normal business rows on the original transaction', async () => {
     const f = fixture({ zeroSku: true, barcode: true, groupTwo: true });
     const runtime = { profile: 'EXACT27' as const, contract: 'STANDARD_RUNTIME27_COMMAND_V1' as const, async assertReady(c: object) { assert.equal(c, f.client); } };
@@ -216,13 +207,7 @@ test('existing selected SKU still fills other missing sizes of the same selected
     assert.deepEqual(new Set(f.skus.map(s => s.size_id)), new Set([spec.sizeId, sid('size', 618)]));
     assert.equal(f.skus.find(s => s.id === ids.sku)!.sku_code, 'ORIGINAL_CODE');
 });
-test('document append without barcode still checks full-group guard before SKU write', async () => {
-    const f = fixture({ zeroSku: true, denySchema: true });
-    await assert.rejects(resolveNativeDocumentSpecifications(v27(f), { scope: f.scope, selections: [{ spec }], newId: f.newId }), { code: 'DOCUMENT_BARCODE_SCHEMA_NOT_READY' });
-    assert.equal(f.skus.length, 0);
-    assert.equal(f.root.version, 1);
-    assert.ok(!f.calls.some(s => s.includes('maintenance:audit')));
-});
+
 test('missing barcode data does not require barcode INSERT privilege to save SKU', async () => {
     const f = fixture({ zeroSku: true, denyBarcode: true });
     const result = await resolveNativeDocumentSpecifications(v27(f), { scope: f.scope, selections: [{ spec }], newId: f.newId });

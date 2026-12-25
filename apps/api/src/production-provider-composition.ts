@@ -152,7 +152,6 @@ function buildProductionApplicationOptions(
     authentication: {
       trustedOrigin: config.publicOrigin,
       now: () => new Date().toISOString(),
-      credentialCompatibility: "legacy-pbkdf2-v1",
       policy: createSourceAuthenticationPolicy(config.authentication.sessionTtlSeconds),
       work: {
         passwordGate: createPasswordWorkGate({ ...config.authentication.passwordWork, maxQueue: config.authentication.passwordWork.maxConcurrent * 4, queueTimeoutMillis: 2000 }),

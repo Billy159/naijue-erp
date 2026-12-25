@@ -1,6 +1,5 @@
 import { assertProductWriteDriver, assertProductWriteContext } from './product-write-capacity.ts';
 import type { MaintenanceCompletion } from "../../../packages/application/src/maintenance-commit-ports.ts";
-import { COMPLETE_SCOPE_DECISION } from "./codec.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
@@ -10,7 +9,7 @@ import { CATALOGUE_PRICE_KEYS } from "../../../packages/application/src/catalogu
 import type { CataloguePriceKey } from "../../../packages/application/src/catalogue-price-input.ts";
 import type { ProductAggregate, ProductBarcodeRecord, ProductDetailReferences, ProductMaintenanceCandidate, ProductMaintenanceCandidatePage, ProductMaintenanceCandidateQuery, ProductMaintenanceEvidence, ProductMaintenanceTransaction, ProductMaintenanceUnitOfWork, ProductSkuRecord, ProductStoredRecord } from "../../../packages/application/src/product-maintenance-ports.ts";
 import { parseProductMaintenanceCandidates, parseProductSeasonIds, PRODUCT_MAINTENANCE_MAX_BARCODES, PRODUCT_MAINTENANCE_MAX_SKUS, planProductImageWrites } from "../../../packages/application/src/product-maintenance-validation.ts";
-import { productSeasonArrayEnabled, type ProductSeasonArrayCapability, type PgProductQueryResult } from "./product-query-reader.ts";
+import { type PgProductQueryResult } from "./product-query-reader.ts";
 import type { MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
 import type { ProductMaintenanceImageSnapshot, ProductMaintenanceImageMetadata, ProductSkuSelection } from "../../../packages/application/src/product-maintenance-ports.ts";
 import { booleanValue, integerValue, nullableString, sqlUtcTimestamp, stringValue, versionFromSql } from "./codec.ts";
@@ -25,23 +24,6 @@ export interface ProductMediaWriteCapability {
   readonly assertVerified: (driver: object) => void;
   readonly assertReady: (context: PgProductMaintenanceContext) => Promise<void>;
   readonly assertPrepared: (context: PgProductMaintenanceContext, completion: Parameters<ProductMaintenanceEvidence["complete"]>[0]) => Promise<void>;
-}
-export interface HistoricalBarcodeReadCapability {
-  readonly profile: "historical-barcode-local-declaration-v2";
-  readonly assertVerified: (driver: object) => void;
-  readonly assertReady: (context: PgProductMaintenanceContext) => Promise<void>;
-}
-export interface ProductFitVisibilityCapability {
- readonly profile: "product-fit-complete-visibility-v1";
- readonly assertVerified: (driver: object) => void;
- readonly assertReady: (context: PgProductMaintenanceContext) => Promise<void>;
-}
-function fitVisibility(driver: object, proof: ProductFitVisibilityCapability | null): ProductFitVisibilityCapability | null {
- if (proof === null) return null;
- if (typeof proof !== "object" || Array.isArray(proof) || Object.getPrototypeOf(proof) !== Object.prototype || Object.keys(proof).length !== 3) throw TypeError("Explicit FIT visibility proof required");
- if (proof.profile !== "product-fit-complete-visibility-v1" || typeof proof.assertVerified !== "function" || typeof proof.assertReady !== "function" || Object.prototype.toString.call(proof.assertVerified) === "[object AsyncFunction]") throw TypeError("Verified FIT visibility required");
- const result: unknown = proof.assertVerified(driver); if (result !== undefined) { if (result instanceof Promise) void result.catch(()=>{}); throw TypeError("FIT visibility startup proof must already be verified"); }
- return Object.freeze({profile:proof.profile,assertVerified:proof.assertVerified,assertReady:proof.assertReady});
 }
 export interface ProductImageColorSwapCapability {
   readonly profile: "product-image-color-swap-v4";
@@ -67,7 +49,6 @@ function mediaCapability(driver: object, proof: ProductMediaWriteCapability | nu
 }
 type SharedDriverCompatibility = MaintenancePgUnitOfWork extends PgProductMaintenanceDriver ? true : never;
 const sharedDriverCompatible: SharedDriverCompatibility = true; void sharedDriverCompatible;
-export interface ProductDeletionGuard { assertCanDelete(context: PgProductMaintenanceContext, product: ProductAggregate): Promise<void> }
 const uuid = (value: unknown): string => entityId("product", stringValue(value));
 function imageFingerprint(i: ProductMaintenanceImageMetadata): string {
   const milliseconds = Date.parse(i.createdAt), fraction = i.createdAt.match(/\.(\d{1,6})(?:Z|[+-]\d\d:\d\d)$/)?.[1] ?? "";
@@ -83,13 +64,13 @@ function storedSeasons(input: unknown): readonly string[] | null {
   try { parseProductSeasonIds(input); } catch { requireDomain(false, "INVALID_DATABASE_VALUE", "Invalid stored season array"); }
   return input === null ? null : Object.freeze([...(input as string[])]);
 }
-function productRow(r: Record<string, unknown>, seasonArray: boolean): ProductStoredRecord {
+function productRow(r: Record<string, unknown>): ProductStoredRecord {
   const prices = {} as Record<CataloguePriceKey, string | null>; for (const k of CATALOGUE_PRICE_KEYS) prices[k] = storedPrice(r[k]);
   return { id: uuid(r.id), productCode: stringValue(r.product_code), name: stringValue(r.name), categoryId: uuid(r.category_id),
     supplierId: r.supplier_id === null ? null : uuid(r.supplier_id), seasonId: r.season_id === null ? null : uuid(r.season_id), sizeGroupId: uuid(r.size_group_id),
     year: r.year === null ? null : integerValue(r.year), systemItemCode: nullableString(r.system_item_code), thickness: nullableString(r.thickness),
     collarPantsType: nullableString(r.collar_pants_type), defaultBarcodeSchemeId: r.default_barcode_scheme_id === null ? null : uuid(r.default_barcode_scheme_id),
-    enabled: booleanValue(r.enabled), version: versionFromSql(r.version), deletedAt: nullableString(r.deleted_at), prices, ...(seasonArray ? { seasonIds: storedSeasons(r.season_ids) } : {}) };
+    enabled: booleanValue(r.enabled), version: versionFromSql(r.version), deletedAt: nullableString(r.deleted_at), prices, seasonIds: storedSeasons(r.season_ids) };
 }
 function skuRow(r: Record<string, unknown>): ProductSkuRecord {
   return { id: uuid(r.id), productId: uuid(r.product_id), skuCode: stringValue(r.sku_code), colorId: uuid(r.color_id), fitId: uuid(r.fit_id), sizeId: uuid(r.size_id),
@@ -106,85 +87,30 @@ function rootValues(p: ProductStoredRecord): unknown[] {
     p.collarPantsType, p.defaultBarcodeSchemeId, p.enabled, p.version, p.deletedAt, ...CATALOGUE_PRICE_KEYS.map(k => p.prices[k])];
 }
 
-const committedBefore = (alias: string): string => `(pg_current_xact_id_if_assigned() IS NULL OR age(${alias}.xmin)>age(pg_current_xact_id_if_assigned()::xid))`;
-const fullPublication = `b.mapping_version='V2_HISTORY_NULLABLE_1' AND b.status='IMPORTED'
- AND b.history_validation_passed IS TRUE AND b.history_actual_counts=b.history_expected_counts
- AND b.checkpoint->'counts'=b.checkpoint->'expected' AND b.checkpoint->'counts'->>'IMPORT_BATCH'='1'
- AND b.completed_at IS NOT NULL AND m.validator_version='HISTORY_TYPED_CLOSURE_V1'
- AND m.selection_sha256=b.source_hash AND m.authorized_payload_hash=b.history_payload_hash AND m.expected_counts=b.history_expected_counts
- AND m.document_count=(SELECT count(*) FROM naijue_erp.import_history_document_manifest md WHERE md.batch_id=b.id)
- AND ${committedBefore("b")} AND ${committedBefore("s")} AND ${committedBefore("m")}
- AND EXISTS(SELECT 1 FROM naijue_erp.import_record f
- JOIN naijue_erp.import_record_accounting_claim c ON c.import_batch_id=f.import_batch_id AND c.import_record_id=f.id AND c.target_type=f.target_type AND c.target_id=f.target_id
- JOIN naijue_erp.operation_receipt r ON r.id=c.operation_id JOIN naijue_erp.audit_change a ON a.operation_id=r.id
- WHERE f.import_batch_id=b.id AND f.target_type='IMPORT_BATCH' AND f.target_id=b.id AND f.status='IMPORTED'
- AND f.source_entity_type='INVENTORY_SCOPE_APPROVAL' AND f.source_key='FINAL_COMPLETE_SCOPE'
- AND f.source_record_hash=b.source_hash AND f.source_file_ref=b.source_manifest_ref AND f.decision_reason=$3::text
- AND c.checkpoint_sequence=(b.checkpoint->>'sequence')::integer AND r.target_type='IMPORT' AND r.target_id=b.id
- AND r.action='IMPORT_PUBLISH' AND r.status='COMMITTED' AND r.result_data->>'status'='IMPORTED' AND r.result_data->>'batchId'=b.id::text
- AND r.result_data->>'sequence'=b.checkpoint->>'sequence' AND r.result_data->>'cursor'=b.checkpoint->>'cursor'
- AND a.object_type='IMPORT' AND a.object_id=b.id AND a.action=r.action AND a.actor_account_id=r.actor_account_id
- AND a.occurred_at=r.completed_at AND ${committedBefore("r")} AND ${committedBefore("a")} AND ${committedBefore("f")} AND ${committedBefore("c")})`;
-function publishedChild(binding: string): string {
-  return `EXISTS(SELECT 1 FROM naijue_erp.import_source_row s
-    JOIN naijue_erp.import_batch b ON b.id=s.batch_id
-    JOIN naijue_erp.import_history_closure_manifest m ON m.batch_id=b.id
-    WHERE ${binding} AND (${fullPublication}))`;
-}
-const visibleSku = `(${committedBefore("sku")} AND (
-  (sku.created_operation_id IS NULL AND ${publishedChild(`s.entity_type='SKU'
-    AND s.field_provenance->'native_sku_import'->>'native_sku_id'=sku.id::text
-    AND s.field_provenance->'native_sku_import'->'native_sku'->>'product_id'=sku.product_id::text
-    AND EXISTS(SELECT 1 FROM naijue_erp.import_sku_alias x JOIN naijue_erp.import_record f
-      ON f.import_batch_id=x.batch_id AND f.source_entity_type='SKU' AND f.source_key=x.canonical_source_key
-      AND f.target_type='SKU' AND f.target_id=x.canonical_sku_id AND f.status='IMPORTED'
-      WHERE x.batch_id=s.batch_id AND x.source_row_id=s.id AND x.canonical_sku_id=sku.id)`)})
-  OR (sku.created_operation_id IS NOT NULL AND naijue_erp.native_creation_operation_valid('SKU',sku.id,sku.created_operation_id)
-    AND EXISTS(SELECT 1 FROM naijue_erp.operation_receipt r JOIN naijue_erp.audit_change a ON a.operation_id=r.id
-      WHERE r.id=sku.created_operation_id AND ${committedBefore("r")} AND ${committedBefore("a")}))))`;
-const visibleBarcode = `(${committedBefore("bc")} AND (
-  ${publishedChild(`s.entity_type='BARCODE' AND s.field_provenance->>'native_sku_id'=bc.sku_id::text
-    AND s.field_provenance->>'native_barcode'=bc.barcode
-    AND s.field_provenance->'native_barcode_import'->'native_barcode'->>'id'=bc.id::text`)}
-  OR EXISTS(SELECT 1 FROM naijue_erp.audit_change a JOIN naijue_erp.operation_receipt r ON r.id=a.operation_id
-    WHERE a.object_type='PRODUCT' AND a.object_id=$1::uuid AND a.action IN ('CREATE','EDIT')
-      AND r.target_type=a.object_type AND r.target_id=a.object_id AND r.action=a.action AND r.status='COMMITTED'
-      AND r.actor_account_id=a.actor_account_id AND r.completed_at=a.occurred_at
-      AND r.result_data->>'operationId'=r.id::text AND r.result_data->>'kind'='PRODUCT'
-      AND r.result_data->>'targetId'=$1::text AND r.result_data->>'version'=a.new_version::text
-      AND ${committedBefore("r")} AND ${committedBefore("a")}
-      AND NOT coalesce(a.before_values->'barcodes','[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id',bc.id::text))
-      AND EXISTS(SELECT 1 FROM jsonb_array_elements(a.after_values->'barcodes') item
-        WHERE item-'enabled'=to_jsonb(bc)-'enabled'))))`;
-
 export type ProductCapacityFactory = (context: PgProductMaintenanceContext) => (completion: MaintenanceCompletion) => Promise<void>;
 export class PostgresProductMaintenanceUnitOfWork implements ProductMaintenanceUnitOfWork {
-  readonly seasonContract?: "product-season-array-v1";
+  readonly seasonContract = "product-season-array-v1" as const;
   private readonly capacity: ProductCapacityFactory | undefined;
-  private readonly ordinaryBusiness: boolean;
-  private readonly driver: PgProductMaintenanceDriver; private readonly deletion: ProductDeletionGuard | null;
+  private readonly verifiedCapacity?: ProductCapacityFactory;
+  private readonly driver: PgProductMaintenanceDriver;
   private readonly imageCapability: ProductMediaWriteCapability | null;
   private readonly swapCapability: ProductImageColorSwapCapability | null;
-  private readonly defaultFitVisibility: ProductFitVisibilityCapability | null;
-  constructor(driver: PgProductMaintenanceDriver, options: { readonly capacity?: ProductCapacityFactory; readonly ordinary27Capacity?: ProductCapacityFactory; readonly deletionGuard: ProductDeletionGuard | null; readonly seasonCapability?: ProductSeasonArrayCapability | null; readonly mediaWriteCapability?: ProductMediaWriteCapability | null; readonly imageColorSwapCapability?: ProductImageColorSwapCapability | null; readonly historicalBarcodeReadCapability?: HistoricalBarcodeReadCapability | null; readonly defaultFitVisibility?: ProductFitVisibilityCapability | null }) {
-    if (typeof driver?.transaction !== "function" || !options || !Object.hasOwn(options, "deletionGuard")
-      || (options.deletionGuard !== null && typeof options.deletionGuard?.assertCanDelete !== "function")) throw new TypeError("Product maintenance requires D1 driver and explicit deletion guard availability");
+  constructor(driver: PgProductMaintenanceDriver, options: { readonly capacity?: ProductCapacityFactory; readonly ordinary27Capacity?: ProductCapacityFactory; readonly mediaWriteCapability?: ProductMediaWriteCapability | null; readonly imageColorSwapCapability?: ProductImageColorSwapCapability | null }) {
+    if (typeof driver?.transaction !== "function") throw new TypeError("Product maintenance driver required");
     if (options.ordinary27Capacity) {
       requireDomain(!options.capacity, "NATIVE_RUNTIME27_NOT_READY", "Choose one product capacity factory");
       assertProductWriteDriver(driver, options.ordinary27Capacity);
+      this.verifiedCapacity = options.ordinary27Capacity;
     }
-    this.ordinaryBusiness = options.ordinary27Capacity !== undefined;
     this.capacity = options.ordinary27Capacity ?? options.capacity;
-    this.driver = driver; this.deletion = options.deletionGuard;
+    this.driver = driver;
     this.imageCapability = mediaCapability(driver, options.mediaWriteCapability ?? null);
     this.swapCapability = colorSwapCapability(driver, options.imageColorSwapCapability ?? null);
-    this.defaultFitVisibility = fitVisibility(driver, options.defaultFitVisibility ?? null);
-    if (this.ordinaryBusiness || productSeasonArrayEnabled(driver, options.seasonCapability ?? null)) this.seasonContract = "product-season-array-v1";
   }
   transaction<T>(work: (tx: ProductMaintenanceTransaction) => Promise<T>): Promise<T> {
     return this.driver.transaction(async context => {
-      if (this.ordinaryBusiness) await assertProductWriteContext(this.capacity!, context);
-      const tx = new ProductTransaction(context, this.deletion, this.seasonContract !== undefined, this.imageCapability, this.swapCapability, this.capacity?.(context), this.defaultFitVisibility, this.ordinaryBusiness, this.ordinaryBusiness);
+      if (this.verifiedCapacity) await assertProductWriteContext(this.verifiedCapacity, context);
+      const tx = new ProductTransaction(context, this.imageCapability, this.swapCapability, this.capacity?.(context), true);
       try { return await work(tx); } finally { tx.close(); }
     });
   }
@@ -192,10 +118,10 @@ export class PostgresProductMaintenanceUnitOfWork implements ProductMaintenanceU
 /** Internal borrowed scope. The caller owns actual runtime/evidence authority and
  * the surrounding transaction; closing this leaf never releases or commits it. */
 export async function withProductMaintenanceTransaction<T>(context: PgProductMaintenanceContext,
-  work: (tx: ProductMaintenanceTransaction) => Promise<T>, options: { readonly seasonArray: boolean; readonly assertPendingCapacity?: (completion: MaintenanceCompletion) => Promise<void>; readonly ordinaryBusiness?: boolean }): Promise<T> {
+  work: (tx: ProductMaintenanceTransaction) => Promise<T>, options: { readonly assertPendingCapacity?: (completion: MaintenanceCompletion) => Promise<void> }): Promise<T> {
   if (typeof context?.client?.query !== "function" || typeof context?.evidence?.assertAllowed !== "function"
-    || typeof work !== "function" || typeof options?.seasonArray !== "boolean") throw new TypeError("Original borrowed product context and explicit season contract required");
-  const tx = new ProductTransaction(context, null, options.seasonArray, null, null, options.assertPendingCapacity, null, options.ordinaryBusiness === true);
+    || typeof work !== "function") throw new TypeError("Original borrowed product context required");
+  const tx = new ProductTransaction(context, null, null, options.assertPendingCapacity);
   try { return await work(tx); } finally { tx.close(); }
 }
 class ProductTransaction implements ProductMaintenanceTransaction {
@@ -203,8 +129,7 @@ class ProductTransaction implements ProductMaintenanceTransaction {
   private ordinaryDeleteRootHash: string | undefined;
   private ordinaryDeleteSnapshotChanged = false;
   private ordinaryDeleteStarted = false;
-  private readonly seasonArray: boolean;
-  private readonly context: PgProductMaintenanceContext; private readonly deletion: ProductDeletionGuard | null;
+  private readonly context: PgProductMaintenanceContext;
   private readonly imageCapability: ProductMediaWriteCapability | null; private imagesReady = false;
   private loadedImages: readonly ProductMaintenanceImageMetadata[] | undefined;
   private imagesWritten = false;
@@ -212,10 +137,8 @@ class ProductTransaction implements ProductMaintenanceTransaction {
   private preparedImagesHash: string | undefined; private swapReady = false;
   private readonly swapCapability: ProductImageColorSwapCapability | null;
   private readonly capacity: ((completion: MaintenanceCompletion) => Promise<void>) | undefined;
-  private readonly defaultFitVisibility: ProductFitVisibilityCapability | null;
-  private readonly ordinaryBusiness: boolean;
   private readonly privateOrdinaryDelete: boolean;
-  constructor(context: PgProductMaintenanceContext, deletion: ProductDeletionGuard | null, seasonArray: boolean, imageCapability: ProductMediaWriteCapability | null, swapCapability: ProductImageColorSwapCapability | null, capacity?: (completion: MaintenanceCompletion) => Promise<void>, defaultFitVisibility: ProductFitVisibilityCapability | null = null, ordinaryBusiness = false, privateOrdinaryDelete = false) { this.privateOrdinaryDelete = privateOrdinaryDelete; this.ordinaryBusiness = ordinaryBusiness; this.defaultFitVisibility = defaultFitVisibility; this.capacity = capacity; this.seasonArray = seasonArray; this.context = context; this.evidence = context.evidence; this.deletion = deletion; this.imageCapability = imageCapability; this.swapCapability = swapCapability; }
+  constructor(context: PgProductMaintenanceContext, imageCapability: ProductMediaWriteCapability | null, swapCapability: ProductImageColorSwapCapability | null, capacity?: (completion: MaintenanceCompletion) => Promise<void>, privateOrdinaryDelete = false) { this.privateOrdinaryDelete = privateOrdinaryDelete; this.capacity = capacity; this.context = context; this.evidence = context.evidence; this.imageCapability = imageCapability; this.swapCapability = swapCapability; }
   async assertPendingCapacity(completion: MaintenanceCompletion): Promise<void> {
     requireDomain(this.active && this.loadedId===completion.targetId && typeof this.capacity==="function", "PRODUCT_EVIDENCE_CAPACITY_NOT_READY", "Original locked transaction capacity proof required");
     await this.capacity(completion); requireDomain(this.active,"TRANSACTION_CLOSED","Product transaction closed");
@@ -326,9 +249,9 @@ class ProductTransaction implements ProductMaintenanceTransaction {
     const categoryPath = path.map(c => ({ id: uuid(c.id), name: stringValue(c.name) }));
     const schemeId = nullableString(r.scheme_id);
     requireDomain(schemeId === null || r.scheme_status === "CURRENT" || r.scheme_status === "HISTORICAL", "INVALID_DATABASE_VALUE", "Invalid descriptive scheme status");
-    const seasons = this.seasonArray ? (await this.query("SELECT id,name FROM naijue_erp.season WHERE id=ANY($1::uuid[]) ORDER BY display_order,id", [p.seasonIds])).rows.map(s => ({ id: uuid(s.id), name: stringValue(s.name) })) : undefined;
-    requireDomain(seasons === undefined || seasons.length === (p.seasonIds?.length ?? 0), "INVALID_DATABASE_VALUE", "Incomplete actual season references");
-    return { ...(seasons === undefined ? {} : { seasons }), categoryPath, sizeGroup: { id: uuid(r.size_group_id), name: stringValue(r.size_group_name) },
+    const seasons = (await this.query("SELECT id,name FROM naijue_erp.season WHERE id=ANY($1::uuid[]) ORDER BY display_order,id", [p.seasonIds])).rows.map(s => ({ id: uuid(s.id), name: stringValue(s.name) }));
+    requireDomain(seasons.length === (p.seasonIds?.length ?? 0), "INVALID_DATABASE_VALUE", "Incomplete actual season references");
+    return { seasons, categoryPath, sizeGroup: { id: uuid(r.size_group_id), name: stringValue(r.size_group_name) },
       supplier: r.supplier_id === null ? null : { id: uuid(r.supplier_id), name: stringValue(r.supplier_name), enabled: booleanValue(r.supplier_enabled) },
       season: r.season_id === null ? null : { id: uuid(r.season_id), name: stringValue(r.season_name) },
       defaultBarcodeScheme: schemeId === null ? null : { id: uuid(schemeId), name: stringValue(r.scheme_name), ruleVersion: stringValue(r.rule_version), status: r.scheme_status as "CURRENT" | "HISTORICAL" } };
@@ -391,16 +314,16 @@ class ProductTransaction implements ProductMaintenanceTransaction {
   async load(id: string): Promise<ProductAggregate | undefined> {
     entityId("product", id); requireDomain(this.loadedId === undefined, "TRANSACTION_SCOPE", "Load one product aggregate per command"); this.loadedId = id;
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`naijue:product:${id}`]);
-    const rows = (await this.query(`SELECT ${[...ROOT_COLUMNS, ...(this.seasonArray ? ["season_ids"] : [])].map(k => CATALOGUE_PRICE_KEYS.includes(k as CataloguePriceKey) ? `${k}::text AS ${k}` : k === "deleted_at" ? `${sqlUtcTimestamp("deleted_at")} AS deleted_at` : k).join(", ")}
+    const rows = (await this.query(`SELECT ${[...ROOT_COLUMNS, "season_ids"].map(k => CATALOGUE_PRICE_KEYS.includes(k as CataloguePriceKey) ? `${k}::text AS ${k}` : k === "deleted_at" ? `${sqlUtcTimestamp("deleted_at")} AS deleted_at` : k).join(", ")}
       FROM naijue_erp.product WHERE id=$1::uuid FOR UPDATE`, [id])).rows;
     requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Product identity is not unique"); if (!rows[0]) return undefined;
-    const p = productRow(rows[0], this.seasonArray); requireDomain(p.id === id, "INVALID_DATABASE_VALUE", "Mismatched product");
+    const p = productRow(rows[0]); requireDomain(p.id === id, "INVALID_DATABASE_VALUE", "Mismatched product");
     const s = (await this.query(`SELECT id, product_id, sku_code, color_id, fit_id, size_id, enabled, version, created_operation_id
-      FROM naijue_erp.sku WHERE product_id=$1::uuid AND ${this.ordinaryBusiness ? "/* ordinary-business-skus */ $3::text IS NOT NULL" : visibleSku} ORDER BY id LIMIT $2 FOR UPDATE`, [id, PRODUCT_MAINTENANCE_MAX_SKUS + 1, COMPLETE_SCOPE_DECISION])).rows;
+      FROM naijue_erp.sku WHERE product_id=$1::uuid /* ordinary-business-skus */ ORDER BY id LIMIT $2 FOR UPDATE`, [id, PRODUCT_MAINTENANCE_MAX_SKUS + 1])).rows;
     requireDomain(s.length <= PRODUCT_MAINTENANCE_MAX_SKUS, "PRODUCT_MAINTENANCE_TOO_LARGE", "SKU edit bound exceeded");
     const b = (await this.query(`SELECT bc.id,bc.barcode,bc.sku_id,bc.barcode_kind,bc.scheme_id,bc.enabled FROM naijue_erp.sku_barcode bc
-      WHERE bc.sku_id=ANY($4::uuid[]) AND ${this.ordinaryBusiness ? "/* ordinary-business-barcodes */ $1::uuid IS NOT NULL AND $3::text IS NOT NULL" : visibleBarcode} ORDER BY bc.id LIMIT $2 FOR UPDATE OF bc`,
-    [id, PRODUCT_MAINTENANCE_MAX_BARCODES + 1, COMPLETE_SCOPE_DECISION, s.map(row => uuid(row.id))])).rows;
+      WHERE bc.sku_id=ANY($1::uuid[]) /* ordinary-business-barcodes */ ORDER BY bc.id LIMIT $2 FOR UPDATE OF bc`,
+    [s.map(row => uuid(row.id)), PRODUCT_MAINTENANCE_MAX_BARCODES + 1])).rows;
     requireDomain(b.length <= PRODUCT_MAINTENANCE_MAX_BARCODES, "PRODUCT_MAINTENANCE_TOO_LARGE", "Barcode edit bound exceeded");
     const skus = s.map(skuRow), barcodes = b.map(barcodeRow), ids = new Set(skus.map(row => row.id));
     requireDomain(ids.size === skus.length && skus.every(row => row.productId === id) && barcodes.every(row => ids.has(row.skuId)), "INVALID_DATABASE_VALUE", "Invalid aggregate child identity");
@@ -432,13 +355,6 @@ class ProductTransaction implements ProductMaintenanceTransaction {
    * The runtime host must establish complete FIT RLS visibility. */
   async readDefaultHistoricalFit(): Promise<string | null> {
     requireDomain(this.active && this.loadedId !== undefined, "TRANSACTION_SCOPE", "Read default fit in the original product transaction");
-    if (!this.ordinaryBusiness) {
-      if (this.defaultFitVisibility === null) return null;
-      const proof: unknown = this.defaultFitVisibility.assertReady(this.context);
-      requireDomain(proof instanceof Promise, "PRODUCT_REFERENCE_UNAVAILABLE", "Same-client FIT visibility proof required");
-      const ready: unknown = await proof;
-      requireDomain(this.active && ready === undefined, "PRODUCT_REFERENCE_UNAVAILABLE", "FIT visibility proof unavailable");
-    }
     // Catalogue CREATE/EDIT uses the same transaction advisory lock.
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["naijue:catalogue-maintenance"]);
     const rows = (await this.query(`/* product-barcode:default-fit */ SELECT id,code FROM naijue_erp.fit WHERE code COLLATE "C" IN ('A','5') AND enabled=true AND deleted_at IS NULL ORDER BY id LIMIT 2 FOR SHARE`)).rows;
@@ -492,13 +408,11 @@ class ProductTransaction implements ProductMaintenanceTransaction {
       const rows = (await this.query("SELECT id FROM naijue_erp.season WHERE id=$1::uuid FOR SHARE", [p.seasonId])).rows;
       requireDomain(rows.length === 1 && rows[0]!.id === p.seasonId, "PRODUCT_REFERENCE_UNAVAILABLE", "Season is unavailable");
     }
-    if (this.seasonArray) {
-      requireDomain(Object.hasOwn(p, "seasonIds"), "INVALID_DATABASE_VALUE", "Actual season array required");
-      const selected = storedSeasons(p.seasonIds);
-      if (selected?.length) {
-        const rows = (await this.query("SELECT id FROM naijue_erp.season WHERE id=ANY($1::uuid[]) ORDER BY id FOR KEY SHARE", [[...selected].sort()])).rows;
-        requireDomain(rows.length === selected.length && new Set(rows.map(r => uuid(r.id))).size === selected.length && rows.every(r => selected.includes(uuid(r.id))), "PRODUCT_REFERENCE_UNAVAILABLE", "Selected season is unavailable");
-      }
+    requireDomain(Object.hasOwn(p, "seasonIds"), "INVALID_DATABASE_VALUE", "Actual season array required");
+    const selected = storedSeasons(p.seasonIds);
+    if (selected?.length) {
+      const rows = (await this.query("SELECT id FROM naijue_erp.season WHERE id=ANY($1::uuid[]) ORDER BY id FOR KEY SHARE", [[...selected].sort()])).rows;
+      requireDomain(rows.length === selected.length && new Set(rows.map(r => uuid(r.id))).size === selected.length && rows.every(r => selected.includes(uuid(r.id))), "PRODUCT_REFERENCE_UNAVAILABLE", "Selected season is unavailable");
     }
     const schemes = [...new Set([p.defaultBarcodeSchemeId, ...next.barcodes.map(b => b.schemeId)].filter((id): id is string => id !== null))];
     if (schemes.length) {
@@ -548,12 +462,7 @@ class ProductTransaction implements ProductMaintenanceTransaction {
       this.ordinaryDeleteRootHash = requestHash(previous.product);
       return;
     }
-    requireDomain(this.deletion !== null, "PRODUCT_DELETE_NOT_READY", "Trusted product deletion proof is unavailable");
-    const rows = (await this.query(`SELECT EXISTS(SELECT 1 FROM naijue_erp.sku s WHERE s.product_id=$1::uuid AND (
-      EXISTS(SELECT 1 FROM naijue_erp.sales_line l WHERE l.sku_id=s.id) OR EXISTS(SELECT 1 FROM naijue_erp.transfer_line l WHERE l.sku_id=s.id) OR EXISTS(SELECT 1 FROM naijue_erp.purchase_line l WHERE l.sku_id=s.id)
-      OR EXISTS(SELECT 1 FROM naijue_erp.history_sales_line l WHERE l.sku_id=s.id) OR EXISTS(SELECT 1 FROM naijue_erp.history_transfer_line l WHERE l.sku_id=s.id))) AS referenced`, [previous.product.id])).rows;
-    requireDomain(rows.length === 1 && rows[0]!.referenced === false, "PRODUCT_IN_USE", "Product has retained business references");
-    await this.deletion.assertCanDelete(this.context, previous);
+    requireDomain(false, "PRODUCT_DELETE_NOT_READY", "Borrowed product transactions cannot delete");
   }
   async putProduct(next: ProductStoredRecord, previous: ProductStoredRecord | undefined): Promise<void> {
     if (this.privateOrdinaryDelete && next.deletedAt !== null) {
@@ -568,13 +477,10 @@ class ProductTransaction implements ProductMaintenanceTransaction {
     this.ordinaryDeleteRootHash = undefined;
     this.ordinaryDeleteSnapshotChanged = true;
     if (this.privateOrdinaryDelete && next.deletedAt !== null) this.ordinaryDeleteStarted = true;
-    let columns: readonly string[] = ROOT_COLUMNS, parameters = rootValues(next);
-    if (this.seasonArray) {
-      requireDomain(Object.hasOwn(next, "seasonIds") && (!previous || next.seasonId === previous.seasonId) && (previous !== undefined || next.seasonId === null), "INVALID_DATABASE_VALUE", "Array contract preserves legacy season provenance");
-      storedSeasons(next.seasonIds);
-      columns = [...ROOT_COLUMNS, "season_ids"]; parameters = [...parameters, next.seasonIds];
-      if (previous) { const index = columns.indexOf("season_id"); columns = columns.filter((_, i) => i !== index); parameters = parameters.filter((_, i) => i !== index); }
-    }
+    requireDomain(Object.hasOwn(next, "seasonIds") && (!previous || next.seasonId === previous.seasonId) && (previous !== undefined || next.seasonId === null), "INVALID_DATABASE_VALUE", "Array contract preserves legacy season provenance");
+    storedSeasons(next.seasonIds);
+    let columns: readonly string[] = [...ROOT_COLUMNS, "season_ids"], parameters = [...rootValues(next), next.seasonIds];
+    if (previous) { const index = columns.indexOf("season_id"); columns = columns.filter((_, i) => i !== index); parameters = parameters.filter((_, i) => i !== index); }
     try {
       const written = previous ? await this.query(`UPDATE naijue_erp.product SET ${columns.slice(1).map((k, i) => `${k}=$${i + 2}`).join(",")}
         WHERE id=$1::uuid AND version=$${parameters.length + 1}`, [...parameters, previous.version])

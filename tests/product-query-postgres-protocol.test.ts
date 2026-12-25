@@ -40,21 +40,17 @@ const parameters = { productId };
 const imageParameters = { productId, imageId };
 const read = <P extends ProductQuery>(parameters: P, signal = new AbortController().signal): ProductScopedRead<P> => ({ actor, grant: { productId }, parameters, signal });
 const reader = (client: Client) => new PostgresProductQueryReader({ async connect() { return client; } });
-const basic = () => ({ id: productId, product_code: "SYNTHETIC ORIGINAL CODE", name: "SYNTHETIC PRODUCT", year: null, system_item_code: null, retail_price: null, category_name: "完整分类名称", season_name: null, supplier_name: null });
+const basic = () => ({ thickness: null, collar_pants_type: null, id: productId, product_code: "SYNTHETIC ORIGINAL CODE", name: "SYNTHETIC PRODUCT", year: null, system_item_code: null, retail_price: null, category_name: "完整分类名称", season_name: null, supplier_name: null });
 const group = () => ({ id: productId, size_group_id: groupId, size_group_name: "完整尺码组名称" });
 const member = (id = size1, order = 20) => ({ id, name: id === size1 ? "165/S（完整标签）" : "无尺码（完整标签）", display_order: order });
 const sku = (fit = fitId, index = 1) => ({ id: sid("sku", 800 + index), product_id: productId, color_id: colorId, color_name: "完整颜色名称", fit_id: fit, fit_name: fit === fitId ? "Y版（修身）" : "A版（标准）", size_id: size1, member_size_id: size1 });
-const image = () => ({ id: imageId, product_id: productId, file_ref: "SYNTHETIC/private-object", mime: "image/webp", byte_size: "8388608", display_order: 10 });
+const image = () => ({ image_role: null, color_id: null, id: imageId, product_id: productId, file_ref: "SYNTHETIC/private-object", mime: "image/webp", byte_size: "8388608", display_order: 10 });
 const target = (values: unknown[], sql: string) => { assert.equal(values[0], productId); assert.match(sql, /WHERE p.id = \$1::uuid/); assert.ok(!sql.includes(productId)); };
-test("W15 current media reader requires actual-pool retained-delete proof and filters deleted product before returning membership", async () => {
-    let connects = 0;
-    const legacy = new PostgresProductQueryReader({ async connect() { connects++; throw Error("NO_LEGACY_DELIVERY_SQL"); } });
-    await assert.rejects(legacy.readCurrentImage(read(imageParameters)), { code: "PRODUCT_MEDIA_NOT_READY" });
-    assert.equal(connects, 0);
+test("W15 current media reader filters deleted product before returning membership", async () => {
     for (const rows of [[image()], []]) {
         const client = new Client([begin(), { sql: /^SELECT i.id/, rows, inspect(values, sql) { assert.deepEqual(values, [productId, imageId]); assert.match(sql, /AND p.deleted_at IS NULL/); } }, commit()]);
         const pool = { async connect() { return client; } };
-        const current = new PostgresProductQueryReader(pool, { profile: "catalogue-retained-delete-v22", assertVerified(target) { assert.equal(target, pool); } });
+        const current = new PostgresProductQueryReader(pool);
         const result = await current.readCurrentImage(read(imageParameters));
         assert.equal(result?.id ?? null, rows.length ? imageId : null);
         client.done();
@@ -74,7 +70,7 @@ test("product pg protocol: constructor does not connect; invalid/aborted/mismatc
 });
 test("product pg protocol: basics parameterized target-only RR snapshot preserves actual nulls and original code", async () => {
     const client = new Client([begin(), { sql: /^SELECT p.id, p.product_code/, rows: [basic()], inspect: target }, commit()]);
-    assert.deepEqual(await reader(client).readBasics(read(parameters)), { productId, code: "SYNTHETIC ORIGINAL CODE", name: "SYNTHETIC PRODUCT", categoryLabel: "完整分类名称", yearLabel: null, seasonLabel: null, supplierLabel: null, systemCode: null, retailPrice: null });
+    assert.deepEqual(await reader(client).readBasics(read(parameters)), { productId, code: "SYNTHETIC ORIGINAL CODE", name: "SYNTHETIC PRODUCT", categoryLabel: "完整分类名称", yearLabel: null, seasonLabel: null, supplierLabel: null, systemCode: null, thickness: null, collarPantsType: null, retailPrice: null });
     assert.equal(client.calls.length, 3);
     assert.ok(client.calls.every(call => !/INSERT|UPDATE|DELETE|FOR UPDATE/.test(call.sql)));
     client.done();
@@ -220,40 +216,24 @@ test("product pg protocol: native retail price stays an exact nullable decimal i
         client.done();
     }
 });
-test("season v2 basics: verified pool selects stable aggregate label; exact19 remains scalar; missing-column error is not hidden", async () => {
-    for (const selected of [false, true]) {
+test("season v2 basics: native arrays select stable aggregate labels; missing-column error is not hidden", async () => {
+    {
         const client = new Client([begin(), { sql: /^SELECT p.id/, rows: [{ ...basic(), season_name: "春、夏" }], inspect(_values, sql) {
-                    if (selected) {
+
                         assert.match(sql, /string_agg\(d.name,'、' ORDER BY d.display_order,d.id\)/);
                         assert.match(sql, /d.id=ANY\(p.season_ids\)/);
                         assert.doesNotMatch(sql, /p.season_id/);
-                    }
-                    else {
-                        assert.doesNotMatch(sql, /season_ids/);
-                        assert.match(sql, /se.id = p.season_id/);
-                    }
                 } }, commit()]);
-        const pool = { async connect() { return client; } }, r = new PostgresProductQueryReader(pool, null, selected ? { profile: "product-season-array-v1", assertVerified(target) { assert.equal(target, pool); } } : null);
+        const pool = { async connect() { return client; } }, r = new PostgresProductQueryReader(pool);
         assert.equal((await r.readBasics(read(parameters)))!.seasonLabel, "春、夏");
         client.done();
     }
     const failure = Object.assign(Error("synthetic missing season_ids"), { code: "42703" });
     const client = new Client([begin(), { sql: /season_ids/, error: failure }, rollback()]), pool = { async connect() { return client; } };
-    const r = new PostgresProductQueryReader(pool, null, { profile: "product-season-array-v1", assertVerified(target) { assert.equal(target, pool); } });
+    const r = new PostgresProductQueryReader(pool);
     await assert.rejects(r.readBasics(read(parameters)), failure);
     client.done();
     assert.equal(client.calls.length, 3);
-});
-test("season v2 capability: static flags, getters, async/thenable proofs and wrong targets cannot enable array SQL", () => {
-    const pool = { async connect(): Promise<PgProductQueryClient> { throw Error("No connection"); } };
-    let invoked = false;
-    const invalid = [true, 25, {},
-        { profile: "product-season-array-v1", async assertVerified() { invoked = true; } },
-        { profile: "product-season-array-v1", assertVerified() { return Promise.resolve(); } },
-        { profile: "product-season-array-v1", assertVerified() { throw Error("Different target"); } }];
-    for (const proof of invalid)
-        assert.throws(() => new PostgresProductQueryReader(pool, null, proof as never));
-    assert.equal(invoked, false);
 });
 test("approved product read projection: verified existing basics query returns actual thickness/collar and preserves nulls", async () => {
     for (const [thickness, collarPantsType] of [["厚款", "翻领"], [null, null]] as const) {
@@ -262,7 +242,7 @@ test("approved product read projection: verified existing basics query returns a
                     assert.match(sql, /p.thickness, p.collar_pants_type/);
                     assert.match(sql, /AND p.deleted_at IS NULL/);
                 } }, commit()]);
-        const pool = { async connect() { return client; } }, current = new PostgresProductQueryReader(pool, { profile: "catalogue-retained-delete-v22", assertVerified(value) { assert.equal(value, pool); } });
+        const pool = { async connect() { return client; } }, current = new PostgresProductQueryReader(pool);
         const result = await current.readBasics(read(parameters));
         assert.equal(result!.thickness, thickness);
         assert.equal(result!.collarPantsType, collarPantsType);
@@ -278,7 +258,7 @@ test("approved product read projection: image classification comes from native r
                 assert.match(sql, /i.image_role, i.color_id/);
                 assert.doesNotMatch(sql, /bytea|pg_read|lo_get/i);
             } }, commit()]);
-    const pool = { async connect() { return client; } }, current = new PostgresProductQueryReader(pool, { profile: "catalogue-retained-delete-v22", assertVerified(value) { assert.equal(value, pool); } });
+    const pool = { async connect() { return client; } }, current = new PostgresProductQueryReader(pool);
     const result = await current.readImages(read(parameters));
     assert.deepEqual(result!.images.map(i => i.classification), [{ role: "COLOR", colorId }, { role: null, colorId: null }]);
     assert.equal(client.calls.length, 4);

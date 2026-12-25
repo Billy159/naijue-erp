@@ -92,11 +92,10 @@ test('v11 sales proposal uses original exact pricing and receipt, with one callb
 test('v11 manual barcode distinguishes actual absence from missing SKU, duplicate MAIN and failed MAIN read',async()=>{
   const target={id:ids.sku,product_code:'P',product_name:'N',color_name:'C',fit_name:'F',size_name:'S'};
   for(const barcode of [null,'000123']){
-    const queries:string[]=[];const result=await loadNativeTransferSnapshots(async sql=>{queries.push(sql);const rows=sql.includes(':schema')?[{installed:true}]:sql.includes(':targets')?[target]:barcode===null?[]:[{sku_id:ids.sku,barcode}];return {rows,rowCount:rows.length};},[ids.sku]);
-    assert.equal(result.get(ids.sku)!.barcode,barcode);assert.equal(queries.length,3);assert.ok(queries[1]!.includes('FOR SHARE OF s, p, c, f, sz, m'));assert.ok(queries[2]!.includes("barcode_kind='MAIN'"));
+    const queries:string[]=[];const result=await loadNativeTransferSnapshots(async sql=>{queries.push(sql);const rows=sql.includes(':targets')?[target]:barcode===null?[]:[{sku_id:ids.sku,barcode}];return {rows,rowCount:rows.length};},[ids.sku]);
+    assert.equal(result.get(ids.sku)!.barcode,barcode);assert.equal(queries.length,2);assert.ok(queries[0]!.includes('FOR SHARE OF s, p, c, f, sz, m'));assert.ok(queries[1]!.includes("barcode_kind='MAIN'"));
   }
   for(const failure of ['missing','duplicate','read'] as const){await assert.rejects(loadNativeTransferSnapshots(async sql=>{
-    if(sql.includes(':schema'))return {rows:[{installed:true}],rowCount:1};
     if(sql.includes(':targets'))return {rows:failure==='missing'?[]:[target],rowCount:failure==='missing'?0:1};
     if(failure==='read')throw Error('SYNTHETIC query failure');return {rows:[{sku_id:ids.sku,barcode:'000123'},{sku_id:ids.sku,barcode:'000456'}],rowCount:2};
   },[ids.sku]));}

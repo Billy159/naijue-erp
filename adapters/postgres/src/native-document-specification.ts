@@ -11,7 +11,6 @@ import { withDocumentSpecificationMaintenanceContext } from './maintenance-comma
 import { withProductMaintenanceTransaction } from './product-maintenance-store.ts';
 import type { PgSalesClient, PgSalesPool } from './sales-unit-of-work.ts';
 import { integerValue } from './codec.ts';
-import { assertDocumentBarcodeSuccessor } from './document-barcode-successor-admission.ts';
 import { PRODUCT_MAINTENANCE_MAX_SKUS } from '../../../packages/application/src/product-maintenance-validation.ts';
 
 const tuple = (s: DocumentSpecification) => JSON.stringify([s.productId,s.colorId,s.fitId,s.sizeId]);
@@ -102,7 +101,7 @@ export async function resolveNativeDocumentSpecifications(context: {
       const appended=await withDocumentSpecificationMaintenanceContext({ ...context, append:{parent:input.scope,productId,operationId,requestKey,
         expectedVersion:versions.get(productId)!,skuFacts} }, borrowed=>withProductMaintenanceTransaction(borrowed,
           tx=>appendProductSkusInTransaction(tx,{actor:input.scope.actor,productId,expectedVersion:versions.get(productId)!,operationId,requestKey,
-            completedAt:input.scope.completedAt,skus},context.runtime.profile === 'EXACT27' ? { newBarcodeId: () => fresh('barcode'), assertSkuWriteReady: async () => { context.assertBound(); await assertDocumentBarcodeSuccessor(context.client, false); context.assertBound(); }, assertBarcodeWriteReady: async () => { context.assertBound(); await assertDocumentBarcodeSuccessor(context.client); context.assertBound(); } } : undefined),{seasonArray:true,ordinaryBusiness:context.runtime.profile === 'EXACT27',assertPendingCapacity:completion=>context.catalogue.assertPendingCapacity(completion)}));
+            completedAt:input.scope.completedAt,skus},context.runtime.profile === 'EXACT27' ? { newBarcodeId: () => fresh('barcode'), assertSkuWriteReady: async () => { context.assertBound(); }, assertBarcodeWriteReady: async () => { context.assertBound(); } } : undefined),{assertPendingCapacity:completion=>context.catalogue.assertPendingCapacity(completion)}));
       context.catalogue.registerDocumentAppend(appended.proof);
     } catch(error) {
       if(error!==null && typeof error==='object' && 'code' in error && error.code==='23505')

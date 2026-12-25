@@ -312,12 +312,9 @@ test('v16 LIVE sales read: real creator label and nullable responsible label rem
     assert.equal(page.items[0]!.createdByName, 'TRUE STORED CREATOR');
     assert.equal(page.items[0]!.responsibleStaffId, null);
     assert.equal(page.items[0]!.responsibleName, null);
-    const creatorJoin = calls.find(sql => sql.includes('creator_account.id=h.created_by_account_id'));
+    const creatorJoin = calls.find(sql => sql.includes('creator.id = h.created_by_staff_id'));
     assert.ok(creatorJoin);
-    assert.ok(creatorJoin.includes("creator.id=CASE WHEN to_jsonb(h) ? 'created_by_staff_id' THEN (to_jsonb(h)->>'created_by_staff_id')::uuid ELSE creator_account.staff_id END"));
-    // Column presence selects stored historical staff even when that value is NULL.
-    // Legacy account.staff_id fallback is allowed only when the column is absent;
-    // COALESCE on a present-but-unknown staff field would fabricate original identity.
+    assert.ok(!creatorJoin.includes("creator_account"));
     assert.ok(!/COALESCE\s*\([^)]*created_by_staff_id/i.test(creatorJoin));
     assert.equal(releases, 1);
 });

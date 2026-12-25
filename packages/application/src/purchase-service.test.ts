@@ -461,7 +461,7 @@ test("purchase service: responsibleStaffId only allows active ADMIN or WAREHOUSE
 
 test("purchase service: CUTOFF_HISTORY approved purchase unapproves via baseline anchor and reverses stock", async () => {
   const { planPublishedDocumentInventoryAnchor, canonicalDocumentInventorySnapshot } = await import("../../domain/src/document-inventory-effects.ts");
-  const { decodeInventorySnapshot } = await import("../../../adapters/postgres/src/document-inventory-anchor-reader.ts");
+  const { decodeInventorySnapshot } = await import("../../../adapters/postgres/src/published-document-inventory-anchor-reader.ts");
   const env = createMemoryPurchaseUow();
   const purchaseId = ID("purchase", 777);
   const lineId = ID("purchaseLine", 778);
