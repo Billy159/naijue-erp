@@ -8,7 +8,7 @@ import { PostgresSalesUnitOfWork } from "../adapters/postgres/src/sales-unit-of-
 import { PostgresTransferUnitOfWork } from "../adapters/postgres/src/transfer-unit-of-work.ts";
 import type { SalesTransaction } from "../packages/application/src/ports.ts";
 import type { TransferTransaction } from "../packages/application/src/transfer-ports.ts";
-import { createNativeTransferPreparation } from "../packages/application/src/native-transfer-preparation.ts";
+import { transferProposal } from './support/proposal-save.ts';
 import { createSourceConfirmedTransferAuthorization, createSourceConfirmedTransferReferences } from "../packages/application/src/transfer-policy.ts";
 import { createTransferService } from "../packages/application/src/transfer-service.ts";
 import type { TransferDependencies } from "../packages/application/src/transfer-ports.ts";
@@ -92,29 +92,40 @@ function actualTransferPreparationProtocol() {
     else if (sql.startsWith("INSERT INTO naijue_erp.transfer_header") && failSave) { failSave = false; throw failure; }
     return { rows, rowCount: 1 };
   }, release() {} }; } };
-  const dependencies: TransferDependencies = { unitOfWork: new PostgresTransferUnitOfWork(pool), authorization: createSourceConfirmedTransferAuthorization(), references: createSourceConfirmedTransferReferences(),
+  const dependencies: TransferDependencies = { unitOfWork: { transaction: work => new PostgresTransferUnitOfWork(pool).transaction(tx => {
+    tx.resolveDocumentSkus = async () => [entityId("sku", id(904))];
+    return work(tx);
+  }) }, authorization: createSourceConfirmedTransferAuthorization(), references: createSourceConfirmedTransferReferences(),
     now: () => "2026-10-22T00:00:00Z", newId: kind => entityId(kind, id(serial++)) };
-  return { actor, proposal, dependencies, calls, prepare: createNativeTransferPreparation(dependencies), failure, allocations: () => allocations,
+  const service = createTransferService(dependencies);
+  const save = (principal: import('../packages/application/src/transfer-ports.ts').TransferActor = actor) =>
+    service.execute({ actor: principal, action: 'SAVE', expectedVersion: null, requestKey: 'same-original-save-key', proposal: transferProposal(proposal) });
+  return { actor, save, calls, failure, allocations: () => allocations,
     failNextSave: () => { failSave = true; }, disableDestination: () => { destinationEnabled = false; } };
 }
-test("repair QB-NUMBER-TRANSFER-01: actual prepare binds private actor/key, returns assigned number and retains it after SAVE failure/retry", async () => {
-  const p = actualTransferPreparationProtocol(), draft = await p.prepare.prepareCreate(p.actor, p.proposal);
-  assert.equal(draft.header.number, "AL-2026-10-0001"); assert.equal(p.allocations(), 1);
-  const prepCalls = [...p.calls], receiptRead = prepCalls.find(c => c.sql.includes("FROM naijue_erp.operation_receipt"))!;
-  assert.equal(receiptRead.values[0], p.actor.accountId); assert.match(receiptRead.values[1] as string, /^prepare-transfer:[0-9a-f-]{36}$/);
-  assert.ok(!prepCalls.some(c => /INSERT INTO naijue_erp\.(operation_receipt|audit_change|transfer_header|inventory_)/.test(c.sql)));
-  assert.ok(prepCalls.findIndex(c => c.sql.includes("FROM naijue_erp.operation_receipt")) < prepCalls.findIndex(c => c.sql.includes("document-number:reserve")));
-  const command = { actor: p.actor, action: "SAVE" as const, expectedVersion: null, requestKey: "same-original-save-key", draft };
-  p.failNextSave(); const service = createTransferService(p.dependencies);
-  await assert.rejects(service.execute(command), error => error === p.failure);
-  const result = await service.execute(command); assert.equal(result.status, "DRAFT"); assert.equal(p.allocations(), 1);
-  const validations = p.calls.filter(c => c.sql.includes("document-number:validate")); assert.equal(validations.length, 2); assert.ok(validations.every(c => c.values[1] === draft.header.id));
+test("proposal SAVE binds actor/key, rolls back failed number allocation and retries in a fresh transaction", async () => {
+  const p = actualTransferPreparationProtocol();
+  p.failNextSave();
+  await assert.rejects(p.save(), error => error === p.failure);
+  const receipt = p.calls.find(c => c.sql.includes("FROM naijue_erp.operation_receipt"))!;
+  assert.equal(receipt.values[0], p.actor.accountId);
+  assert.equal(receipt.values[1], "same-original-save-key");
+  assert.ok(p.calls.indexOf(receipt) < p.calls.findIndex(c => c.sql.includes("document-number:reserve")));
+  assert.equal(p.allocations(), 1);
   assert.equal(p.calls.filter(c => c.sql === "ROLLBACK").length, 1);
+  assert.ok(!p.calls.some(c => c.sql === "COMMIT"));
+  const result = await p.save();
+  assert.equal(result.status, "DRAFT");
+  assert.equal(p.allocations(), 2);
+  assert.equal(p.calls.filter(c => c.sql === "COMMIT").length, 1);
+  const validations = p.calls.filter(c => c.sql.includes("document-number:validate"));
+  assert.equal(validations.length, 2);
+  assert.equal(validations[1]!.values[1], result.transferId);
 });
-test("repair QB-NUMBER-TRANSFER-01: actual prepare denied role/reference never reserves or fabricates receipt", async () => {
+test("proposal SAVE denied role/reference never reserves or fabricates receipt", async () => {
   const denied = actualTransferPreparationProtocol();
-  await assert.rejects(denied.prepare.prepareCreate({ ...denied.actor, role: "SALESPERSON", hallId: null }, denied.proposal), { code: "FORBIDDEN" });
+  await assert.rejects(denied.save({ ...denied.actor, role: "SALESPERSON", hallId: null }), { code: "FORBIDDEN" });
   const disabled = actualTransferPreparationProtocol(); disabled.disableDestination();
-  await assert.rejects(disabled.prepare.prepareCreate(disabled.actor, disabled.proposal), { code: "WAREHOUSE_UNAVAILABLE" });
+  await assert.rejects(disabled.save(), { code: "WAREHOUSE_UNAVAILABLE" });
   for (const p of [denied, disabled]) { assert.equal(p.allocations(), 0); assert.ok(!p.calls.some(c => /INSERT INTO naijue_erp\.(operation_receipt|runtime_document_number_allocation)/.test(c.sql))); }
 });

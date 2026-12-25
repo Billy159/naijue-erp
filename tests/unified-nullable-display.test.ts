@@ -12,7 +12,6 @@ import { ordinarySalesResponse } from '../apps/web/src/documents/normal-list-rea
 import { parseSalesListQuery } from '../packages/application/src/sales-query-validation.ts';
 import { PostgresTransferQueryReader } from '../adapters/postgres/src/transfer-query-reader.ts';
 import { draftFromTransferDetail, draftFromTransferInput, inputFromTransferDraft, validateTransferCommand, validateTransferDraft } from '../apps/web/src/transfers/commands/validation.ts';
-import { checkedExistingTransferPreparation } from '../apps/web/src/current-form/existing-document-preparation.ts';
 import { SalesCommandWorkspace } from '../apps/web/src/sales/commands/controller.ts';
 import { result as salesResult, receipt as salesReceipt } from '../apps/web/src/sales/commands/fixtures.test-support.ts';
 import type { SalesCommandDto } from '../apps/web/src/sales/commands/contracts.ts';
@@ -156,11 +155,7 @@ test('ordinary transfer null saved labels survive preparation and original-CAS m
   assert.throws(() => validateTransferDraft(changed));
   assert.throws(() => validateTransferCommand({ action: 'SAVE', requestKey: 'new-unknown-transfer', expectedVersion: null, draft: changed }));
   assert.doesNotThrow(() => validateTransferCommand({ action: 'SAVE', requestKey: 'retained-transfer', expectedVersion: h.version, draft: changed }));
-  const intent = { transferId: h.id, expectedVersion: h.version, businessDate: h.businessDate, fromWarehouseId: h.fromWarehouseId, toWarehouseId: h.toWarehouseId,
-    note: changed.header.note, lines: changed.lines.map(line => ({ existingLineId: line.id, skuId: line.skuId, quantity: line.quantity })) };
-  const prepared = checkedExistingTransferPreparation({ expectedVersion: h.version, draft: changed }, intent);
-  assert.deepEqual(prepared.draft.lines, saved.document.lines);
-  assert.throws(() => checkedExistingTransferPreparation({ expectedVersion: h.version, draft: changed }, { ...intent, lines: intent.lines.map(line => ({ ...line, existingLineId: null })) }));
+  assert.deepEqual(changed.lines, saved.document.lines);
   const known = draftFromTransferDetail(original);
   assert.throws(() => validateTransferDraft(changed, { previous: known }));
   assert.throws(() => validateTransferDraft({ ...base, lines: base.lines.map(line => ({ ...line, snapshot: { ...line.snapshot, productName: 'Invented original label' } })) }, { previous: base }));
@@ -169,7 +164,7 @@ test('ordinary transfer null saved labels survive preparation and original-CAS m
     client: { execute: async command => { commands.push(command); return transferResult(command); }, receipt: async command => transferReceipt(command) },
     newRequestKey: () => 'retained-transfer-memo', onAccessFailure: () => {} });
   assert.equal(await workspace.openExisting(h.id), true); assert.ok(workspace.getSnapshot().editor?.draft);
-  assert.equal(workspace.replaceDraft(prepared.draft), true); assert.equal(await workspace.submit('SAVE'), true);
+  assert.equal(workspace.replaceDraft(changed), true); assert.equal(await workspace.submit('SAVE'), true);
   const command = commands[0]!; assert.ok(command.action === 'SAVE' && 'draft' in command);
   assert.equal(command.expectedVersion, h.version); assert.deepEqual(command.draft.lines, base.lines);
   workspace.dispose();
@@ -206,21 +201,16 @@ test('proven native MAIN absence round-trips fresh prepared rows as explicit nul
   }, [oldLine.skuId]);
   const snapshot = snapshots.get(oldLine.skuId); assert.ok(snapshot); assert.equal(snapshot.barcode, null); assert.equal(calls.length, 2);
   const transfer = { ...base, lines: [{ ...base.lines[0]!, id: '00000000-0000-0000-0000-000000000907', lineNo: 1, quantity: '1', snapshot }] };
-  const transferIntent = { transferId: base.header.id, expectedVersion: original.document.header.version, businessDate: base.header.businessDate,
-    fromWarehouseId: base.header.fromWarehouseId, toWarehouseId: base.header.toWarehouseId, note: base.header.note,
-    lines: [{ existingLineId: null, skuId: oldLine.skuId, quantity: '1' }] };
-  assert.equal(checkedExistingTransferPreparation({ expectedVersion: transferIntent.expectedVersion, draft: transfer }, transferIntent).draft.lines[0]?.snapshot.barcode, null);
   const sales = { ...draft(), lines: draft().lines.map(line => ({ ...line, id: '00000000-0000-0000-0000-000000000908', skuId: oldLine.skuId, snapshot })) };
-  const transferCommand = validateTransferCommand({ action: 'SAVE', requestKey: 'known-main-absence-transfer', expectedVersion: transferIntent.expectedVersion, draft: transfer });
+  const transferCommand = validateTransferCommand({ action: 'SAVE', requestKey: 'known-main-absence-transfer', expectedVersion: original.document.header.version, draft: transfer });
   assert.ok(transferCommand.action === 'SAVE' && 'draft' in transferCommand); assert.equal(transferCommand.draft.lines[0]?.snapshot.barcode, null);
   const salesCommand = validateSalesCommand({ action: 'SAVE', requestKey: 'known-main-absence-sales', expectedVersion: 2, draft: sales });
   assert.ok(salesCommand.action === 'SAVE' && 'draft' in salesCommand); assert.equal(salesCommand.draft.lines[0]?.snapshot.barcode, null);
   for (const barcode of [undefined, '', ' ', 123, false]) {
     const invalidTransfer = { ...transfer, lines: transfer.lines.map(line => ({ ...line, snapshot: { ...line.snapshot, barcode } })) };
-    assert.throws(() => checkedExistingTransferPreparation({ expectedVersion: transferIntent.expectedVersion, draft: invalidTransfer }, transferIntent));
+    assert.throws(() => validateTransferDraft(invalidTransfer));
   }
   for (const key of ['productCode', 'productName', 'colorName', 'fitName', 'sizeName'] as const) {
-    assert.throws(() => checkedExistingTransferPreparation({ expectedVersion: transferIntent.expectedVersion,
-      draft: { ...transfer, lines: transfer.lines.map(line => ({ ...line, snapshot: { ...line.snapshot, [key]: null } })) } }, transferIntent));
+    assert.throws(() => validateTransferDraft({ ...transfer, lines: transfer.lines.map(line => ({ ...line, snapshot: { ...line.snapshot, [key]: null } })) }));
   }
 });

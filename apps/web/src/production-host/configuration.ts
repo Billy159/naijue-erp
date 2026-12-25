@@ -1,41 +1,8 @@
 export interface ProductionHostConfiguration {
   readonly kind: 'naijue-erp-production-host';
-  readonly http: { readonly origin: string; readonly originMode?: 'same-origin'; readonly basePath: '/api' | '/__naijue_candidate/replica-private-01/api' };
+  readonly http: { readonly origin: string; readonly originMode?: 'same-origin'; readonly basePath: '/api' };
   readonly assets: { readonly basePath: string };
   readonly session: { readonly verifyOnMount: true };
-  readonly routes: {
-    readonly inventory: boolean;
-    readonly sales: boolean;
-    readonly transfers: boolean;
-    readonly inventoryOutput?: boolean;
-    readonly products?: boolean;
-    readonly productMediaReady?: boolean;
-    readonly staffSettings?: boolean;
-    readonly paymentSettings?: boolean;
-    readonly parties?: false | { readonly readOnly: boolean };
-    readonly maintenance?: {
-      readonly products?: boolean;
-      readonly storeSettings?: boolean;
-      readonly staffSettings?: boolean;
-      readonly paymentSettings?: boolean;
-      readonly categories?: boolean;
-      readonly colors?: boolean;
-      readonly fits?: boolean;
-      readonly categoryOrderReady?: boolean;
-    };
-    readonly productSettings?: false | {
-      readonly colors: boolean;
-      readonly fits: boolean;
-      readonly groups: boolean;
-      readonly seasons: boolean;
-      readonly initialTab: 'colors' | 'fits' | 'groups' | 'seasons';
-    };
-    readonly storeSettings?: false | {
-      readonly allowedTabs: readonly ('stores' | 'warehouses')[];
-      readonly initialTab: 'stores' | 'warehouses';
-      readonly allowHallDirectoryRead: boolean;
-    };
-  };
 }
 
 function invalid(): never {
@@ -51,7 +18,7 @@ function record(value: unknown, required: readonly string[], optional: readonly 
 }
 
 export function parseProductionHostConfiguration(value: unknown, pageOrigin?: string): ProductionHostConfiguration {
-  const row = record(value, ['kind', 'http', 'assets', 'session', 'routes']);
+  const row = record(value, ['kind', 'http', 'assets', 'session']);
   const mode = record(row.http, ['basePath'], ['origin', 'originMode']);
   const portable = mode.originMode === 'same-origin';
   const http = record(mode, portable ? ['originMode', 'basePath'] : ['origin', 'basePath']);
@@ -69,8 +36,8 @@ export function parseProductionHostConfiguration(value: unknown, pageOrigin?: st
     || origin.origin !== address
     || origin.username
     || origin.password
-    || (portable && (http.basePath !== '/api' || typeof assets.basePath !== 'string' || !/^\/assets\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}\/$/.test(assets.basePath)))
-    || (http.basePath !== '/api' && http.basePath !== '/__naijue_candidate/replica-private-01/api')
+    || (portable && (typeof assets.basePath !== 'string' || !/^\/assets\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}\/$/.test(assets.basePath)))
+    || http.basePath !== '/api'
     || session.verifyOnMount !== true
     || typeof assets.basePath !== 'string'
     || !/^\/assets\/(?:[A-Za-z0-9_-]+\/)*$/.test(assets.basePath)
@@ -78,88 +45,6 @@ export function parseProductionHostConfiguration(value: unknown, pageOrigin?: st
     return invalid();
   }
 
-  const booleanKeys = [
-    'inventory', 'sales', 'transfers', 'inventoryOutput',
-    'products', 'productMediaReady', 'staffSettings', 'paymentSettings',
-  ] as const;
-  const routes = record(
-    row.routes,
-    ['inventory', 'sales', 'transfers'],
-    [...booleanKeys.slice(3), 'parties', 'productSettings', 'storeSettings', 'maintenance'],
-  );
-
-  for (const key of booleanKeys) {
-    if (Object.hasOwn(routes, key) && typeof routes[key] !== 'boolean') return invalid();
-  }
-  if (routes.inventoryOutput === true && routes.inventory !== true) return invalid();
-  const switches = Object.fromEntries(booleanKeys.filter(key => Object.hasOwn(routes, key)).map(key => [key, routes[key]]));
-
-  const extras: Record<string, unknown> = {};
-  if (Object.hasOwn(routes, 'parties')) {
-    if (routes.parties === false) extras.parties = false;
-    else {
-      const readOnly = record(routes.parties, ['readOnly']).readOnly;
-      if (typeof readOnly !== 'boolean') return invalid();
-      extras.parties = Object.freeze({ readOnly });
-    }
-  }
-  if (Object.hasOwn(routes, 'maintenance')) {
-    const names = ['products', 'storeSettings', 'staffSettings', 'paymentSettings'] as const;
-    const maintenance = record(routes.maintenance, [], [...names, 'categories', 'colors', 'fits', 'categoryOrderReady']);
-    for (const name of names) {
-      if (Object.hasOwn(maintenance, name) && (typeof maintenance[name] !== 'boolean' || (maintenance[name] === true && !routes[name]))) {
-        return invalid();
-      }
-    }
-    for (const name of ['categories', 'colors', 'fits', 'categoryOrderReady']) {
-      if (Object.hasOwn(maintenance, name) && typeof maintenance[name] !== 'boolean') return invalid();
-    }
-    if (maintenance.categoryOrderReady === true && maintenance.categories !== true) return invalid();
-    if (maintenance.colors === true || maintenance.fits === true) {
-      const settings = record(routes.productSettings, ['colors', 'fits', 'groups', 'seasons', 'initialTab']);
-      if ((maintenance.colors === true && settings.colors !== true) || (maintenance.fits === true && settings.fits !== true)) {
-        return invalid();
-      }
-    }
-    extras.maintenance = Object.freeze({ ...maintenance });
-  }
-  if (routes.productMediaReady === true && (routes.products !== true || (extras.maintenance as { readonly products?: boolean } | undefined)?.products !== true)) {
-    return invalid();
-  }
-  if (Object.hasOwn(routes, 'productSettings')) {
-    if (routes.productSettings === false) extras.productSettings = false;
-    else {
-      const settings = record(routes.productSettings, ['colors', 'fits', 'groups', 'seasons', 'initialTab']);
-      const tabs = ['colors', 'fits', 'groups', 'seasons'];
-      if (
-        tabs.some(key => typeof settings[key] !== 'boolean')
-        || typeof settings.initialTab !== 'string'
-        || !tabs.includes(settings.initialTab)
-        || settings[settings.initialTab] !== true
-      ) {
-        return invalid();
-      }
-      extras.productSettings = Object.freeze({ ...settings });
-    }
-  }
-  if (Object.hasOwn(routes, 'storeSettings')) {
-    if (routes.storeSettings === false) extras.storeSettings = false;
-    else {
-      const settings = record(routes.storeSettings, ['allowedTabs', 'initialTab', 'allowHallDirectoryRead']);
-      const tabs = settings.allowedTabs;
-      if (
-        !Array.isArray(tabs)
-        || !tabs.length
-        || tabs.some(tab => tab !== 'stores' && tab !== 'warehouses')
-        || new Set(tabs).size !== tabs.length
-        || !tabs.includes(settings.initialTab)
-        || typeof settings.allowHallDirectoryRead !== 'boolean'
-      ) {
-        return invalid();
-      }
-      extras.storeSettings = Object.freeze({ ...settings, allowedTabs: Object.freeze([...tabs]) });
-    }
-  }
   return Object.freeze({
     kind: row.kind,
     http: Object.freeze({
@@ -169,7 +54,6 @@ export function parseProductionHostConfiguration(value: unknown, pageOrigin?: st
     }),
     assets: Object.freeze({ basePath: assets.basePath }),
     session: Object.freeze({ verifyOnMount: true as const }),
-    routes: Object.freeze({ staffSettings: false, paymentSettings: false, ...switches, ...extras }) as unknown as ProductionHostConfiguration['routes'],
   });
 }
 

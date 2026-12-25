@@ -215,15 +215,11 @@ const routes = new Set([
   '/sales/commands',
   '/sales/performance/wecom/push',
   '/sales/performance/wecom/settings/save',
-  '/sales/prepare-create',
-  '/sales/prepare-existing',
   '/staff/commands',
   '/stocktakes/commands',
   '/suppliers/commands',
   '/transfers/batch-approve',
   '/transfers/commands',
-  '/transfers/prepare-create',
-  '/transfers/prepare-existing',
 ]);
 export const DIAGNOSTIC_READ_ROUTES: ReadonlySet<string> = readRoutes;
 export const DIAGNOSTIC_ROUTES: ReadonlySet<string> = routes;

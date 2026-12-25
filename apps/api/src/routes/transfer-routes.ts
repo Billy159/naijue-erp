@@ -4,12 +4,6 @@ import { PostgresOrdinaryDocumentListReader, type NativeOrdinaryDocumentListOpti
 import { PostgresTransferQueryReader } from "../../../../adapters/postgres/src/transfer-query-reader.ts";
 import { PostgresTransferUnitOfWork } from "../../../../adapters/postgres/src/transfer-unit-of-work.ts";
 import type { DbRuntimeSession } from "../../../../adapters/postgres/src/db-runtime-session.ts";
-import {
-  ordinaryTransferReferences,
-  createNativeTransferExistingPreparation,
-  createNativeTransferPreparation,
-  createNativeManualTransferReferences,
-} from "../../../../packages/application/src/native-transfer-preparation.ts";
 import type { TransferDependencies } from "../../../../packages/application/src/transfer-ports.ts";
 import type { TransferQueryAuthorization } from "../../../../packages/application/src/transfer-query-ports.ts";
 import type { PostgresDocumentCommandsCapability } from "./types.ts";
@@ -53,36 +47,17 @@ export function registerTransferRoutes(app: FastifyInstance, input: TransferRout
   }
 
   if (documentCommands) {
-    const baseTransfers: TransferDependencies = {
+    const dependencies: TransferDependencies = {
       ...documentCommands.transfers,
       now,
       unitOfWork: new PostgresTransferUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined, true),
     };
-    if (typeof baseTransfers.references?.assertValid !== "function") {
+    if (typeof dependencies.references?.assertValid !== "function") {
       throw new TypeError("Document commands require complete transfer reference validation");
     }
-    const nativeReferences = createNativeManualTransferReferences();
-    const originalReferences = baseTransfers.references;
-    const dependencies: TransferDependencies = originalReferences !== ordinaryTransferReferences
-      ? {
-        ...baseTransfers,
-        references: {
-          async assertValid(...args) {
-            await originalReferences.assertValid(...args);
-            await nativeReferences.assertValid(...args);
-          },
-          async assertLockedBalances(...args) {
-            await originalReferences.assertLockedBalances?.(...args);
-            await nativeReferences.assertLockedBalances?.(...args);
-          },
-        },
-      }
-      : baseTransfers;
     app.register(createTransferHttpPlugin({
       authenticate: authenticateTransfer,
       dependencies,
-      preparation: createNativeTransferPreparation(dependencies),
-      existingPreparation: createNativeTransferExistingPreparation(dependencies),
     }));
     return dependencies;
   }

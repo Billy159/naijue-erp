@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { LatestQuery, type QueryRead } from '../../../loading/latest-query.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
@@ -42,7 +41,7 @@ import {
   type UiDataColumn,
 } from '../../ui/index.ts';
 import { isAccessDeniedError, readProductsErrorMessage } from './adapters.ts';
-import { canMaintainCatalogue } from './routes-core.ts';
+import { canMaintainProducts } from './routes-core.ts';
 
 const newClientRequestKey = () =>
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -52,11 +51,10 @@ const newClientRequestKey = () =>
 export function buildCatalogueCapability(p: {
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
-  configuration: ProductionHostConfiguration;
   kind: 'CATEGORY' | 'COLOR' | 'FIT';
 }): CatalogueMaintenanceCapability | undefined {
-  if (!canMaintainCatalogue(p.principal, p.configuration, p.kind)) return undefined;
-  const order = p.kind === 'CATEGORY' && p.configuration.routes.maintenance?.categoryOrderReady === true;
+  if (!canMaintainProducts(p.principal)) return undefined;
+  const order = p.kind === 'CATEGORY';
   const allowedActions: readonly CatalogueMaintenanceAction[] = order
     ? ['CREATE', 'EDIT', 'DELETE', 'REORDER', 'UNDO_REORDER']
     : ['CREATE', 'EDIT', 'DELETE'];
@@ -66,9 +64,7 @@ export function buildCatalogueCapability(p: {
     newRequestKey: newClientRequestKey,
     onRecoveryRequired: () => {},
   };
-  return p.kind === 'CATEGORY'
-    ? { ...base, kind: 'CATEGORY', ...(order ? { categoryOrderReady: true as const } : {}) }
-    : { ...base, kind: p.kind };
+  return { ...base, kind: p.kind };
 }
 
 function useCatalogueController(
@@ -121,7 +117,6 @@ export function DictionaryManagerPanelV2(p: {
   scope: ReadScope;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
-  configuration: ProductionHostConfiguration;
   tab: ProductSettingTab;
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onChanged?: (kind: 'COLOR' | 'FIT') => void;
@@ -131,8 +126,8 @@ export function DictionaryManagerPanelV2(p: {
   const dictReader = useMemo(() => createDictionaryHttpReader(p.http), [p.http]);
   const kind = p.tab === 'colors' ? 'COLOR' : p.tab === 'fits' ? 'FIT' : null;
   const capability = useMemo(
-    () => (kind ? buildCatalogueCapability({ http: p.http, principal: p.principal, configuration: p.configuration, kind }) : undefined),
-    [p.http, p.principal, p.configuration, kind],
+    () => (kind ? buildCatalogueCapability({ http: p.http, principal: p.principal, kind }) : undefined),
+    [p.http, p.principal, kind],
   );
 
   const execute = useCallback(
@@ -741,7 +736,6 @@ export function ProductDictModalV2(p: {
   scope: ReadScope;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
-  configuration: ProductionHostConfiguration;
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onCatalogueChanged: () => void;
   onClose: () => void;
@@ -766,7 +760,7 @@ export function ProductDictModalV2(p: {
           <div className="nj-prod-dict-content">
             {tab === 'schemes'
               ? <BarcodeSchemesPanelV2 scope={p.scope} http={p.http} onAccessFailure={p.onAccessFailure} />
-              : <DictionaryManagerPanelV2 key={tab} scope={p.scope} http={p.http} principal={p.principal} configuration={p.configuration} tab={tab} onAccessFailure={p.onAccessFailure} onChanged={p.onCatalogueChanged} onDirtyChange={setChildDirty} />}
+              : <DictionaryManagerPanelV2 key={tab} scope={p.scope} http={p.http} principal={p.principal} tab={tab} onAccessFailure={p.onAccessFailure} onChanged={p.onCatalogueChanged} onDirtyChange={setChildDirty} />}
           </div>
         </div>
       </UiModal>

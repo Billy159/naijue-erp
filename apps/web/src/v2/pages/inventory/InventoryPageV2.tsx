@@ -425,11 +425,9 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     ) : summary.phase === 'loading' || busy ? '合计计算中…' : '合计未取得'
   ) : undefined;
 
-  const outputEnabled = p.configuration.routes.inventoryOutput !== false;
-  const outputUnavailable = outputEnabled ? undefined : '当前发布模式未开放库存导出和打印。';
 
   const handleExport = useCallback(async (template: InventoryExportTemplate) => {
-    if (!outputEnabled || !success || !scope.active || exportCtrlRef.current) return;
+    if (!success || !scope.active || exportCtrlRef.current) return;
     const own = new AbortController();
     const gen = ++exportGenRef.current;
     exportCtrlRef.current = own;
@@ -465,7 +463,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       if (exportCtrlRef.current === own) exportCtrlRef.current = null;
       if (exportGenRef.current === gen && mountedRef.current && scope.active) setExporting(null);
     }
-  }, [outputEnabled, success, scope, outputReader, yintaiReader, showSupplier, showYear, settings, p.session]);
+  }, [success, scope, outputReader, yintaiReader, showSupplier, showYear, settings, p.session]);
   const ledgerQuantity = ledgerTarget && data?.products.find(x => x.id === ledgerTarget.productId)?.colorFits.find(x => x.color.id === ledgerTarget.color.id && x.fit.id === ledgerTarget.fit.id)?.rows.find(x => x.warehouse.id === ledgerTarget.warehouse.id)?.cells[ledgerTarget.size.id];
   const allColorFoldKeys = useMemo(() => (data ? collectAllColorFoldKeys(data.products, settings.fit) : new Set<string>()), [data, settings.fit]);
   const viewLevel = resolveInventoryViewLevel({
@@ -691,12 +689,12 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
             {exporting ? (
               <UiButton loading>导出中…</UiButton>
             ) : (
-              <span {...(outputUnavailable ? { title: outputUnavailable } : {})}>
+              <span>
                 <UiActionMenu
                   label="导出"
                   buttonType="secondary"
                   position="br"
-                  disabled={!outputEnabled || !data || busy}
+                  disabled={!data || busy}
                   items={[
                     {
                       key: 'default',
@@ -715,7 +713,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
                 />
               </span>
             )}
-            <UiButton disabled={!outputEnabled || !data || busy} {...(outputUnavailable ? { title: outputUnavailable } : {})} onClick={() => { if (outputEnabled) setPrintOpen(true); }}>打印</UiButton>
+            <UiButton disabled={!data || busy} onClick={() => { setPrintOpen(true); }}>打印</UiButton>
           </>
         }
       />
@@ -812,12 +810,12 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         <InventoryLedgerDrawerV2
           key={`${ledgerTarget.skuId}|${ledgerTarget.warehouse.id}`} target={ledgerTarget}
           quantity={ledgerQuantity.state === 'known' ? ledgerQuantity.quantity : null}
-          scope={scope} http={p.session.http} reader={ledgerReader} routes={p.configuration.routes}
+          scope={scope} http={p.session.http} reader={ledgerReader}
           onAccessFailure={p.session.onAccessFailure} onNavigateSource={handleNavigateSource} onClose={() => { setLedgerTarget(null); restoreOverlayReturn(); }}
         />
       ) : null}
 
-      {outputEnabled && printOpen && success ? (
+      {printOpen && success ? (
         <InventoryOutputModalsV2
           scope={scope} reader={outputReader}
           filter={inventoryFilterWithoutRestricted(success.parameters.filter, showSupplier, showYear)}

@@ -74,11 +74,11 @@ test('createV2Session skips catalog-bootstrap for mustChangePassword and non-cat
   await session.auth.resolveSession();
   assert.equal(catalogCalls, 0);
 
-  // Regular authenticated session: prepare-create is non-mutating and sales/commands must NOT trigger catalog bootstrap
+  // Regular authenticated session: query is non-mutating and sales/commands must NOT trigger catalog bootstrap
   mustChange = false;
   await session.auth.resolveSession();
   const epochBefore = session.getAccessState().mutationEpoch;
-  await session.http.fetch('https://1n5635n614.goho.co/api/transfers/prepare-create', { method: 'POST', body: '{}' });
+  await session.http.fetch('https://1n5635n614.goho.co/api/transfers/query', { method: 'POST', body: '{}' });
   assert.equal(session.getAccessState().mutationEpoch, epochBefore);
   assert.equal(catalogCalls, 0);
 

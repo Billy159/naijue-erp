@@ -57,8 +57,6 @@ export interface PostgresApplicationApi extends PostgresReadApi {
 export interface PostgresDocumentCommandsCapability {
   readonly sales: Omit<SalesDependencies, "unitOfWork" | "now">;
   readonly transfers: Omit<TransferDependencies, "unitOfWork" | "now">;
-  readonly nativeManualSalesPreparation: true;
-  readonly nativeManualTransferPreparation: true;
 }
 export interface ProductMediaConfiguration {
   readonly root: string;

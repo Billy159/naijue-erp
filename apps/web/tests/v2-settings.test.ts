@@ -5,7 +5,6 @@ import { entityId } from '../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../src/authentication/contracts.ts';
 import { ReadContext } from '../src/loading/read-scope.ts';
 import { validCreditLimitInput } from '../src/parties/response-validation.ts';
-import type { ProductionHostConfiguration } from '../src/production-host/configuration.ts';
 import { createStoreMaintenanceWorkspace, StoreMaintenanceController } from '../src/settings/stores/maintenance-controller.ts';
 import { StaffSettingsController } from '../src/staff-settings/controller.ts';
 import { PaymentSettingsController } from '../src/payment-settings/controller.ts';
@@ -32,22 +31,6 @@ function makePrincipal(
     roles: roles ?? [role],
     hallId: role === 'SALESPERSON' ? entityId('hall', '00000000-0000-4000-8000-000000000010') : null,
     authVersion: 1,
-  };
-}
-
-function makeConfig(overrides?: Partial<ProductionHostConfiguration['routes']>): ProductionHostConfiguration {
-  return {
-    kind: 'naijue-erp-production-host',
-    http: { origin: 'https://erp.example.com', basePath: '/api' },
-    assets: { basePath: '/assets/' },
-    session: { verifyOnMount: true },
-    routes: {
-      inventory: true, sales: true, transfers: true, staffSettings: true, paymentSettings: true,
-      parties: { readOnly: false },
-      storeSettings: { allowedTabs: ['stores', 'warehouses'], initialTab: 'stores', allowHallDirectoryRead: true },
-      maintenance: { storeSettings: true, staffSettings: true, paymentSettings: true },
-      ...overrides,
-    },
   };
 }
 
@@ -111,18 +94,13 @@ describe('V2 基础设置角色权限与审计隔离', () => {
     assert.equal(byKey.get('settings/staff')!.canAccess(warehouseAndFinance), false);
   });
 
-  it('写权限开关与主机 readOnly 约束严格生效', () => {
-    const cfg = makeConfig(), roCfg = makeConfig({ parties: { readOnly: true }, maintenance: { storeSettings: false, staffSettings: false, paymentSettings: false } });
-    assert.equal(canWriteSettings(makePrincipal('ADMIN'), cfg, 'staff'), true);
-    assert.equal(canWriteSettings(makePrincipal('WAREHOUSE'), cfg, 'staff'), false);
-    assert.equal(canWriteSettings(makePrincipal('FINANCE'), cfg, 'stores'), false);
-    assert.equal(canWriteSettings(makePrincipal('FINANCE'), cfg, 'payments'), true);
-    assert.equal(canWriteSettings(makePrincipal('FINANCE'), cfg, 'finance-categories'), true);
-    assert.equal(canWriteSettings(makePrincipal('WAREHOUSE'), cfg, 'finance-categories'), false);
-    assert.equal(canWriteSettings(makePrincipal('ADMIN'), roCfg, 'parties'), false);
-    assert.equal(canWriteSettings(makePrincipal('ADMIN'), roCfg, 'stores'), false);
-    assert.equal(canWriteSettings(makePrincipal('ADMIN'), roCfg, 'staff'), false);
-    assert.equal(canWriteSettings(makePrincipal('ADMIN'), roCfg, 'payments'), false);
+  it('写权限按角色隔离', () => {
+    assert.equal(canWriteSettings(makePrincipal('ADMIN'), 'staff'), true);
+    assert.equal(canWriteSettings(makePrincipal('WAREHOUSE'), 'staff'), false);
+    assert.equal(canWriteSettings(makePrincipal('FINANCE'), 'stores'), false);
+    assert.equal(canWriteSettings(makePrincipal('FINANCE'), 'payments'), true);
+    assert.equal(canWriteSettings(makePrincipal('FINANCE'), 'finance-categories'), true);
+    assert.equal(canWriteSettings(makePrincipal('WAREHOUSE'), 'finance-categories'), false);
   });
 
   it('审计日志模块白名单按角色隔离', () => {

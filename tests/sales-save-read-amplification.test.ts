@@ -4,7 +4,7 @@ import test from "node:test";
 import Fastify from "fastify";
 import { createSalesHttpPlugin } from "../apps/api/src/sales-http.ts";
 import { createSalesSessionAuthenticator } from "../apps/api/src/authentication.ts";
-import { createNativeManualSalesBusinessRules, createNativeSalesPreparation } from "../packages/application/src/native-sales-preparation.ts";
+import { createNativeManualSalesBusinessRules } from "../packages/application/src/native-sales-preparation.ts";
 import type { SalesDependencies } from "../packages/application/src/ports.ts";
 import { createNativeTransactionSalesBusinessRules } from "../packages/application/src/sales-native-facts.ts";
 import type { AuthenticationService } from "../packages/authentication/src/service.ts";
@@ -32,7 +32,6 @@ test("formal SAVE existing-SKU composition preserves nine rule facts/four snapsh
   app.register(createSalesHttpPlugin({
     authenticate: createSalesSessionAuthenticator({ service, trustedOrigin: origin }),
     dependencies: salesDeps,
-    preparation: createNativeSalesPreparation(salesDeps),
   }));
   const response = await app.inject({ method: "POST", url: "/sales/commands", headers: { origin, cookie: `__Host-naijue_session=${token}`, "content-type": "application/json" }, payload: {
     action: "SAVE", requestKey: "synthetic-count", expectedVersion: null,

@@ -20,8 +20,6 @@ import {
   PRODUCT_BASE_FIELD_ORDER,
   PRODUCT_PRICE_FIELDS,
   allowedShapeCodesForCategories,
-  canMaintainCatalogue,
-  canMaintainProductMedia,
   canMaintainProducts,
   collectCategorySubtreeIds,
   computeCategorySubtreeCounts,
@@ -139,26 +137,17 @@ test('unified redesign guard: no custom grey inputs, no summary strip, 4-tab dra
 });
 
 test('role permissions enforce strict ADMIN/WAREHOUSE write, SALESPERSON & FINANCE denied on product routes', () => {
-  const routes = {
-    maintenance: { products: true, categories: true, colors: true, fits: true, categoryOrderReady: true },
-    productMediaReady: true,
-  } as Parameters<typeof canMaintainProducts>[1]['routes'];
-  const config = { routes };
 
   const admin = { role: 'ADMIN', roles: ['ADMIN'] };
   const warehouse = { role: 'WAREHOUSE', roles: ['WAREHOUSE'] };
   const salesperson = { role: 'SALESPERSON', roles: ['SALESPERSON'] };
   const finance = { role: 'FINANCE', roles: ['FINANCE'] };
 
-  assert.equal(canMaintainProducts(admin, config), true);
-  assert.equal(canMaintainProducts(warehouse, config), true);
-  assert.equal(canMaintainProducts(salesperson, config), false);
-  assert.equal(canMaintainProducts(finance, config), false);
+  assert.equal(canMaintainProducts(admin), true);
+  assert.equal(canMaintainProducts(warehouse), true);
+  assert.equal(canMaintainProducts(salesperson), false);
+  assert.equal(canMaintainProducts(finance), false);
 
-  assert.equal(canMaintainProductMedia(admin, config), true);
-  assert.equal(canMaintainProductMedia(salesperson, config), false);
-  assert.equal(canMaintainCatalogue(warehouse, config, 'CATEGORY'), true);
-  assert.equal(canMaintainCatalogue(salesperson, config, 'COLOR'), false);
 
   for (const spec of PRODUCTS_V2_ROUTE_SPECS) {
     assert.equal(spec.canAccess(admin), true, `ADMIN can access ${spec.key}`);

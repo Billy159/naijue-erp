@@ -11,8 +11,8 @@ import { canWriteSettings, makeRequestKey, readSettingsErrorMessage, shouldIgnor
 interface Draft { readonly code: string; readonly name: string; readonly statGroup: FinanceStatGroup; readonly includeInProfit: boolean; readonly description: string }
 const FORM_OPTS = STAT_GROUP_OPTIONS.map(o => ({ value: o.value, label: o.label }));
 
-export function FinanceCategoriesPageV2({ session, principal, configuration, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<FinanceCategoriesRouteState>) {
-  const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]), canWrite = canWriteSettings(principal, configuration, 'finance-categories'), searchId = useId();
+export function FinanceCategoriesPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<FinanceCategoriesRouteState>) {
+  const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]), canWrite = canWriteSettings(principal, 'finance-categories'), searchId = useId();
   const [tab, setTab] = useState<FinanceCategoryKind>(initialRoute.tab);
   const tabRef = useRef(tab);
   tabRef.current = tab;

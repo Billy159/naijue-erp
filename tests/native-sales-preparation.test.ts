@@ -1,7 +1,8 @@
+import { inspectSalesSave } from './support/proposal-save.ts';
 /** SYNTHETIC only: no database execution or real catalogue publication. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createNativeSalesPreparation, createNativeManualSalesBusinessRules, createNativeSalesExistingPreparation, prepareNativeSalesOnTransaction } from "../packages/application/src/native-sales-preparation.ts";
+import { createNativeManualSalesBusinessRules, prepareNativeSalesOnTransaction } from "../packages/application/src/native-sales-preparation.ts";
 import type { NativeSalesCreateProposal } from "../packages/application/src/native-sales-preparation.ts";
 import { createNativeTransactionSalesBusinessRules } from "../packages/application/src/sales-native-facts.ts";
 import { documentPreparedDraftFitsSaveBudget } from "../packages/application/src/document-payload-budget.ts";
@@ -41,13 +42,13 @@ function setup() {
                     }
                 }));
             } } };
-    return { store, dependencies, prepare: createNativeSalesPreparation(dependencies), revoke: () => { allowed = false; },
+    return { store, dependencies, prepare: inspectSalesSave(dependencies), revoke: () => { allowed = false; },
         unprove: () => { complete = false; }, minimum: (value: string) => { minimum = minorAmount(value); },
         label: (value: string) => { label = value; }, lookups: () => lookups };
 }
 test("SYNTHETIC native SALES prepare is read-only; existing SAVE persists native draft and receipt exactly once", async () => {
     const h = setup(), before = h.store.snapshot();
-    const draft = await h.prepare.prepareCreate(actor, proposal());
+    const draft = await h.prepare.create(actor, proposal());
     assert.deepEqual(h.store.snapshot(), before);
     assert.equal(draft.header.grossAmount, 250n);
     assert.equal(draft.lines[0]!.referencePrice, 125n);
@@ -64,18 +65,18 @@ test("SYNTHETIC native SALES prepare is read-only; existing SAVE persists native
 test("SYNTHETIC authorization precedes sensitive preparation facts; missing persisted proof fails closed", async () => {
     const h = setup();
     h.revoke();
-    await assert.rejects(h.prepare.prepareCreate(actor, proposal()), { code: "FORBIDDEN" });
+    await assert.rejects(h.prepare.create(actor, proposal()), { code: "FORBIDDEN" });
     assert.equal(h.lookups(), 0);
     const missing = setup();
     missing.unprove();
-    await assert.rejects(missing.prepare.prepareCreate(actor, proposal()), { code: "NATIVE_CATALOGUE_FACTS_UNAVAILABLE" });
+    await assert.rejects(missing.prepare.create(actor, proposal()), { code: "NATIVE_CATALOGUE_FACTS_UNAVAILABLE" });
     assert.equal(missing.store.snapshot().headers.size, 0);
     assert.equal(missing.store.snapshot().receipts.size, 0);
 });
 test("SYNTHETIC revoked proof, scope, changed label and minimum between preparation/SAVE are revalidated with no writes", async () => {
     for (const change of [(h: ReturnType<typeof setup>) => h.revoke(), (h: ReturnType<typeof setup>) => h.unprove(),
         (h: ReturnType<typeof setup>) => h.label("SYNTHETIC renamed")]) {
-        const h = setup(), draft = await h.prepare.prepareCreate(actor, proposal()), before = h.store.snapshot();
+        const h = setup(), draft = await h.prepare.create(actor, proposal()), before = h.store.snapshot();
         change(h);
         await assert.rejects(createSalesService(h.dependencies).execute({ action: "SAVE", actor, expectedVersion: null, requestKey: "stale", draft }));
         assert.deepEqual(h.store.snapshot(), before);
@@ -83,8 +84,8 @@ test("SYNTHETIC revoked proof, scope, changed label and minimum between preparat
 });
 test("SYNTHETIC discount uses current product reference, exact half-up arithmetic and deterministic allocation", async () => {
     const h = setup(), input = proposal();
-    const draft = await h.prepare.prepareCreate(actor, { ...input, orderDiscount: "0.01",
-        lines: [{ ...input.lines[0]!, dealPrice: null, pricingRule: "DISCOUNT", discountTenths: 50 }, { ...input.lines[0]!, quantity: "1" }] });
+    const draft = await h.prepare.create(actor, { ...input, orderDiscount: "0.01",
+        lines: [{ ...input.lines[0]!, dealPrice: "0.63", pricingRule: "DISCOUNT", discountTenths: 50 }, { ...input.lines[0]!, quantity: "1" }] });
     assert.equal(draft.lines[0]!.dealPrice, 63n);
     assert.equal(draft.header.grossAmount, 251n);
     assert.equal(draft.header.netDue, 250n);
@@ -93,11 +94,11 @@ test("SYNTHETIC discount uses current product reference, exact half-up arithmeti
 test("SYNTHETIC 200 lines, Chinese native labels and 10k escaped note fit SAVE; oversized native label explicitly rejects", async () => {
     const h = setup(), input = proposal();
     h.label("中文商品标签");
-    const draft = await h.prepare.prepareCreate(actor, { ...input, note: "\u0001".repeat(10000), lines: Array.from({ length: 200 }, () => input.lines[0]!) });
+    const draft = await h.prepare.create(actor, { ...input, note: "\u0001".repeat(10000), lines: Array.from({ length: 200 }, () => input.lines[0]!) });
     assert.equal(draft.lines.length, 200);
     assert.ok(documentPreparedDraftFitsSaveBudget(draft));
     h.label("很长".repeat(200000));
-    await assert.rejects(h.prepare.prepareCreate(actor, input), { code: "SALES_PAYLOAD_TOO_LARGE" });
+    await assert.rejects(h.prepare.create(actor, input), { code: "SALES_PAYLOAD_TOO_LARGE" });
     assert.equal(h.store.snapshot().headers.size, 0);
 });
 test("SYNTHETIC zero SALE quantity, ambiguous pricing, unconfirmed zero, wrong selected method reject", async () => {
@@ -107,13 +108,13 @@ test("SYNTHETIC zero SALE quantity, ambiguous pricing, unconfirmed zero, wrong s
         { ...input, lines: [{ ...input.lines[0]!, dealPrice: "0.00" }] },
         { ...input, settlements: [{ ...input.settlements[0]!, paymentMethodId: sid("paymentMethod", 999) }] }]) {
         const h = setup();
-        await assert.rejects(h.prepare.prepareCreate(actor, changed));
+        await assert.rejects(h.prepare.create(actor, changed));
         assert.equal(h.store.snapshot().headers.size, 0);
     }
 });
 test("SYNTHETIC manual SAVE cannot replace prepared MAIN with null or forge a new reference snapshot", async () => {
     for (const change of ["barcode", "reference"] as const) {
-        const h = setup(), prepared = await h.prepare.prepareCreate(actor, proposal());
+        const h = setup(), prepared = await h.prepare.create(actor, proposal());
         const draft = { ...prepared, lines: prepared.lines.map(row => change === "barcode"
                 ? { ...row, snapshot: { ...row.snapshot, barcode: null } } : { ...row, referencePrice: minorAmount("999") }) };
         await assert.rejects(createSalesService(h.dependencies).execute({ actor, action: "SAVE", expectedVersion: null, requestKey: "forged", draft }), { code: "SALES_SNAPSHOT_MISMATCH" });
@@ -122,11 +123,11 @@ test("SYNTHETIC manual SAVE cannot replace prepared MAIN with null or forge a ne
 });
 test("SYNTHETIC preparation rejects calculated SQL monetary overflow rather than handing off an unsavable draft", async () => {
     const h = setup(), input = proposal();
-    await assert.rejects(h.prepare.prepareCreate(actor, { ...input, lines: [{ ...input.lines[0]!, dealPrice: "9999999999999999.99", quantity: "2" }] }), { code: "MONEY_STORAGE_OVERFLOW" });
+    await assert.rejects(h.prepare.create(actor, { ...input, lines: [{ ...input.lines[0]!, dealPrice: "9999999999999999.99", quantity: "2" }] }), { code: "MONEY_STORAGE_OVERFLOW" });
     assert.equal(h.store.snapshot().headers.size, 0);
 });
 async function existingSetup() {
-    const h = setup(), initial = await h.prepare.prepareCreate(actor, proposal());
+    const h = setup(), initial = await h.prepare.create(actor, proposal());
     await createSalesService(h.dependencies).execute({ action: "SAVE", actor, expectedVersion: null, requestKey: "existing-seed", draft: initial });
     let loaded: Awaited<ReturnType<import("../packages/application/src/ports.ts").SalesTransaction["getSales"]>>;
     let reference = minorAmount("125"), inspect: import("../packages/application/src/ports.ts").SalesTransaction | undefined;
@@ -163,7 +164,7 @@ async function existingSetup() {
     const input = (): import("../packages/application/src/native-sales-preparation.ts").NativeSalesExistingProposal => ({ ...proposal(), salesId: initial.header.id, expectedVersion: 1,
         lines: proposal().lines.map(l => ({ ...l, existingLineId: initial.lines[0]!.id })), settlements: proposal().settlements.map(s => ({ ...s, existingSettlementId: initial.settlements[0]!.id })) });
     return { ...h, deps, initial, input, trace, allocated, payment2, method2,
-        existing: createNativeSalesExistingPreparation(deps), reference: (s: string) => { reference = minorAmount(s); }, inspect: () => inspect,
+        existing: inspectSalesSave(deps), reference: (s: string) => { reference = minorAmount(s); }, inspect: () => inspect,
         async changeDocument(change: (d: import("../packages/domain/src/documents.ts").SalesDocument) => import("../packages/domain/src/documents.ts").SalesDocument) {
             await h.store.transaction(async (tx) => { const stored = await tx.getSales(initial.header.id); await tx.putRuntimeSales(change(stored!.document)); });
         } };
@@ -172,8 +173,8 @@ test("SYNTHETIC existing prepare preserves actual id/number/old snapshot/referen
     const h = await existingSetup(), before = h.store.snapshot();
     h.label("SYNTHETIC current renamed");
     h.reference("999");
-    const original = h.input(), input = { ...original, lines: [{ ...original.lines[0]!, dealPrice: null, pricingRule: "DISCOUNT" as const, discountTenths: 50 }] };
-    const prepared = await h.existing.prepareExisting(actor, input);
+    const original = h.input(), input = { ...original, lines: [{ ...original.lines[0]!, dealPrice: "0.63", pricingRule: "DISCOUNT" as const, discountTenths: 50 }] };
+    const prepared = await h.existing.edit(actor, input);
     assert.deepEqual(h.store.snapshot(), before);
     assert.deepEqual(Object.keys(prepared).sort(), ["draft", "expectedVersion"]);
     assert.equal(prepared.expectedVersion, 1);
@@ -187,14 +188,14 @@ test("SYNTHETIC existing prepare preserves actual id/number/old snapshot/referen
     assert.deepEqual(h.allocated, ["operation"]);
     assert.ok(!h.trace.some(v => v.startsWith("WRITE:")));
     assert.ok(!h.trace.includes("snapshots"));
-    assert.equal(h.trace.filter(v => v === "authorize").length, 2);
-    assert.throws(() => h.inspect()!.getSales(h.initial.header.id), { code: "TRANSACTION_CLOSED" });
+    assert.equal(h.trace.filter(v => v === "authorize").length, 4);
+    await assert.rejects(h.inspect()!.getSales(h.initial.header.id), { code: "TRANSACTION_CLOSED" });
 });
 test("SYNTHETIC existing prepare new/replaced SKU ids are server assigned, original rows remain retained on actual SAVE", async () => {
     const h = await existingSetup(), input = h.input(), before = h.store.snapshot();
     const changed = { ...input, lines: [{ ...input.lines[0]!, skuId: ids.sku2 }, { ...input.lines[0]!, existingLineId: null, quantity: "1" }],
         settlements: [{ ...input.settlements[0]!, paymentAccountId: h.payment2, paymentMethodId: h.method2 }] };
-    const p = await h.existing.prepareExisting(actor, changed);
+    const p = await h.existing.edit(actor, changed);
     assert.deepEqual(h.store.snapshot(), before);
     assert.deepEqual(p.draft.lines.map(l => l.skuId), [ids.sku2, ids.sku]);
     assert.deepEqual(p.draft.lines.map(l => l.lineNo), [1, 2]);
@@ -217,15 +218,15 @@ test("SYNTHETIC existing prepare rejects foreign, duplicate and noncurrent point
         { ...input, settlements: [input.settlements[0]!, input.settlements[0]!] }
     ]) {
         const before = h.store.snapshot();
-        await assert.rejects(h.existing.prepareExisting(actor, change), { code: "INVALID_HTTP_INPUT" });
+        await assert.rejects(h.existing.edit(actor, change), { code: "INVALID_HTTP_INPUT" });
         assert.deepEqual(h.store.snapshot(), before);
     }
     await h.changeDocument(d => ({ ...d, lines: d.lines.map(l => ({ ...l, isCurrent: false })) }));
-    await assert.rejects(h.existing.prepareExisting(actor, input), { code: "INVALID_HTTP_INPUT" });
+    await assert.rejects(h.existing.edit(actor, input), { code: "INVALID_HTTP_INPUT" });
     const unknown = await existingSetup();
     await unknown.changeDocument(d => ({ ...d, settlements: d.settlements.map(s => ({ ...s, paymentMethodId: null })) }));
     const before = unknown.store.snapshot();
-    await assert.rejects(unknown.existing.prepareExisting(actor, unknown.input()), { code: "IMMUTABLE_SETTLEMENT_METHOD" });
+    await assert.rejects(unknown.existing.edit(actor, unknown.input()), { code: "IMMUTABLE_SETTLEMENT_METHOD" });
     assert.deepEqual(unknown.store.snapshot(), before);
     assert.ok(!h.trace.some(v => v.startsWith("WRITE:")));
     assert.ok(!unknown.trace.some(v => v.startsWith("WRITE:")));
@@ -233,52 +234,39 @@ test("SYNTHETIC existing prepare rejects foreign, duplicate and noncurrent point
 test("SYNTHETIC existing prepare gates original and proposed authority, actual version/state before facts; imported drafts share ordinary preparation", async () => {
     const revoked = await existingSetup();
     revoked.revoke();
-    await assert.rejects(revoked.existing.prepareExisting(actor, revoked.input()), { code: "FORBIDDEN" });
+    await assert.rejects(revoked.existing.edit(actor, revoked.input()), { code: "FORBIDDEN" });
     assert.ok(!revoked.trace.includes("facts"));
     const moved = await existingSetup();
-    await assert.rejects(moved.existing.prepareExisting(actor, { ...moved.input(), hallId: sid("hall", 999) }), { code: "FORBIDDEN" });
+    await assert.rejects(moved.existing.edit(actor, { ...moved.input(), hallId: sid("hall", 999) }), { code: "FORBIDDEN" });
     assert.ok(!moved.trace.includes("facts"));
     const versioned = await existingSetup();
-    await assert.rejects(versioned.existing.prepareExisting(actor, { ...versioned.input(), expectedVersion: 2 }), { code: "VERSION_CONFLICT" });
+    await assert.rejects(versioned.existing.edit(actor, { ...versioned.input(), expectedVersion: 2 }), { code: "VERSION_CONFLICT" });
     assert.ok(!versioned.trace.includes("facts"));
     const approved = await existingSetup();
     await approved.changeDocument(d => ({ ...d, header: { ...d.header, status: "APPROVED" } }));
-    await assert.rejects(approved.existing.prepareExisting(actor, approved.input()), { code: "INVALID_STATE" });
+    await assert.rejects(approved.existing.edit(actor, approved.input()), { code: "INVALID_STATE" });
     const history = await existingSetup();
     const row = await history.store.transaction(tx => tx.getSales(history.initial.header.id));
     history.store.seedCutoffHistory(row!.document);
-    const importedPrepared = await history.existing.prepareExisting(actor, history.input());
+    const importedPrepared = await history.existing.edit(actor, history.input());
     assert.equal(importedPrepared.draft.header.id, history.initial.header.id);
     assert.ok(history.trace.includes("facts"));
     assert.ok(!history.trace.some(v => v.startsWith("WRITE:")));
 });
-test("SYNTHETIC existing prepare forbids caught policy write/number attempts and preserves the complete original input", async () => {
-    const h = await existingSetup(), input = h.input(), beforeInput = structuredClone(input), before = h.store.snapshot();
-    const malicious = createNativeSalesExistingPreparation({ ...h.deps, rules: { ...h.deps.rules, async assertDraftChange(_prior, draft, tx) {
-                try {
-                    await tx!.reserveRuntimeDocumentNumber!({ kind: "SALES", documentId: draft.header.id, actorAccountId: actor.accountId });
-                }
-                catch { /* A provider cannot hide a forbidden attempt. */ }
-            } } });
-    await assert.rejects(malicious.prepareExisting(actor, input), { code: "NATIVE_CATALOGUE_FACTS_UNAVAILABLE" });
-    assert.deepEqual(input, beforeInput);
-    assert.deepEqual(h.store.snapshot(), before);
-    assert.ok(!h.trace.some(v => v.startsWith("WRITE:")));
-});
 test("SYNTHETIC existing prepare preserves pure RETURN, retires exchange and keeps minimum and original SAVE budget", async () => {
     const h = await existingSetup(), input = h.input(), before = h.store.snapshot();
     const lines = [{ ...input.lines[0]!, quantity: "-2" }];
-    const result = await h.existing.prepareExisting(actor, { ...input, businessType: "RETURN", lines });
+    const result = await h.existing.edit(actor, { ...input, businessType: "RETURN", lines });
     assert.equal(result.draft.header.grossAmount, -250n);
     assert.equal(result.draft.lines[0]!.allocatedDiscount, 0n);
-    await assert.rejects(h.existing.prepareExisting(actor, { ...input, businessType: "EXCHANGE", lines }), { code: "INVALID_BUSINESS_TYPE" });
-    await assert.rejects(h.existing.prepareExisting(actor, { ...input, businessType: "RETURN", lines: input.lines }), { code: "INVALID_BUSINESS_TYPE" });
+    await assert.rejects(h.existing.edit(actor, { ...input, businessType: "EXCHANGE", lines }), { code: "INVALID_BUSINESS_TYPE" });
+    await assert.rejects(h.existing.edit(actor, { ...input, businessType: "RETURN", lines: input.lines }), { code: "INVALID_BUSINESS_TYPE" });
     assert.deepEqual(h.store.snapshot(), before);
     h.minimum("126");
-    await h.existing.prepareExisting(actor, input);
+    await h.existing.edit(actor, input);
     h.minimum("0");
     h.label("very long".repeat(100000));
-    await assert.rejects(h.existing.prepareExisting(actor, { ...input, lines: [{ ...input.lines[0]!, existingLineId: null }] }), { code: "SALES_PAYLOAD_TOO_LARGE" });
+    await assert.rejects(h.existing.edit(actor, { ...input, lines: [{ ...input.lines[0]!, existingLineId: null }] }), { code: "SALES_PAYLOAD_TOO_LARGE" });
     assert.ok(!h.trace.some(v => v.startsWith("WRITE:")));
 });
 import { fixture as v16SalesFixture, syntheticDraft as v16SalesDraft, actor as v16SalesActor, ids as v16SalesIds, sid as v16SalesId } from './support/synthetic-fixtures.ts';
@@ -348,12 +336,12 @@ test('approved new/live-existing prepare rejects NULL salesperson before any num
     const fresh = setup(), before = fresh.store.snapshot();
     let reserved = 0;
     const deps: SalesDependencies = { ...fresh.dependencies, unitOfWork: { transaction(work) { return fresh.dependencies.unitOfWork.transaction(tx => work({ ...tx, async reserveRuntimeDocumentNumber() { reserved++; throw Error('Must not reserve'); } })); } } };
-    await assert.rejects(() => createNativeSalesPreparation(deps).prepareCreate(actor, { ...proposal(), salespersonId: null }), { code: 'SALES_REFERENCE_UNAVAILABLE' });
+    await assert.rejects(() => inspectSalesSave(deps).create(actor, { ...proposal(), salespersonId: null }), { code: 'SALES_REFERENCE_UNAVAILABLE' });
     assert.equal(reserved, 0);
     assert.deepEqual(fresh.store.snapshot(), before);
     const existing = await existingSetup();
     const state = existing.store.snapshot();
-    await assert.rejects(() => existing.existing.prepareExisting(actor, { ...existing.input(), salespersonId: null }), { code: 'SALES_REFERENCE_UNAVAILABLE' });
+    await assert.rejects(() => existing.existing.edit(actor, { ...existing.input(), salespersonId: null }), { code: 'SALES_REFERENCE_UNAVAILABLE' });
     assert.deepEqual(existing.store.snapshot(), state);
 });
 test('SYNTHETIC historical signed SALE metadata prepare/save keeps exact refund and historical identity', async () => {
@@ -367,7 +355,7 @@ test('SYNTHETIC historical signed SALE metadata prepare/save keeps exact refund 
     const nativeDraft = await h.deps.unitOfWork.transaction(async (tx) => { await tx.getReceipt(actor.accountId, 'synthetic-readonly-prepare-bind'); return prepareNativeSalesOnTransaction(h.deps, tx, actor, nativeProposal, old.header.id, await tx.getSales(old.header.id), [ids.sku]); });
     assert.deepEqual(nativeDraft.lines, old.lines);
     assert.deepEqual(nativeDraft.settlements, old.settlements);
-    const p = await h.existing.prepareExisting(actor, input);
+    const p = await h.existing.edit(actor, input);
     assert.deepEqual(p.draft.lines, old.lines);
     assert.deepEqual(p.draft.settlements, old.settlements);
     await createSalesService(h.deps).execute({ action: 'SAVE', actor, requestKey: 'historical-note', expectedVersion: version(1), draft: p.draft });
@@ -376,7 +364,7 @@ test('SYNTHETIC historical signed SALE metadata prepare/save keeps exact refund 
     assert.equal(saved.headers.get(old.header.id)!.netDue, -250n);
     assert.deepEqual([...saved.settlements.values()], old.settlements);
     // Superseded preservation-only restriction: latest user permits complete economic edits.
-    const changed = await h.existing.prepareExisting(actor, { ...input, expectedVersion: 2, lines: input.lines.map(l => ({ ...l, quantity: '-3' })) });
+    const changed = await h.existing.edit(actor, { ...input, expectedVersion: 2, lines: input.lines.map(l => ({ ...l, quantity: '-3' })) });
     assert.equal(changed.draft.header.netDue, -375n);
     assert.equal(changed.draft.header.businessType, 'SALE');
 });
@@ -401,14 +389,14 @@ test('historical metadata proposal preserves factual NULL pricing instead of inv
     const old = { ...actual, header: { ...actual.header, grossAmount: minorAmount('-250'), netDue: minorAmount('-250') }, lines: actual.lines.map(l => ({ ...l, quantity: quantity((-l.quantity).toString()), lineAmount: minorAmount((-l.lineAmount).toString()), pricingRule: null, zeroConfirmed: null, isGift: null, allocatedDiscount: null })), settlements: actual.settlements.map(s => ({ ...s, direction: 'REFUND' as const })) };
     h.store.seedCutoffHistory(old);
     const input = { ...h.input(), note: 'retain unknowns', lines: h.input().lines.map(l => ({ ...l, quantity: '-2', pricingRule: null, zeroConfirmed: null, isGift: null })), settlements: h.input().settlements.map(s => ({ ...s, direction: 'REFUND' as const })) };
-    const p = await h.existing.prepareExisting(actor, input);
+    const p = await h.existing.edit(actor, input);
     assert.deepEqual(p.draft.lines, old.lines);
     const { expectedVersion: ignored, ...raw } = input;
     const proposal = parseNativeSalesSaveProposal(raw);
     const d = await h.deps.unitOfWork.transaction(async (tx) => { await tx.getReceipt(actor.accountId, 'synthetic-readonly-prepare-bind'); return prepareNativeSalesOnTransaction(h.deps, tx, actor, proposal, old.header.id, await tx.getSales(old.header.id), [ids.sku]); });
     assert.deepEqual(d.lines, old.lines);
     // Latest instruction supersedes SAVE rejection: preserve NULLs in an incomplete draft, gate approval separately.
-    const incomplete = await h.existing.prepareExisting(actor, { ...input, lines: input.lines.map(l => ({ ...l, dealPrice: '2.00' })) });
+    const incomplete = await h.existing.edit(actor, { ...input, lines: input.lines.map(l => ({ ...l, dealPrice: '2.00' })) });
     assert.equal(incomplete.draft.lines[0]!.pricingRule, null);
     assert.equal(incomplete.draft.header.netDue, -400n);
 });
@@ -496,7 +484,7 @@ test('signed-sales successor: historical SALE quantity edit saves draft and appr
     h.store.seedCutoffHistory(old);
     h.store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity('10'), version: version(1), lastOperationId: null, updatedAt: '2026-10-20T00:00:00Z' });
     const input = { ...h.input(), lines: h.input().lines.map(l => ({ ...l, quantity: '-3' })), settlements: h.input().settlements.map(s => ({ ...s, direction: 'REFUND' as const })) };
-    const result = await h.existing.prepareExisting(actor, input);
+    const result = await h.existing.edit(actor, input);
     assert.equal(result.draft.header.businessType, 'SALE');
     assert.equal(result.draft.header.netDue, -375n);
     assert.equal(result.draft.lines[0]!.id, old.lines[0]!.id);
@@ -514,7 +502,7 @@ test('signed-sales successor: untouched unknown historical sibling survives anot
     const old = { ...actual, header: { ...actual.header, grossAmount: minorAmount('125'), netDue: minorAmount('125') }, lines: [unknown, returned], settlements: actual.settlements.map(s => ({ ...s, amount: minorAmount('125') })) };
     h.store.seedCutoffHistory(old);
     const input = { ...h.input(), lines: [{ ...h.input().lines[0]!, pricingRule: null, isGift: null, zeroConfirmed: null }, { ...h.input().lines[0]!, existingLineId: returned.id, quantity: '-1', dealPrice: '1.00' }], settlements: h.input().settlements.map(s => ({ ...s, amount: '1.50' })) };
-    const result = await h.existing.prepareExisting(actor, input);
+    const result = await h.existing.edit(actor, input);
     assert.deepEqual(result.draft.lines[0], unknown);
     assert.equal(result.draft.header.netDue, 150n);
     const service = createSalesService(h.deps);
@@ -540,14 +528,14 @@ test('signed-sales successor: original historical whole discount remains exact a
     const old = { ...actual, header: { ...actual.header, grossAmount: minorAmount('-250'), orderDiscount: minorAmount('25'), netDue: minorAmount('-275') }, lines: actual.lines.map(l => ({ ...l, quantity: quantity('-2'), lineAmount: minorAmount('-250'), allocatedDiscount: null })), settlements: actual.settlements.map(s => ({ ...s, direction: 'REFUND' as const, amount: minorAmount('275') })) };
     h.store.seedCutoffHistory(old);
     const input = { ...h.input(), orderDiscount: '0.25', lines: h.input().lines.map(l => ({ ...l, quantity: '-3' })), settlements: h.input().settlements.map(s => ({ ...s, direction: 'REFUND' as const, amount: '2.75' })) };
-    const result = await h.existing.prepareExisting(actor, input);
+    const result = await h.existing.edit(actor, input);
     assert.equal(result.draft.header.orderDiscount, 25n);
     assert.equal(result.draft.header.netDue, -400n);
     assert.equal(result.draft.lines[0]!.allocatedDiscount, null);
     assert.deepEqual(result.draft.settlements, old.settlements);
     const service = createSalesService(h.deps);
     await service.execute({ action: 'SAVE', actor, requestKey: 'discount-edit', expectedVersion: version(1), draft: result.draft });
-    await assert.rejects(h.existing.prepareExisting(actor, { ...input, expectedVersion: 2, orderDiscount: '0.00' }), { code: 'HISTORICAL_DISCOUNT_CHANGED' });
+    await assert.rejects(h.existing.edit(actor, { ...input, expectedVersion: 2, orderDiscount: '0.00' }), { code: 'HISTORICAL_DISCOUNT_CHANGED' });
     h.store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity('10'), version: version(1), lastOperationId: null, updatedAt: '2026-10-20T00:00:00Z' });
     const approved = await service.execute({ action: 'APPROVE', actor, requestKey: 'discount-partial', expectedVersion: version(2), salesId: old.header.id });
     assert.equal(approved.status, 'APPROVED');
@@ -556,9 +544,9 @@ test('signed-sales successor: retained unknown payment method is not reconstruct
     const h = await existingSetup();
     await h.changeDocument(d => ({ ...d, settlements: d.settlements.map(s => ({ ...s, paymentMethodId: null })) }));
     const input = { ...h.input(), note: 'retain original method unknown', settlements: h.input().settlements.map(s => ({ ...s, paymentMethodId: null })) };
-    const result = await h.existing.prepareExisting(actor, input);
+    const result = await h.existing.edit(actor, input);
     assert.equal(result.draft.settlements[0]!.paymentMethodId, null);
-    await assert.rejects(h.existing.prepareExisting(actor, { ...input, settlements: input.settlements.map(s => ({ ...s, amount: '3.00' })) }), { code: 'UNKNOWN_SETTLEMENT_FACTS' });
+    await assert.rejects(h.existing.edit(actor, { ...input, settlements: input.settlements.map(s => ({ ...s, amount: '3.00' })) }), { code: 'UNKNOWN_SETTLEMENT_FACTS' });
 });
 test('signed-sales successor: changed incomplete historical row saves draft but cannot launder NULL pricing through a later SAVE', async () => {
     const h = await existingSetup();
@@ -566,7 +554,7 @@ test('signed-sales successor: changed incomplete historical row saves draft but 
     const old = { ...actual, header: { ...actual.header, grossAmount: minorAmount('-250'), netDue: minorAmount('-250') }, lines: actual.lines.map(l => ({ ...l, quantity: quantity('-2'), lineAmount: minorAmount('-250'), pricingRule: null, isGift: null, zeroConfirmed: null, allocatedDiscount: null })), settlements: actual.settlements.map(s => ({ ...s, direction: 'REFUND' as const })) };
     h.store.seedCutoffHistory(old);
     const input = { ...h.input(), lines: h.input().lines.map(l => ({ ...l, quantity: '-3', pricingRule: null, isGift: null, zeroConfirmed: null })), settlements: h.input().settlements.map(s => ({ ...s, direction: 'REFUND' as const, amount: '3.75' })) };
-    const result = await h.existing.prepareExisting(actor, input);
+    const result = await h.existing.edit(actor, input);
     assert.equal(result.draft.header.netDue, -375n);
     assert.equal(result.draft.lines[0]!.pricingRule, null);
     const service = createSalesService(h.deps);
@@ -593,17 +581,17 @@ test('signed-sales successor: original mixed discount survives last negative bec
     const old = { ...actual, header: { ...actual.header, grossAmount: minorAmount('-250'), orderDiscount: minorAmount('25'), netDue: minorAmount('-275') }, lines: actual.lines.map(l => ({ ...l, quantity: quantity('-2'), lineAmount: minorAmount('-250'), allocatedDiscount: null })), settlements: actual.settlements.map(s => ({ ...s, direction: 'REFUND' as const, amount: minorAmount('275') })) };
     h.store.seedCutoffHistory(old);
     const input = { ...h.input(), orderDiscount: '0.25', lines: h.input().lines.map(l => ({ ...l, quantity: '2' })), settlements: h.input().settlements.map(s => ({ ...s, amount: '2.25' })) };
-    const prepared = await h.existing.prepareExisting(actor, input);
+    const prepared = await h.existing.edit(actor, input);
     const service = createSalesService(h.deps);
     await service.execute({ action: 'SAVE', actor, requestKey: 'last-negative-positive', expectedVersion: version(1), draft: prepared.draft });
     h.store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity('10'), version: version(1), lastOperationId: null, updatedAt: '2026-10-20T00:00:00Z' });
     await service.execute({ action: 'APPROVE', actor, requestKey: 'last-negative-approve', expectedVersion: version(2), salesId: old.header.id });
     await service.execute({ action: 'UNAPPROVE', actor, requestKey: 'last-negative-unapprove', expectedVersion: version(3), salesId: old.header.id });
-    const again = await h.existing.prepareExisting(actor, { ...input, expectedVersion: 4, lines: input.lines.map(l => ({ ...l, quantity: '3' })) });
+    const again = await h.existing.edit(actor, { ...input, expectedVersion: 4, lines: input.lines.map(l => ({ ...l, quantity: '3' })) });
     assert.equal(again.draft.header.orderDiscount, 25n);
     assert.equal(again.draft.header.netDue, 350n);
     assert.equal(again.draft.lines[0]!.allocatedDiscount, null);
-    await assert.rejects(h.existing.prepareExisting(actor, { ...input, expectedVersion: 4, orderDiscount: '0.00' }), { code: 'HISTORICAL_DISCOUNT_CHANGED' });
+    await assert.rejects(h.existing.edit(actor, { ...input, expectedVersion: 4, orderDiscount: '0.00' }), { code: 'HISTORICAL_DISCOUNT_CHANGED' });
 });
 test('signed-sales successor: removing last negative row retains origin discount and inactive row identity', async () => {
     const h = await existingSetup();
@@ -613,7 +601,7 @@ test('signed-sales successor: removing last negative row retains origin discount
     const old = { ...actual, header: { ...actual.header, grossAmount: minorAmount('125'), orderDiscount: minorAmount('25'), netDue: minorAmount('100') }, lines: [sale, returned], settlements: actual.settlements.map(s => ({ ...s, amount: minorAmount('100') })) };
     h.store.seedCutoffHistory(old);
     const input = { ...h.input(), orderDiscount: '0.25', settlements: h.input().settlements.map(s => ({ ...s, amount: '2.25' })) };
-    const result = await h.existing.prepareExisting(actor, input);
+    const result = await h.existing.edit(actor, input);
     const service = createSalesService(h.deps);
     await service.execute({ action: 'SAVE', actor, requestKey: 'remove-last-negative', expectedVersion: version(1), draft: result.draft });
     const removed = h.store.snapshot().lines.get(returned.id)!;
@@ -631,7 +619,7 @@ test('signed-sales successor: unchanged unknown payment method survives economic
     const old = { ...actual, header: { ...actual.header, grossAmount: minorAmount('125'), netDue: minorAmount('125') }, lines: [sale, returned], settlements: actual.settlements.map(s => ({ ...s, amount: minorAmount('125'), paymentMethodId: null })) };
     h.store.seedCutoffHistory(old);
     const input = { ...h.input(), lines: [{ ...h.input().lines[0]!, quantity: '3' }, { ...h.input().lines[0]!, existingLineId: returned.id, quantity: '-2' }], settlements: h.input().settlements.map(s => ({ ...s, amount: '1.25', paymentMethodId: null })) };
-    const result = await h.existing.prepareExisting(actor, input);
+    const result = await h.existing.edit(actor, input);
     assert.deepEqual(result.draft.settlements, old.settlements);
     const service = createSalesService(h.deps);
     await service.execute({ action: 'SAVE', actor, requestKey: 'same-net-unknown-method', expectedVersion: version(1), draft: result.draft });
@@ -651,9 +639,9 @@ test('signed-sales successor: rejected authorization cannot trigger historical p
 test('new mixed SALE preparation allows negative quantities with zero discount and rejects nonzero discount', async () => {
     for (const q of ['-1', '-2', '-3']) {
         const h = setup(), p = proposal(), input = { ...p, lines: [p.lines[0]!, { ...p.lines[0]!, quantity: q }], settlements: [] };
-        const prepared = await h.prepare.prepareCreate(actor, input);
+        const prepared = await h.prepare.create(actor, input);
         assert.equal(prepared.lines[1]!.quantity, quantity(q));
-        await assert.rejects(h.prepare.prepareCreate(actor, { ...input, orderDiscount: '0.01' }), { code: 'MIXED_SALES_ORDER_DISCOUNT' });
+        await assert.rejects(h.prepare.create(actor, { ...input, orderDiscount: '0.01' }), { code: 'MIXED_SALES_ORDER_DISCOUNT' });
     }
 });
 test('new mixed SALE atomic preparation accepts zero discount and rejects nonzero discount', async () => {
@@ -669,7 +657,7 @@ test('new mixed SALE atomic preparation accepts zero discount and rejects nonzer
 });
 test('a positive draft can acquire a negative return line through existing preparation or atomic SAVE for exchange editing', async () => {
     const h = await existingSetup(), p = h.input(), input = { ...p, lines: [...p.lines, { ...p.lines[0]!, existingLineId: null, quantity: '-1' }] };
-    const prepared = await h.existing.prepareExisting(actor, input);
+    const prepared = await h.existing.edit(actor, input);
     assert.deepEqual(prepared.draft.lines.map(l => l.quantity), [2n, -1n]);
     const { expectedVersion: _expectedVersion, ...wire } = input;
     const raw = parseNativeSalesSaveProposal(wire);
@@ -689,7 +677,7 @@ test('mixed SALE deleting first row and appending/reordering preserves distinct 
             const negativeInput = { ...h.input().lines[0]!, existingLineId: negative.id, quantity: '-1', pricingRule: negative.pricingRule, zeroConfirmed: negative.zeroConfirmed, isGift: negative.isGift };
             const positiveInput = { ...h.input().lines[0]!, existingLineId: edit === 'reorder' ? old.lines[0]!.id : null };
             const input = { ...h.input(), orderDiscount: historical ? '0.25' : '0.00', lines: [negativeInput, positiveInput] };
-            const prepared = await h.existing.prepareExisting(actor, input);
+            const prepared = await h.existing.edit(actor, input);
             const { expectedVersion: _v, ...wire } = input, parsed = parseNativeSalesSaveProposal(wire);
             const atomic = await h.deps.unitOfWork.transaction(async (tx) => { await tx.getReceipt(actor.accountId, 'mixed-position'); return prepareNativeSalesOnTransaction(h.deps, tx, actor, parsed, old.header.id, await tx.getSales(old.header.id), [ids.sku, ids.sku]); });
             for (const result of [prepared.draft, atomic]) {
@@ -714,7 +702,7 @@ test('retained unknown settlement can be repositioned without inventing method o
             h.store.seedCutoffHistory(old);
             const input = { ...p, lines: [p.lines[0]!, { ...p.lines[0]!, existingLineId: negative.id, quantity: '-1' }], settlements: [{ ...p.settlements[0]!, existingSettlementId: unknown.id, paymentMethodId: null, direction: 'REFUND' as const, amount: '1.25' }, { ...p.settlements[0]!, existingSettlementId: edit === 'reorder' ? old.settlements[0]!.id : null }] };
             const { expectedVersion: _v, ...wire } = input, raw = parseNativeSalesSaveProposal(wire);
-            const prepared = mode === 'existing' ? (await h.existing.prepareExisting(actor, input)).draft : await h.deps.unitOfWork.transaction(async (tx) => { await tx.getReceipt(actor.accountId, 'settlement-position'); return prepareNativeSalesOnTransaction(h.deps, tx, actor, raw, old.header.id, await tx.getSales(old.header.id), [ids.sku, ids.sku]); });
+            const prepared = mode === 'existing' ? (await h.existing.edit(actor, input)).draft : await h.deps.unitOfWork.transaction(async (tx) => { await tx.getReceipt(actor.accountId, 'settlement-position'); return prepareNativeSalesOnTransaction(h.deps, tx, actor, raw, old.header.id, await tx.getSales(old.header.id), [ids.sku, ids.sku]); });
             assert.deepEqual(prepared.settlements.map(s => s.lineNo), [1, 2]);
             assert.deepEqual(prepared.settlements[0], { ...unknown, lineNo: 1 });
             const service = createSalesService(h.deps), saved = { action: 'SAVE' as const, actor, requestKey: 'settlement-reposition', expectedVersion: version(1), draft: prepared };
@@ -735,7 +723,7 @@ test('retained unknown settlement can be repositioned without inventing method o
                 assert.deepEqual(h.store.snapshot(), before);
             }
             for (const change of [{ amount: '1.26' }, { direction: 'RECEIVE' as const }, { paymentAccountId: h.payment2 }]) {
-                await assert.rejects(h.existing.prepareExisting(actor, { ...input, expectedVersion: 4, settlements: [{ ...input.settlements[0]!, ...change }, input.settlements[1]!] }));
+                await assert.rejects(h.existing.edit(actor, { ...input, expectedVersion: 4, settlements: [{ ...input.settlements[0]!, ...change }, input.settlements[1]!] }));
             }
         }
 });

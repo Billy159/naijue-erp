@@ -75,7 +75,6 @@ export function TransferDetailDrawerV2(p: {
   const detailState = useSyncExternalStore(detailQuery.subscribe, detailQuery.getSnapshot, detailQuery.getSnapshot);
 
   const yintaiReader = useMemo(() => createProductFullPageHttpReader(http, ['barcodes']), [http]);
-  const responsibleStaffCreate = session.newTransferResponsibleStaff;
 
   const [editing, setEditing] = useState(false);
   const [unsupportedEdit, setUnsupportedEdit] = useState(false);
@@ -713,9 +712,8 @@ export function TransferDetailDrawerV2(p: {
     if (!snap.draft.from) fErr.from = '请选择出库仓';
     if (!snap.draft.to) fErr.to = '请选择入库仓';
     if (snap.draft.from && snap.draft.to && snap.draft.from.id === snap.draft.to.id) fErr.to = '入库仓不能与出库仓相同';
-    const canEditResponsible = Boolean(isCreate ? responsibleStaffCreate : workspace.responsibleStaff);
     const chosenResponsible = snap.draft.responsible === undefined ? (data?.document.header.responsibleStaffId ?? null) : snap.draft.responsible;
-    if (canEditResponsible && !chosenResponsible) fErr.responsible = '请选择负责人';
+    if (!chosenResponsible) fErr.responsible = '请选择负责人';
 
     for (const row of snap.pendingRows) {
       if (!row.product.sizeGroupId) {
@@ -1285,7 +1283,7 @@ export function TransferDetailDrawerV2(p: {
             {...(h?.responsibleStaffId ? { retainedResponsible: { id: h.responsibleStaffId, name: data?.references.responsibleName ?? '—' } } : {})}
             {...(h ? { retainedToWarehouse: { id: h.toWarehouseId, hallId: data?.references.toHallId ?? null } } : {})}
             onToHallResolved={setEditingToHallId}
-            {...((isCreate ? responsibleStaffCreate : workspace.responsibleStaff) ? { responsibleStaff: (isCreate ? responsibleStaffCreate : workspace.responsibleStaff)! } : {})}
+            responsibleStaff={session.responsibleStaff}
             {...(isCreate ? { onResponsibleIntent: () => { session.proposal.touchResponsibleStaff(); defaultRequest.current?.abort(); } } : {})}
             fieldErrors={fieldErrors}
             rowErrors={rowErrors}

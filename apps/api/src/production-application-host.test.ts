@@ -89,7 +89,7 @@ test("production assets: configured build prefix resolves generated public URLs 
   try {
     const publicConfiguration = parseProductionHostConfiguration({ kind: "naijue-erp-production-host",
       http: { origin: PRODUCTION_PUBLIC_ORIGIN, basePath: "/api" }, assets: { basePath: `/assets/${buildId}/` },
-      session: { verifyOnMount: true }, routes: { inventory: true, sales: true, transfers: true } });
+      session: { verifyOnMount: true } });
     // Use the actual public configuration/URL helper consumed by build-production-host.mjs.
     const scriptUrl = productionAssetUrl(publicConfiguration, "application.js");
     const html = `<script id="naijue-erp-production-configuration" type="application/json">${JSON.stringify({ configuration: publicConfiguration })}</script><script type="module" src="${scriptUrl}"></script>`;

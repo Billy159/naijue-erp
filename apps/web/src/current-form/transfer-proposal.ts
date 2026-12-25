@@ -1097,9 +1097,6 @@ export class TransferProposalSession {
     if ((picker.kind === 'FROM' ? draft.to : draft.from)?.id === id) { this.#publish({ notice: '调出和调入仓库不能相同。' }); return false; }
     this.closePicker(); return this.#edit({ ...draft, ...(picker.kind === 'FROM' ? { from: selected } : { to: selected }) });
   }
-  get hasSpecificationInputs(): boolean {
-    return this.#state.draft.lines.some(row => row.sku === null) || this.#state.pendingRows.length > 0 || !!this.#state.pending.product || !!this.#state.pending.query.trim() || Object.values(this.#state.matrixQuantities).some(cell => cell.quantity !== '' && cell.quantity !== '0');
-  }
   /** Capture coordinates for the approved original SAVE, never a prepared SKU. */
   saveProposal(transferId: string | null): NativeTransferSaveProposal | null {
     const { draft, pending, pendingRows, replacement, matrixQuantities } = this.#state;

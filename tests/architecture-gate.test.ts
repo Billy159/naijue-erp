@@ -397,7 +397,7 @@ test("architecture gate: test suite hygiene (TypeScript only, all *.test.ts exec
 });
 
 test("architecture gate: request-diagnostics route registry stays synced with HTTP plugins", () => {
-  for (const retired of ["/auth/change-password", "/product-maintenance/commands", "/accounts/commands", "/sales/settlement-statistics/query", "/products/commands"]) {
+  for (const retired of ["/auth/change-password", "/product-maintenance/commands", "/accounts/commands", "/sales/settlement-statistics/query", "/products/commands", "/sales/prepare-create", "/sales/prepare-existing", "/transfers/prepare-create", "/transfers/prepare-existing"]) {
     assert.equal(DIAGNOSTIC_ROUTES.has(retired), false, `Retired route ${retired} must not remain in DIAGNOSTIC_ROUTES`);
   }
   assert.equal(DIAGNOSTIC_ROUTES.has("/auth/password"), true, "/auth/password must be registered in DIAGNOSTIC_ROUTES");
@@ -631,7 +631,7 @@ test("architecture gate: destructive ConfirmDialog and SettingsDialog actions re
 });
 
 test("architecture gate: zero retired API route literals in non-test apps/api and apps/web source", () => {
-  const retired = ["/sales/settlement-statistics/query", "/products/commands"];
+  const retired = ["/sales/settlement-statistics/query", "/products/commands", "/sales/prepare-create", "/sales/prepare-existing", "/transfers/prepare-create", "/transfers/prepare-existing"];
   const violations: string[] = [];
   for (const root of ["apps/api/src", "apps/web/src"]) {
     const files = collectFiles(path.join(REPO_ROOT, root), (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name));
@@ -643,7 +643,7 @@ test("architecture gate: zero retired API route literals in non-test apps/api an
         if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
           if (retired.includes(node.text)) {
             const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-            violations.push(`${rel}:${line}: retired route "${node.text}" must not be referenced (use /products/v2/commands)`);
+            violations.push(`${rel}:${line}: retired route "${node.text}" must not be referenced`);
           }
         }
         ts.forEachChild(node, visit);
@@ -900,7 +900,6 @@ test("architecture gate: cross-layer module RBAC matrix (finance ADMIN|FINANCE, 
   assert.match(ledgerReaderSrc, /const maskPurchaseIdentity = hideSupplyChain && entry\.source\.kind === "PURCHASE";/, "inventory-ledger-query-reader.ts must mask purchase IDs/operator when hideSupplyChain is true");
   assert.doesNotMatch(ledgerReaderSrc, /\bunit_price\b|\bsupplier_id\b|\btotal_amount\b/, "inventory-ledger-query-reader.ts must never project purchase supplier or purchase price columns");
 
-  const ledgerRoutes = { sales: true, transfers: true } as const;
   const baseLedgerEntry = {
     id: entityId("ledger", "00000000-0000-4000-8000-000000000001"),
     operationId: entityId("operation", "00000000-0000-4000-8000-000000000002"),
@@ -937,12 +936,12 @@ test("architecture gate: cross-layer module RBAC matrix (finance ADMIN|FINANCE, 
       endpoint: "STOCKTAKE_WAREHOUSE" as const,
     },
   };
-  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "ADMIN" }, ledgerRoutes), true);
-  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "WAREHOUSE" }, ledgerRoutes), true);
-  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "FINANCE", roles: ["FINANCE", "WAREHOUSE"] }, ledgerRoutes), true);
-  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "FINANCE" }, ledgerRoutes), false);
-  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "SALESPERSON" }, ledgerRoutes), false);
-  assert.equal(canOpenLedgerSource(stocktakeEntry, { role: "ADMIN" }, ledgerRoutes), false);
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "ADMIN" }), true);
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "WAREHOUSE" }), true);
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "FINANCE", roles: ["FINANCE", "WAREHOUSE"] }), true);
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "FINANCE" }), false);
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "SALESPERSON" }), false);
+  assert.equal(canOpenLedgerSource(stocktakeEntry, { role: "ADMIN" }), false);
 });
 
 test("architecture gate: CUTOFF_HISTORY sales with empty sales_settlement are unconditionally counted as wholesale credit AR", () => {

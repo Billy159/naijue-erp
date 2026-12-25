@@ -202,7 +202,6 @@ test('buildCategoryFilterChoices orders parent categories before children with p
 });
 
 test('canOpenLedgerSource enforces document kind, non-null IDs, and role restrictions (including FINANCE transfer block)', () => {
-  const routes = { sales: true, transfers: true };
   const makeEntry = (kind: string, sourceNumber: string | null = 'DOC-001', nullableId = false): InventoryLedgerEntry => {
     const source =
       kind === 'HISTORY_REVISION' ? { kind: 'HISTORY_REVISION', documentKind: 'SALES', salesId: 's-1' }
@@ -213,27 +212,24 @@ test('canOpenLedgerSource enforces document kind, non-null IDs, and role restric
     return { id: 'l-1', source, display: { sourceNumber } } as unknown as InventoryLedgerEntry;
   };
 
-  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER'), { role: 'SALESPERSON' }, routes), true);
-  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER'), { role: 'ADMIN' }, routes), true);
-  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER'), { role: 'FINANCE' }, routes), false);
-  assert.equal(canOpenLedgerSource(makeEntry('SALES'), { role: 'SALESPERSON' }, routes), true);
-  assert.equal(canOpenLedgerSource(makeEntry('SALES'), { role: 'FINANCE' }, routes), true);
-  assert.equal(canOpenLedgerSource(makeEntry('HISTORY_REVISION'), { role: 'ADMIN' }, routes), false);
-  assert.equal(canOpenLedgerSource(makeEntry('CUTOFF_BASELINE'), { role: 'ADMIN' }, routes), false);
-  assert.equal(canOpenLedgerSource(makeEntry('STOCKTAKE'), { role: 'ADMIN' }, routes), false);
-  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER', null), { role: 'ADMIN' }, routes), false);
-  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER', 'TR-1', true), { role: 'ADMIN' }, routes), false);
-  assert.equal(canOpenLedgerSource(makeEntry('SALES', 'SO-1', true), { role: 'ADMIN' }, routes), false);
+  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER'), { role: 'SALESPERSON' }), true);
+  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER'), { role: 'ADMIN' }), true);
+  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER'), { role: 'FINANCE' }), false);
+  assert.equal(canOpenLedgerSource(makeEntry('SALES'), { role: 'SALESPERSON' }), true);
+  assert.equal(canOpenLedgerSource(makeEntry('SALES'), { role: 'FINANCE' }), true);
+  assert.equal(canOpenLedgerSource(makeEntry('HISTORY_REVISION'), { role: 'ADMIN' }), false);
+  assert.equal(canOpenLedgerSource(makeEntry('CUTOFF_BASELINE'), { role: 'ADMIN' }), false);
+  assert.equal(canOpenLedgerSource(makeEntry('STOCKTAKE'), { role: 'ADMIN' }), false);
+  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER', null), { role: 'ADMIN' }), false);
+  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER', 'TR-1', true), { role: 'ADMIN' }), false);
+  assert.equal(canOpenLedgerSource(makeEntry('SALES', 'SO-1', true), { role: 'ADMIN' }), false);
 
   // PURCHASE only allowed for ADMIN / WAREHOUSE
-  assert.equal(canOpenLedgerSource(makeEntry('PURCHASE'), { role: 'ADMIN' }, routes), true);
-  assert.equal(canOpenLedgerSource(makeEntry('PURCHASE'), { role: 'WAREHOUSE' }, routes), true);
-  assert.equal(canOpenLedgerSource(makeEntry('PURCHASE'), { role: 'SALESPERSON' }, routes), false);
-  assert.equal(canOpenLedgerSource(makeEntry('PURCHASE'), { role: 'FINANCE' }, routes), false);
+  assert.equal(canOpenLedgerSource(makeEntry('PURCHASE'), { role: 'ADMIN' }), true);
+  assert.equal(canOpenLedgerSource(makeEntry('PURCHASE'), { role: 'WAREHOUSE' }), true);
+  assert.equal(canOpenLedgerSource(makeEntry('PURCHASE'), { role: 'SALESPERSON' }), false);
+  assert.equal(canOpenLedgerSource(makeEntry('PURCHASE'), { role: 'FINANCE' }), false);
 
-  // Respects disabled feature flags
-  assert.equal(canOpenLedgerSource(makeEntry('SALES'), { role: 'ADMIN' }, { sales: false, transfers: true }), false);
-  assert.equal(canOpenLedgerSource(makeEntry('TRANSFER'), { role: 'ADMIN' }, { sales: true, transfers: false }), false);
 });
 
 test('normalizeFilterSelectionIds normalizes full selection to empty (all) and rejects partial selections over 100', () => {

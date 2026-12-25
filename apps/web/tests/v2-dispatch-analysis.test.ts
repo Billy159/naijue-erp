@@ -241,7 +241,7 @@ test('v2 DispatchPageV2 DOM integration: V3 single-row table, profit isolation, 
     const root = mod.createRoot(doc.getElementById('root')!);
     root.render(mod.createElement(mod.DispatchPageV2, {
       session, principal: { accountId: `acc-${label}`, loginName: label.toLowerCase(), role, roles: [role], hallId: null },
-      configuration: { routes: {} }, initialRoute: { mode: 'list' }, onRouteChange: () => {},
+      configuration: {}, initialRoute: { mode: 'list' }, onRouteChange: () => {},
     }));
 
     const wait = async (check: () => unknown) => {

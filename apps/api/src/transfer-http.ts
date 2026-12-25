@@ -1,8 +1,6 @@
 import { NegativeStockError } from "../../../packages/domain/src/negative-stock-error.ts";
-import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_COMMAND_MAX_REQUEST_BYTES, DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH, documentPreparedDraftFitsSaveBudget } from "../../../packages/application/src/document-payload-budget.ts";
-import { parseNativeTransferExistingProposal } from "../../../packages/application/src/native-transfer-preparation.ts";
-import type { NativeTransferCreateProposal, NativeTransferExistingProposal, NativeTransferExistingPrepared } from "../../../packages/application/src/native-transfer-preparation.ts";
-import type { TransferDraft, TransferActor, TransferDependencies } from "../../../packages/application/src/transfer-ports.ts";
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/document-payload-budget.ts";
+import type { TransferActor, TransferDependencies } from "../../../packages/application/src/transfer-ports.ts";
 import type { FastifyPluginAsync } from "fastify";
 import { createTransferService } from "../../../packages/application/src/transfer-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
@@ -16,8 +14,6 @@ export type TransferAuthenticationInput = HttpAuthenticationInput;
 export interface TransferHttpOptions {
   readonly authenticate: (input: TransferAuthenticationInput) => Promise<TransferActor | null>;
   readonly dependencies: TransferDependencies;
-  readonly preparation?: { prepareCreate(actor: TransferActor, proposal: NativeTransferCreateProposal): Promise<TransferDraft> };
-  readonly existingPreparation?: { prepareExisting(actor: TransferActor, proposal: NativeTransferExistingProposal): Promise<NativeTransferExistingPrepared> };
 }
 const statuses: Readonly<Record<string, number>> = {
   RESPONSIBLE_STAFF_UNAVAILABLE: 409, PRODUCT_REFERENCE_UNAVAILABLE: 409, PRODUCT_SIZE_GROUP_MISMATCH: 409, PRODUCT_SPEC_CONFLICT: 409,
@@ -38,10 +34,6 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
     throw new TypeError("Transfer HTTP requires explicit trusted authentication, authorization, reference validation, and storage providers");
   }
   const service = createTransferService(dependencies);
-  if (options.preparation !== undefined && typeof options.preparation?.prepareCreate !== "function") throw new TypeError("Transfer preparation requires an explicit trusted provider");
-  const prepare = options.preparation?.prepareCreate.bind(options.preparation);
-  if (options.existingPreparation !== undefined && typeof options.existingPreparation?.prepareExisting !== "function") throw new TypeError("Existing transfer preparation requires an explicit trusted provider");
-  const prepareExisting = options.existingPreparation?.prepareExisting.bind(options.existingPreparation);
   return async function transferHttp(app) {
     const { getActor } = installAuthenticatedPlugin(app, {
       authenticate: options.authenticate, mapActor: checkedRoleActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
@@ -52,44 +44,6 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
         ? { negativeStock: { allowNegativeStock: error.allowNegativeStock, shortages: error.shortages } }
         : undefined,
       internalErrorMessage: "The request could not be completed",
-    });
-    if (prepare) app.post("/transfers/prepare-create", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
-      assertNoQuery(request.query);
-      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
-      const actor = getActor(request);
-      const object = (value: unknown, keys: readonly string[]): Record<string, unknown> => {
-        requireDomain(value !== null && typeof value === "object" && !Array.isArray(value)
-          && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === keys.length
-          && keys.every(key => Object.hasOwn(value, key)), "INVALID_HTTP_INPUT", "Exact preparation input required");
-        return value as Record<string, unknown>;
-      };
-      const hasResponsible = request.body !== null && typeof request.body === "object" && Object.hasOwn(request.body, "responsibleStaffId");
-      const body = object(request.body, ["businessDate", "note", "fromWarehouseId", "toWarehouseId", "lines", ...(hasResponsible ? ["responsibleStaffId"] : [])]);
-      let responsibility: Pick<NativeTransferCreateProposal, "responsibleStaffId"> = {};
-      if (hasResponsible) {
-        requireDomain(body.responsibleStaffId === null || typeof body.responsibleStaffId === "string", "INVALID_HTTP_INPUT", "Actual responsible staff identity or explicit null required");
-        responsibility = { responsibleStaffId: body.responsibleStaffId === null ? null : entityId("staff", body.responsibleStaffId) };
-      }
-      requireDomain(typeof body.businessDate === "string" && (body.note === null || typeof body.note === "string")
-        && typeof body.fromWarehouseId === "string" && typeof body.toWarehouseId === "string" && Array.isArray(body.lines)
-        && body.lines.length > 0 && body.lines.length <= DOCUMENT_PREPARE_MAX_LINES
-        && (body.note === null || body.note.length <= DOCUMENT_PREPARE_MAX_NOTE_LENGTH), "INVALID_HTTP_INPUT", "Bounded preparation input required");
-      const lines = body.lines.map(value => {
-        const line = object(value, ["skuId", "quantity"]);
-        requireDomain(typeof line.skuId === "string" && typeof line.quantity === "string", "INVALID_HTTP_INPUT", "Exact line input required");
-        return { skuId: line.skuId, quantity: line.quantity };
-      });
-      const draft = await prepare(actor, { businessDate: body.businessDate, note: body.note, fromWarehouseId: body.fromWarehouseId, toWarehouseId: body.toWarehouseId, lines, ...responsibility });
-      requireDomain(documentPreparedDraftFitsSaveBudget(draft), "TRANSFER_PAYLOAD_TOO_LARGE", "Prepared transfer exceeds the bounded SAVE payload budget");
-      return reply.type("application/json").send(exactJson(draft));
-    });
-    if (prepareExisting) app.post("/transfers/prepare-existing", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
-      assertNoQuery(request.query);
-      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
-      const proposal = parseNativeTransferExistingProposal(request.body), prepared = await prepareExisting(getActor(request), proposal);
-      requireDomain(prepared.expectedVersion === proposal.expectedVersion && prepared.draft.header.id === proposal.transferId, "VERSION_CONFLICT", "Prepared transfer target/version differs from the original proposal");
-      requireDomain(documentPreparedDraftFitsSaveBudget(prepared.draft), "TRANSFER_PAYLOAD_TOO_LARGE", "Prepared existing transfer exceeds SAVE budget");
-      return reply.type("application/json").send(exactJson({ expectedVersion: prepared.expectedVersion, draft: prepared.draft }));
     });
     app.post("/transfers/commands", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
       assertNoQuery(request.query);

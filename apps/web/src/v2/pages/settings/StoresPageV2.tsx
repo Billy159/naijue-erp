@@ -17,22 +17,20 @@ const LABELS: Readonly<Record<StoreSettingsKind, string>> = { stores: '营业厅
 const STATUS_MULTI_CHOICES = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }] as const;
 const CASHIER_MODE_OPTS = [{ value: 'MALL', label: '商场收银' }, { value: 'SELF', label: '自收银' }] as const;
 
-export function StoresPageV2({ session, principal, configuration, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<StoresRouteState>) {
-  const cfg = configuration.routes.storeSettings, allowedTabs = useMemo<readonly StoreSettingsKind[]>(() => (cfg ? cfg.allowedTabs : ['stores', 'warehouses']), [cfg]), allowHalls = cfg ? cfg.allowHallDirectoryRead : true;
-  const initTab: StoreSettingsKind = allowedTabs.includes(initialRoute.tab) ? initialRoute.tab : allowedTabs[0] ?? 'stores';
-  const [tab, setTab] = useState<StoreSettingsKind>(initTab), scope = useMemo(() => session.reads.createScope(`v2-settings-stores:${principal.accountId}`), [session, principal.accountId]);
+export function StoresPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<StoresRouteState>) {
+  const [tab, setTab] = useState<StoreSettingsKind>(initialRoute.tab), scope = useMemo(() => session.reads.createScope(`v2-settings-stores:${principal.accountId}`), [session, principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
   const onAccessFailure = useCallback((kind: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind }), [session]);
-  const writesEnabled = useCallback(() => canWriteSettings(principal, configuration, 'stores'), [principal, configuration]);
+  const writesEnabled = useCallback(() => canWriteSettings(principal, 'stores'), [principal]);
   const reader = useMemo(() => createOrganizationStoreSettingsReader(session.http), [session.http]);
   const directory = useMemo(() => createOrganizationSettingsDirectory({ scope, http: session.http, customers: createPartyHttpClient(session.http) }), [scope, session.http]);
   const workspace = useMemo(() => createStoreMaintenanceWorkspace({ scope, client: createStoreSettingsCommandClient(session.http), newRequestKey: makeRequestKey, writesEnabled, onAccessFailure }), [scope, session.http, writesEnabled, onAccessFailure]);
   useEffect(() => () => workspace.dispose(), [workspace]);
-  const [view] = useState(() => workspace.getViewState(initTab) ?? createStoreSettingsViewState());
-  useEffect(() => { if (allowedTabs.includes(initialRoute.tab)) { view.tab = initialRoute.tab; setTab(initialRoute.tab); } }, [initialRoute, allowedTabs, view]);
+  const [view] = useState(() => workspace.getViewState(initialRoute.tab) ?? createStoreSettingsViewState());
+  useEffect(() => { view.tab = initialRoute.tab; setTab(initialRoute.tab); }, [initialRoute, view]);
   const audit = useMemo(() => createSettingsAuditCapability(session, principal, () => workspace.hasUnresolvedWrite()), [session, principal, workspace]);
   const [hallEpoch, bumpHalls] = useReducer(v => v + 1, 0);
-  const halls = useSettingsDirectory(scope, allowHalls ? directory : undefined, 'halls', null, hallEpoch, principal.hallId);
+  const halls = useSettingsDirectory(scope, directory, 'halls', null, hallEpoch, principal.hallId);
   useEffect(() => { if (tab === 'warehouses') bumpHalls(); }, [tab]);
   useEffect(() => {
     if (!registerLeaveGuard) return;
@@ -41,10 +39,10 @@ export function StoresPageV2({ session, principal, configuration, initialRoute, 
     return () => registerLeaveGuard(() => ({ canLeave: true }));
   }, [registerLeaveGuard, workspace]);
   const onSelectTab = useCallback((next: StoreSettingsKind) => { if (next === tab) return; const active = workspace.getSnapshot()[tab]; if (active && !active.canLeave()) { active.requestClose(); return; } view.tab = next; setTab(next); onRouteChange({ tab: next }); }, [tab, workspace, view, onRouteChange]);
-  return <StoresTab key={tab} kind={tab} allowedTabs={allowedTabs} allowHalls={allowHalls} halls={halls} currentHallId={principal.hallId} onHallsChanged={bumpHalls} scope={scope} reader={reader} directory={directory} workspace={workspace} view={view} audit={audit} canWrite={writesEnabled()} onSelectTab={onSelectTab} onAccessFailure={onAccessFailure} />;
+  return <StoresTab key={tab} kind={tab} halls={halls} currentHallId={principal.hallId} onHallsChanged={bumpHalls} scope={scope} reader={reader} directory={directory} workspace={workspace} view={view} audit={audit} canWrite={writesEnabled()} onSelectTab={onSelectTab} onAccessFailure={onAccessFailure} />;
 }
 
-function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: readonly StoreSettingsKind[]; readonly allowHalls: boolean; readonly halls: readonly SettingsReference[]; readonly currentHallId: string | null; readonly onHallsChanged: () => void; readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly reader: ReturnType<typeof createOrganizationStoreSettingsReader>; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly workspace: ReturnType<typeof createStoreMaintenanceWorkspace>; readonly view: ReturnType<typeof createStoreSettingsViewState>; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly canWrite: boolean; readonly onSelectTab: (t: StoreSettingsKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
+function StoresTab(p: { readonly kind: StoreSettingsKind; readonly halls: readonly SettingsReference[]; readonly currentHallId: string | null; readonly onHallsChanged: () => void; readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly reader: ReturnType<typeof createOrganizationStoreSettingsReader>; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly workspace: ReturnType<typeof createStoreMaintenanceWorkspace>; readonly view: ReturnType<typeof createStoreSettingsViewState>; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly canWrite: boolean; readonly onSelectTab: (t: StoreSettingsKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
   const { kind, scope, reader, directory, workspace, view, audit, canWrite } = p;
   const controller = useMemo(() => new StoreSettingsReadController({ scope, reader, maintenance: { workspace, directory }, onAccessFailure: p.onAccessFailure }, kind), [scope, reader, workspace, directory, kind, p.onAccessFailure]);
   useEffect(() => () => controller.dispose(), [controller]);
@@ -113,11 +111,11 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
   return (
     <UiListPage>
       <UiPageHeader
-        {...(p.allowedTabs.length > 1 ? { className: 'nj-settings-header-tabbed' } : {})}
+        className="nj-settings-header-tabbed"
         title="营业厅与仓库"
         actions={<><UiButton disabled={!audit} onClick={() => setAuditModal({ open: true })}>操作记录</UiButton><UiButton type="primary" disabled={!canWrite} onClick={() => openTarget(null, 'edit')}>+ 新增{LABELS[kind]}</UiButton></>}
       />
-      <SettingsTabs items={p.allowedTabs.map(k => ({ key: k, label: LABELS[k], active: k === kind, onSelect: () => p.onSelectTab(k) }))} />
+      <SettingsTabs items={(['stores', 'warehouses'] as const).map(k => ({ key: k, label: LABELS[k], active: k === kind, onSelect: () => p.onSelectTab(k) }))} />
       <UiFilterRegion aria-label={`${LABELS[kind]}筛选`}>
         <SettingsInstantFilterBar
           compact
@@ -145,7 +143,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
               key: 'hall', label: '所属营业厅',
               render: (id: string) => (
                 <UiSelect
-                  id={id} ariaLabel="所属营业厅" placeholder="全部营业厅" allowClear disabled={!p.allowHalls}
+                  id={id} ariaLabel="所属营业厅" placeholder="全部营业厅" allowClear
                   value={ui.draft.hallId ?? ''} choices={hallChoices}
                   onChange={v => {
                     const hit = v ? (p.halls.find(h => h.id === v) ?? null) : null;

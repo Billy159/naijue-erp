@@ -21,8 +21,6 @@ import { createTransferHttpPlugin } from '../apps/api/src/transfer-http.ts';
 import { createSalesSessionAuthenticator } from '../apps/api/src/authentication.ts';
 import { createTransferSessionAuthenticator } from '../apps/api/src/transfer-authentication.ts';
 import { requestHash } from '../packages/application/src/request-hash.ts';
-import { createNativeSalesPreparation } from '../packages/application/src/native-sales-preparation.ts';
-import { createNativeTransferPreparation } from '../packages/application/src/native-transfer-preparation.ts';
 import { createNativeTransactionSalesBusinessRules } from '../packages/application/src/sales-native-facts.ts';
 const spec={productId:sid('product',100),colorId:sid('color',101),fitId:sid('fit',102),sizeId:sid('size',103)};
 const transferProposal=()=>({transferId:null,businessDate:'2026-10-23',note:null,fromWarehouseId:transferIds.fromWarehouse,toWarehouseId:transferIds.toWarehouse,
@@ -209,8 +207,8 @@ test('ordinary composed SAVE runs one native validation at preparation and one a
           return invalidateOnFinal && authCalls.transfers === 2 ? new Map() : new Map([[transferIds.sku, snapshot]]);
         }
       })); } } };
-    await app.register(createSalesHttpPlugin({ authenticate: createSalesSessionAuthenticator(authConfig), dependencies: salesDeps, preparation: createNativeSalesPreparation(salesDeps) }));
-    await app.register(createTransferHttpPlugin({ authenticate: createTransferSessionAuthenticator(authConfig), dependencies: transferDeps, preparation: createNativeTransferPreparation(transferDeps) }));
+    await app.register(createSalesHttpPlugin({ authenticate: createSalesSessionAuthenticator(authConfig), dependencies: salesDeps }));
+    await app.register(createTransferHttpPlugin({ authenticate: createTransferSessionAuthenticator(authConfig), dependencies: transferDeps }));
     const bodies = { sales: t02Body(), transfers: { action: 'SAVE', requestKey: 'transfer', expectedVersion: null, proposal: transferProposal() } };
     const post = (kind: keyof typeof bodies, requestKey: string) => app.inject({
       method: 'POST', url: '/' + kind + '/commands', headers, payload: { ...bodies[kind], requestKey }
