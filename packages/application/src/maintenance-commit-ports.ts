@@ -2,11 +2,6 @@ import type { ActorContext } from "./ports.ts";
 export const maintenanceKinds = ["PRODUCT", "CATEGORY", "COLOR", "FIT", "HALL", "WAREHOUSE", "STAFF", "ACCOUNT", "PAYMENT_METHOD", "PAYMENT_ACCOUNT"] as const;
 export type MaintenanceKind = typeof maintenanceKinds[number];
 export type CredentialRequestTag = (password: string) => string;
-export interface MaintenanceAccountSafetyEvidence {
-  readonly id: string; readonly staff_id: string; readonly login_name: string;
-  readonly login_enabled: boolean; readonly auth_version: number; readonly version: number;
-  readonly created_at: string | null; readonly updated_at: string | null;
-}
 export const maintenanceReadIntents = Object.freeze(["RECEIPT", "DETAIL", "CANDIDATES", "LIST"] as const);
 export type MaintenanceJsonValue = string | number | boolean | null | readonly MaintenanceJsonValue[] | { readonly [key: string]: MaintenanceJsonValue };
 export interface MaintenanceJsonObject { readonly [key: string]: MaintenanceJsonValue }

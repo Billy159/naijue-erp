@@ -70,7 +70,7 @@ function checkRetainedPricing(line: SalesLineRow, product: ProductSalesPricingFa
     "BELOW_MINIMUM_PRICE", "Retained approval does not invent a gift exception to the current minimum");
 }
 
-export function preservesUnknownSalesEconomics(previous: SalesDocument | undefined, draft: SalesDraft): boolean {
+function preservesUnknownSalesEconomics(previous: SalesDocument | undefined, draft: SalesDraft): boolean {
   if (!previous || previous.header.businessType !== draft.header.businessType || previous.header.grossAmount !== draft.header.grossAmount
     || previous.header.orderDiscount !== draft.header.orderDiscount || previous.header.netDue !== draft.header.netDue) return false;
   const old = previous.lines.filter(line => line.isCurrent), current = draft.lines.filter(line => line.isCurrent);

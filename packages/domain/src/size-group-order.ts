@@ -9,7 +9,7 @@ export const CANONICAL_SIZE_GROUP_ORDER = Object.freeze([
 export const UNRANKED_SIZE_GROUP_RANK = 99;
 export const UNKNOWN_SIZE_GROUP_RANK = 100;
 
-export interface SizeGroupOrderKey {
+interface SizeGroupOrderKey {
   readonly code?: string | null | undefined;
   readonly name?: string | null | undefined;
   readonly label?: string | null | undefined;

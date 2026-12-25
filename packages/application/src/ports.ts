@@ -10,7 +10,7 @@ import type { DocumentSpecificationResolution } from './document-specification.t
 
 export type SalesAction = "SAVE" | "APPROVE" | "UNAPPROVE" | "VOID";
 export interface ActorContext { readonly accountId: EntityId<"account">; readonly hallId: EntityId<"hall"> | null }
-export interface CommandEnvelope { readonly actor: ActorContext; readonly requestKey: string }
+interface CommandEnvelope { readonly actor: ActorContext; readonly requestKey: string }
 export type LegacySalesCommand = CommandEnvelope & (
   { readonly action: "SAVE"; readonly expectedVersion: Version | null; readonly draft: SalesDraft }
   | { readonly action: "APPROVE" | "UNAPPROVE" | "VOID"; readonly salesId: EntityId<"sales">; readonly expectedVersion: Version; readonly batchApprove?: true; readonly confirmNegativeStock?: true }

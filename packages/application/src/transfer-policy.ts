@@ -2,7 +2,7 @@ import { requireDomain } from "../../domain/src/errors.ts";
 import { isSalespersonOnly, tryNormalizeStaffRoles } from "../../domain/src/roles.ts";
 import { entityId } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
-import type { TransferAuthorization, TransferDocument, TransferReferences, TransferWarehouseFact } from "./transfer-ports.ts";
+import type { TransferAuthorization, TransferDocument, TransferReferences } from "./transfer-ports.ts";
 
 function validIdentityId(kind: "account" | "staff" | "hall", value: unknown): boolean {
   try { return typeof value === "string" && entityId(kind, value) === value; } catch { return false; }

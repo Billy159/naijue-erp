@@ -4,7 +4,7 @@ import type { EntityId, Quantity } from "./values.ts";
 
 export type StocktakeStatus = "DRAFT" | "APPROVED" | "VOID";
 
-export interface StocktakeLineComputation {
+interface StocktakeLineComputation {
   readonly lineNo: number;
   readonly skuId: EntityId<"sku">;
   readonly bookQuantity: Quantity;
@@ -13,7 +13,7 @@ export interface StocktakeLineComputation {
   readonly notes: string;
 }
 
-export interface ComputedStocktakeSummary {
+interface ComputedStocktakeSummary {
   readonly lines: readonly StocktakeLineComputation[];
   readonly totalBookQuantity: Quantity;
   readonly totalCountedQuantity: Quantity;

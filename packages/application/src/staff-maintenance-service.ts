@@ -102,10 +102,10 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
   } satisfies StaffMaintenanceService);
 }
 
-export interface StaffWriteValues { readonly name: string; readonly role: StaffRole; readonly roles: readonly StaffRole[]; readonly explicitRoles?: boolean; readonly hallId: string | null; readonly contact: string | null }
+interface StaffWriteValues { readonly name: string; readonly role: StaffRole; readonly roles: readonly StaffRole[]; readonly explicitRoles?: boolean; readonly hallId: string | null; readonly contact: string | null }
 export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly roles: readonly string[]; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly departureDate?: string | null; readonly version: number }
 export interface StaffMaintenanceAggregate { readonly staff: StaffMaintenanceRecord; readonly account: AccountMaintenanceRecord | null }
-export interface StaffAccountInput { readonly id: string | null; readonly expectedVersion: number | null; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string | null }
+interface StaffAccountInput { readonly id: string | null; readonly expectedVersion: number | null; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string | null }
 export type StaffMaintenanceCommand = { readonly requestKey: string } & (
   { readonly action: "CREATE"; readonly values: StaffWriteValues; readonly account: StaffAccountInput | null }
   | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: number; readonly values: StaffWriteValues; readonly account: StaffAccountInput | null }
@@ -123,12 +123,12 @@ export interface StaffMaintenanceDependencies {
   readonly unitOfWork: StaffMaintenanceUnitOfWork; readonly now: () => string; readonly credentials: AccountMaintenanceCredentials | null;
   readonly newId: (kind: "staff" | "account" | "operation") => string;
 }
-export interface StaffMaintenanceService {
+interface StaffMaintenanceService {
   execute(actor: ActorContext, input: unknown): Promise<MaintenanceResult>;
   receipt(actor: ActorContext, requestKey: string): Promise<{ readonly requestKey: string; readonly action: string; readonly status: "COMMITTED"; readonly completedAt: string; readonly result: MaintenanceResult }>;
 }
 
-export async function authorizeStaffMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), "STAFF", action); }
+async function authorizeStaffMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), "STAFF", action); }
 
 function invalid(): never { throw new DomainError("INVALID_STAFF_COMMAND", "Invalid staff maintenance command"); }
 function object(value: unknown, keys: readonly string[]) { return plainRecord(value, keys, invalid, true); }

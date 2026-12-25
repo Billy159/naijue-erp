@@ -4,10 +4,10 @@ import type { EntityKind } from "../../domain/src/values.ts";
 import type { ProductManagementCandidateKind, ProductManagementCandidatePage, ProductManagementCandidateQuery, ProductManagementListPage,
   ProductManagementListQuery, ProductManagementReadGrant } from "./product-management-query-ports.ts";
 
-export const PRODUCT_MANAGEMENT_MAX_SELECTIONS = 200;
+const PRODUCT_MANAGEMENT_MAX_SELECTIONS = 200;
 
 export function invalidProductManagementQuery(): never { throw new DomainError("INVALID_PRODUCT_MANAGEMENT_QUERY", "Invalid product management read parameters"); }
-export function productManagementRecord(value: unknown, keys: readonly string[]): Record<string, unknown> {
+function productManagementRecord(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype
     || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) invalidProductManagementQuery();
   return value as Record<string, unknown>;

@@ -1,7 +1,7 @@
 import { DomainError } from "../../domain/src/errors.ts";
 import { decimalToMinor } from "../../domain/src/values.ts";
 
-export const CUSTOMER_PRICE_TIERS = Object.freeze([
+const CUSTOMER_PRICE_TIERS = Object.freeze([
   "retail_price",
   "wholesale5_price",
   "wholesale6_price",

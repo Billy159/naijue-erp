@@ -1,7 +1,6 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { isStaffRole, tryNormalizeStaffRoles, type StaffRole } from "../../domain/src/roles.ts";
 import { entityId } from "../../domain/src/values.ts";
-import type { EntityId } from "../../domain/src/values.ts";
 import { canonicalRequestValue } from "./canonical-request-value.ts";
 import type { ActorContext } from "./ports.ts";
 
@@ -93,5 +92,3 @@ export function checkedActionTimestamp(value: string, normalizeMicros = false): 
 export function canonicalValuesEqual(left: unknown, right: unknown): boolean {
   return canonicalRequestValue(left) === canonicalRequestValue(right);
 }
-
-export type CheckedAccountId = EntityId<"account">;

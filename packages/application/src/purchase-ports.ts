@@ -9,13 +9,13 @@ import type { TransferRole } from "./transfer-ports.ts";
 import type { DocumentCategorySummary } from "./sales-query-ports.ts";
 import type { TransferDetailCatalog, TransferWarehousePage, TransferWarehouseQuery } from "./transfer-query-ports.ts";
 
-export type PurchaseAction = "SAVE" | "APPROVE" | "UNAPPROVE" | "VOID";
+type PurchaseAction = "SAVE" | "APPROVE" | "UNAPPROVE" | "VOID";
 export interface PurchaseActor extends ActorContext {
   readonly role: TransferRole;
   readonly roles?: readonly TransferRole[] | undefined;
 }
 export interface PurchaseDocument { readonly header: PurchaseHeaderRow; readonly lines: readonly PurchaseLineRow[] }
-export interface PurchaseSaveProposalLine {
+interface PurchaseSaveProposalLine {
   readonly lineId?: string;
   readonly skuId?: string;
   readonly spec?: DocumentSpecification;
@@ -120,12 +120,12 @@ export interface PurchaseDetailQuery { readonly purchaseId: EntityId<"purchase">
 export interface PurchaseHistoryQuery { readonly purchaseId: EntityId<"purchase">; readonly page: number; readonly pageSize: number }
 export interface PurchaseProductDefaultsQuery { readonly productIds: readonly EntityId<"product">[] }
 export interface PurchaseResponsibleStaffQuery { readonly search: string; readonly page: number; readonly pageSize: number }
-export interface PurchaseResponsibleStaffCandidate { readonly id: EntityId<"staff">; readonly name: string }
+interface PurchaseResponsibleStaffCandidate { readonly id: EntityId<"staff">; readonly name: string }
 export interface PurchaseResponsibleStaffPage {
   readonly page: number; readonly pageSize: number; readonly exactTotal: bigint;
   readonly items: readonly PurchaseResponsibleStaffCandidate[];
 }
-export interface PurchaseReferenceNames {
+interface PurchaseReferenceNames {
   readonly supplierCode: string; readonly supplierName: string;
   readonly warehouseName: string; readonly hallName: string;
   readonly responsibleName: string | null;
@@ -152,13 +152,13 @@ export interface PurchaseDetail {
   readonly references: PurchaseReferenceNames; readonly catalog: TransferDetailCatalog;
   readonly categorySummary: DocumentCategorySummary;
 }
-export interface PurchaseHistoryEntry {
+interface PurchaseHistoryEntry {
   readonly id: EntityId<"audit">; readonly operationId: EntityId<"operation">; readonly actorAccountId: EntityId<"account">;
   readonly actorName: string | null; readonly action: PurchaseAction; readonly occurredAt: string;
   readonly oldVersion: Version | null; readonly newVersion: Version;
 }
 export interface PurchaseHistoryPage extends PurchaseHistoryQuery { readonly exactTotal: bigint; readonly items: readonly PurchaseHistoryEntry[] }
-export interface PurchaseProductDefault {
+interface PurchaseProductDefault {
   readonly productId: EntityId<"product">; readonly purchasePrice: string | null;
   readonly supplierId: EntityId<"supplier"> | null; readonly supplierName: string | null; readonly supplierEnabled: boolean | null;
 }

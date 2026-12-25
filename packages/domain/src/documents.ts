@@ -38,7 +38,7 @@ export interface SalesDocument {
   readonly lines: readonly SalesLineRow[];
   readonly settlements: readonly SalesSettlementRow[];
 }
-export type SalesDraftHeader = Omit<SalesHeaderRow, "status" | "version" | "createdByAccountId" | "createdByStaffId" | "approvedByStaffId" | "createdHallId" | "createdAt" | "updatedAt" | "approvedByAccountId" | "approvedAt" | "responsibleStaffId"> & { readonly responsibleStaffId?: EntityId<"staff"> | null };
+type SalesDraftHeader = Omit<SalesHeaderRow, "status" | "version" | "createdByAccountId" | "createdByStaffId" | "approvedByStaffId" | "createdHallId" | "createdAt" | "updatedAt" | "approvedByAccountId" | "approvedAt" | "responsibleStaffId"> & { readonly responsibleStaffId?: EntityId<"staff"> | null };
 export interface SalesDraft { readonly header: SalesDraftHeader; readonly lines: readonly SalesLineRow[]; readonly settlements: readonly SalesSettlementRow[] }
 
 export interface TransferHeaderRow {

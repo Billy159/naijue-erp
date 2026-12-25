@@ -8,9 +8,9 @@ export interface OrganizationListQuery {
 }
 export type StaffRoleFilter = "" | "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
 export type StaffLoginStatusFilter = "" | "open" | "closed";
-export interface StaffRoleListQuery extends OrganizationListQuery { readonly role: StaffRoleFilter }
-export interface StaffLoginStatusListQuery extends OrganizationListQuery { readonly role?: StaffRoleFilter; readonly loginStatus: StaffLoginStatusFilter }
-export interface PaymentAccountMethodListQuery extends OrganizationListQuery { readonly paymentMethodId: string | null }
+interface StaffRoleListQuery extends OrganizationListQuery { readonly role: StaffRoleFilter }
+interface StaffLoginStatusListQuery extends OrganizationListQuery { readonly role?: StaffRoleFilter; readonly loginStatus: StaffLoginStatusFilter }
+interface PaymentAccountMethodListQuery extends OrganizationListQuery { readonly paymentMethodId: string | null }
 export type OrganizationReadListQuery = OrganizationListQuery | StaffRoleListQuery | StaffLoginStatusListQuery | PaymentAccountMethodListQuery;
 export interface OrganizationReference { readonly id: string; readonly name: string; readonly enabled: boolean }
 interface Base { readonly id: string; readonly version: number; readonly createdAt: string | null; readonly updatedAt: string | null }
@@ -39,7 +39,6 @@ export interface OrganizationReadService {
 }
 
 export type OrganizationWriteKind = "HALL" | "WAREHOUSE";
-export type OrganizationWriteAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE";
 export interface HallWriteValues {
   readonly name: string; readonly enabled: boolean;
   readonly defaultCustomerId: string | null; readonly defaultSalesWarehouseId: string | null;

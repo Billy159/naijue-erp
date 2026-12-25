@@ -2,7 +2,7 @@ import { requireDomain } from "../../domain/src/errors.ts";
 import { businessDate, entityId } from "../../domain/src/values.ts";
 import type { BusinessDate, EntityId } from "../../domain/src/values.ts";
 
-export type RuntimeDocumentKind = "SALES" | "TRANSFER" | "PURCHASE";
+type RuntimeDocumentKind = "SALES" | "TRANSFER" | "PURCHASE";
 export interface RuntimeDocumentNumberInput {
   readonly kind: RuntimeDocumentKind;
   readonly documentId: EntityId<"sales"> | EntityId<"transfer"> | EntityId<"purchase">;

@@ -1,32 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const localModules = path.join(ROOT, 'node_modules');
-if (!existsSync(localModules)) {
-  try {
-    const commonDir = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      cwd: ROOT,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    const mainRoot = commonDir && path.basename(commonDir) === '.git' ? path.dirname(commonDir) : null;
-    if (mainRoot && mainRoot !== ROOT && existsSync(path.join(mainRoot, 'node_modules')) && existsSync(path.join(mainRoot, 'package-lock.json'))) {
-      const sha = file => createHash('sha256').update(readFileSync(file)).digest('hex');
-      assert.equal(
-        sha(path.join(ROOT, 'package-lock.json')),
-        sha(path.join(mainRoot, 'package-lock.json')),
-        `Worktree package-lock.json differs from ${mainRoot}; run 'npm ci' in this worktree.`,
-      );
-      symlinkSync(path.join(mainRoot, 'node_modules'), localModules, 'dir');
-    }
-  } catch (error) {
-    if (error instanceof assert.AssertionError) throw error;
-  }
+// Standalone lock checks can ship just this script and an already installed tree.
+if (existsSync(new URL('./worktree-deps.ts', import.meta.url)) || !existsSync(path.join(ROOT, 'node_modules'))) {
+  const { ensureWorktreeNodeModules } = await import('./worktree-deps.ts');
+  ensureWorktreeNodeModules(ROOT);
 }
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));

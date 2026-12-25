@@ -17,18 +17,18 @@ export type DocumentInventorySnapshot = {
   readonly header: Pick<PurchaseHeaderRow, "id" | "businessType" | "businessDate" | "warehouseId" | "status" | "version">;
   readonly lines: readonly Pick<PurchaseLineRow, "id" | "purchaseId" | "lineNo" | "skuId" | "quantity" | "isCurrent">[];
 };
-export interface DocumentInventoryEffect {
+interface DocumentInventoryEffect {
   readonly warehouseId: EntityId<"warehouse">;
   readonly skuId: EntityId<"sku">;
   readonly quantityDelta: Quantity;
   readonly source: InventorySource;
 }
-export interface DocumentInventoryDelta {
+interface DocumentInventoryDelta {
   readonly warehouseId: EntityId<"warehouse">;
   readonly skuId: EntityId<"sku">;
   readonly quantityDelta: Quantity;
 }
-export interface DocumentInventoryLedgerIntent extends DocumentInventoryEffect {
+interface DocumentInventoryLedgerIntent extends DocumentInventoryEffect {
   readonly intentKey: string;
   readonly operationId: EntityId<"operation">;
   readonly eventKind: "APPROVE" | "UNAPPROVE";
@@ -40,7 +40,7 @@ export interface DocumentInventoryLedgerIntent extends DocumentInventoryEffect {
 export interface DocumentInventoryLedgerEvidence extends InventoryLedgerRow {
   readonly baselineAnchorOperationId?: EntityId<"operation"> | null;
 }
-export interface DocumentInventoryMigrationReceipt {
+interface DocumentInventoryMigrationReceipt {
   readonly id: EntityId<"operation">;
   readonly action: "MIGRATE_DOCUMENT";
   readonly status: "COMMITTED";
@@ -50,14 +50,14 @@ export interface DocumentInventoryMigrationReceipt {
   readonly actorAccountId: EntityId<"account">;
   readonly completedAt: string;
 }
-export interface DocumentInventoryMigrationAudit {
+interface DocumentInventoryMigrationAudit {
   readonly operationId: EntityId<"operation">;
   readonly actorAccountId: EntityId<"account">;
   readonly occurredAt: string;
   readonly oldVersion: null;
   readonly newVersion: Version;
 }
-export interface DocumentInventorySourceEvidence {
+interface DocumentInventorySourceEvidence {
   readonly batchId: string;
   readonly sourceRecordId: string;
   readonly sourceSystem: string;
@@ -65,7 +65,7 @@ export interface DocumentInventorySourceEvidence {
   readonly sourceKey: string;
   readonly sourceRecordSha256: string;
 }
-export type DocumentInventoryBaselineCoverage = {
+type DocumentInventoryBaselineCoverage = {
   readonly state: "CONFIRMED";
   readonly baselineBatchId: string;
   readonly baselineManifestSha256: string;
@@ -79,7 +79,7 @@ export interface DocumentInventoryMigrationInput {
   readonly audit: DocumentInventoryMigrationAudit;
   readonly coverage: DocumentInventoryBaselineCoverage;
 }
-export type PublishedDocumentInventoryInput = Omit<DocumentInventoryMigrationInput, "source"> & { readonly basis: "PUBLISHED_ORDINARY_AUDIT"; readonly source?: never };
+type PublishedDocumentInventoryInput = Omit<DocumentInventoryMigrationInput, "source"> & { readonly basis: "PUBLISHED_ORDINARY_AUDIT"; readonly source?: never };
 export type DocumentInventoryAnchor = (DocumentInventoryMigrationInput | PublishedDocumentInventoryInput) & {
   readonly kind: "BASELINE_ANCHOR";
   readonly baselineEffects: readonly DocumentInventoryEffect[];
@@ -100,8 +100,8 @@ export interface DocumentInventoryTransitionInput {
   readonly after: DocumentInventorySnapshot;
   readonly priorEvidence?: DocumentInventoryPriorEvidence;
 }
-export interface DocumentInventoryKey { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }
-export interface DocumentInventoryTransitionPlan {
+interface DocumentInventoryKey { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }
+interface DocumentInventoryTransitionPlan {
   readonly touchedKeys: readonly DocumentInventoryKey[];
   readonly ledgerIntents: readonly DocumentInventoryLedgerIntent[];
   readonly balanceDeltas: readonly DocumentInventoryDelta[];
@@ -425,12 +425,12 @@ export function planDocumentInventoryTransition(submitted: DocumentInventoryTran
   return { ledgerIntents, balanceDeltas, touchedKeys: touchedInventoryKeys(ledgerIntents) };
 }
 
-export type InventoryEffectBalanceKnowledge = {
+type InventoryEffectBalanceKnowledge = {
   readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">;
 } & ({ readonly state: "KNOWN"; readonly quantity: Quantity } | {
   readonly state: "PUBLISHED_ZERO"; readonly baselineBatchId: string; readonly baselineManifestSha256: string;
 } | { readonly state: "UNKNOWN" | "NOT_READY" | "MISSING" | "NO_SUCH_SKU" | "FAILED"; readonly reason?: string });
-export interface InventoryEffectBalancePlan extends DocumentInventoryDelta {
+interface InventoryEffectBalancePlan extends DocumentInventoryDelta {
   readonly quantityBefore: Quantity;
   readonly quantityAfter: Quantity;
 }

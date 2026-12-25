@@ -36,7 +36,7 @@ export function timesheetBook(month: string) {
   return warehouseBook(month + ' 计时出勤表', [...rows,['合计','','','','',`=SUM(F14,F26,F${rows.length})`]]);
 }
 
-export type WarehouseRates = { base?: number; noRest?: number; mealPerDay?: number; phone?: number; social?: number; hourly?: number };
+type WarehouseRates = { base?: number; noRest?: number; mealPerDay?: number; phone?: number; social?: number; hourly?: number };
 // 历史行按完整正式工资列序传入，实付保留已核算金额。仅空白月份生成公式。
 export function annualBook(year: string, hourly: boolean, history: Value[][] = [], through = 12, name = '仓库年度工资', rates?: WarehouseRates) {
   const overtime = !hourly && history.some(row => row.slice(11,14).some(v => Number(v)!==0));

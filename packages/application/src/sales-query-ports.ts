@@ -78,7 +78,7 @@ export interface SalesUnifiedListPage {
   readonly totals: { readonly quantity: bigint | null; readonly incomingQuantity: bigint | null; readonly outgoingQuantity: bigint | null;
     readonly grossAmount: bigint | null; readonly orderDiscount: bigint | null; readonly netDue: bigint | null };
 }
-export interface SalesSettlementNames {
+interface SalesSettlementNames {
   readonly settlementId: EntityId<"settlement">; readonly paymentAccountId: EntityId<"paymentAccount">;
   readonly accountNameSnapshot: string | null; readonly methodNameSnapshot: string | null;
   readonly currentAccountName: string; readonly currentMethodName: string;
@@ -93,7 +93,7 @@ export interface SalesDetailCustomerPricing {
   readonly balanceScoped?: boolean;
   readonly isHallDefaultCustomer?: boolean;
 }
-export interface SalesPrintSizeGroupMember {
+interface SalesPrintSizeGroupMember {
   readonly sizeId: EntityId<"size">;
   readonly name: string;
   readonly displayOrder: number;

@@ -12,7 +12,7 @@ export class ProductColorPhotoError extends Error {
   readonly code: string; readonly status: number;
   constructor(code: string, message: string, status: number) { super(message); this.code = code; this.status = status; }
 }
-export interface DecodedColorPhoto { readonly original: { readonly bytes: Buffer; readonly mime: ColorPhotoMime; readonly byteSize: bigint }; readonly thumbnail: { readonly bytes: Buffer } }
+interface DecodedColorPhoto { readonly original: { readonly bytes: Buffer; readonly mime: ColorPhotoMime; readonly byteSize: bigint }; readonly thumbnail: { readonly bytes: Buffer } }
 export interface ColorPhotoCodecPort { decode(input: Uint8Array, declaredMime: string, signal: AbortSignal): Promise<DecodedColorPhoto> }
 export interface ProductColorPhotoStorePort {
   getPublicToken(): Promise<string>;

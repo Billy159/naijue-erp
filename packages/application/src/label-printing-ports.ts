@@ -26,7 +26,7 @@ export interface LabelSkuCell {
   readonly offlineModel: string; readonly offlineSpec: string;
   readonly mappingSource: "PRODUCT_OVERRIDE" | "GROUP_FIT_DEFAULT" | "GROUP_DEFAULT" | "FALLBACK";
 }
-export interface LabelMatrixRow { readonly colorId: string; readonly colorName: string; readonly fitId: string; readonly fitName: string; readonly cells: readonly LabelSkuCell[]; }
+interface LabelMatrixRow { readonly colorId: string; readonly colorName: string; readonly fitId: string; readonly fitName: string; readonly cells: readonly LabelSkuCell[]; }
 export interface LabelProductWorkspace {
   readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string;
   readonly garmentScope: "TOP" | "BOTTOM"; readonly sizeGroupId: string; readonly sizeGroupName: string;
@@ -38,7 +38,7 @@ export interface LabelProductWorkspace {
     readonly items: readonly { readonly sizeId: string; readonly sizeName: string; readonly offlineModel: string; readonly offlineSpec: string; readonly overrideModel: string; readonly overrideSpec: string; readonly isOverridden: boolean; readonly sampleBarcode: string | null }[];
   }[];
 }
-export interface LabelTemplateListItem { readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string; readonly template: LabelTemplateMeta | null; }
+interface LabelTemplateListItem { readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string; readonly template: LabelTemplateMeta | null; }
 export interface LabelTemplateListResult { readonly items: readonly LabelTemplateListItem[]; readonly total: number; readonly page: number; readonly pageSize: number; }
 export interface LabelSizeDefaultGroup {
   readonly sizeGroupId: string; readonly sizeGroupName: string; readonly sizes: readonly LabelSizeColumn[];

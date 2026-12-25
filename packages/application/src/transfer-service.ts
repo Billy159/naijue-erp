@@ -32,7 +32,7 @@ function validateDraft(draft: TransferDraft, previous?: TransferDocument): void 
   }
   planTransferEffects({ ...draft.header, status: "DRAFT", version: version(1) }, draft.lines);
 }
-export interface TransferReceiptView {
+interface TransferReceiptView {
   readonly requestKey: string;
   readonly action: TransferReceiptRow["action"];
   readonly status: TransferReceiptRow["status"];

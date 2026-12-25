@@ -5,7 +5,7 @@ import type { PartyActor, PartyCommand, PartyKind, PartySearch } from "./party-m
 import { checkedNonBlankName, checkedRequestKey, checkedRoleActor, plainRecord } from "./validation-primitives.ts";
 
 function invalid(): never { throw new DomainError("INVALID_PARTY_INPUT", "Request does not match the independent party contract"); }
-export function partyObject(input: unknown, keys: readonly string[]): Record<string, unknown> {
+function partyObject(input: unknown, keys: readonly string[]): Record<string, unknown> {
   return plainRecord(input, keys, invalid, true);
 }
 export function partyKind(input: unknown): PartyKind { if (input !== "CUSTOMER" && input !== "SUPPLIER") invalid(); return input; }

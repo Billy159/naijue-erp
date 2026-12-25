@@ -1,4 +1,4 @@
-export const STAFF_ROLES = Object.freeze(["ADMIN", "WAREHOUSE", "FINANCE", "SALESPERSON"] as const);
+const STAFF_ROLES = Object.freeze(["ADMIN", "WAREHOUSE", "FINANCE", "SALESPERSON"] as const);
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 export interface RoleSubject {
@@ -34,13 +34,6 @@ export function tryNormalizeStaffRoles(input: unknown): readonly StaffRole[] | n
     unique.add(item);
   }
   return Object.freeze([...unique].sort((a, b) => ROLE_ORDER.get(a)! - ROLE_ORDER.get(b)!));
-}
-
-export function resolveStaffRoles(role: string, roles?: readonly string[] | null): readonly StaffRole[] {
-  if (Array.isArray(roles) && roles.length > 0) {
-    return normalizeStaffRoles(roles);
-  }
-  return normalizeStaffRoles([role]);
 }
 
 export function primaryStaffRole(roles: readonly StaffRole[]): StaffRole {

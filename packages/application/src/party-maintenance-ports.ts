@@ -5,7 +5,7 @@ import type { CustomerPriceTier } from "./customer-pricing.ts";
 
 export type PartyKind = "CUSTOMER" | "SUPPLIER";
 export type PartyAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE";
-export type PartyRole = StaffRole;
+type PartyRole = StaffRole;
 export interface PartyActor extends ActorContext { readonly role: PartyRole; readonly roles?: readonly StaffRole[] | undefined }
 export interface CustomerRecord { readonly id: EntityId<"customer">; readonly code: string; readonly name: string; readonly enabled: boolean; readonly version: Version; readonly createdAt: string | null; readonly updatedAt: string | null; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null }
 export interface SupplierRecord { readonly id: EntityId<"supplier">; readonly code: string; readonly name: string; readonly enabled: boolean; readonly version: Version; readonly createdAt: string | null; readonly updatedAt: string | null }
@@ -37,7 +37,7 @@ export interface PartyTransaction {
   insertReceipt(row: PartyReceipt): Promise<void>;
 }
 export interface PartyUnitOfWork { transaction<T>(work: (tx: PartyTransaction) => Promise<T>): Promise<T> }
-export type PartyIntent = PartyAction | "LIST" | "DETAIL" | "CANDIDATES" | "RECEIPT";
+type PartyIntent = PartyAction | "LIST" | "DETAIL" | "CANDIDATES" | "RECEIPT";
 export interface PartyAuthorization { assertAllowed(actor: PartyActor, kind: PartyKind, intent: PartyIntent, tx: PartyTransaction): Promise<void> }
 export interface PartyCodeAllocator { allocateCustomerCode(tx: PartyTransaction): Promise<string>; allocateSupplierCode(tx: PartyTransaction): Promise<string> }
 export interface PartyDependencies { readonly unitOfWork: PartyUnitOfWork; readonly authorization: PartyAuthorization; readonly codes: PartyCodeAllocator; readonly now: () => string; readonly newId: <K extends EntityKind>(kind: K) => EntityId<K> }

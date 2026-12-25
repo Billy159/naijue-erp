@@ -1,7 +1,7 @@
 import type { ActorContext } from "./ports.ts";
 import type { MaintenanceEvidenceSession, MaintenanceResult } from "./maintenance-commit-ports.ts";
 export type CatalogueMaintenanceKind = "CATEGORY" | "COLOR" | "FIT";
-export type CategoryOrderAction = "REORDER" | "UNDO_REORDER";
+type CategoryOrderAction = "REORDER" | "UNDO_REORDER";
 export type CatalogueMaintenanceAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE" | "DELETE" | CategoryOrderAction;
 export interface CategoryWriteValues { readonly name: string; readonly parentId: string | null; readonly displayOrder: number }
 export interface CatalogueEntryWriteValues { readonly name: string; readonly code: string; readonly enabled: boolean }
@@ -9,7 +9,7 @@ export type CatalogueWriteRecord = { readonly id: string; readonly version: numb
   (CategoryWriteValues & { readonly kind: "CATEGORY" }) | (CatalogueEntryWriteValues & { readonly kind: "COLOR" | "FIT" })
 );
 export interface CategoryOrderExpected { readonly id: string; readonly expectedVersion: number }
-export interface CategoryOrderMember { readonly id: string; readonly version: number; readonly displayOrder: number }
+interface CategoryOrderMember { readonly id: string; readonly version: number; readonly displayOrder: number }
 export interface CategoryOrderEvidence {
   readonly parent_id: string | null; readonly moved_id: string; readonly undo_of_operation_id: string | null;
   readonly rows: readonly { readonly id: string; readonly version: number; readonly display_order: number }[];
@@ -23,7 +23,7 @@ export type CategoryOrderCommand = { readonly requestKey: string; readonly expec
   { readonly action: "REORDER"; readonly parentId: string | null; readonly movedId: string; readonly orderedIds: readonly string[] }
   | { readonly action: "UNDO_REORDER"; readonly originalOperationId: string }
 );
-export type CatalogueSingleMaintenanceCommand = { readonly requestKey: string } & (
+type CatalogueSingleMaintenanceCommand = { readonly requestKey: string } & (
   { readonly action: "CREATE"; readonly values: CategoryWriteValues | CatalogueEntryWriteValues }
   | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: number; readonly values: CategoryWriteValues | CatalogueEntryWriteValues }
   | { readonly action: "DISABLE" | "RESTORE" | "DELETE"; readonly id: string; readonly expectedVersion: number }

@@ -1,9 +1,9 @@
 import type { ActorContext } from './ports.ts';
 
 export const storeSettingsPageSizes = [20, 50, 100] as const;
-export type StoreSettingsPageSize = typeof storeSettingsPageSizes[number];
+type StoreSettingsPageSize = typeof storeSettingsPageSizes[number];
 export type StoreSettingsKind = 'stores' | 'warehouses';
-export type StoreSettingsStatus = 'normal' | 'disabled' | 'all';
+type StoreSettingsStatus = 'normal' | 'disabled' | 'all';
 export interface StoreSettingsListQuery {
   readonly search: string; readonly status: StoreSettingsStatus; readonly hallId: string | null;
   readonly page: number; readonly pageSize: StoreSettingsPageSize;
@@ -24,12 +24,12 @@ interface StoreSettingsNativeBase {
   readonly id: string; readonly name: string; readonly enabled: boolean; readonly version: number;
   readonly createdAt: null; readonly updatedAt: null;
 }
-export type StoreSettingsHallCashierMode = 'MALL' | 'SELF';
-export interface StoreSettingsStore extends StoreSettingsNativeBase {
+type StoreSettingsHallCashierMode = 'MALL' | 'SELF';
+interface StoreSettingsStore extends StoreSettingsNativeBase {
   readonly kind: 'stores'; readonly defaultCustomer: StoreSettingsReference | null; readonly defaultWarehouse: StoreSettingsReference | null;
   readonly cashierMode?: StoreSettingsHallCashierMode; readonly allowNegativeStock?: boolean;
 }
-export interface StoreSettingsWarehouse extends StoreSettingsNativeBase {
+interface StoreSettingsWarehouse extends StoreSettingsNativeBase {
   readonly kind: 'warehouses'; readonly hall: StoreSettingsReference;
   readonly stockFacts: null;
 }
