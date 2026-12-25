@@ -56,7 +56,7 @@ const read = <P>(parameters: P, granted: TransferReadScope = scope, signal = new
 const reader = (client: ProtocolClient) => new PostgresTransferQueryReader({ async connect() { return client; } });
 const time = "2026-10-20T12:00:00.000000Z";
 const header = () => ({ responsible_staff_id: null, responsible_name: null, id: ids.transfer, number: "SYNTHETIC-ONLY", business_date: "2026-10-20", from_warehouse_id: ids.fromWarehouse, to_warehouse_id: ids.toWarehouse,
-    status: "DRAFT", version: 1, note: null, created_by_account_id: ids.account, created_hall_id: ids.hall, created_role: "SALESPERSON", created_at: time,
+    status: "DRAFT", version: 1, note: null, created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: ids.account, created_hall_id: ids.hall, created_role: "SALESPERSON", created_at: time,
     updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER", from_warehouse_name: "SYNTHETIC CURRENT SOURCE",
     to_warehouse_name: "SYNTHETIC CURRENT DESTINATION", from_hall_name: "SYNTHETIC CURRENT SOURCE HALL", to_hall_name: "SYNTHETIC CURRENT DESTINATION HALL", created_by_name: "SYNTHETIC CURRENT CREATOR", approved_by_name: null });
 const line = () => ({ id: ids.line, transfer_id: ids.transfer, line_no: 1, sku_id: ids.sku, quantity: "9007199254740993", product_code_snapshot: "SYNTHETIC OLD CODE",
@@ -115,7 +115,7 @@ test("transfer pg query: count/page share scoped native relations and repeatable
                 assert.deepEqual(values.slice(-2), [50, "50"]);
                 assert.ok(sql.includes(countRelations));
                 assert.match(sql, /ORDER BY h.created_at DESC, h.number COLLATE "C" ASC, h.id ASC LIMIT \$11 OFFSET \$12::bigint/);
-                assert.match(sql, /JOIN naijue_erp.user_account ca/);
+                assert.doesNotMatch(sql, /JOIN naijue_erp.user_account ca/);
                 assert.match(sql, /JOIN naijue_erp.staff creator/);
                 assert.ok(!/transfer_line|naijue_erp.product|naijue_erp.sku|FOR UPDATE|enabled =/.test(sql));
             } }, { sql: /^SELECT page.id/, rows: [{ transfer_id: ids.transfer, total_quantity: "18446744073709551614" }], inspect(values, sql) {

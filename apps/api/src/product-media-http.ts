@@ -27,14 +27,13 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
   return async app => {
     app.addContentTypeParser(["image/png", "image/jpeg", "image/webp"], { parseAs: "buffer", bodyLimit: uploadLimit }, (_request, body, done) => done(null, body));
     const actors = new WeakMap<object, ActorContext>();
-    type UploadWork = {controller: AbortController; lease: CapacityAdmissionLease | undefined; working: boolean; knownOutcome: boolean; detach(): void};
+    type UploadWork = {controller: AbortController; lease: CapacityAdmissionLease | undefined; working: boolean; detach(): void};
     const uploads = new WeakMap<object, UploadWork>();
     const finish = async (request: object): Promise<void> => {
       const work = uploads.get(request);
       if (!work || work.working) return; // Response close cannot release a still-running codec/file worker.
       uploads.delete(request); work.detach();
-      if(work.lease?.complete)await work.lease.complete(work.knownOutcome);
-      else work.lease?.release();
+      work.lease?.release();
     };
     const isColorPhotoUpload = (request: FastifyRequest) =>
       options.colorPhotoUpload != null && request.method === "POST" && request.url === "/products/media/uploads" && typeof request.headers["x-color-photo-slot"] === "string";
@@ -76,13 +75,13 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
       if (isColorPhotoUpload(request)) return;
       if (imageStage !== null) {
         const controller = new AbortController(), abort = () => controller.abort(), close = () => { if (!reply.raw.writableFinished) controller.abort(); };
-        const work: UploadWork = {controller, lease:undefined, working:false, knownOutcome:true, detach() {request.raw.off('aborted',abort);reply.raw.off('close',close);}};
+        const work: UploadWork = {controller, lease:undefined, working:false, detach() {request.raw.off('aborted',abort);reply.raw.off('close',close);}};
         uploads.set(request,work);request.raw.once('aborted',abort);reply.raw.once('close',close);
         if (request.raw.aborted || reply.raw.destroyed) controller.abort();
         try {
           const lease = await acquire!('upload',controller.signal);
           if (uploads.get(request) !== work || controller.signal.aborted) {
-            if(lease.complete)await lease.complete(true);else lease.release();
+            lease.release();
             throw new DomainError('PRODUCT_READ_ABORTED','Upload request ended');}
           work.lease=lease;lease.assertValid();
         } catch(error) {
@@ -106,14 +105,7 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
         if (imageStage === null) throw new DomainError("PRODUCT_MEDIA_NOT_READY", "Private product media stage unavailable");
         if (!work?.lease || work.controller.signal.aborted) throw new DomainError('PRODUCT_READ_ABORTED','Upload request ended');
         work.lease.assertValid();
-        const assertOperational = work.lease.assertOperational;
-        if(assertOperational)await assertOperational();
-        const uploaded = await imageStage.stage({ actor, productId, commandKey, uploadKey, declaredMime, bytes: request.body, signal: work.controller.signal,
-          ...(assertOperational && {assertWriteAdmission: async () => {
-            await assertOperational();
-            work.knownOutcome = false;
-          }}) });
-        work.knownOutcome = true;
+        const uploaded = await imageStage.stage({ actor, productId, commandKey, uploadKey, declaredMime, bytes: request.body, signal: work.controller.signal });
         if (work.controller.signal.aborted) throw new DomainError('PRODUCT_READ_ABORTED','Upload request ended');
         return { uploadId: uploaded.uploadId, mime: uploaded.mime, byteSize: uploaded.byteSize, expiresAt: uploaded.expiresAt };
       } finally { if (work) work.working=false; await finish(request); }

@@ -78,7 +78,7 @@ const REPLENISH_MOBILE_INSTANT_SHELL =
   + '</div>';
 
 const LAZY_PAGE_CSS_RE =
-  /apps[\\/]web[\\/]src[\\/](?:v2[\\/]pages[\\/](?:dispatch[\\/]dispatch|finance[\\/](?:finance-v2|payroll-v2)|inventory[\\/]inventory|labels[\\/]labels|products[\\/]products|purchase[\\/]purchase|replenish[\\/]replenish|sales[\\/]sales|sales-performance[\\/]sales-performance|settings[\\/]settings|transfer[\\/]transfer)|sales[\\/]historical-hall-note)\.css$/;
+  /apps[\\/]web[\\/]src[\\/](?:v2[\\/]pages[\\/].+|sales[\\/]historical-hall-note)\.css$/;
 
 /** Production frontend builder emitting the code-split V2 workbench and single-file standalone mobile/guide pages. */
 export async function buildProductionHost({ configuration, outdir, sourceCheckpoint }) {
@@ -327,7 +327,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   await walk(outdir);
   const unexpectedCss = files
     .map(file => file.path)
-    .filter(p => p.endsWith('.css') && p !== 'v2.css' && p !== 'help-sales.css' && !p.startsWith('source-styles/'));
+    .filter(p => p.endsWith('.css') && p !== 'v2.css' && p !== 'help-sales.css');
   if (unexpectedCss.length > 0) {
     throw new Error('Unexpected unlinked CSS output bundle(s): ' + unexpectedCss.join(', '));
   }

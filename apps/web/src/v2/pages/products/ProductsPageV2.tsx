@@ -76,7 +76,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
 
   const showSupplier = canViewProductSupplier(scope.identity);
   const showYear = canViewProductYear(scope.identity);
-  const canCreate = canMaintainProducts(p.principal, p.configuration);
+  const canCreate = canMaintainProducts(p.principal);
 
   const onAccessFailure = useCallback((kind: 'unauthenticated' | 'forbidden') => {
     p.session.onAccessFailure({ kind });
@@ -666,7 +666,6 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
             scope={scope}
             http={p.session.http}
             principal={p.principal}
-            configuration={p.configuration}
             categories={categories}
             loading={catLoading}
             totalProducts={allProductsCount}
@@ -755,7 +754,6 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
           scope={scope}
           http={p.session.http}
           principal={p.principal}
-          configuration={p.configuration}
           onAccessFailure={onAccessFailure}
           onCatalogueChanged={handleCatalogueChanged}
           onClose={() => setDictModal(prev => ({ ...prev, visible: false }))}
@@ -771,7 +769,6 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
           reads={p.session.reads}
           http={p.session.http}
           principal={p.principal}
-          configuration={p.configuration}
           categories={categories}
           onAccessFailure={onAccessFailure}
           onDirtyChange={d => { drawerDirtyRef.current = d; }}

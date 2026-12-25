@@ -1,3 +1,7 @@
+import { TransferCommandWorkspace } from '../transfers/commands/controller.ts';
+import type { TransferCommandDto } from '../transfers/commands/contracts.ts';
+import { detail, result, receipt } from '../transfers/commands/fixtures.test-support.ts';
+import { createCurrentFormHttpReader } from './http-reader.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { entityId } from '../../../../packages/domain/src/values.ts';
@@ -104,4 +108,50 @@ test('transfer fits resolve per color and explicit choices and quantities stay u
   assert.equal(session.getSnapshot().pending.defaultFit,null);
   assert.ok(session.setPendingQuantity(black.id,'2'));assert.equal(session.selectPendingSpec('color',a.colorId),false);
  }finally{session.dispose();}
+});
+
+test('ordinary SKU edit keeps original pointers, ignores reverted changes and cancels edits before dispatch', async () => {
+  const saved = detail(), { header, lines } = saved.document;
+  const scope = new ReadContext({ accountId: uid(99), sessionRevision: '1', permissionRevision: '1' }).createScope('edit-save');
+  const sent: TransferCommandDto[] = [];
+  let sequence = 0;
+  const workspace = new TransferCommandWorkspace({
+    scope, reader: { readDetail: async () => saved },
+    existingReader: {
+      ...createCurrentFormHttpReader({ origin: 'https://synthetic.test', basePath: '/api', fetch: async () => assert.fail('unexpected request') }),
+      readSavedEditSkuBatch: async () => ({
+        version: 1, products: [{ state: 'ELIGIBLE', productId: product.id, sizeGroupId: product.sizeGroupId! }],
+        skus: lines.map((line, i) => ({ ...y, id: line.skuId, sizeId: entityId('size', uid(50 + i)) })),
+      }),
+    },
+    client: { execute: async command => { sent.push(command); return result(command); }, receipt: async command => receipt(command) },
+    newRequestKey: () => 'edit-' + ++sequence, onAccessFailure: () => assert.fail(),
+  });
+  try {
+    assert.ok(await workspace.openExisting(header.id));
+    const model = workspace.prepareExistingDocument();
+    assert.ok(model);
+    await model.initialize();
+    const proposal = model.getSnapshot().proposal;
+    assert.ok(proposal);
+    const line = lines[1]!;
+    proposal.setQuantity(line.skuId, '3');
+    proposal.setQuantity(line.skuId, line.quantity);
+    assert.equal(await workspace.submit('SAVE'), false);
+    assert.equal(model.getSnapshot().notice, '内容未改变，无需保存。');
+    proposal.setQuantity(line.skuId, '3');
+    const pending = workspace.submit('SAVE');
+    proposal.setQuantity(line.skuId, '4');
+    assert.equal(await pending, false);
+    assert.equal(sent.length, 0);
+    assert.ok(await workspace.submit('SAVE'));
+    assert.equal(sent.length, 1);
+    const command = sent[0]!;
+    assert.ok(command.action === 'SAVE' && 'proposal' in command);
+    assert.equal(command.expectedVersion, header.version);
+    assert.equal(command.proposal.transferId, header.id);
+    assert.deepEqual(command.proposal.lines, lines.map(row => ({
+      existingLineId: row.id, skuId: row.skuId, quantity: row === line ? '4' : row.quantity,
+    })));
+  } finally { workspace.dispose(); scope.dispose(); }
 });

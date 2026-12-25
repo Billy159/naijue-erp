@@ -9,7 +9,7 @@ import { actor, ids, sid } from './support/synthetic-fixtures.ts';
 const time = "2026-10-20T12:00:00.000000Z";
 const header = () => ({ responsible_staff_id: null, responsible_name: null, created_by_name: "SYNTHETIC CREATOR", id: ids.sales, number: "SYNTHETIC-ONLY", business_type: "SALE", business_date: "2026-10-20", hall_id: ids.hall,
     customer_id: ids.customer, salesperson_id: null, warehouse_id: ids.warehouse, status: "DRAFT", version: 1, gross_amount: "90071992547409.93", order_discount: "0.00", net_due: "90071992547409.93",
-    note: null, created_by_account_id: ids.account, created_hall_id: ids.hall, created_at: time, updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER", hall_name: "SYNTHETIC HALL", warehouse_name: "SYNTHETIC WAREHOUSE", customer_name: "SYNTHETIC CUSTOMER", salesperson_name: null });
+    note: null, created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: ids.account, created_hall_id: ids.hall, created_at: time, updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER", hall_name: "SYNTHETIC HALL", warehouse_name: "SYNTHETIC WAREHOUSE", customer_name: "SYNTHETIC CUSTOMER", salesperson_name: null });
 class Client {
     calls: {
         sql: string;
@@ -143,7 +143,7 @@ class OriginClient extends Client {
 test('EXACT35 ordinary sales detail enables Direct History 166 detection under its selected guard pin', async () => {
     const c = new OriginClient(0);
     c.native = true;
-    const reader = new PostgresSalesQueryReader({ async connect() { return c; } }, { profile: 'source-confirmed-unified-native-v1', runtime27: setup(c).options.runtime27 }, 'EXACT35');
+    const reader = new PostgresSalesQueryReader({ async connect() { return c; } }, { profile: 'source-confirmed-unified-native-v1', runtime27: setup(c).options.runtime27 });
     const detail = await reader.readDetail(read());
     assert.equal(detail.stockBasis, 'CUTOFF_HISTORY');
     const call = c.calls.find(row => row.sql.includes('document-inventory:anchor'));
@@ -251,7 +251,7 @@ test('origin query SQL and inactive-row codec failures are not hidden as missing
 test('ordinary view preserves the scoped detail but never reads historical proofs or prior approval history', async () => {
     const c = new OriginClient(0);
     c.native = true;
-    const reader = new PostgresSalesQueryReader({ async connect() { return c; } }, { profile: 'source-confirmed-unified-native-v1', runtime27: setup(c).options.runtime27 }, 'EXACT35');
+    const reader = new PostgresSalesQueryReader({ async connect() { return c; } }, { profile: 'source-confirmed-unified-native-v1', runtime27: setup(c).options.runtime27 });
     const detail = await reader.readViewDetail(read());
     assert.equal(detail.document.header.id, ids.sales);
     assert.equal(detail.document.header.version, 2);
@@ -265,7 +265,7 @@ test('ordinary view preserves the scoped detail but never reads historical proof
     const hidden = new OriginClient(0);
     hidden.hidden = true;
     hidden.native = true;
-    const hiddenReader = new PostgresSalesQueryReader({ async connect() { return hidden; } }, { profile: 'source-confirmed-unified-native-v1', runtime27: setup(hidden).options.runtime27 }, 'EXACT35');
+    const hiddenReader = new PostgresSalesQueryReader({ async connect() { return hidden; } }, { profile: 'source-confirmed-unified-native-v1', runtime27: setup(hidden).options.runtime27 });
     await assert.rejects(hiddenReader.readViewDetail(read()), { code: 'DOCUMENT_NOT_FOUND' });
     assert.ok(hidden.calls.every(row => !/FROM naijue_erp.sales_line|historical_hall_proofs/.test(row.sql)));
     assert.equal(hidden.calls.at(-1)?.sql, 'ROLLBACK');

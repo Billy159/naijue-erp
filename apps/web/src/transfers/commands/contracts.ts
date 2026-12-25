@@ -26,16 +26,13 @@ export class TransferCommandError extends Error {
     this.negativeStock = (code === 'INSUFFICIENT_STOCK' || code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') ? validatedNegativeStockDiagnostic(negativeStock) : null;
   }
 }
-export interface TransferFormPreparationProvider { prepareCreate(signal: AbortSignal): Promise<TransferDraftDto> }
-export interface TransferCommandCapability { readonly workspace: import('./controller.ts').TransferCommandWorkspace; readonly preparation?: TransferFormPreparationProvider;
+export interface TransferCommandCapability { readonly workspace: import('./controller.ts').TransferCommandWorkspace;
   readonly manualCreate?: { readonly open: () => Promise<import('../../current-form/transfer-create.ts').TransferNewDocumentSession>; readonly canLeave: () => boolean };
 }
 export interface TransferCommandWorkspaceOptions {
   readonly documentListProfile?: 'source-confirmed-ordinary-documents-v1';
-  readonly responsibleStaff?: import('../../application/contracts.ts').DocumentResponsibleStaffCapability;
   readonly scope: ReadScope; readonly client: TransferCommandClient; readonly reader: Pick<TransferReader, 'readDetail'>;
   readonly newRequestKey: () => string; readonly onAccessFailure: (error: TransferCommandError) => void;
-  readonly existingPreparation?: import('../../current-form/existing-document-preparation.ts').TransferExistingPreparation;
   readonly existingReader?: ReturnType<typeof import('../../current-form/http-reader.ts').createCurrentFormHttpReader>;
 }
 export interface TransferFormInput { readonly businessDate: string; readonly note: string; readonly quantities: Readonly<Record<string, string>> }

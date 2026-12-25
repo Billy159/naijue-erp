@@ -4,8 +4,6 @@ export type CapacityWriteKind = "session" | "upload";
 
 export interface CapacityAdmissionLease extends ReturnType<LoginAdmission["acquire"]> {
   assertValid(): void;
-  assertOperational?(): Promise<void>;
-  complete?(knownOutcome: boolean): Promise<void>;
 }
 
 export interface CapacityAdmission {

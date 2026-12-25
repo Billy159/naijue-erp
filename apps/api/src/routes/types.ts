@@ -38,7 +38,6 @@ export interface PostgresReadApiOptions {
     readonly trustedOrigin: string;
     readonly now: () => string;
     readonly policy: AuthenticationPolicy;
-    readonly credentialCompatibility?: "legacy-pbkdf2-v1";
     readonly work?: { readonly passwordGate: PasswordWorkGate; readonly loginAdmission: LoginAdmission };
   };
   readonly authorization: PostgresReadApiAuthorization;
@@ -58,8 +57,6 @@ export interface PostgresApplicationApi extends PostgresReadApi {
 export interface PostgresDocumentCommandsCapability {
   readonly sales: Omit<SalesDependencies, "unitOfWork" | "now">;
   readonly transfers: Omit<TransferDependencies, "unitOfWork" | "now">;
-  readonly nativeManualSalesPreparation: true;
-  readonly nativeManualTransferPreparation: true;
 }
 export interface ProductMediaConfiguration {
   readonly root: string;

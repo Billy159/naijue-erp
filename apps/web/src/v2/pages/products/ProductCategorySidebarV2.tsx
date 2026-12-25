@@ -13,7 +13,6 @@ import {
 import type { CategoryOrderResult } from '../../../product-settings/catalogue-maintenance-http-client.ts';
 import { CatalogueEditorController, type CatalogueEditorDraft } from '../../../product-settings/catalogue-maintenance-state.ts';
 import type { CatalogueSettingsCategory } from '../../../product-settings/colors/contracts.ts';
-import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import type { HttpQueryOptions } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiFilterInput, UiModal } from '../../ui/index.ts';
 import { buildCatalogueCapability } from './CataloguePanelsV2.tsx';
@@ -29,7 +28,6 @@ export function useCategoryMaintenance(p: {
   scope: ReadScope;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
-  configuration: ProductionHostConfiguration;
   categories: readonly CatalogueSettingsCategory[];
   selectedCategoryId?: string | null;
   onSelectCategory?: (categoryId: string | null) => void;
@@ -45,8 +43,8 @@ export function useCategoryMaintenance(p: {
   const [dropHint, setDropHint] = useState<{ targetId: string; position: 'before' | 'after' } | null>(null);
 
   const capability = useMemo(
-    () => buildCatalogueCapability({ http: p.http, principal: p.principal, configuration: p.configuration, kind: 'CATEGORY' }),
-    [p.http, p.principal, p.configuration],
+    () => buildCatalogueCapability({ http: p.http, principal: p.principal, kind: 'CATEGORY' }),
+    [p.http, p.principal],
   );
   const controller = useMemo(
     () => (capability
@@ -92,7 +90,6 @@ export function useCategoryMaintenance(p: {
   const canManage = canCreate || canEdit || canDelete;
   const readyOrder = Boolean(
     capability?.kind === 'CATEGORY'
-    && capability.categoryOrderReady === true
     && capability.allowedActions.includes('REORDER')
     && capability.allowedActions.includes('UNDO_REORDER')
     && writeState?.error?.code !== 'CATALOGUE_ORDER_NOT_READY',
@@ -336,7 +333,6 @@ export function ProductCategorySidebarV2(p: {
   scope: ReadScope;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
-  configuration: ProductionHostConfiguration;
   categories: readonly CatalogueSettingsCategory[];
   loading: boolean;
   totalProducts: number | null;

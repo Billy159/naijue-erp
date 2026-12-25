@@ -1,3 +1,4 @@
+import { startupChecks } from './support/startup-checks.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -16,7 +17,7 @@ test('runtime27 command issuer binds each request to an actual pool lease and ch
     let released = false;
     const raw = { async query(sql: string) { if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.startsWith('SET LOCAL ROLE'))
             return { rows: [], rowCount: 0, command: 'SET' }; if (sql.startsWith('BEGIN'))
-            return { rows: [], rowCount: 0, command: 'BEGIN' }; assert.match(sql, /runtime27-command:identity/); return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, read_only: 'off', isolation: 'read committed', policies_ok: true }], rowCount: 1, command: 'SELECT' }; }, release() { released = true; } };
+            return { rows: [], rowCount: 0, command: 'BEGIN' }; assert.match(sql, /runtime27-command:identity/); return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, gate_ok: true, read_only: 'off', isolation: 'read committed' }], rowCount: 1, command: 'SELECT' }; }, release() { released = true; } };
     const issuer = createDbRuntimeSession({ async connect() { return statusful(raw); } }, { database: 'synthetic_test', user: 'runtime', port: 5432 });
     const c = await issuer.pool.connect();
     await c.query('BEGIN ISOLATION LEVEL READ COMMITTED');
@@ -27,9 +28,9 @@ test('runtime27 command issuer binds each request to an actual pool lease and ch
     await assert.rejects(issuer.runtime27.assertReady(c, 'DOCUMENT_COMMAND'));
 });
 test('runtime27 issuer rejects wrong target and bypass role', async () => {
-    for (const bad of [{ database: 'other' }, { superuser: true }, { bypass: true }, { runtime_inherit: true }, { runtime_membership: true }, { version_ok: false }, { policies_ok: false }]) {
+    for (const bad of [{ database: 'other' }, { superuser: true }, { bypass: true }, { runtime_inherit: true }, { runtime_membership: true }, { gate_ok: false }]) {
         const raw = { async query(sql: string) { if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.startsWith('SET LOCAL ROLE'))
-                return { rows: [], rowCount: 0, command: 'SET' }; return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, read_only: 'off', isolation: 'read committed', policies_ok: true, ...bad }], rowCount: 1, command: 'SELECT' }; }, release() { } };
+                return { rows: [], rowCount: 0, command: 'SET' }; return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, gate_ok: true, read_only: 'off', isolation: 'read committed', ...bad }], rowCount: 1, command: 'SELECT' }; }, release() { } };
         const i = createDbRuntimeSession({ async connect() { return statusful(raw); } }, { database: 'synthetic_test', user: 'runtime', port: 5432 });
         await assert.rejects(i.pool.connect());
     }
@@ -39,7 +40,7 @@ test('failed query permits only rollback cleanup and discards the lease', async 
     let discarded: unknown;
     const raw = { async query(sql: string) { calls.push(sql); if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE'))
             return { rows: [], rowCount: 0, command: 'SET' }; if (sql.includes('runtime27-command:identity'))
-            return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true }], rowCount: 1, command: 'SELECT' }; if (sql === 'BAD')
+            return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, gate_ok: true }], rowCount: 1, command: 'SELECT' }; if (sql === 'BAD')
             throw Error('db'); return { rows: [], rowCount: 0, command: 'ROLLBACK' }; }, release(e?: unknown) { discarded = e; } };
     const i = createDbRuntimeSession({ async connect() { return statusful(raw); } }, { database: 'synthetic_test', user: 'runtime', port: 5432 }), c = await i.pool.connect();
     await assert.rejects(c.query('BAD'));
@@ -57,7 +58,7 @@ test('runtime27 ordinary reads require exact same leased target in repeatable-re
             return { rows: [], rowCount: 0, command: 'BEGIN' };
         } if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.startsWith('SET LOCAL ROLE'))
             return { rows: [], rowCount: 0, command: 'SET' }; if (sql === 'ROLLBACK')
-            return { rows: [], rowCount: 0, command: 'ROLLBACK' }; return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, read_only: tx, isolation, policies_ok: true }], rowCount: 1, command: 'SELECT' }; }, release() { } };
+            return { rows: [], rowCount: 0, command: 'ROLLBACK' }; return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, gate_ok: true, read_only: tx, isolation }], rowCount: 1, command: 'SELECT' }; }, release() { } };
     const issuer = createDbRuntimeSession({ async connect() { return statusful(raw); } }, { database: 'synthetic_test', user: 'runtime', port: 5432 }), client = await issuer.pool.connect();
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await issuer.ordinaryRead.assertReady(client, 'ORDINARY_DOCUMENT_READ');
@@ -72,7 +73,7 @@ test('healthy release returns initialized connection to pool and reuses it witho
             if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.includes('runtime27-command:identity')) {
                 setupQueries++;
                 if (sql.startsWith('SET')) return { rows: [], rowCount: 0, command: 'SET' };
-                return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true }], rowCount: 1, command: 'SELECT' };
+                return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, gate_ok: true }], rowCount: 1, command: 'SELECT' };
             }
             return { rows: [], rowCount: 0, command: 'SELECT' };
         }, release(e?: unknown) { releasedArgs.push(e); } });
@@ -101,7 +102,7 @@ test('BoundedPostgresPool exposes stable connectionIdentity so runtime27 skips c
             if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.includes('runtime27-command:identity')) {
                 setupQueries++;
                 if (sql.startsWith('SET')) return { rows: [], rowCount: 0, command: 'SET' };
-                return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true }], rowCount: 1, command: 'SELECT' };
+                return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, gate_ok: true }], rowCount: 1, command: 'SELECT' };
             }
             return { rows: [], rowCount: 0, command: 'SELECT' };
         },
@@ -133,7 +134,7 @@ test('runtime27 command authority is unavailable before BEGIN or after transacti
     const raw = { async query(sql: string) { if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.startsWith('SET LOCAL ROLE'))
             return { rows: [], rowCount: 0, command: 'SET' }; if (sql.startsWith('BEGIN'))
             return { rows: [], rowCount: 0, command: 'BEGIN' }; if (sql === 'ROLLBACK')
-            return { rows: [], rowCount: 0, command: 'ROLLBACK' }; return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true, read_only: 'off', isolation: 'read committed' }], rowCount: 1, command: 'SELECT' }; }, release() { } };
+            return { rows: [], rowCount: 0, command: 'ROLLBACK' }; return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, gate_ok: true, read_only: 'off', isolation: 'read committed' }], rowCount: 1, command: 'SELECT' }; }, release() { } };
     const i = createDbRuntimeSession({ async connect() { return statusful(raw); } }, { database: 'synthetic_test', user: 'runtime', port: 5432 }), c = await i.pool.connect();
     await assert.rejects(i.runtime27.assertReady(c, 'DOCUMENT_COMMAND'));
     await c.query('BEGIN ISOLATION LEVEL READ COMMITTED');
@@ -150,7 +151,7 @@ test('startup schema readiness verifies all 69 required naijue_erp tables and re
         async connect() {
             return {
                 async query(sql: string) {
-                    assert.match(sql, /startup:schema-ready/);
+                    if (!sql.includes("startup:schema-ready")) return { rows: [startupChecks], rowCount: 1 };
                     return { rows: [{ existing_tables: all44, business_ready: true }], rowCount: 1 };
                 },
                 release() { released++; },
@@ -192,7 +193,7 @@ function nativeMaintenanceFixture(observation: Record<string, unknown> = { guard
                     if (sql.includes('ordinary27-maintenance:retained-guards'))
                         return { rows: [observation], rowCount: 1, command: 'SELECT' };
                     assert.match(sql, /runtime27-command:identity/);
-                    return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true, read_only: 'off', isolation: 'read committed' }], rowCount: 1, command: 'SELECT' };
+                    return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, gate_ok: true, read_only: 'off', isolation: 'read committed' }], rowCount: 1, command: 'SELECT' };
                 }, release(discard?: unknown) { released++; if (discard === true) discarded++; } });
         } };
     const issuer = createDbRuntimeSession(pool, { database: 'synthetic_test', user: 'runtime', port: 5432 });
@@ -214,15 +215,21 @@ test('fresh35 retained maintenance capabilities use original ordinary lease and 
     });
     await assert.rejects(f.proof.productMediaWrite.assertReady(retained!));
     assert.deepEqual(f.counts(), { connects: 1, released: 1, discarded: 0 });
-    assert.equal(f.calls.filter(s => s.includes('ordinary27-maintenance:retained-guards')).length, 2);
+    assert.equal(f.calls.filter(s => s.includes('ordinary27-maintenance:retained-guards')).length, 0);
     assert.equal(f.calls.filter(s => s === 'COMMIT').length, 1);
     assert.ok(f.calls.every(s => !s.includes('import_source_row') && !s.includes('history_sales')));
 });
-for (const bad of [{ guards: false, triggers: true, columns: true }, { guards: true, triggers: false, columns: true }, { guards: true, triggers: true, columns: false }, { guards: true, triggers: true }])
-    test(`fresh35 maintenance rejects wrong guard/trigger or missing native permissions ${JSON.stringify(bad)}`, async () => {
-        const f = nativeMaintenanceFixture(bad);
-        await assert.rejects(f.driver.transaction(context => f.proof.productMediaWrite.assertReady(context)));
-        assert.ok(f.calls.includes('ROLLBACK'));
-        assert.ok(!f.calls.includes('COMMIT'));
-        assert.deepEqual(f.counts(), { connects: 1, released: 1, discarded: 0 });
-    });
+for (const key of Object.keys(startupChecks)) {
+  test(`startup fails closed on missing guard or permission: ${key}`, async () => {
+    let released = 0;
+    await assert.rejects(verifyDatabaseSchemaReady({ async connect() {
+      return {
+        async query() {
+          return { rows: [{ existing_tables: REQUIRED_NAIJUE_TABLES, business_ready: true, ...startupChecks, [key]: false }], rowCount: 1 };
+        },
+        release() { released++; },
+      };
+    }}));
+    assert.equal(released, 1);
+  });
+}

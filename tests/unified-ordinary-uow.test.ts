@@ -8,7 +8,7 @@ import type { SalesTransaction } from '../packages/application/src/ports.ts';
 import { actor, ids, sid, syntheticDraft, SYNTHETIC_RULES } from './support/synthetic-fixtures.ts';
 import { version, quantity } from '../packages/domain/src/values.ts';
 import { moneyToSql } from '../adapters/postgres/src/codec.ts';
-import { readDocumentInventoryAnchor } from '../adapters/postgres/src/document-inventory-anchor-reader.ts';
+import { readPublishedDocumentInventoryAnchor } from '../adapters/postgres/src/published-document-inventory-anchor-reader.ts';
 import { canonicalDocumentInventorySnapshot } from '../packages/domain/src/document-inventory-effects.ts';
 import { PostgresPostingBalances } from '../adapters/postgres/src/inventory-posting-balances.ts';
 import { PostgresTransferUnitOfWork } from '../adapters/postgres/src/transfer-unit-of-work.ts';
@@ -36,7 +36,6 @@ class Client implements PgSalesClient {
     if(sql.includes('sales-retained-approval:history'))rows=[];
     else if(sql.includes('document-inventory:anchor'))rows=this.anchors;
     else if(sql.includes('FROM naijue_erp.operation_receipt WHERE actor_account_id'))rows=[];
-    else if(sql.includes('sales:current-schema'))rows=[{current_sales_schema_ready:true}];
     else if(sql.includes('FROM naijue_erp.sales_header WHERE id = $1 FOR UPDATE'))rows=[this.row];
     else if(sql.includes('FROM naijue_erp.sales_line WHERE sales_id'))rows=this.lines;
     else if(sql.includes('FROM naijue_erp.transfer_header WHERE id = $1 FOR UPDATE'))rows=[this.row];
@@ -87,12 +86,12 @@ function sealedRow(kind:'SALES'|'TRANSFER',header:Record<string,unknown>,lines:R
     completed_at:at,occurred_at:at,audit_operation_id:operation,audit_actor:actor.accountId,old_version:null,new_version:header.version,
     snapshot:{header:{...header,import_batch_id:batch},lines,settlements},batch_id:batch,source_record_id:source,
     source_system:'synthetic_only',source_entity_type:kind==='SALES'?'SALES_HEADER':'TRANSFER_HEADER',source_key:'original/001',source_record_hash:'1'.repeat(64),
-    baseline_batch_id:baseline,baseline_manifest_sha256:'2'.repeat(64),cutoff_at:at,schema_ready:true,anchor_valid:true};
+    baseline_batch_id:baseline,baseline_manifest_sha256:'2'.repeat(64),cutoff_at:at,anchor_valid:true};
 }
 test('unified anchor protocol: PG full-snapshot digest is checked before deriving a different inventory-only kernel key',async()=>{
   const h={...salesRow(true),status:'APPROVED',version:4},lines=salesLines(),row=sealedRow('SALES',h,lines);
   let sql='';
-  const anchor=await readDocumentInventoryAnchor(async(text,values)=>{sql=text;assert.deepEqual(values,['SALES',ids.sales]);return {rows:[row],rowCount:1};},'SALES',ids.sales);
+  const anchor=await readPublishedDocumentInventoryAnchor(async(text,values)=>{sql=text;assert.deepEqual(values,['SALES',ids.sales]);return {rows:[row],rowCount:1};},'SALES',ids.sales);
   assert.ok(anchor);assert.equal(anchor.coverage.state,'CONFIRMED');
   if(anchor.coverage.state==='CONFIRMED'){
     assert.equal(anchor.coverage.snapshotKey,canonicalDocumentInventorySnapshot(anchor.snapshot));
@@ -101,19 +100,19 @@ test('unified anchor protocol: PG full-snapshot digest is checked before derivin
   assert.deepEqual(anchor.baselineEffects.map(e=>e.quantityDelta),[-2n]);
   assert.match(sql,/encode\(sha256\(convert_to\(r.snapshot::text,'UTF8'\)\),'hex'\)/);
   assert.match(sql,/r.result_data->'baseline'=r.coverage/);assert.match(sql,/baseline.status='IMPORTED'/);
-  assert.match(sql,/r.current_header->>'import_batch_id'=b.id::text/);
+  assert.match(sql,/r.current_batch::text=b.id::text/);
 });
-for(const corrupt of ['schema_ready','anchor_valid','target_id','audit_actor','target_version','snapshot'] as const){
+for(const corrupt of ['anchor_valid','target_id','audit_actor','target_version','snapshot'] as const){
   test(`unified anchor protocol: malformed ${corrupt} never becomes confirmed inventory provenance`,async()=>{
     const h={...salesRow(),status:'APPROVED',version:4},row=sealedRow('SALES',h,salesLines());
-    const bad={...row,[corrupt]:corrupt==='schema_ready'||corrupt==='anchor_valid'?false:corrupt==='snapshot'?{header:h,lines:null,settlements:[]}:corrupt==='target_version'?5:sid('operation',999)};
-    await assert.rejects(readDocumentInventoryAnchor(async()=>({rows:[bad],rowCount:1}),'SALES',ids.sales));
+    const bad={...row,[corrupt]:corrupt==='anchor_valid'?false:corrupt==='snapshot'?{header:h,lines:null,settlements:[]}:corrupt==='target_version'?5:sid('operation',999)};
+    await assert.rejects(readPublishedDocumentInventoryAnchor(async()=>({rows:[bad],rowCount:1}),'SALES',ids.sales));
   });
 }
 test('unified UOW protocol: imported DRAFT memo save keeps unknown facts and every settlement without touching stock',async()=>{
   const settlements=Array.from({length:17},(_,i)=>({id:sid('settlement',700+i),sales_id:ids.sales,line_no:i+1,payment_account_id:ids.payment,
     payment_method_id_snapshot:null,direction:'RECEIVE',amount:i===0?'2.50':'0.00'}));
-  const c=new Client({...salesRow(true),unified_staff_columns:true},settlements);c.lines=salesLines();c.anchors=[sealedRow('SALES',c.row,c.lines,settlements)];
+  const c=new Client({...salesRow(true)},settlements);c.lines=salesLines();c.anchors=[sealedRow('SALES',c.row,c.lines,settlements)];
   const draft=(await uow(c).transaction(tx=>tx.getSales(ids.sales)))!.document;
   c.calls.length=0;let n=900;
   const service=createSalesService({unitOfWork:uow(c),rules:SYNTHETIC_RULES,authorization:{async assertAllowed(){}},now:()=>at,newId:kind=>sid(kind,n++)});
@@ -128,7 +127,7 @@ test('unified UOW protocol: imported DRAFT memo save keeps unknown facts and eve
 test('unified UOW protocol: imported draft void preserves unknown economics without pricing-history reads',async()=>{
   const settlements=[{id:sid('settlement',799),sales_id:ids.sales,line_no:1,payment_account_id:ids.payment,
     payment_method_id_snapshot:null,direction:'RECEIVE',amount:'2.50'}];
-  const c=new Client({...salesRow(true),unified_staff_columns:true},settlements);c.lines=salesLines();c.anchors=[sealedRow('SALES',c.row,c.lines,settlements)];
+  const c=new Client({...salesRow(true)},settlements);c.lines=salesLines();c.anchors=[sealedRow('SALES',c.row,c.lines,settlements)];
   let n=1200;const service=createSalesService({unitOfWork:uow(c),rules:SYNTHETIC_RULES,authorization:{async assertAllowed(){}},now:()=>at,newId:kind=>sid(kind,n++)});
   const result=await service.execute({action:'VOID',actor,requestKey:'synthetic-import-void',salesId:ids.sales,expectedVersion:version(1)});
   assert.equal(result.status,'VOID');assert.deepEqual(result.ledgerEntryIds,[]);
@@ -143,7 +142,7 @@ test('unified UOW protocol: imported draft void preserves unknown economics with
   assert.ok(c.calls.every(x=>!/inventory_key_lock|INSERT INTO naijue_erp.inventory|UPDATE naijue_erp.inventory|(?:DELETE FROM|INSERT INTO|UPDATE) naijue_erp.sales_(line|settlement)/.test(x.sql)));
 });
 test('unified UOW protocol: first imported approval reversal uses real migration anchor, current balance and no fake APPROVE history',async()=>{
-  const c=new Client({...salesRow(true),status:'APPROVED',version:4,unified_staff_columns:true});c.lines=salesLines();c.anchors=[sealedRow('SALES',c.row,c.lines)];
+  const c=new Client({...salesRow(true),status:'APPROVED',version:4});c.lines=salesLines();c.anchors=[sealedRow('SALES',c.row,c.lines)];
   c.balances=[{warehouse_id:ids.warehouse,sku_id:ids.sku,quantity:'41',version:9,last_operation_id:null,updated_at:at}];
   let n=1000;const service=createSalesService({unitOfWork:uow(c),rules:SYNTHETIC_RULES,authorization:{async assertAllowed(){}},now:()=>at,newId:kind=>sid(kind,n++)});
   const result=await service.execute({action:'UNAPPROVE',actor,requestKey:'synthetic-first-reversal',salesId:ids.sales,expectedVersion:version(4)});
@@ -170,7 +169,7 @@ test('unified UOW protocol: nonempty malformed runtime history rejects without r
 function transferRow():Record<string,unknown>{const h=transferDraft().header;return {id:h.id,number:h.number,business_date:h.businessDate,
   from_warehouse_id:h.fromWarehouseId,to_warehouse_id:h.toWarehouseId,status:'APPROVED',version:7,note:null,responsible_staff_id:null,
   created_by_account_id:null,created_by_staff_id:sid('staff',899),created_hall_id:null,created_role:null,created_at:null,updated_at:null,
-  approved_by_account_id:null,approved_by_staff_id:null,approved_at:null,stock_basis:'CUTOFF_HISTORY',unified_staff_columns:true};}
+  approved_by_account_id:null,approved_by_staff_id:null,approved_at:null,stock_basis:'CUTOFF_HISTORY'};}
 function transferLines():Record<string,unknown>[]{return transferDraft().lines.map(l=>({id:l.id,transfer_id:l.transferId,line_no:l.lineNo,sku_id:l.skuId,quantity:l.quantity.toString(),is_current:true,
   product_code_snapshot:null,product_name_snapshot:null,color_name_snapshot:null,fit_name_snapshot:null,size_name_snapshot:null,barcode_snapshot:null}));}
 test('unified transfer UOW protocol: null original account/time/role and known historical staff survive first anchor reversal on both endpoints',async()=>{
@@ -208,7 +207,7 @@ for(const known of [true,false])test(`unified ordinary UOW protocol: historical 
   // the signed lines without inventing missing approval history or using EXCHANGE.
   const settlements=['RECEIVE','REFUND'].map((direction,i)=>({id:sid('settlement',730+i),sales_id:ids.sales,line_no:i+1,payment_account_id:ids.payment,
     payment_method_id_snapshot:sid('paymentMethod',31),direction,amount:'2.50'}));
-  const c=new Client({...salesRow(),stock_basis:'CUTOFF_HISTORY',gross_amount:'0.00',net_due:'0.00',unified_staff_columns:true},settlements);
+  const c=new Client({...salesRow(),stock_basis:'CUTOFF_HISTORY',gross_amount:'0.00',net_due:'0.00'},settlements);
   c.lines=knownSalesLines(draft);c.anchors=[sealedRow('SALES',c.row,c.lines,settlements)];
   if(known)c.balances=[{warehouse_id:ids.warehouse,sku_id:ids.sku,quantity:'7',version:1,last_operation_id:null,updated_at:at}];
   const rules={...SYNTHETIC_RULES,assertReferencesAndEconomics(document, _tx, _retained, basis){
@@ -244,7 +243,6 @@ test('unified posting manager protocol: a first anchored UNAPPROVE may materiali
     calls.push(sql);let rows:Record<string,unknown>[]=[];
     if(sql.includes('posting:publication'))rows=[{id:batch,completed:true,final_approval:true,checkpoint:{sequence:2,cursor:3,
       expected:{WAREHOUSE:1,SKU:1,INVENTORY_LEDGER:0,IMPORT_BATCH:1},counts:{WAREHOUSE:1,SKU:1,INVENTORY_LEDGER:0,IMPORT_BATCH:1}}}];
-    else if(sql.includes('posting:guards'))rows=[{integrity_guards_present:true}];
     else if(sql.includes('posting:zero-key'))rows=[{warehouse_id:ids.warehouse,sku_id:ids.sku,warehouse_published:true,sku_published:true,balance_absent:true,ledger_absent:true,valid_size:true}];
     return {rows,rowCount:1};
   });

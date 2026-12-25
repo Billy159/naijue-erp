@@ -1,7 +1,8 @@
+import { inspectTransferSave } from './support/proposal-save.ts';
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createStandardTransferSnapshotReader, loadNativeTransferSnapshots } from "../adapters/postgres/src/native-transfer-snapshots.ts";
-import { createNativeTransferPreparation, createNativeManualTransferReferences, createNativeTransferExistingPreparation } from "../packages/application/src/native-transfer-preparation.ts";
+import { createNativeManualTransferReferences } from "../packages/application/src/native-transfer-preparation.ts";
 import { fixture, ids, actor } from "./support/synthetic-transfer.ts";
 import { sid, snapshot } from "./support/synthetic-fixtures.ts";
 import type { TransferDependencies, TransferTransaction } from "../packages/application/src/transfer-ports.ts";
@@ -22,13 +23,12 @@ function setup() {
       if (!available) throw new DomainError("NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE", "Synthetic missing MAIN");
       return new Map([[ids.sku, { ...native, productName: changed ? "SYNTHETIC CHANGED" : native.productName }]]);
     } })); } } };
-  return { ...f, dependencies, prepare: createNativeTransferPreparation(dependencies), disable: () => { available = false; }, change: () => { changed = true; } };
+  return { ...f, dependencies, prepare: inspectTransferSave(dependencies), disable: () => { available = false; }, change: () => { changed = true; } };
 }
 test("SYNTHETIC protocol: bounded exact MAIN snapshot query locks all source identities and preserves leading zeros", async () => {
   const calls: string[] = [];
   const result = await loadNativeTransferSnapshots(async (sql, values) => {
     calls.push(sql);
-    if (sql.includes(":schema")) return { rows: [{ installed: true }], rowCount: 1 };
     assert.deepEqual(values, [[ids.sku]]);
     if (sql.includes(':main')) { assert.match(sql,/enabled AND barcode_kind='MAIN'/); return {rows:[{sku_id:ids.sku,barcode:native.barcode}],rowCount:1}; }
     for (const clause of ["s.enabled AND p.enabled AND c.enabled AND f.enabled",
@@ -36,13 +36,12 @@ test("SYNTHETIC protocol: bounded exact MAIN snapshot query locks all source ide
       assert.ok(sql.includes(clause));
     return { rows: [row], rowCount: 1 };
   }, [ids.sku, ids.sku]);
-  assert.deepEqual(result.get(ids.sku), native); assert.equal(calls.length, 3);
+  assert.deepEqual(result.get(ids.sku), native); assert.equal(calls.length, 2);
 });
 test("standard transfer repeats recheck targets and grants, reusing only a locked positive MAIN", async () => {
   let mainReads = 0, targetReads = 0, mainAccess = true, targetVisible = true;
   const denied = new Error("permission denied for table sku_barcode");
   const read = createStandardTransferSnapshotReader(async sql => {
-    if (sql.includes(":schema")) return { rows: [{ installed: true }], rowCount: 1 };
     if (sql.includes(":targets")) {
       targetReads++;
       if (targetReads > 1) {
@@ -74,7 +73,6 @@ test("one-line SAVE observes a newly inserted MAIN, rolls back mismatch, and ret
     unitOfWork: { transaction(work) { return f.store.transaction(tx => work({ ...tx,
       async resolveDocumentSkus() { return [ids.sku]; },
       getCurrentTransferSnapshots: createStandardTransferSnapshotReader(async sql => {
-        if (sql.includes(":schema")) return { rows: [{ installed: true }], rowCount: 1 };
         if (sql.includes(":targets")) {
           targetReads++;
           return { rows: [{ ...row, main_access: true }], rowCount: 1 };
@@ -97,17 +95,14 @@ test("one-line SAVE observes a newly inserted MAIN, rolls back mismatch, and ret
   assert.deepEqual(await service.execute(command), saved);
   assert.deepEqual([mainReads, targetReads], [3, 5]);
 });
-test("SYNTHETIC protocol: absent schema, missing/disabled/cross-group SKU, duplicate/foreign targets or invalid MAIN fail closed", async () => {
+test("SYNTHETIC protocol: missing/disabled/cross-group SKU, duplicate/foreign targets or invalid MAIN fail closed", async () => {
   for (const rows of [[], [row, row], [{ ...row, id: sid("sku", 9999) }], [{ ...row, barcode: null }]]) {
-    await assert.rejects(loadNativeTransferSnapshots(async sql => ({ rows: sql.includes(":schema") ? [{ installed: true }] : sql.includes(':main') ? rows.map(r=>({sku_id:r.id,barcode:r.barcode})):rows, rowCount: rows.length }), [ids.sku]));
+    await assert.rejects(loadNativeTransferSnapshots(async sql => ({ rows: sql.includes(':main') ? rows.map(r=>({sku_id:r.id,barcode:r.barcode})):rows, rowCount: rows.length }), [ids.sku]));
   }
   // The target JOIN/WHERE still excludes missing/disabled/cross-group SKU facts.
-  let calls = 0;
-  await assert.rejects(loadNativeTransferSnapshots(async () => { calls++; return { rows: [{ installed: false }], rowCount: 1 }; }, [ids.sku]), code("NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE"));
-  assert.equal(calls, 1);
 });
 test("SYNTHETIC native preparation makes no writes, gets actual labels/raw barcode and revalidates on SAVE", async () => {
-  const h = setup(), before = h.store.snapshot(); const prepared = await h.prepare.prepareCreate(actor, proposal());
+  const h = setup(), before = h.store.snapshot(); const prepared = await h.prepare.create(actor, proposal());
   assert.match(prepared.header.number, /^V2-DB-/); assert.deepEqual(prepared.lines[0]!.snapshot, native);
   assert.deepEqual(h.store.snapshot(), before);
   const { createTransferService } = await import("../packages/application/src/transfer-service.ts");
@@ -116,16 +111,16 @@ test("SYNTHETIC native preparation makes no writes, gets actual labels/raw barco
   assert.deepEqual(h.store.snapshot(), before);
 });
 test("SYNTHETIC missing MAIN, revoked permissions, same warehouse and duplicate generated IDs reject preparation", async () => {
-  const h = setup(); h.disable(); await assert.rejects(h.prepare.prepareCreate(actor, proposal()), code("NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE"));
-  const revoked = setup(); revoked.revokeAccess(); await assert.rejects(revoked.prepare.prepareCreate(actor, proposal()), code("FORBIDDEN"));
-  const same = setup(); await assert.rejects(same.prepare.prepareCreate(actor, { ...proposal(), toWarehouseId: ids.fromWarehouse }), code("SAME_WAREHOUSE"));
-  const duplicate = setup(); const prepare = createNativeTransferPreparation({ ...duplicate.dependencies, newId: kind => sid(kind, 1) });
-  await assert.rejects(prepare.prepareCreate(actor, proposal()), code("INVALID_LINE"));
+  const h = setup(); h.disable(); await assert.rejects(h.prepare.create(actor, proposal()), code("NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE"));
+  const revoked = setup(); revoked.revokeAccess(); await assert.rejects(revoked.prepare.create(actor, proposal()), code("FORBIDDEN"));
+  const same = setup(); await assert.rejects(same.prepare.create(actor, { ...proposal(), toWarehouseId: ids.fromWarehouse }), code("SAME_WAREHOUSE"));
+  const duplicate = setup(); const prepare = inspectTransferSave({ ...duplicate.dependencies, newId: kind => sid(kind, 1) });
+  await assert.rejects(prepare.create(actor, proposal()), code("INVALID_ID"));
 });
 test("SYNTHETIC prepared references can become unavailable or access revoked before SAVE without writes", async () => {
   const { createTransferService } = await import("../packages/application/src/transfer-service.ts");
   for (const revoke of [false, true]) {
-    const h = setup(); const prepared = await h.prepare.prepareCreate(actor, proposal()); const before = h.store.snapshot();
+    const h = setup(); const prepared = await h.prepare.create(actor, proposal()); const before = h.store.snapshot();
     if (revoke) h.revokeAccess(); else h.disable();
     await assert.rejects(createTransferService(h.dependencies).execute({ actor, action: "SAVE", expectedVersion: null, requestKey: "create", draft: prepared }), code(revoke ? "FORBIDDEN" : "NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE"));
     assert.deepEqual(h.store.snapshot(), before);
@@ -133,7 +128,7 @@ test("SYNTHETIC prepared references can become unavailable or access revoked bef
 });
 
 async function existingSetup() {
-  const h = setup(), initial = await h.prepare.prepareCreate(actor, proposal());
+  const h = setup(), initial = await h.prepare.create(actor, proposal());
   await createTransferService(h.dependencies).execute({ actor, action: "SAVE", expectedVersion: null, requestKey: "seed-existing", draft: initial });
   const trace: string[] = [], allocated: string[] = []; let captured: TransferTransaction | undefined;
   const dependencies: TransferDependencies = { ...h.dependencies, newId: kind => { allocated.push(kind); return h.dependencies.newId(kind); },
@@ -156,31 +151,31 @@ async function existingSetup() {
     })); } } };
   const input = (): NativeTransferExistingProposal => ({ ...proposal(), transferId: initial.header.id, expectedVersion: 1,
     lines: [{ ...proposal().lines[0]!, existingLineId: initial.lines[0]!.id }] });
-  return { ...h, initial, input, trace, allocated, dependencies, existing: createNativeTransferExistingPreparation(dependencies), captured: () => captured,
+  return { ...h, initial, input, trace, allocated, dependencies, existing: inspectTransferSave(dependencies), captured: () => captured,
     document: () => h.store.snapshot().transfers.get(initial.header.id)!.document };
 }
 test("SYNTHETIC existing transfer preserves original id/number/snapshot, explicit quantity and has zero business or number writes", async () => {
   const h = await existingSetup(), before = h.store.snapshot(), input = { ...h.input(), lines: [{ ...h.input().lines[0]!, quantity: "1" }] };
-  h.change(); const p = await h.existing.prepareExisting(actor, input);
+  h.change(); const p = await h.existing.edit(actor, input);
   assert.deepEqual(h.store.snapshot(), before); assert.equal(p.expectedVersion, 1); assert.equal(p.draft.header.id, h.initial.header.id); assert.equal(p.draft.header.number, h.initial.header.number);
   assert.equal(p.draft.lines[0]!.id, h.initial.lines[0]!.id); assert.equal(p.draft.lines[0]!.quantity, 1n); assert.deepEqual(p.draft.lines[0]!.snapshot, h.initial.lines[0]!.snapshot);
   assert.ok(!h.trace.includes("snapshots")); assert.ok(!h.trace.some(v => v.startsWith("WRITE:"))); assert.deepEqual(h.allocated, ["operation"]);
-  assert.throws(() => h.captured()!.getTransfer(h.initial.header.id), { code: "TRANSACTION_CLOSED" });
+  await assert.rejects(h.captured()!.getTransfer(h.initial.header.id), { code: "TRANSACTION_CLOSED" });
 });
 test("SYNTHETIC existing transfer forwards current identity, rejects revocation and closes forwarded access", async () => {
   const h = await existingSetup(), before = h.store.snapshot();
-  const prepared = await h.existing.prepareExisting(actor, h.input());
+  const prepared = await h.existing.edit(actor, h.input());
   assert.equal(prepared.draft.header.id, h.initial.header.id);
   assert.deepEqual(h.store.snapshot(), before);
   await assert.rejects(h.captured()!.getCurrentTransferIdentity!(actor.accountId), code("TRANSACTION_CLOSED"));
   h.store.seedIdentity({ ...h.store.snapshot().identities.get(actor.accountId)!, loginEnabled: false });
   const revoked = h.store.snapshot();
-  await assert.rejects(h.existing.prepareExisting(actor, h.input()), code("FORBIDDEN"));
+  await assert.rejects(h.existing.edit(actor, h.input()), code("FORBIDDEN"));
   assert.deepEqual(h.store.snapshot(), revoked);
 });
 test("SYNTHETIC existing transfer new/replaced SKU gets distinct server ids and unchanged SAVE retains old snapshot", async () => {
   const h = await existingSetup(), before = h.store.snapshot(), input = h.input();
-  const p = await h.existing.prepareExisting(actor, { ...input, lines: [{ ...input.lines[0]!, skuId: ids.sku2 }, { ...input.lines[0]!, existingLineId: null, quantity: "1" }] });
+  const p = await h.existing.edit(actor, { ...input, lines: [{ ...input.lines[0]!, skuId: ids.sku2 }, { ...input.lines[0]!, existingLineId: null, quantity: "1" }] });
   assert.deepEqual(h.store.snapshot(), before); assert.deepEqual(p.draft.lines.map(l => l.skuId), [ids.sku2, ids.sku]);
   assert.deepEqual(p.draft.lines.map(l => l.lineNo), [1, 2]); assert.ok(p.draft.lines.every(l => l.id !== h.initial.lines[0]!.id)); assert.notEqual(p.draft.lines[0]!.id, p.draft.lines[1]!.id);
   assert.ok(!h.trace.some(v => v.startsWith("WRITE:")));
@@ -191,51 +186,47 @@ test("SYNTHETIC existing transfer preserves disabled outgoing nonzero exception 
   const h = await existingSetup(), input = h.input();
   h.store.seedWarehouse({ ...h.store.snapshot().warehouses.get(ids.fromWarehouse)!, enabled: false, hasNonzeroInventory: true });
   h.store.seedSku({ id: ids.sku, enabled: false }); h.disable();
-  const before = h.store.snapshot(), p = await h.existing.prepareExisting(actor, { ...input, lines: [{ ...input.lines[0]!, quantity: "1" }] });
+  const before = h.store.snapshot(), p = await h.existing.edit(actor, { ...input, lines: [{ ...input.lines[0]!, quantity: "1" }] });
   assert.equal(p.draft.lines[0]!.quantity, 1n); assert.deepEqual(h.store.snapshot(), before); assert.ok(!h.trace.includes("snapshots"));
-  await assert.rejects(h.existing.prepareExisting(actor, { ...input, lines: [{ ...input.lines[0]!, quantity: "3" }] }), code("SKU_UNAVAILABLE"));
+  await assert.rejects(h.existing.edit(actor, { ...input, lines: [{ ...input.lines[0]!, quantity: "3" }] }), code("SKU_UNAVAILABLE"));
   const third = sid("warehouse", 999); h.store.seedWarehouse({ id: third, hallId: ids.hall, enabled: true, hallEnabled: true, hasNonzeroInventory: true });
-  await assert.rejects(h.existing.prepareExisting(actor, { ...input, fromWarehouseId: third }), code("SKU_UNAVAILABLE"));
+  await assert.rejects(h.existing.edit(actor, { ...input, fromWarehouseId: third }), code("SKU_UNAVAILABLE"));
   h.store.seedWarehouse({ ...h.store.snapshot().warehouses.get(ids.fromWarehouse)!, hasNonzeroInventory: false });
-  await assert.rejects(h.existing.prepareExisting(actor, input), code("WAREHOUSE_UNAVAILABLE"));
+  await assert.rejects(h.existing.edit(actor, input), code("WAREHOUSE_UNAVAILABLE"));
   const destination = await existingSetup(); destination.store.seedWarehouse({ ...destination.store.snapshot().warehouses.get(ids.toWarehouse)!, enabled: false, hasNonzeroInventory: true });
-  await assert.rejects(destination.existing.prepareExisting(actor, destination.input()), code("WAREHOUSE_UNAVAILABLE"));
+  await assert.rejects(destination.existing.edit(actor, destination.input()), code("WAREHOUSE_UNAVAILABLE"));
 });
 test("SYNTHETIC existing transfer rejects salesperson moving both endpoints outside own hall or hijacking admin draft", async () => {
   const h = await existingSetup(), doc = h.document(), otherA = sid("warehouse", 991), otherB = sid("warehouse", 992);
   for (const id of [otherA, otherB]) h.store.seedWarehouse({ id, hallId: ids.otherHall, enabled: true, hallEnabled: true, hasNonzeroInventory: false });
-  await assert.rejects(h.existing.prepareExisting(actor, { ...h.input(), fromWarehouseId: otherA, toWarehouseId: otherB }), code("FORBIDDEN"));
+  await assert.rejects(h.existing.edit(actor, { ...h.input(), fromWarehouseId: otherA, toWarehouseId: otherB }), code("FORBIDDEN"));
   h.store.seedDocument({ ...doc, header: { ...doc.header, createdRole: "ADMIN", createdHallId: null } });
-  await assert.rejects(h.existing.prepareExisting(actor, h.input()), code("FORBIDDEN"));
+  await assert.rejects(h.existing.edit(actor, h.input()), code("FORBIDDEN"));
 });
 test("SYNTHETIC existing transfer rejects foreign/noncurrent/duplicate pointers, stale/state and revoked access before snapshots; imported draft shares ordinary preparation", async () => {
   const h = await existingSetup(), input = h.input(), before = h.store.snapshot();
   for (const change of [{ ...input, lines: [{ ...input.lines[0]!, existingLineId: sid("transferLine", 999) }] }, { ...input, lines: [input.lines[0]!, input.lines[0]!] }])
-    await assert.rejects(h.existing.prepareExisting(actor, change), code("INVALID_HTTP_INPUT"));
-  await assert.rejects(h.existing.prepareExisting(actor, { ...input, expectedVersion: 2 }), code("VERSION_CONFLICT"));
+    await assert.rejects(h.existing.edit(actor, change), code("INVALID_HTTP_INPUT"));
+  await assert.rejects(h.existing.edit(actor, { ...input, expectedVersion: 2 }), code("VERSION_CONFLICT"));
   assert.deepEqual(h.store.snapshot(), before); assert.ok(!h.trace.includes("snapshots"));
   const doc = h.document(); h.store.seedDocument({ ...doc, lines: doc.lines.map(l => ({ ...l, isCurrent: false })) });
-  await assert.rejects(h.existing.prepareExisting(actor, input), code("INVALID_HTTP_INPUT"));
-  h.store.seedDocument({ ...doc, header: { ...doc.header, status: "APPROVED" } }); await assert.rejects(h.existing.prepareExisting(actor, input), code("INVALID_STATE"));
-  h.store.seedDocument(doc, "CUTOFF_HISTORY"); const importedPrepared = await h.existing.prepareExisting(actor, input);
+  await assert.rejects(h.existing.edit(actor, input), code("INVALID_HTTP_INPUT"));
+  h.store.seedDocument({ ...doc, header: { ...doc.header, status: "APPROVED" } }); await assert.rejects(h.existing.edit(actor, input), code("INVALID_STATE"));
+  h.store.seedDocument(doc, "CUTOFF_HISTORY"); const importedPrepared = await h.existing.edit(actor, input);
   assert.equal(importedPrepared.draft.header.id, doc.header.id);
-  h.store.seedDocument(doc); h.revokeAccess(); await assert.rejects(h.existing.prepareExisting(actor, input), code("FORBIDDEN"));
+  h.store.seedDocument(doc); h.revokeAccess(); await assert.rejects(h.existing.edit(actor, input), code("FORBIDDEN"));
   assert.ok(!h.trace.some(v => v.startsWith("WRITE:")));
 });
-test("SYNTHETIC existing transfer enforces positive-only intent, strict proposal and poisons caught number/write attempts", async () => {
+test("SYNTHETIC existing transfer enforces positive-only intent, strict proposal", async () => {
   const h = await existingSetup(), input = h.input(), beforeInput = structuredClone(input), before = h.store.snapshot();
-  for (const quantity of ["0", "-1", "1.5"]) await assert.rejects(h.existing.prepareExisting(actor, { ...input, lines: [{ ...input.lines[0]!, quantity }] }));
-  await assert.rejects(h.existing.prepareExisting(actor, { ...input, toWarehouseId: input.fromWarehouseId }), code("SAME_WAREHOUSE"));
-  const malicious = createNativeTransferExistingPreparation({ ...h.dependencies, references: { async assertValid(tx) {
-    try { await tx.reserveRuntimeDocumentNumber!({ kind: "TRANSFER", documentId: h.initial.header.id, actorAccountId: actor.accountId }); } catch { /* Forbidden attempt cannot be hidden. */ }
-  } } });
-  await assert.rejects(malicious.prepareExisting(actor, input), code("NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE"));
+  for (const quantity of ["0", "-1", "1.5"]) await assert.rejects(h.existing.edit(actor, { ...input, lines: [{ ...input.lines[0]!, quantity }] }));
+  await assert.rejects(h.existing.edit(actor, { ...input, toWarehouseId: input.fromWarehouseId }), code("SAME_WAREHOUSE"));
   assert.deepEqual(h.store.snapshot(), before); assert.deepEqual(input, beforeInput); assert.ok(!h.trace.some(v => v.startsWith("WRITE:")));
 });
 
 import {parseNativeTransferSaveProposal} from '../packages/application/src/native-transfer-preparation.ts';
 test('transfer preparation and current proposal preserve explicit NULL distinct from omission',async()=>{
- const h=setup(),input=proposal(),prepared=await h.prepare.prepareCreate(actor,{...input,responsibleStaffId:null});
+ const h=setup(),input=proposal(),prepared=await h.prepare.create(actor,{...input,responsibleStaffId:null});
  assert.equal(Object.hasOwn(prepared.header,'responsibleStaffId'),true);assert.equal(prepared.header.responsibleStaffId,null);
  const body={...input,transferId:null,lines:input.lines.map(line=>({...line,existingLineId:null}))};
  const omitted=parseNativeTransferSaveProposal(body);assert.equal(Object.hasOwn(omitted,'responsibleStaffId'),false);

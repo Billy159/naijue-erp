@@ -80,11 +80,21 @@ function integer(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
 }
 
+const sharedKeys = ["schemaVersion", "profile", "documentCommands", "publicOrigin", "http", "assets", "build", "postgres", "authentication"] as const;
+
 export function parseProductionRuntimeConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
   const c = bag(input, [
-    "schemaVersion", "profile", "documentCommands", "publicOrigin", "http", "assets", "build", "postgres", "authentication",
+    ...sharedKeys,
     ...(input !== null && typeof input === "object" && Object.hasOwn(input, "inventoryOutputSpool") ? ["inventoryOutputSpool"] : []),
   ]);
+  if (c.profile !== "source-confirmed-native-v1" || (c.documentCommands !== "DISABLED" && c.documentCommands !== "NATIVE_RUNTIME")) {
+    throw new TypeError("Invalid explicit production host or authentication configuration");
+  }
+  validateSharedFields(c, privateStage);
+  return structuredClone(c) as unknown as ProductionRuntimeConfiguration;
+}
+
+function validateSharedFields(c: Record<string, unknown>, privateStage: boolean): void {
   const http = bag(c.http, ["host", "port", "acceptedHosts"]);
   const assets = bag(c.assets, ["root", "entry"]);
   const build = bag(c.build, ["sourceCommit", "buildId"]);
@@ -115,9 +125,8 @@ export function parseProductionRuntimeConfiguration(input: unknown, privateStage
   } catch {
     throw new TypeError("Invalid explicit production host or authentication configuration");
   }
-  if (c.schemaVersion !== 1 || c.profile !== "source-confirmed-native-v1"
+  if (c.schemaVersion !== 1
     || originUrl.protocol !== "https:" || originUrl.origin !== c.publicOrigin || originUrl.username || originUrl.password
-    || (c.documentCommands !== "DISABLED" && c.documentCommands !== "NATIVE_RUNTIME")
     || (http.host !== "0.0.0.0" && http.host !== "127.0.0.1") || !integer(http.port, 1024, 65535)
     || !Array.isArray(http.acceptedHosts) || http.acceptedHosts.length < 1 || http.acceptedHosts.length > 8
     || !http.acceptedHosts.every((v: unknown) => typeof v === "string" && /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[1-9]\d{0,4})?$/.test(v))
@@ -135,7 +144,6 @@ export function parseProductionRuntimeConfiguration(input: unknown, privateStage
       throw new TypeError("Only the approved bounded private inventory output configuration is supported");
     }
   }
-  return structuredClone(c) as unknown as ProductionRuntimeConfiguration;
 }
 
 function buildProductionApplicationOptions(
@@ -152,7 +160,6 @@ function buildProductionApplicationOptions(
     authentication: {
       trustedOrigin: config.publicOrigin,
       now: () => new Date().toISOString(),
-      credentialCompatibility: "legacy-pbkdf2-v1",
       policy: createSourceAuthenticationPolicy(config.authentication.sessionTtlSeconds),
       work: {
         passwordGate: createPasswordWorkGate({ ...config.authentication.passwordWork, maxQueue: config.authentication.passwordWork.maxConcurrent * 4, queueTimeoutMillis: 2000 }),
@@ -164,8 +171,6 @@ function buildProductionApplicationOptions(
       documentCommands: {
         sales: { authorization: createSalesActionAuthorization(), rules: ordinarySalesRules, newId: kind => entityId(kind, randomUUID()) },
         transfers: { authorization: createSourceConfirmedTransferAuthorization(), references: ordinaryTransferReferences, newId: kind => entityId(kind, randomUUID()) },
-        nativeManualSalesPreparation: true,
-        nativeManualTransferPreparation: true,
       },
     }),
   };
@@ -180,12 +185,13 @@ export function productionApplicationOptions(
 }
 
 export function parseProductionServerConfiguration(input: unknown, privateStage = false): ProductionServerConfiguration {
-  const optional = [
+  const maintenanceKeys = [
     "organizationMaintenance", "catalogueMaintenance", "paymentMaintenance", "partyMaintenance",
-    "staffMaintenance", "productMaintenance", "staffCredentialRequestKeyFile", "inventoryOutputSpool",
+    "staffMaintenance", "productMaintenance",
   ];
+  const optional = [...maintenanceKeys, "staffCredentialRequestKeyFile", "inventoryOutputSpool"];
   const c = bag(input, [
-    "schemaVersion", "profile", "documentCommands", "publicOrigin", "http", "assets", "build", "postgres", "authentication", "productMedia",
+    ...sharedKeys, "productMedia",
     ...(input !== null && typeof input === "object" ? optional.filter(key => Object.hasOwn(input, key)) : []),
   ]);
   if ((c.profile !== "production-v1" && c.profile !== "source-confirmed-native-exact35-v1") || c.documentCommands !== "NATIVE_RUNTIME") {
@@ -196,42 +202,24 @@ export function parseProductionServerConfiguration(input: unknown, privateStage 
     || typeof media.rootKey !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(media.rootKey)) {
     throw new TypeError("Explicit exact35 private product media root and key required");
   }
-  const maintenance: Record<string, true> = {};
-  for (const key of optional.slice(0, 6)) {
-    if (Object.hasOwn(c, key)) {
-      if (c[key] !== true) throw new TypeError("Explicit exact35 maintenance selection required");
-      maintenance[key] = true;
-    }
+  for (const key of maintenanceKeys) {
+    if (Object.hasOwn(c, key) && c[key] !== true) throw new TypeError("Explicit exact35 maintenance selection required");
   }
   if (Object.hasOwn(c, "staffCredentialRequestKeyFile") && (c.staffMaintenance !== true || !text(c.staffCredentialRequestKeyFile)
     || !path.isAbsolute(c.staffCredentialRequestKeyFile) || path.resolve(c.staffCredentialRequestKeyFile) !== c.staffCredentialRequestKeyFile)) {
     throw new TypeError("Explicit staff-selected canonical private credential file required");
   }
-  const {
-    productMedia: _media, staffCredentialRequestKeyFile: _credential,
-    organizationMaintenance: _organization, catalogueMaintenance: _catalogue,
-    paymentMaintenance: _payment, partyMaintenance: _party, staffMaintenance: _staff, productMaintenance: _product,
-    ...base
-  } = c;
-  const checked = parseProductionRuntimeConfiguration({ ...base, profile: "source-confirmed-native-v1" }, privateStage);
-  return {
-    ...checked,
-    profile: c.profile,
-    documentCommands: "NATIVE_RUNTIME",
-    ...maintenance,
-    productMedia: { root: media.root, rootKey: media.rootKey },
-    ...(Object.hasOwn(c, "staffCredentialRequestKeyFile") ? { staffCredentialRequestKeyFile: c.staffCredentialRequestKeyFile as string } : {}),
-  };
+  validateSharedFields(c, privateStage);
+  return structuredClone(c) as unknown as ProductionServerConfiguration;
 }
 
 export function toProductionHostConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
-  const {
-    productMedia: _media, staffCredentialRequestKeyFile: _credential,
-    organizationMaintenance: _organization, catalogueMaintenance: _catalogue,
-    paymentMaintenance: _payment, partyMaintenance: _party, staffMaintenance: _staff, productMaintenance: _product,
-    ...base
-  } = parseProductionServerConfiguration(input, privateStage);
-  return parseProductionRuntimeConfiguration({ ...base, profile: "source-confirmed-native-v1" }, privateStage);
+  const { schemaVersion, documentCommands, publicOrigin, http, assets, build, postgres, authentication, inventoryOutputSpool } =
+    parseProductionServerConfiguration(input, privateStage);
+  return {
+    schemaVersion, profile: "source-confirmed-native-v1", documentCommands, publicOrigin, http, assets, build, postgres, authentication,
+    ...(inventoryOutputSpool ? { inventoryOutputSpool } : {}),
+  };
 }
 
 export function parseProductionHostConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {

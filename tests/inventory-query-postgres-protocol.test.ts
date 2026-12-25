@@ -24,7 +24,6 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
     readonly calls: Call[] = [];
     readonly releases: (Error | boolean | undefined)[] = [];
     connects = 0;
-    private outputOffset = 0;
     count = 1;
     scope: InventoryReadScope = inventoryScope;
     negative = "-2";
@@ -60,8 +59,7 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
         let rows: Row[];
         switch (stage) {
             case "publication": {
-                const counts = { WAREHOUSE: this.scope.warehouses.length, SKU: this.count * 3, INVENTORY_LEDGER: this.count, IMPORT_BATCH: 1 };
-                rows = this.publication ?? [{ id: batchId, checkpoint: { sequence: 3, cursor: Object.values(counts).reduce((a, b) => a + b, 0), counts, expected: counts }, completed: true, final_approval: true }];
+                rows = this.publication ?? [{ id: batchId, ready: true }];
                 break;
             }
             case "maintained-capability":
@@ -109,36 +107,25 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
             case "catalog-status":
                 rows = [{ ...this.flags, exact_total: String(this.count), quantity: sql.includes("'0'::text AS quantity") ? "0" : (BigInt(this.negative) * BigInt(this.count)).toString() }];
                 break;
-            case "output-summary":
-                rows = [{ exact_total: String(this.count), known_quantity: (BigInt(this.negative) * BigInt(this.count)).toString() }];
-                break;
             case "total":
                 rows = [{ known_quantity: (BigInt(this.negative) * BigInt(this.count)).toString() }];
                 break;
-            case "output-visible-count":
-                rows = [{ exact_total: String(this.count) }];
-                break;
-            case "output-cursor":
-                this.outputOffset = 0;
-                rows = [];
-                break;
             case "products":
-            case "output-products": {
-                const fetch = stage === "output-products" && sql.includes("FETCH");
-                const offset = stage === "products" ? Number(values[9]) : fetch ? this.outputOffset : 0;
-                const length = Math.min(fetch ? 100 : Number(values[8]), Math.max(0, this.count - offset));
-                if (fetch)
-                    this.outputOffset += length;
+            case "output-products-all": {
+                const offset = stage === "products" ? Number(values[9]) : 0;
+                const length = Math.min(stage === "products" ? Number(values[8]) : this.count, Math.max(0, this.count - offset));
                 rows = Array.from({ length }, (_, i) => ({ id: productId(offset + i), product_code: `NATIVE-${String(offset + i).padStart(6, "0")}`, name: "Synthetic native product",
                     size_group_id: groupId, size_group_name: "Native source group", category_name: "Native category", supplier_name: null, season_name: null,
-                    ...(stage === "output-products" ? { system_item_code: null, retail_price: null } : {}) }));
+                    ...(stage === "output-products-all" ? { system_item_code: null, retail_price: null, product_qty: this.negative } : {}) }));
                 if (stage === "products" && sql.includes("visible_products AS"))
                     rows = [{ exact_total: String(this.count), known_quantity: (BigInt(this.negative) * BigInt(this.count)).toString(), page_rows: rows }];
                 break;
             }
+            case "output-size-groups":
             case "sizes":
                 rows = (values[0] as string[]).flatMap(id => sizes.map((size, n) => ({ product_id: id, size_group_id: groupId, size_id: size.id, size_name: size.label, display_order: n })));
                 break;
+            case "output-skus":
             case "skus":
                 rows = (values[0] as string[]).flatMap(id => {
                     const n = Number(id.slice(-12)) - 1000;
@@ -148,8 +135,9 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
             case "main-barcodes":
                 rows = [];
                 break;
+            case "output-balances":
             case "balances":
-                rows = (values[2] as string[]).flatMap((id): Record<string, unknown>[] => {
+                rows = (values[stage === "output-balances" ? 1 : 2] as string[]).flatMap((id): Record<string, unknown>[] => {
                     const coordinate = Number(id.slice(-12)) - 10000, n = Math.floor(coordinate / 4), index = coordinate % 4;
                     const stored = index < 2 ? [{ warehouse_id: this.scope.warehouses[0]!.id, sku_id: id, quantity: index === 0 ? this.negative : "0", version: 1, last_operation_id: inventoryId("operation", 990 + n) }] : [];
                     if (!sql.includes('zero_proof_state'))
@@ -170,7 +158,10 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
                 assert.ok(["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "COMMIT", "ROLLBACK"].includes(stage), `Unexpected scripted statement: ${stage}`);
                 rows = [];
         }
-        rows = this.transform?.(stage, rows, values) ?? rows;
+        if (stage === "candidates-with-count" && this.transform) {
+            rows = [{ exact_total: this.transform("candidate-count", [{ exact_total: "1" }], values)[0]!.exact_total,
+                candidate_rows: this.transform("candidates", rows[0]!.candidate_rows as Row[], values) }];
+        } else rows = this.transform?.(stage, rows, values) ?? rows;
         this.afterQuery?.(stage);
         return { rows, rowCount: rows.length };
     }
@@ -189,7 +180,7 @@ function nativeKeyPool(count: number, additional: number, newWarehouse = false):
     pool.additionalSkus = Array.from({ length: additional }, (_, i) => skuId(Math.floor(i / 3), i % 3));
     pool.flags.uncovered_sku = additional > 0;
     const counts = { WAREHOUSE: 1, SKU: 1, INVENTORY_LEDGER: 1, IMPORT_BATCH: 1 };
-    pool.publication = [{ id: batchId, checkpoint: { sequence: 3, cursor: 4, counts, expected: counts }, completed: true, final_approval: true }];
+    pool.publication = [{ id: batchId, ready: true }];
     if (newWarehouse) {
         pool.newWarehouses.add(pool.scope.warehouses[0]!.id);
         pool.witnessSku = skuId(count - 1, 2);
@@ -197,7 +188,7 @@ function nativeKeyPool(count: number, additional: number, newWarehouse = false):
     return pool;
 }
 test("inventory full output PG: failure, uncertain COMMIT, postcommit abort and consumer cancellation never publish completion or leak a connection", async () => {
-    for (const failAt of ["balances", "COMMIT"]) {
+    for (const failAt of ["output-balances", "COMMIT"]) {
         const pool = new ScriptedPool();
         pool.failAt = failAt;
         const kinds: string[] = [];
@@ -214,7 +205,7 @@ test("inventory full output PG: failure, uncertain COMMIT, postcommit abort and 
     await iterator.next();
     await iterator.next();
     await iterator.return?.(undefined);
-    assert.equal(stages(canceled).filter(s => s === "output-products").length, 1);
+    assert.equal(stages(canceled).filter(s => s === "output-products-all").length, 1);
     assert.equal(stages(canceled).at(-1), "ROLLBACK");
     assert.deepEqual(canceled.releases, [undefined]);
     const controller = new AbortController(), late = new ScriptedPool();
@@ -227,14 +218,14 @@ test("inventory full output PG: failure, uncertain COMMIT, postcommit abort and 
     assert.equal(stages(late).includes("ROLLBACK"), false);
     assert.deepEqual(late.releases, [undefined]);
     const broken = new ScriptedPool();
-    broken.failAt = "balances";
+    broken.failAt = "output-balances";
     broken.failRollback = true;
     await assert.rejects(async () => { for await (const _ of new PostgresInventoryQueryReader(broken).readInventoryOutput(read(broken))) { } }, AggregateError);
     assert.equal(broken.releases.length, 1);
     assert.ok(broken.releases[0] instanceof Error);
     const incomplete = new ScriptedPool();
     incomplete.count = 101;
-    incomplete.transform = (stage, rows) => stage === "balances" ? rows.map(r => ({ ...r, quantity: "1" })) : rows;
+    incomplete.transform = (stage, rows) => stage === "output-balances" ? rows.map(r => ({ ...r, quantity: "1" })) : rows;
     const seen: string[] = [];
     await assert.rejects(async () => { for await (const frame of new PostgresInventoryQueryReader(incomplete).readInventoryOutput(read(incomplete)))
         seen.push(frame.kind); }, code("INVENTORY_INTEGRITY_FAILED"));
@@ -284,7 +275,7 @@ test("SYNTHETIC PG protocol: warehouse filter narrows before native validation, 
 });
 for (const [name, mutate, expected] of [
     ["no publication", (pool: ScriptedPool) => { pool.publication = []; }, "INVENTORY_NOT_READY"],
-    ["missing guards", (pool: ScriptedPool) => { pool.guards = false; }, "INVENTORY_INTEGRITY_FAILED"],
+    ["unpublished baseline", (pool: ScriptedPool) => { pool.publication = [{ id: batchId, ready: false }]; }, "INVENTORY_NOT_READY"],
     ["stale native hall", (pool: ScriptedPool) => { pool.transform = (stage, rows) => stage === "warehouses" ? rows.map(row => ({ ...row, hall_id: inventoryId("hall", 999) })) : rows; }, "INVENTORY_INTEGRITY_FAILED"],
     ["unpublished warehouse", (pool: ScriptedPool) => { pool.transform = (stage, rows) => stage === "warehouses" ? rows.map(row => ({ ...row, published: false })) : rows; }, "INVENTORY_NOT_READY"]
 ] as const)
@@ -352,7 +343,7 @@ test("SYNTHETIC PG protocol: bounded candidates use same snapshot, literal param
     const result = await new PostgresInventoryQueryReader(pool).readCandidates(candidate(pool, { search, selectedIds: [selection] }));
     assert.equal(result.data.exactTotal, 1);
     assert.equal(result.data.items.length, 1);
-    assert.deepEqual(stages(pool), ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "publication", "guards", "warehouses", "candidate-count", "candidates", "candidate-integrity", "COMMIT"]);
+    assert.deepEqual(stages(pool), ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "publication", "warehouses", "candidates-with-count", "candidate-integrity", "COMMIT"]);
     const page = pool.calls.find(call => call.sql.includes("inventory:candidates"))!;
     assert.deepEqual(page.values.slice(-3), [search, 20, "0"]);
     assert.ok(!page.sql.includes(search));
@@ -384,7 +375,7 @@ test("SYNTHETIC PG protocol: candidate kinds select closed native relations, sta
     }
 });
 test("SYNTHETIC PG protocol: returned invalid/unready candidate is rejected, never silently removed from an exact page", async () => {
-    for (const [flag, expected] of [["uncovered_sku", "INVENTORY_NOT_READY"], ["missing_sizes", "INVENTORY_INTEGRITY_FAILED"], ["invalid_category_tree", "INVENTORY_INTEGRITY_FAILED"], ["invalid_sku_size", "INVENTORY_INTEGRITY_FAILED"]] as const) {
+    for (const [flag, expected] of [["missing_sizes", "INVENTORY_INTEGRITY_FAILED"], ["invalid_category_tree", "INVENTORY_INTEGRITY_FAILED"], ["invalid_sku_size", "INVENTORY_INTEGRITY_FAILED"]] as const) {
         const pool = new ScriptedPool();
         pool.flags[flag] = true;
         await assert.rejects(new PostgresInventoryQueryReader(pool).readCandidates(candidate(pool)), code(expected));
@@ -434,7 +425,7 @@ test("inventory candidate SQL contract: arrays and direct fields use the existin
     assert.deepEqual(page.values[3], categories);
     assert.match(page.sql, /r.product_code AS code, r.name/);
     assert.deepEqual(result.data.items[0], { id: productId(0), label: "NATIVE-000000 Synthetic native product", code: "NATIVE-000000", name: "Synthetic native product", disabled: false });
-    assert.equal(stages(pool).filter(stage => stage === "candidates").length, 1);
+    assert.equal(stages(pool).filter(stage => stage === "candidates-with-count").length, 1);
     assert.ok(pool.calls.every(call => !/retail_price|product_image|product-query|inventory:products/.test(call.sql)));
     for (const kind of ["category", "warehouse"] as const) {
         const p = new ScriptedPool();
@@ -461,18 +452,17 @@ test("SYNTHETIC product search SQL contract: native system-item-code shares boun
     class SearchPool extends ScriptedPool {
         override async query(sql: string, values: unknown[] = []): Promise<PgInventoryQueryResult> {
             const response = await super.query(sql, values);
-            if (!/\/\* inventory:(candidate-count|candidates) \*\//.test(sql))
+            if (!/\/\* inventory:candidates-with-count \*\//.test(sql))
                 return response;
-            assert.match(sql, /WHERE r\.enabled = true AND \(strpos\(r.product_code, \$9::text\) > 0 OR strpos\(r.name, \$9::text\) > 0 OR strpos\(r.system_item_code, \$9::text\) > 0\)/);
+            assert.match(sql, /WHERE r\.enabled = true AND r.deleted_at IS NULL AND \(strpos\(r.product_code, \$9::text\) > 0 OR strpos\(r.name, \$9::text\) > 0 OR strpos\(r.system_item_code, \$9::text\) > 0\)/);
             assert.ok(!/\bI?LIKE\b|coalesce\(r.system_item_code|r.id::text/.test(sql));
             const search = values[8] as string;
             const matches = rows.filter(row => row.code.includes(search) || row.name.includes(search)
                 || (row.system !== null && row.system.includes(search)));
-            const result = sql.includes("inventory:candidate-count") ? [{ exact_total: String(matches.length) }]
-                : matches.slice(Number(values[10]), Number(values[10]) + Number(values[9])).map(row => ({
+            const result = matches.slice(Number(values[10]), Number(values[10]) + Number(values[9])).map(row => ({
                     id: row.id, label: `${row.code} ${row.name}`, code: row.code, name: row.name, disabled: false, parent_label: null
                 }));
-            return { rows: result, rowCount: result.length };
+            return { rows: [{ exact_total: String(matches.length), candidate_rows: result }], rowCount: 1 };
         }
     }
     for (const [search, expected] of [["SYS_%_Match", [productId(0)]], ["%", [productId(0)]], ["_", [productId(0)]],
@@ -483,13 +473,10 @@ test("SYNTHETIC product search SQL contract: native system-item-code shares boun
         const result = await new PostgresInventoryQueryReader(pool).readCandidates(candidate(pool, { search, categoryIds: categories }));
         assert.deepEqual(result.data.items.map(row => row.id), expected);
         assert.equal(result.data.exactTotal, expected.length);
-        const count = pool.calls.find(call => call.sql.includes("inventory:candidate-count"))!;
         const page = pool.calls.find(call => call.sql.includes("inventory:candidates"))!;
         const predicate = (sql: string) => /FROM naijue_erp.product r JOIN matched_products p ON p.id = r.id WHERE ([^\n]+)/.exec(sql)?.[1];
-        assert.equal(predicate(count.sql), predicate(page.sql));
-        assert.ok(predicate(count.sql));
-        assert.deepEqual(count.values, page.values.slice(0, 9));
-        assert.equal(count.values[8], search);
+        assert.ok(predicate(page.sql));
+        assert.equal(page.values[8], search);
         assert.deepEqual(page.values.slice(-2), [20, "0"]);
         assert.deepEqual(page.values[3], categories);
         assert.deepEqual(page.values[0], inventoryScope.warehouses.map(row => row.id));
@@ -497,7 +484,7 @@ test("SYNTHETIC product search SQL contract: native system-item-code shares boun
         assert.match(page.sql, /ORDER BY r.product_code COLLATE "C", r.id LIMIT \$10 OFFSET \$11::bigint/);
         if (search.length > 1)
             assert.ok(!page.sql.includes(search));
-        assert.equal(stages(pool).filter(stage => stage === "candidates").length, 1);
+        assert.equal(stages(pool).filter(stage => stage === "candidates-with-count").length, 1);
     }
     for (const search of [null, 123, {}, "bad\u0000text", "x".repeat(201)]) {
         const pool = new SearchPool();
@@ -508,11 +495,7 @@ test("SYNTHETIC product search SQL contract: native system-item-code shares boun
         assert.equal(pool.connects, 0);
     }
 });
-test("inventory qualification set: legacy runtime rejects uncovered candidate SKUs", async () => {
-    const legacy = nativeKeyPool(2, 3);
-    await assert.rejects(new PostgresInventoryQueryReader(legacy).readCandidates(candidate(legacy)), code("INVENTORY_NOT_READY"));
-    assert.equal(stages(legacy).at(-1), "ROLLBACK");
-});
+
 test("inventory assembly CPU397: exact mixed-sign row, variant, product and size totals stay independent", async () => {
     const pool = new ScriptedPool();
     pool.count = 2;
@@ -568,8 +551,8 @@ test("inventory output PG: raw main barcodes with tabs and raw/oversized system 
     const pool = new ScriptedPool();
     pool.count = 2;
     pool.transform = (stage, rows) => {
-        if (stage === "output-products") return rows.map((r, i) => ({ ...r, system_item_code: i === 0 ? "SYS\t01" : "S".repeat(1001), retail_price: "199.00" }));
-        if (stage === "main-barcodes") return [{ sku_id: skuId(0, 0), barcode: "RAW\tBARCODE-001" }];
+        if (stage === "output-products-all") return rows.map((r, i) => ({ ...r, system_item_code: i === 0 ? "SYS\t01" : "S".repeat(1001), retail_price: "199.00" }));
+        if (stage === "output-skus") return rows.map(r => ({ ...r, main_barcode: r.id === skuId(0, 0) ? "RAW	BARCODE-001" : null }));
         return rows;
     };
     const frames = [];
@@ -581,22 +564,20 @@ test("inventory output PG: raw main barcodes with tabs and raw/oversized system 
     assert.equal(Object.hasOwn(products[1]!.product, "systemCode"), false);
 });
 // Protocol-only retained category regression; does not issue a production capability.
-const retainedCategoryProof = (pool: ScriptedPool) => ({ profile: "catalogue-retained-delete-v22" as const,
-    assertVerified(target: unknown) { assert.equal(target, pool); } });
 test("retained category candidates filter deleted rows in count/page and validate live parent; malformed proof refused", async () => {
-    for (const enabled of [false, true]) {
+    for (const enabled of [true]) {
         const pool = new ScriptedPool();
         pool.transform = (stage, rows) => stage === 'candidates' ? [{ id: inventoryId('category', 80), label: 'Active A', parent_id: inventoryId('category', 81), disabled: null, parent_label: 'Active C', depth: 1, category_valid: true }] : rows;
-        await new PostgresInventoryQueryReader(pool, null, enabled ? retainedCategoryProof(pool) : null).readCandidates(candidate(pool, { kind: "category" }));
+        await new PostgresInventoryQueryReader(pool).readCandidates(candidate(pool, { kind: "category" }));
         const calls = pool.calls.filter(c => /inventory:candidate-count|inventory:candidates/.test(c.sql));
-        assert.equal(calls.length, 2);
+        assert.equal(calls.length, 1);
         for (const c of calls)
             assert.equal(c.sql.includes('r.deleted_at IS NULL'), enabled);
         assert.equal(calls.some(c => c.sql.includes('parent.deleted_at IS NULL')), enabled);
     }
     const pool = new ScriptedPool();
-    for (const proof of [true, { profile: 'wrong', assertVerified() { } }, { profile: 'catalogue-retained-delete-v22', async assertVerified() { } }, { profile: 'catalogue-retained-delete-v22', assertVerified() { return true; } }, retainedCategoryProof(new ScriptedPool())])
-        assert.throws(() => new PostgresInventoryQueryReader(pool, null, proof as never));
+    for (const proof of [true, { profile: "wrong", assertReady() {} }])
+        assert.throws(() => new PostgresInventoryQueryReader(pool, proof as never));
 });
 test("inventory PG: all disabled warehouses return empty inventory/output/candidates without 403; mixed scope excludes disabled warehouses", async () => {
     const disabledPool = new ScriptedPool();

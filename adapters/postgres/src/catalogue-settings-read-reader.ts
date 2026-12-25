@@ -4,16 +4,11 @@ import { CATALOGUE_SETTINGS_MAX_CATEGORIES } from '../../../packages/application
 import { activeCatalogueSettingsRead, catalogueSettingsId, checkedCatalogueSettingsActor, checkedCatalogueSettingsGrant, checkedCatalogueSettingsIntent, validateCatalogueSettingsEntry, validateCatalogueSettingsPage, validateCatalogueSettingsTreeGrant } from '../../../packages/application/src/catalogue-settings-read-validation.ts';
 import { DomainError, requireDomain } from '../../../packages/domain/src/errors.ts';
 import { booleanValue, integerValue, stringValue } from './codec.ts';
-import { catalogueRetainedDeleteEnabled, type CatalogueRetainedDeleteCapability } from './product-query-reader.ts';
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from './ordinary-document-list-reader.ts';
 
 export type PgCatalogueSettingsResult = PgQueryResult;
 export type PgCatalogueSettingsClient = PgClient;
 export type PgCatalogueSettingsPool = PgPool;
-export interface CatalogueSettingsCoreReadCapability {
-  readonly profile: 'COMMITTED_CORE_SETTINGS_V14';
-  assertReady(client: PgCatalogueSettingsClient, read: CatalogueSettingsScopedRead): Promise<readonly string[]>;
-}
 type Query = (sql: string, values?: unknown[]) => Promise<PgCatalogueSettingsResult>;
 function nativeId(value: unknown): string { try { return catalogueSettingsId(value); } catch { throw new DomainError('INVALID_DATABASE_VALUE', 'Invalid persisted catalogue identity'); } }
 function count(value: unknown): number {
@@ -22,17 +17,11 @@ function count(value: unknown): number {
 }
 function total(rows: readonly Record<string, unknown>[]): number { requireDomain(rows.length === 1, 'INVALID_DATABASE_VALUE', 'Missing catalogue total'); return count(rows[0]!.total); }
 export class PostgresCatalogueSettingsReadReader implements CatalogueSettingsReader {
-  private readonly coreRead: CatalogueSettingsCoreReadCapability | null;
   private readonly pool: PgCatalogueSettingsPool;
-  private readonly retainedDelete: boolean;
   private readonly ordinaryRead: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgCatalogueSettingsPool, capability: CatalogueRetainedDeleteCapability | null = null, coreRead: CatalogueSettingsCoreReadCapability | null = null,
-    ordinaryRead?: OrdinaryDocumentRuntime27Capability) { this.coreRead = coreRead;
+  constructor(pool: PgCatalogueSettingsPool, ordinaryRead?: OrdinaryDocumentRuntime27Capability) {
     this.pool = pool; if (typeof pool?.connect !== 'function') throw new TypeError('Catalogue settings reader requires an explicit PostgreSQL pool');
-    if (coreRead && ordinaryRead) throw new TypeError('Conflicting CORE and ordinary catalogue read profiles');
     this.ordinaryRead = ordinaryRead ? checkedOrdinaryDocumentListOptions({ profile: 'source-confirmed-unified-native-v1', runtime27: ordinaryRead }).runtime27 : undefined;
-    const retainedDelete = catalogueRetainedDeleteEnabled(pool, capability);
-    this.retainedDelete = this.ordinaryRead !== undefined || retainedDelete;
   }
   private validate(read: CatalogueSettingsScopedRead, kind: CatalogueSettingsKind) {
     const intent = checkedCatalogueSettingsIntent(read.intent); checkedCatalogueSettingsActor(read.actor);
@@ -49,11 +38,10 @@ export class PostgresCatalogueSettingsReadReader implements CatalogueSettingsRea
   private async list(read: CatalogueSettingsScopedRead, kind: 'colors' | 'fits'): Promise<CatalogueSettingsPage<CatalogueSettingsEntry>> {
     const { intent } = this.validate(read, kind); if (intent.operation !== 'list') throw new Error('Expected catalogue list'); const parameters = intent.parameters;
     return this.snapshot(read.signal, async (query, client) => {
-      const scopeIds = this.coreRead === null ? null : await this.coreRead.assertReady(client, read);
       const table = kind === 'colors' ? 'color' : 'fit'; // Fixed internal identifiers only.
       const statusFilter = parameters.status === 'normal' ? 'enabled = true AND ' : parameters.status === 'disabled' ? 'enabled = false AND ' : '';
-      const predicate = `${this.retainedDelete ? "deleted_at IS NULL AND " : ""}${statusFilter}strpos(lower(name || ' ' || code), lower($1::text)) > 0${scopeIds === null ? '' : ' AND id=ANY($2::uuid[])'}`;
-      const values: unknown[] = [parameters.search, ...(scopeIds === null ? [] : [scopeIds])];
+      const predicate = `deleted_at IS NULL AND ${statusFilter}strpos(lower(name || ' ' || code), lower($1::text)) > 0`;
+      const values: unknown[] = [parameters.search];
       const n = total((await query(`SELECT count(*)::text AS total FROM naijue_erp.${table} WHERE ${predicate}`, values)).rows);
       const rows = (await query(`SELECT id, code, name, enabled, version FROM naijue_erp.${table} WHERE ${predicate} ORDER BY code COLLATE "C", id LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
         [...values, parameters.pageSize, (parameters.page - 1) * parameters.pageSize])).rows;
@@ -67,10 +55,9 @@ export class PostgresCatalogueSettingsReadReader implements CatalogueSettingsRea
     if (intent.operation !== 'list') throw new Error('Expected authorized catalogue directory');
     const id = nativeId(target.id);
     return this.snapshot(read.signal, async (query, client) => {
-      const scopeIds = this.coreRead === null ? null : await this.coreRead.assertReady(client, read);
       const table = target.kind === 'colors' ? 'color' : 'fit';
-      const predicate = `${this.retainedDelete ? 'deleted_at IS NULL AND ' : ''}id=$1::uuid${scopeIds === null ? '' : ' AND id=ANY($2::uuid[])'}`;
-      const { rows } = await query(`SELECT id, code, name, enabled, version FROM naijue_erp.${table} WHERE ${predicate}`, scopeIds === null ? [id] : [id, scopeIds]);
+      const predicate = `deleted_at IS NULL AND id=$1::uuid`;
+      const { rows } = await query(`SELECT id, code, name, enabled, version FROM naijue_erp.${table} WHERE ${predicate}`, [id]);
       requireDomain(rows.length <= 1, 'INVALID_DATABASE_VALUE', 'Catalogue ID read returned multiple rows');
       const row = rows[0];
       return { item: row ? validateCatalogueSettingsEntry({ id: nativeId(row.id), code: stringValue(row.code), name: stringValue(row.name), enabled: booleanValue(row.enabled), version: integerValue(row.version) }) : null };
@@ -81,14 +68,10 @@ export class PostgresCatalogueSettingsReadReader implements CatalogueSettingsRea
   async readCategories(read: CatalogueSettingsScopedRead): Promise<CatalogueSettingsTree> {
     const { intent, grant } = this.validate(read, 'categories'); if (intent.kind !== 'categories' || grant.kind !== 'categories') throw new Error('Expected category tree');
     return this.snapshot(read.signal, async (query, client) => {
-      const scopeIds = this.coreRead === null ? null : await this.coreRead.assertReady(client, read);
-      requireDomain(this.coreRead === null || grant.productCounts === 'NONE', 'CATALOGUE_SETTINGS_FORBIDDEN', 'CORE reads have no complete product-count authority');
-      const predicates = [...(this.retainedDelete ? ['deleted_at IS NULL'] : []), ...(scopeIds === null ? [] : ['id=ANY($1::uuid[])'])];
-      const retained = predicates.length === 0 ? '' : ` WHERE ${predicates.join(' AND ')}`;
-      const values: unknown[] = scopeIds === null ? [] : [scopeIds];
+
       // This tree is complete, not paginated. The extra row detects overflow;
       // otherwise the selected row count is exact without scanning categories twice.
-      const rows = (await query(`SELECT id, parent_id, name, display_order, version FROM naijue_erp.product_category${retained} ORDER BY display_order, id LIMIT $${values.length + 1}`, [...values, CATALOGUE_SETTINGS_MAX_CATEGORIES + 1])).rows;
+      const rows = (await query(`SELECT id, parent_id, name, display_order, version FROM naijue_erp.product_category WHERE deleted_at IS NULL ORDER BY display_order, id LIMIT $1`, [CATALOGUE_SETTINGS_MAX_CATEGORIES + 1])).rows;
       requireDomain(rows.length <= CATALOGUE_SETTINGS_MAX_CATEGORIES, 'CATALOGUE_SETTINGS_READ_TOO_LARGE', 'Category tree exceeds technical response bound');
       const n = rows.length;
       const items: CatalogueSettingsCategory[] = rows.map(row => ({ id: nativeId(row.id), parentId: row.parent_id === null ? null : nativeId(row.parent_id),
@@ -98,7 +81,7 @@ export class PostgresCatalogueSettingsReadReader implements CatalogueSettingsRea
       let tree = validateCatalogueSettingsTreeGrant({ total: n, items: items.map(item => ({ ...item, childCount: childCounts.get(item.id) ?? 0 })) }, { ...grant, productCounts: 'NONE' });
       if (grant.productCounts === 'ALL') {
         // Only this independently approved COMPLETE product-count capability accesses product.
-        const rows = (await query(`SELECT category_id, count(*)::text AS product_count FROM naijue_erp.product${retained} GROUP BY category_id`)).rows;
+        const rows = (await query(`SELECT category_id, count(*)::text AS product_count FROM naijue_erp.product WHERE deleted_at IS NULL GROUP BY category_id`)).rows;
         requireDomain(rows.length <= tree.total, 'INVALID_DATABASE_VALUE', 'Product counts exceed category directory');
         const known = new Set(tree.items.map(item => item.id)), counts = new Map<string, number>();
         for (const row of rows) {

@@ -15,7 +15,7 @@ test("SKU view HTTP: one original endpoint exposes exact SKU grain and keeps bot
     authorization: { async authorize(_actor, intent) { return { kind: intent.kind, productId: intent.parameters.productId }; } },
     reader: new PostgresProductDetailsQueryReader({ async connect() { return { async query(sql, values = []) {
       statements.push(sql); let rows: Record<string, unknown>[] = [];
-      if (sql.startsWith("SELECT p.id") && values[0] === productId) rows = [{ id: productId, version: 1 }];
+      if (sql.startsWith("SELECT p.id") && values[0] === productId) rows = [{ id: productId, default_barcode_scheme_id: null, version: 1 }];
       if (sql.startsWith("SELECT count")) rows = [{ total: /FROM naijue_erp.sku s WHERE/.test(sql) ? "1" : "0" }];
       if (sql.startsWith("SELECT s.id, s.product_id, s.sku_code")) rows = [{ id: skuId, product_id: productId, sku_code: "00001 ", enabled: false,
         color_id: sid("color", 7321), color_label: null, fit_id: sid("fit", 7322), fit_label: "原版", size_id: sid("size", 7323), size_label: "001" }];
@@ -49,7 +49,7 @@ test("SKU barcode HTTP: the original route distinguishes missing target, zero bi
     reader: new PostgresProductDetailsQueryReader({ async connect() { return {
       async query(sql, values = []) {
         statements.push(sql); let rows: Record<string, unknown>[] = [];
-        if (sql.startsWith("SELECT p.id")) rows = [{ id: productId, version: 1 }];
+        if (sql.startsWith("SELECT p.id")) rows = [{ id: productId, default_barcode_scheme_id: null, version: 1 }];
         if (sql.startsWith("SELECT s.id") && values[0] === skuId && values[1] === productId) rows = [{ id: skuId, product_id: productId }];
         if (sql.startsWith("SELECT count")) rows = [{ total: "0" }];
         return { rows, rowCount: rows.length };
@@ -79,7 +79,7 @@ test("product detail HTTP: authenticated price/retained-code reads reach old-fie
     reader: new PostgresProductDetailsQueryReader({ async connect() { return {
       async query(sql) {
         statements.push(sql); let rows: Record<string, unknown>[] = [];
-        if (sql.startsWith("SELECT p.id")) rows = [{ id: productId, version: 1, ...Object.fromEntries(CATALOGUE_PRICE_KEYS.map(key => [key, key === "retail_price" ? "0.00" : null])) }];
+        if (sql.startsWith("SELECT p.id")) rows = [{ id: productId, default_barcode_scheme_id: null, version: 1, ...Object.fromEntries(CATALOGUE_PRICE_KEYS.map(key => [key, key === "retail_price" ? "0.00" : null])) }];
         if (sql.startsWith("SELECT count")) rows = [{ total: "0" }]; return { rows, rowCount: rows.length };
       }, release() {}
     }; } }), stockReader: null
@@ -88,7 +88,7 @@ test("product detail HTTP: authenticated price/retained-code reads reach old-fie
   assert.equal(prices.statusCode, 200, prices.body); assert.equal(prices.json().prices.retail_price, "0.00"); assert.equal(prices.json().prices.purchase_price, null);
   assert.equal(prices.headers["cache-control"], "no-store");
   const barcodes = await app.inject({ method: "POST", url: "/products/barcodes/query", payload: page });
-  assert.equal(barcodes.statusCode, 200, barcodes.body); assert.deepEqual(barcodes.json().items, []); assert.equal(barcodes.json().defaultScheme.state, "UNAVAILABLE");
+  assert.equal(barcodes.statusCode, 200, barcodes.body); assert.deepEqual(barcodes.json().items, []); assert.equal(barcodes.json().defaultScheme.state, "NOT_SET");
   const before = statements.length, stock = await app.inject({ method: "POST", url: "/products/stock/query", payload: page });
   assert.equal(stock.statusCode, 503); assert.equal(stock.json().error.code, "PRODUCT_STOCK_NOT_READY"); assert.equal(statements.length, before);
   assert.equal(app.server.listening, false); assert.ok(statements.every(sql => !/INSERT|UPDATE|DELETE/.test(sql)));

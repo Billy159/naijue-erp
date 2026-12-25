@@ -11,7 +11,7 @@ import { assertIssuedDbRuntimePool } from './db-runtime-session.ts';
 import { safeProductCapacitySnapshot } from './product-capacity-snapshot.ts';
 
 const FACTORY_META = Symbol("naijue.ordinary27ProductFactory");
-type IssuedFactory = ProductCapacityFactory & { [FACTORY_META]?: { pool: PgSalesPool; runtime: DbRuntimeCapability } };
+type IssuedFactory = ProductCapacityFactory & { [FACTORY_META]?: { pool: PgSalesPool; runtime: DbRuntimeCapability; checked: WeakSet<object> } };
 export function assertProductWriteDriver(driver: object, factory: ProductCapacityFactory): void {
   const issued = (factory as IssuedFactory)[FACTORY_META];
   requireDomain(issued, "NATIVE_RUNTIME27_NOT_READY", "Actual ordinary product factory required");
@@ -22,57 +22,10 @@ export async function assertProductWriteContext(factory: ProductCapacityFactory,
   const issued = (factory as IssuedFactory)[FACTORY_META];
   requireDomain(issued, 'NATIVE_RUNTIME27_NOT_READY', 'Actual ordinary product factory required');
   const client = maintenanceContextClient(context, issued.pool);
+  if (issued.checked.has(context)) return;
   await issued.runtime.assertReady(client, 'CATALOGUE_READ');
-  const schema = await client.query(`/* ordinary27-product-season-contract */ SELECT
-    EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid='naijue_erp.product'::regclass AND a.attname='season_ids' AND a.atttypid='uuid[]'::regtype AND NOT a.attisdropped) AS column_ok,
-    EXISTS(SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid='naijue_erp.product'::regclass AND c.conname='product_season_ids_shape' AND c.contype='c' AND c.convalidated) AS constraint_ok,
-    NOT EXISTS(SELECT 1 FROM (VALUES
-      ('product_season_selection','product','guard_product_season_selection()'),
-      ('season_array_reference','season','guard_referenced_season_identity()'),
-      ('season_array_no_truncate','season','reject_immutable_change()')) needed(trg,tbl,fn)
-      WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='naijue_erp' AND c.relname=needed.tbl AND t.tgname=needed.trg AND t.tgfoid=pg_catalog.to_regprocedure('naijue_erp.'||needed.fn) AND NOT t.tgisinternal AND t.tgenabled='O')) AS triggers_ok,
-    (pg_catalog.to_regprocedure('naijue_erp.valid_product_season_ids(uuid[])') IS NOT NULL) AS validator_ok`);
-  requireDomain(schema.rows.length===1 && schema.rows[0]!.column_ok===true && schema.rows[0]!.constraint_ok===true && schema.rows[0]!.triggers_ok===true && schema.rows[0]!.validator_ok===true, 'PRODUCT_SEASON_NOT_READY', 'Actual season array schema and enabled guards required');
-  const write = await client.query(`/* ordinary27-product-write-contract */ SELECT
-   NOT EXISTS(SELECT 1 FROM unnest(ARRAY[
-    'guard_retained_catalogue_delete()',
-    'guard_retained_catalogue_reference()',
-    'guard_maintenance_before_root()',
-    'validate_maintenance_root_commit()',
-    'guard_maintenance_child_write()',
-    'guard_native_creation_identity()',
-    'guard_maintenance_audit_actor()',
-    'keep_barcode_binding_identity()'
-   ]) v(signature) WHERE pg_catalog.to_regprocedure('naijue_erp.'||v.signature) IS NULL)
-   AND NOT EXISTS(SELECT 1 FROM (VALUES
-    ('product','product_maintenance_before_root'),
-    ('product','product_maintenance_final_consistency'),
-    ('product','product_retained_delete'),
-    ('product','product_retained_reference'),
-    ('sku','sku_retained_reference'),
-    ('sku','sku_maintenance_write'),
-    ('sku','sku_creation_identity'),
-    ('sku_barcode','barcode_maintenance_write'),
-    ('sku_barcode','sku_barcode_retains_identity'),
-    ('audit_change','maintenance_audit_actor')) needed(tbl,trg)
-    WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger WHERE NOT tgisinternal AND tgrelid=pg_catalog.to_regclass('naijue_erp.'||needed.tbl) AND tgname=needed.trg AND tgenabled='O')) AS guards,
-   (pg_catalog.to_regprocedure('naijue_erp.reject_document_runtime_reference_id_update_v1()') IS NOT NULL) AND NOT EXISTS(
-    SELECT 1 FROM unnest(ARRAY['product_category','supplier','size_group','season','barcode_scheme','product_image']) tab(name)
-    WHERE NOT pg_catalog.has_column_privilege(current_user,'naijue_erp.'||tab.name,'id','UPDATE') OR NOT EXISTS(
-     SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=pg_catalog.to_regclass('naijue_erp.'||tab.name) AND t.tgname='document_runtime_reference_id_lock_only' AND t.tgenabled='O' AND NOT t.tgisinternal)) AS reference_guards,
-   (SELECT coalesce(bool_and(pg_catalog.has_column_privilege(current_user,'naijue_erp.product',name,'INSERT')),false) FROM unnest(ARRAY['id','product_code','name','category_id','supplier_id','season_id','size_group_id','year','system_item_code','thickness','collar_pants_type','default_barcode_scheme_id','enabled','version','deleted_at','purchase_price','retail_price','wholesale5_price','wholesale6_price','wholesale7_price','wholesale8_price','wholesale9_price','wholesale10_price','minimum_price','season_ids']) name) AND
-   (SELECT coalesce(bool_and(pg_catalog.has_column_privilege(current_user,'naijue_erp.product',name,'UPDATE')),false) FROM unnest(ARRAY['product_code','name','category_id','supplier_id','size_group_id','year','system_item_code','thickness','collar_pants_type','default_barcode_scheme_id','enabled','version','deleted_at','purchase_price','retail_price','wholesale5_price','wholesale6_price','wholesale7_price','wholesale8_price','wholesale9_price','wholesale10_price','minimum_price','season_ids']) name) AND
-   (SELECT coalesce(bool_and(pg_catalog.has_column_privilege(current_user,'naijue_erp.sku',name,'INSERT')),false) FROM unnest(ARRAY['id','product_id','sku_code','color_id','fit_id','size_id','enabled','version','created_operation_id']) name) AND
-   (SELECT coalesce(bool_and(pg_catalog.has_column_privilege(current_user,'naijue_erp.sku',name,'UPDATE')),false) FROM unnest(ARRAY['enabled','version']) name) AND
-   (SELECT coalesce(bool_and(pg_catalog.has_column_privilege(current_user,'naijue_erp.sku_barcode',name,'INSERT')),false) FROM unnest(ARRAY['id','barcode','sku_id','barcode_kind','scheme_id','enabled']) name) AND
-   (SELECT coalesce(bool_and(pg_catalog.has_column_privilege(current_user,'naijue_erp.sku_barcode',name,'UPDATE')),false) FROM unnest(ARRAY['enabled']) name) AS columns,
-   EXISTS(SELECT 1 FROM pg_catalog.pg_index i JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attname='barcode' AND NOT a.attisdropped
-     WHERE i.indrelid='naijue_erp.sku_barcode'::regclass AND i.indisunique AND i.indisvalid AND i.indisready AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts=1 AND i.indkey[0]=a.attnum)
-   AND EXISTS(SELECT 1 FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attname='sku_id' AND NOT a.attisdropped
-     WHERE i.indrelid='naijue_erp.sku_barcode'::regclass AND c.relname='sku_barcode_one_current_main' AND i.indisunique AND i.indisvalid AND i.indisready) AS indexes`);
-  requireDomain(write.rows.length===1 && write.rows[0]!.guards===true && write.rows[0]!.reference_guards===true && write.rows[0]!.columns===true && write.rows[0]!.indexes===true, 'PRODUCT_MAINTENANCE_NOT_READY', 'Actual product write guards and column permissions required');
   maintenanceContextClient(context, issued.pool);
+  issued.checked.add(context);
 }
 
 export function createProductWriteCapacityFactory(pool: PgSalesPool, runtime: DbRuntimeCapability): ProductCapacityFactory {
@@ -101,11 +54,11 @@ export function createProductWriteCapacityFactory(pool: PgSalesPool, runtime: Db
         requireDomain(Number.isSafeInteger(count) && Number.isSafeInteger(bytes), 'PRODUCT_EVIDENCE_CAPACITY_NOT_READY', 'Audit summary exceeds numeric bounds');
         assertProductEvidencePendingCapacity({count, bytes}, p.beforeValues, p.afterValues);
         admitted = fingerprint;
-        bindMaintenanceProductGuard(context, pool, async () => { requireDomain(!failed && !busy, 'PRODUCT_EVIDENCE_CAPACITY_NOT_READY', 'Product admission scope failed'); assertMaintenanceProductCompletion(context, pool, fingerprint); await ready(); });
+        bindMaintenanceProductGuard(context, pool, async () => { requireDomain(!failed && !busy, 'PRODUCT_EVIDENCE_CAPACITY_NOT_READY', 'Product admission scope failed'); assertMaintenanceProductCompletion(context, pool, fingerprint); await runtime.assertReady(maintenanceContextClient(context, pool), "CATALOGUE_READ"); });
       } catch (error) { failed = true; throw error; } finally { busy = false; }
     };
     contexts.set(context, invoke); return invoke;
   };
-  Object.defineProperty(factory, FACTORY_META, { value: { pool, runtime } });
+  Object.defineProperty(factory, FACTORY_META, { value: { pool, runtime, checked: new WeakSet<object>() } });
   return factory;
 }

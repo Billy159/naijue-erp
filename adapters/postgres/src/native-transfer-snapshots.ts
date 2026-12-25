@@ -22,9 +22,6 @@ async function readSnapshots(query: SnapshotQuery, requested: readonly EntityId<
   lockedMains?: Map<EntityId<"sku">, string>): Promise<ReadonlyMap<EntityId<"sku">, SkuSnapshot>> {
   const ids = [...new Set(requested.map(value => entityId("sku", value)))].sort();
   requireDomain(ids.length > 0 && ids.length <= NATIVE_TRANSFER_SNAPSHOT_LIMIT, "INVALID_LINES", "Bounded SKU selection required");
-  const schema = await query("/* native-transfer-snapshots:schema */ SELECT EXISTS (SELECT 1 FROM naijue_erp.schema_migration WHERE version = 9) AS installed");
-  requireDomain(schema.rows.length === 1 && schema.rows[0]!.installed === true,
-    "NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE", "Native barcode authority is unavailable");
   const access = lockedMains?.size ? `, pg_catalog.has_table_privilege(current_user,'naijue_erp.sku_barcode','SELECT')
     AND pg_catalog.has_column_privilege(current_user,'naijue_erp.sku_barcode','id','UPDATE')
     AS main_access` : "";

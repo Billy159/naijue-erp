@@ -75,7 +75,6 @@ export function ProductCategoriesPageV2(p: V2RegisteredPageProps<ProductCategori
     scope,
     http: p.session.http,
     principal: p.principal,
-    configuration: p.configuration,
     categories,
     onCatalogueChanged: () => void load(),
     onAccessFailure,
@@ -292,13 +291,7 @@ export function ProductSettingsPageV2(p: V2RegisteredPageProps<ProductSettingsRo
   const scope = useMemo(() => p.session.reads.createScope(`v2-product-settings:${p.principal.accountId}`), [p.session.reads, p.principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
 
-  const allowedTabs = useMemo(() => {
-    const cfg = p.configuration.routes.productSettings;
-    if (!cfg) return PRODUCT_SETTING_TABS;
-    const list = PRODUCT_SETTING_TABS.filter(t => cfg[t.key]);
-    return list.length > 0 ? list : PRODUCT_SETTING_TABS;
-  }, [p.configuration.routes.productSettings]);
-
+  const allowedTabs = PRODUCT_SETTING_TABS;
   const [tab, setTab] = useState<ProductSettingTab>(() =>
     allowedTabs.some(t => t.key === p.initialRoute.tab) ? p.initialRoute.tab : allowedTabs[0]!.key,
   );
@@ -351,7 +344,6 @@ export function ProductSettingsPageV2(p: V2RegisteredPageProps<ProductSettingsRo
         scope={scope}
         http={p.session.http}
         principal={p.principal}
-        configuration={p.configuration}
         tab={tab}
         onAccessFailure={onAccessFailure}
         onDirtyChange={d => { dirtyRef.current = d; }}

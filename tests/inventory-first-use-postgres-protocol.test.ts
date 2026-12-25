@@ -32,9 +32,8 @@ const time = "2026-10-20T12:00:00.000000Z"; const batchId = sid("operation", 990
 const begin: Step = { sql: /^BEGIN ISOLATION LEVEL READ COMMITTED$/ }, commit: Step = { sql: /^COMMIT$/ }, rollback: Step = { sql: /^ROLLBACK$/ };
 const publicationRow = () => ({ id: batchId, completed: true, final_approval: true, checkpoint: { sequence: 2, cursor: 4,
   expected: { WAREHOUSE: 2, SKU: 1, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 }, counts: { WAREHOUSE: 2, SKU: 1, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 } } });
-function publication(row: Record<string, unknown> = publicationRow(), guards = true): Step[] {
-  return [{ sql: /posting:publication/, rows: [row], inspect(values, sql) { assert.deepEqual(values, [COMPLETE_SCOPE_DECISION]); assert.match(sql, /LIMIT 2/); } },
-    { sql: /posting:guards/, rows: [{ integrity_guards_present: guards }], inspect(_values, sql) { assert.match(sql, /schema_migration WHERE version = 8/); assert.match(sql, /c.relname = required.table_name/); } }];
+function publication(row: Record<string, unknown> = publicationRow()): Step[] {
+  return [{ sql: /posting:publication/, rows: [row], inspect(values, sql) { assert.deepEqual(values, [COMPLETE_SCOPE_DECISION]); assert.match(sql, /LIMIT 2/); } } ];
 }
 function zero(warehouseId = ids.warehouse, skuId = ids.sku, overrides: Record<string, unknown> = {}): Step {
   return { sql: /posting:zero-key/, rows: [{ warehouse_id: warehouseId, sku_id: skuId, warehouse_published: true, sku_published: true, balance_absent: true, ledger_absent: true, valid_size: true, ...overrides }],
@@ -62,12 +61,12 @@ const finals = (kind: "sales" | "transfer"): Step[] => [{ sql: new RegExp(`^UPDA
 function salesScenario(): { read: Step[]; proof: Step[]; writes: Step[]; execute(client: Client): Promise<unknown> } {
   const source = syntheticDraft("SALE", ["2", "3"]); const draft = { ...source, lines: source.lines.map(line => ({ ...line, skuId: ids.sku })) }; const h = draft.header;
   const header = { id: h.id, number: h.number, business_type: h.businessType, business_date: h.businessDate, hall_id: h.hallId, customer_id: h.customerId, salesperson_id: h.salespersonId, warehouse_id: h.warehouseId,
-    status: "DRAFT", version: 1, gross_amount: moneyToSql(h.grossAmount), order_discount: moneyToSql(h.orderDiscount), net_due: moneyToSql(h.netDue), note: h.note, responsible_staff_id: null, created_by_account_id: actor.accountId,
+    status: "DRAFT", version: 1, gross_amount: moneyToSql(h.grossAmount), order_discount: moneyToSql(h.orderDiscount), net_due: moneyToSql(h.netDue), note: h.note, responsible_staff_id: null, created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: actor.accountId,
     created_hall_id: actor.hallId, created_at: time, updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER" };
   const lines = draft.lines.map(l => ({ id: l.id, sales_id: l.salesId, line_no: l.lineNo, sku_id: l.skuId, quantity: l.quantity.toString(), reference_price: l.referencePrice === null ? null : moneyToSql(l.referencePrice), deal_price: moneyToSql(l.dealPrice),
     line_amount: moneyToSql(l.lineAmount), allocated_discount: l.allocatedDiscount === null ? null : moneyToSql(l.allocatedDiscount), is_gift: l.isGift, pricing_rule: l.pricingRule, discount_tenths: l.discountTenths, zero_confirmed: l.zeroConfirmed,
     product_code_snapshot: l.snapshot.productCode, product_name_snapshot: l.snapshot.productName, color_name_snapshot: l.snapshot.colorName, fit_name_snapshot: l.snapshot.fitName, size_name_snapshot: l.snapshot.sizeName, barcode_snapshot: l.snapshot.barcode, is_current: true }));
-  return { read: [{ sql: /sales:current-schema/, rows: [{ current_sales_schema_ready: true }] }, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.sales_header/, rows: [header] },
+  return { read: [{ sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.sales_header/, rows: [header] },
     { sql: /FROM naijue_erp.sales_line/, rows: lines }, { sql: /FROM naijue_erp.sales_settlement/, rows: draft.settlements.map(r => ({ id: r.id, sales_id: r.salesId, line_no: r.lineNo, payment_account_id: r.paymentAccountId, payment_method_id_snapshot: r.paymentMethodId, direction: r.direction, amount: moneyToSql(r.amount) })) },
     ...actionIdentity('sales'), { sql: /FROM naijue_erp.inventory_ledger/, rows: [] }, ...locks([{ warehouseId: ids.warehouse, skuId: ids.sku }])], proof: [...publication(), zero()], writes: [ledger, firstInsert("-2"), ledger, update("-5"), ...finals("sales")],
     execute(client) { let n = 10_000; return createSalesService({ unitOfWork: new PostgresSalesUnitOfWork({ async connect() { return client; } }), authorization: { async assertAllowed() {} }, rules: SYNTHETIC_RULES, now: () => time, newId: kind => sid(kind, n++) })
@@ -77,7 +76,7 @@ function transferScenario(): ReturnType<typeof salesScenario> {
   const draft = transferDraft(["2", "3"]); const h = draft.header;
   return { read: [{ sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, { sql: /^SELECT pg_advisory_xact_lock/ },
     { sql: /FROM naijue_erp.transfer_header/, rows: [{ id: h.id, number: h.number, business_date: h.businessDate, from_warehouse_id: h.fromWarehouseId, to_warehouse_id: h.toWarehouseId, status: "DRAFT", version: 1,
-      note: h.note, responsible_staff_id: null, created_by_account_id: transferActor.accountId, created_hall_id: transferActor.hallId, created_role: "SALESPERSON", created_at: time, updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER" }] },
+      note: h.note, responsible_staff_id: null, created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: transferActor.accountId, created_hall_id: transferActor.hallId, created_role: "SALESPERSON", created_at: time, updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER" }] },
     { sql: /FROM naijue_erp.transfer_line/, rows: draft.lines.map(l => ({ id: l.id, transfer_id: l.transferId, line_no: l.lineNo, sku_id: l.skuId, quantity: l.quantity.toString(), is_current: true,
       product_code_snapshot: l.snapshot.productCode, product_name_snapshot: l.snapshot.productName, color_name_snapshot: l.snapshot.colorName, fit_name_snapshot: l.snapshot.fitName, size_name_snapshot: l.snapshot.sizeName, barcode_snapshot: l.snapshot.barcode })) },
     ...actionIdentity('transfer'), { sql: /FROM naijue_erp.inventory_ledger/, rows: [] }, ...locks([{ warehouseId: h.toWarehouseId, skuId: transferIds.sku }, { warehouseId: h.fromWarehouseId, skuId: transferIds.sku }])],
@@ -170,7 +169,6 @@ for (const [name, proof, code] of [
   ["unpublished", [{ sql: /posting:publication/, rows: [] }], "INVENTORY_NOT_READY"],
   ["incomplete checkpoint", [{ sql: /posting:publication/, rows: [{ ...publicationRow(), checkpoint: { ...publicationRow().checkpoint, cursor: 0 } }] }], "INVENTORY_INTEGRITY_FAILED"],
   ["missing final approval", [{ sql: /posting:publication/, rows: [{ ...publicationRow(), final_approval: false }] }], "INVENTORY_INTEGRITY_FAILED"],
-  ["missing runtime schema/guard", publication(publicationRow(), false), "INVENTORY_INTEGRITY_FAILED"]
 ] as const) {
   test(`first-use pg protocol: ${name} fails before any business effect`, async () => {
     const s = salesScenario(); const client = new Client([begin, ...s.read, ...proof, rollback]); await assert.rejects(s.execute(client), { code }); client.done();

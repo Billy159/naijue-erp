@@ -22,18 +22,17 @@ function setup(steps: Step[], nativeVerify?: (client: PgProductQueryClient) => P
     }, release(error) { releases.push(error); }
   };
   const pool = { async connect() { return client; } };
-  const retained = nativeVerify === undefined ? null : { profile: "catalogue-retained-delete-v22" as const, assertVerified(target: object) { assert.equal(target, pool); } };
   const runtime27: OrdinaryDocumentRuntime27Capability | undefined = nativeVerify === undefined ? undefined : {
     profile: "EXACT27", contract: "UNIFIED_ORDINARY_RUNTIME27_V1", async assertReady(target, purpose) {
       assert.equal(target, client); assert.equal(purpose, "ORDINARY_DOCUMENT_READ"); assert.equal(calls.length, 1);
       await nativeVerify(client);
     }
   };
-  return { reader: new PostgresProductDetailsQueryReader(pool, retained, runtime27), calls, releases,
+  return { reader: new PostgresProductDetailsQueryReader(pool, runtime27), calls, releases,
     done() { assert.equal(steps.length, 0); assert.equal(releases.length, 1); } };
 }
 const begin = () => ({ sql: /^BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY$/ }), commit = () => ({ sql: /^COMMIT$/ }), rollback = () => ({ sql: /^ROLLBACK$/ });
-const target = () => ({ sql: /^SELECT p.id, p.version FROM/, rows: [{ id: productId, version: 4 }] });
+const target = () => ({ sql: /^SELECT p.id, p.version, p.default_barcode_scheme_id FROM/, rows: [{ id: productId, version: 4, default_barcode_scheme_id: null }] });
 const barcode = () => ({ id: sid("barcode", 7202), product_id: productId, barcode: "0000123 ", sku_id: sid("sku", 7203),
   sku_code: "ORIGINAL SKU", color_id: sid("color", 7204), fit_id: sid("fit", 7205), size_id: sid("size", 7206), barcode_kind: "CONFIRMED_OLD", scheme_id: null, enabled: false });
 const filteredSkuId = sid("sku", 7203);
@@ -148,7 +147,7 @@ test("product details pg: nine price keys preserve explicit NULL, zero and exact
   const f = setup([begin(), { sql: /^SELECT p.id, p.version, /, rows: [{ id: productId, version: 4, ...values }], inspect(sql, params) {
     assert.deepEqual(params, [productId]); assert.match(sql, /WHERE p.id = \$1::uuid/);
     for (const key of CATALOGUE_PRICE_KEYS) assert.ok(sql.includes(`p.${key}::text AS ${key}`));
-    assert.doesNotMatch(sql, /COALESCE|inventory|sku|default_barcode_scheme|deleted_at/);
+    assert.doesNotMatch(sql, /COALESCE|inventory|sku|default_barcode_scheme/);
   } }, commit()]);
   const result = await f.reader.readPrices(read("prices")); assert.deepEqual(result, { productId, version: 4, prices: values }); f.done();
 });
@@ -164,12 +163,12 @@ test("product details pg: raw disabled historical barcode stays verbatim; paging
     sql: /^SELECT b.id, b.barcode/, rows: [barcode()], inspect(sql, params) {
       assert.deepEqual(params, [productId, 20, 0]); assert.match(sql, /WHERE s.product_id = \$1::uuid/);
       assert.match(sql, /ORDER BY b.barcode COLLATE "C", b.id LIMIT \$2 OFFSET \$3/);
-      assert.doesNotMatch(sql, /WHERE.*b.enabled|barcode_scheme|inventory|default_barcode_scheme|deleted_at/);
+      assert.doesNotMatch(sql, /WHERE.*b.enabled|barcode_scheme|inventory|default_barcode_scheme/);
     }
   }, commit()]);
   const result = await f.reader.readBarcodes(read("barcodes")); assert.equal(result!.items[0]!.barcode, "0000123 ");
   assert.equal(result!.items[0]!.enabled, false); assert.equal(result!.items[0]!.schemeId, null);
-  assert.deepEqual(result!.defaultScheme, { state: "UNAVAILABLE", reason: "NO_PRODUCT_SCHEME_FIELD" }); f.done();
+  assert.deepEqual(result!.defaultScheme, { state: "NOT_SET" }); f.done();
 });
 test("native default scheme: actual product FK is independent of barcode bindings and an empty later page", async () => {
   const schemeId = sid("product", 7210), oldSchemeId = sid("product", 7211);

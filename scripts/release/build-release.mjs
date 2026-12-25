@@ -79,15 +79,6 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
   await mkdir(path.join(stageDir, 'backend/assets/fonts'), { recursive: true });
   await copyFile(path.join(ROOT, 'apps/api/assets/fonts/NotoSansSC-Medium.otf'), path.join(stageDir, 'backend/assets/fonts/NotoSansSC-Medium.otf'));
 
-  await mkdir(path.join(stageDir, 'migrations'), { recursive: true });
-  const migrationFiles = ['0003_finance_schema.sql'];
-  for (const name of migrationFiles) {
-    await copyFile(
-      path.join(ROOT, 'adapters/postgres/migrations', name),
-      path.join(stageDir, 'migrations', name),
-    );
-  }
-
   const manifest = {
     schemaVersion: 1,
     buildId,
@@ -97,7 +88,7 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
     entry: 'backend/serve-main.mjs',
     webRoot: 'web',
     webOutputs: web.outputs.length,
-    migrations: migrationFiles.map(name => `migrations/${name}`),
+    migrations: [],
   };
   await writeFile(path.join(stageDir, 'release.json'), JSON.stringify(manifest, null, 2) + '\n');
 

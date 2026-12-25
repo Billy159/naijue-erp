@@ -25,8 +25,8 @@ export function registerInventoryRoutes(app: FastifyInstance, options: Inventory
     dependencies: {
       authorization,
       reader: issuer
-        ? new PostgresInventoryQueryReader(pool, null, null, issuer.ordinaryRead, observeInventoryPageCheck, observeInventoryQueryProgress, mvccCache)
-        : new PostgresInventoryQueryReader(pool, null, null),
+        ? new PostgresInventoryQueryReader(pool, issuer.ordinaryRead, observeInventoryPageCheck, observeInventoryQueryProgress, mvccCache)
+        : new PostgresInventoryQueryReader(pool),
     },
   }));
   app.register(createInventoryLedgerQueryHttpPlugin({

@@ -257,12 +257,11 @@ test('SYNTHETIC unified ordinary SALES: current actual staff is captured while o
     assert.equal(unapprovalAudit?.after.header.approvedByStaffId, null);
 });
 test('SYNTHETIC unified native proposal: 16 settlements retain original identities under existing payload limits', async () => {
-    const { parseNativeSalesSaveProposal, parseNativeSalesExistingProposal } = await import('../packages/application/src/native-sales-preparation.ts');
+    const { parseNativeSalesSaveProposal } = await import('../packages/application/src/native-sales-preparation.ts');
     const proposal = { salesId: ids.sales, businessType: 'SALE' as const, businessDate: '2026-11-02', note: null, hallId: ids.hall, customerId: ids.customer, salespersonId: null, warehouseId: ids.warehouse,
         orderDiscount: '0', lines: [{ existingLineId: ids.line, skuId: ids.sku, quantity: '10', dealPrice: '1.25', pricingRule: 'UNIT_PRICE' as const, discountTenths: null, isGift: false, zeroConfirmed: false }],
         settlements: Array.from({ length: 16 }, (_, i) => ({ existingSettlementId: sid('settlement', 960000 + i), paymentAccountId: ids.payment, paymentMethodId: sid('paymentMethod', 31), direction: 'RECEIVE' as const, amount: i === 0 ? '12.50' : '0' })) };
     assert.equal(parseNativeSalesSaveProposal(proposal).settlements.length, 16);
-    assert.equal(parseNativeSalesExistingProposal({ ...proposal, expectedVersion: 4 }).settlements.length, 16);
 });
 test('SYNTHETIC unified sparse zero: first anchor unapproval may use explicit published-zero proof, never absent-row default', async () => {
     const { SyntheticStore } = await import('./support/synthetic-store.ts');

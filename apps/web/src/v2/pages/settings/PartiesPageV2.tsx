@@ -15,12 +15,12 @@ const STATUS_MULTI_CHOICES = [{ value: 'ENABLED', label: '正常' }, { value: 'D
 const TIER_OPTS = CUSTOMER_PRICE_TIER_OPTIONS.map(o => ({ value: o.value, label: o.label }));
 const pendingReadback = (ws: PartyWorkspace) => (['CUSTOMER', 'SUPPLIER'] as const).some(k => { const s = ws.get(k).getSnapshot(); return Boolean(s.editor) && s.write.phase === 'committed'; });
 
-export function PartiesPageV2({ session, principal, configuration, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<PartiesRouteState>) {
+export function PartiesPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<PartiesRouteState>) {
   const [kind, setKind] = useState<PartyKind>(initialRoute.tab), scope = useMemo(() => session.reads.createScope(`v2-settings-parties:${principal.accountId}`), [session, principal.accountId]);
   useEffect(() => { setKind(initialRoute.tab); }, [initialRoute]);
   useEffect(() => () => scope.dispose(), [scope]);
   const onAccessFailure = useCallback((k: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind: k }), [session]);
-  const readOnly = !canWriteSettings(principal, configuration, 'parties');
+  const readOnly = !canWriteSettings(principal, 'parties');
   const workspace = useMemo(() => createPartyWorkspace({ scope, client: createPartyHttpClient(session.http), newRequestKey: makeRequestKey, onAccessFailure: e => onAccessFailure(e.kind === 'unauthenticated' ? 'unauthenticated' : 'forbidden') }), [scope, session.http, onAccessFailure]);
   useEffect(() => () => workspace.dispose(), [workspace]);
   const audit = useMemo(() => createSettingsAuditCapability(session, principal, () => workspace.hasUnresolvedWrite()), [session, principal, workspace]);

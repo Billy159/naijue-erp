@@ -148,23 +148,15 @@ function buildAuthenticationService(dependencies: AuthenticationDependencies): A
   }
   return Object.freeze({
     login(loginName: string, password: string, signal?: AbortSignal) {
-      let knownOutcome = true, trackOutcome = false;
       return loginWithPorts({passwords},rules,{
         readSnapshot: name=>store.readLoginSnapshot(name),
-        locked: work=>trackOutcome
-          ? store.transaction(tx=>{ knownOutcome=false; return work(tx); },known=>{ knownOutcome=known; })
-          : store.transaction(work),
+        locked: work => store.transaction(work),
         async admitted(work,signal) {
           const capacity=await sessionAdmission?.acquire(signal).catch(error=>{assertAuthenticationActive(signal);throw error;});
-          trackOutcome = typeof capacity?.complete === 'function';
           try {
-            if(capacity?.assertOperational)await capacity.assertOperational();
-            const result=await work(()=>capacity?.assertValid());
-            knownOutcome=true;
-            return result;
+            return await work(() => capacity?.assertValid());
           } finally {
-            if(capacity?.complete)await capacity.complete(knownOutcome);
-            else capacity?.release();
+            capacity?.release();
           }
         }
       },loginName,password,signal);
@@ -203,11 +195,9 @@ function buildAuthenticationService(dependencies: AuthenticationDependencies): A
       const passwordHash = await passwords.hash(newPassword, signal);
       assertAuthenticationActive(signal);
       const capacity = forced ? await sessionAdmission?.acquire(signal) : undefined;
-      let knownOutcome = true;
       try {
-        if (capacity?.assertOperational) await capacity.assertOperational();
         return await store.transaction(async tx => {
-          knownOutcome = false; capacity?.assertValid();
+          capacity?.assertValid();
           assertAuthenticationActive(signal);
           const found = await sessionAccount(tx, hash);
           if (!found || found.account.mustChangePassword !== snapshot.account.mustChangePassword || !sameCredential(found.account, snapshot.account)
@@ -226,8 +216,8 @@ function buildAuthenticationService(dependencies: AuthenticationDependencies): A
             assertAuthenticationActive(signal); capacity?.assertValid();
             return {token, principal: identity, expiresAt};
           }
-        }, known => { knownOutcome = known; }).then(result => { knownOutcome = true; return result; });
-      } finally { if (capacity?.complete) await capacity.complete(knownOutcome); else capacity?.release(); }
+        });
+      } finally { capacity?.release(); }
     }
   });
 }

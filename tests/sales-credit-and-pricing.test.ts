@@ -120,7 +120,7 @@ test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALE
                 responsible_staff_id: null, responsible_name: null, created_by_name: "ADMIN", id: ids.sales, number: "XS-MASK-1",
                 business_type: "SALE", business_date: "2026-10-20", hall_id: ids.hall, customer_id: ids.customer, salesperson_id: null,
                 warehouse_id: ids.warehouse, status: "DRAFT", version: 1, gross_amount: "700.00", order_discount: "0.00", net_due: "700.00",
-                note: null, created_by_account_id: ids.account, created_hall_id: ids.hall, created_at: time, updated_at: time,
+                note: null, created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: ids.account, created_hall_id: ids.hall, created_at: time, updated_at: time,
                 approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER",
                 hall_name: "HALL", warehouse_name: "WH", customer_name: "WHOLESALE CUST",
                 customer_price_tier: customerPriceTier, customer_credit_limit: "50000.00", salesperson_name: null,

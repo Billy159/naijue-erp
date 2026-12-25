@@ -5,12 +5,6 @@ import { PostgresOrdinaryDocumentListReader, type NativeOrdinaryDocumentListOpti
 import { PostgresSalesQueryReader } from "../../../../adapters/postgres/src/sales-query-reader.ts";
 import { PostgresSalesUnitOfWork } from "../../../../adapters/postgres/src/sales-unit-of-work.ts";
 import type { DbRuntimeSession } from "../../../../adapters/postgres/src/db-runtime-session.ts";
-import {
-  ordinarySalesRules,
-  createNativeSalesExistingPreparation,
-  createNativeSalesPreparation,
-  createNativeManualSalesBusinessRules,
-} from "../../../../packages/application/src/native-sales-preparation.ts";
 import type { SalesDependencies } from "../../../../packages/application/src/ports.ts";
 import type { SalesQueryAuthorization } from "../../../../packages/application/src/sales-query-ports.ts";
 import type { CurrentFormAuthorization } from "../../../../packages/application/src/current-form-ports.ts";
@@ -41,7 +35,7 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
   if (issuer) {
     const ordinary: NativeOrdinaryDocumentListOptions = { profile: "source-confirmed-unified-native-v1", runtime27: issuer.ordinaryRead };
     const lists = new PostgresOrdinaryDocumentListReader(pool, ordinary, mvccCache);
-    const sales = new PostgresSalesQueryReader(pool, ordinary, "EXACT35");
+    const sales = new PostgresSalesQueryReader(pool, ordinary);
     app.register(createSalesQueryHttpPlugin({
       authenticate,
       listProfile: "ordinary-v1",
@@ -69,28 +63,11 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
   }
 
   if (documentCommands) {
-    const baseSales: SalesDependencies = {
+    const dependencies: SalesDependencies = {
       ...documentCommands.sales,
       now,
-      unitOfWork: new PostgresSalesUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined, "EXACT35", true),
+      unitOfWork: new PostgresSalesUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined, true),
     };
-    const nativeSalesRules = createNativeManualSalesBusinessRules();
-    const originalSalesRules = baseSales.rules;
-    const dependencies: SalesDependencies = originalSalesRules !== ordinarySalesRules
-      ? {
-        ...baseSales,
-        rules: {
-          async assertDraftChange(...args) {
-            await originalSalesRules.assertDraftChange(...args);
-            await nativeSalesRules.assertDraftChange(...args);
-          },
-          async assertReferencesAndEconomics(...args) {
-            await originalSalesRules.assertReferencesAndEconomics(...args);
-            await nativeSalesRules.assertReferencesAndEconomics(...args);
-          },
-        },
-      }
-      : baseSales;
     const authenticateSalesBatchApprove = async (req: Parameters<typeof auth.authenticateTransfer>[0]) => {
       const principal = await resolveSessionPrincipal(auth.authentication.service, auth.authentication.trustedOrigin, req);
       if (principal === null) return null;
@@ -104,8 +81,6 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
       authenticate,
       authenticateBatchApprove: authenticateSalesBatchApprove,
       dependencies,
-      preparation: createNativeSalesPreparation(dependencies),
-      existingPreparation: createNativeSalesExistingPreparation(dependencies),
     }));
   }
 }

@@ -1,3 +1,4 @@
+import { verifyStaticGuards } from './startup-guards.ts';
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
 import type { PgSalesClient, PgSalesPool } from './sales-unit-of-work.ts';
 import type { DbRuntimeCapability } from './db-runtime-capability.ts';
@@ -55,6 +56,7 @@ export async function verifyDatabaseSchemaReady(pool: PgSalesPool): Promise<void
         ? `Required naijue_erp tables missing at startup: ${missing.join(', ')}`
         : 'Database startup readiness check failed',
     );
+    await verifyStaticGuards(client);
   } finally {
     client.release();
   }
@@ -71,53 +73,24 @@ export function createDbMaintenanceCapabilities(pool: PgSalesPool, runtime: DbRu
  readonly categoryOrderWrite: CategoryOrderWriteCapability;
 } {
  assertIssuedDbRuntimePool(runtime, pool);
- const verify = async (context: Parameters<ProductMediaWriteCapability['assertReady']>[0], images: boolean): Promise<void> => {
+ const verify = async (context: Parameters<ProductMediaWriteCapability['assertReady']>[0]): Promise<void> => {
   const client = maintenanceContextClient(context, pool);
   await runtime.assertReady(client, 'DOCUMENT_COMMAND');
-  const result = await client.query(`/* ordinary27-maintenance:retained-guards */ SELECT
-   NOT EXISTS(SELECT 1 FROM unnest(ARRAY[
-    'guard_maintenance_before_root()',
-    'guard_maintenance_child_write()',
-    'guard_product_image_color()',
-    'maintenance_check_category_order(naijue_erp.audit_change)',
-    'validate_maintenance_root_commit()',
-    'lock_category_tree_statement()'
-   ]) needed(signature)
-    WHERE pg_catalog.to_regprocedure('naijue_erp.'||needed.signature) IS NULL) AS guards,
-   NOT EXISTS(SELECT 1 FROM (VALUES
-    ('product_image','image_maintenance_write'),
-    ('product_image','product_image_color_membership'),
-    ('product','product_maintenance_before_root'),
-    ('product','product_maintenance_final_consistency'),
-    ('product_category','product_category_maintenance_final_consistency'),
-    ('product_category','category_tree_statement_lock')) needed(tbl,trg)
-    WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=pg_catalog.to_regclass('naijue_erp.'||needed.tbl)
-     AND t.tgname=needed.trg AND t.tgenabled='O' AND NOT t.tgisinternal)) AS triggers,
-   CASE WHEN $1::boolean THEN
-    pg_catalog.has_table_privilege(current_user,'naijue_erp.product_image','SELECT') AND
-    (SELECT bool_and(pg_catalog.has_column_privilege(current_user,'naijue_erp.product_image',name,'INSERT')) FROM unnest(ARRAY['id','product_id','file_ref','mime','byte_size','display_order','created_at','created_by_account_id','image_role','color_id','version']) name) AND
-    (SELECT bool_and(pg_catalog.has_column_privilege(current_user,'naijue_erp.product_image',name,'UPDATE')) FROM unnest(ARRAY['file_ref','mime','byte_size','display_order','image_role','color_id','version']) name) AND
-    pg_catalog.has_table_privilege(current_user,'naijue_erp.product_image','DELETE')
-   ELSE pg_catalog.has_column_privilege(current_user,'naijue_erp.product_category','display_order','UPDATE') AND
-    pg_catalog.has_column_privilege(current_user,'naijue_erp.product_category','version','UPDATE') END AS columns`, [images]);
-  const row = result.rows[0];
-  requireDomain(result.rows.length === 1 && row?.guards === true && row.triggers === true && row.columns === true,
-   'NATIVE_RUNTIME27_NOT_READY', 'Retained maintenance guards and native column permissions required');
   maintenanceContextClient(context, pool);
  };
  const productMediaWrite: ProductMediaWriteCapability = Object.freeze({ profile: 'product-media-write-v22',
   assertVerified(driver: object) { assertIssuedDbRuntimePool(runtime, pool); assertMaintenanceDriverPool(driver, pool); },
-  async assertReady(context: Parameters<ProductMediaWriteCapability['assertReady']>[0]) { await verify(context, true); },
+  async assertReady(context: Parameters<ProductMediaWriteCapability['assertReady']>[0]) { await verify(context); },
   async assertPrepared(context: Parameters<ProductMediaWriteCapability['assertPrepared']>[0], completion: Parameters<ProductMediaWriteCapability['assertPrepared']>[1]) {
    assertMaintenanceProductImagesPrepared(context, pool, completion);
-   await verify(context, true);
+   await verify(context);
    assertMaintenanceProductImagesPrepared(context, pool, completion);
   } });
  return Object.freeze({ productMediaWrite,
   imageColorSwap: Object.freeze({ profile: 'product-image-color-swap-v4', assertVerified: productMediaWrite.assertVerified, assertReady: productMediaWrite.assertPrepared }),
   categoryOrderWrite: Object.freeze({ profile: 'CATEGORY_ORDER_UNDO_V15', async assertReady(context: Parameters<CategoryOrderWriteCapability['assertReady']>[0]) {
-   await verify(context, false);
-   bindMaintenanceCategoryOrderGuard(context, pool, () => verify(context, false));
+   await verify(context);
+   bindMaintenanceCategoryOrderGuard(context, pool, () => verify(context));
   } }) });
 }
 function runtimeIdentitySql(): string {
@@ -125,17 +98,15 @@ function runtimeIdentitySql(): string {
  session_user::text AS session_user,inet_server_port() AS server_port,current_setting('row_security') AS row_security,current_setting('search_path') AS search_path,
  current_setting('session_replication_role') AS replication_role,r.rolsuper AS superuser,r.rolbypassrls AS bypass, sr.rolsuper AS session_superuser,sr.rolbypassrls AS session_bypass,r.rolinherit AS runtime_inherit,EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid) AS runtime_membership,
  (has_database_privilege(current_user,current_database(),'CREATE') OR has_schema_privilege(current_user,'naijue_erp','CREATE')) AS can_create,
- true AS version_ok,
  (pg_catalog.to_regprocedure('naijue_erp.standard_business_ready()') IS NOT NULL) AS gate_ok,
- current_setting('transaction_read_only') AS read_only,current_setting('transaction_isolation') AS isolation,
- true AS policies_ok
+ current_setting('transaction_read_only') AS read_only,current_setting('transaction_isolation') AS isolation
  FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_roles sr ON sr.rolname=session_user WHERE r.rolname=current_user`;
 }
 export function createDbRuntimeSession(pool:PgSalesPool,target:{readonly database:string;readonly user:string;readonly port:number}):Readonly<{pool:PgSalesPool;runtime27:DbRuntimeCapability;ordinaryRead:OrdinaryDocumentRuntime27Capability}>{
  if(!pool||typeof pool.connect!=='function'||!target||typeof target.database!=='string'||!target.database||typeof target.user!=='string'||!target.user||!Number.isInteger(target.port)||target.port<1||target.port>65535)throw TypeError('Explicit owned pool and target required');
  const identitySql=runtimeIdentitySql();
  const lockedCatalogueSql = `WITH identity AS MATERIALIZED (${identitySql})
- SELECT identity.*, CASE WHEN gate_ok AND policies_ok
+ SELECT identity.*, CASE WHEN gate_ok
    AND pg_catalog.has_schema_privilege(current_user,'naijue_erp','USAGE')
    AND pg_catalog.has_function_privilege(current_user,'naijue_erp.standard_business_ready()','EXECUTE')
    AND pg_catalog.has_table_privilege(current_user,'naijue_erp.sku','SELECT')
@@ -162,7 +133,7 @@ export function createDbRuntimeSession(pool:PgSalesPool,target:{readonly databas
     const result=await queryOperational(raw,identitySql),x=result.rows[0];
     requireDomain(status(raw)==='I'&&result.rows.length===1&&x?.database===fixed.database&&x.role===POSTGRES_RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port
       &&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false
-      &&x.can_create===false&&x.version_ok===true&&x.gate_ok===true&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Authorized runtime target and RLS required');
+      &&x.can_create===false&&x.gate_ok===true,'NATIVE_RUNTIME27_NOT_READY','Authorized runtime target and RLS required');
     initializedRaw.add(connKey);
    }
   } catch(error) { initializedRaw.delete(connKey); raw.release(true); throw error; }
@@ -205,8 +176,8 @@ export function createDbRuntimeSession(pool:PgSalesPool,target:{readonly databas
    if(!state.roleSet){const switched=await queryOperational(state.raw,`SET LOCAL ROLE ${POSTGRES_RUNTIME_ROLE}`,assertLease);requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&(switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact active runtime role required');state.roleSet=true;}
    const r=await queryOperational(state.raw,purpose==='CATALOGUE_READ' && observeLockedCatalogueVisibility ? lockedCatalogueSql : identitySql,assertLease);const x=r.rows[0];
    requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&r.rows.length===1&&x?.database===fixed.database&&x.role===POSTGRES_RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port
-    &&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false&&x.can_create===false&&x.version_ok===true&&x.gate_ok===true
-    &&x.read_only==='off'&&x.isolation==='read committed'&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Runtime target, role and transaction settings required');
+    &&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false&&x.can_create===false&&x.gate_ok===true
+    &&x.read_only==='off'&&x.isolation==='read committed','NATIVE_RUNTIME27_NOT_READY','Runtime target, role and transaction settings required');
    if(purpose==='CATALOGUE_READ' && typeof x.locked_catalogue_visible==='boolean')observeLockedCatalogueVisibility?.(x.locked_catalogue_visible);
   }catch(error){state.failed=true;throw error;}finally{state.busy=false;}
  }};
@@ -218,7 +189,7 @@ export function createDbRuntimeSession(pool:PgSalesPool,target:{readonly databas
   state.busy=true;try{
    if(!state.roleSet){const switched=await queryOperational(state.raw,`SET LOCAL ROLE ${POSTGRES_RUNTIME_ROLE}`,assertLease);requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&(switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact active runtime role required');state.roleSet=true;}
    const result=await queryOperational(state.raw,identitySql,assertLease);const x=result.rows[0];
-   requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&result.rows.length===1&&x?.database===fixed.database&&x.role===POSTGRES_RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port&&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false&&x.can_create===false&&x.version_ok===true&&x.gate_ok===true&&x.read_only==='on'&&x.isolation==='repeatable read'&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Runtime target, role and read-only snapshot required');
+   requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&result.rows.length===1&&x?.database===fixed.database&&x.role===POSTGRES_RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port&&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false&&x.can_create===false&&x.gate_ok===true&&x.read_only==='on'&&x.isolation==='repeatable read','NATIVE_RUNTIME27_NOT_READY','Runtime target, role and read-only snapshot required');
   }catch(error){state.failed=true;throw error;}finally{state.busy=false;}
  }});
  return Object.freeze({pool:wrapped,runtime27,ordinaryRead});

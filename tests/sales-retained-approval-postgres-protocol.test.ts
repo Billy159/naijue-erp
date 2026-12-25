@@ -59,10 +59,8 @@ test('retained approval UOW reader is bound to original receipt, locked target/v
             calls.push(sql);
             parameters.push(values);
             let rows: Record<string, unknown>[] = [];
-            if (sql.includes('sales:current-schema'))
-                rows = [{ current_sales_schema_ready: true }];
-            else if (sql.includes('FROM naijue_erp.sales_header WHERE'))
-                rows = [{ id: h.id, number: h.number, business_type: h.businessType, business_date: h.businessDate, hall_id: h.hallId, customer_id: h.customerId, salesperson_id: h.salespersonId, warehouse_id: h.warehouseId, status: 'DRAFT', version: 5, gross_amount: '2.50', order_discount: '0.00', net_due: '2.50', note: h.note, responsible_staff_id: null, created_by_account_id: null, created_hall_id: null, created_at: null, updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: 'RUNTIME_LEDGER', unified_staff_columns: true, created_by_staff_id: null, approved_by_staff_id: null }];
+            if (sql.includes('FROM naijue_erp.sales_header WHERE'))
+                rows = [{ id: h.id, number: h.number, business_type: h.businessType, business_date: h.businessDate, hall_id: h.hallId, customer_id: h.customerId, salesperson_id: h.salespersonId, warehouse_id: h.warehouseId, status: 'DRAFT', version: 5, gross_amount: '2.50', order_discount: '0.00', net_due: '2.50', note: h.note, responsible_staff_id: null, created_by_account_id: null, created_hall_id: null, created_at: null, updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: 'RUNTIME_LEDGER', created_by_staff_id: null, approved_by_staff_id: null }];
             else if (sql.includes('sales-retained-approval:history'))
                 rows = [row()];
             else if (sql.includes('document-inventory:anchor'))

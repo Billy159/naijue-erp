@@ -60,6 +60,7 @@ function validBaseConfig() {
 test("exact35 configuration preserves host pool budgets, maintenance switches, and rejects unknown fields", () => {
   const exact35 = {
     ...validBaseConfig(),
+    inventoryOutputSpool: { directory: "/private/inventory-exports", maxBytes: 536870912, maxConcurrent: 1, maxDurationMs: 120000 },
     profile: "source-confirmed-native-exact35-v1" as const,
     productMedia: { root: "/srv/naijue-erp/media", rootKey: "prod-media" },
     organizationMaintenance: true as const,
@@ -70,6 +71,12 @@ test("exact35 configuration preserves host pool budgets, maintenance switches, a
     staffMaintenance: true as const,
     staffCredentialRequestKeyFile: "/srv/naijue-erp/env/prod/staff.key",
   };
+  assert.equal(Object.keys(exact35).length, 18);
+  for (const profile of ["source-confirmed-native-exact35-v1", "production-v1"]) {
+    const input = { ...exact35, profile };
+    assert.deepEqual(parseProductionServerConfiguration(input), input);
+    assert.deepEqual(parseProductionHostConfiguration(input).inventoryOutputSpool, input.inventoryOutputSpool);
+  }
   const parsed = parseProductionServerConfiguration(exact35);
   assert.equal(parsed.profile, "source-confirmed-native-exact35-v1");
   assert.equal(parseProductionServerConfiguration({ ...exact35, profile: "production-v1" }).profile, "production-v1");
@@ -95,7 +102,6 @@ test("productionApplicationOptions isolates caller mutations and attaches explic
   cfg.postgres.target.database = "mutated";
   assert.equal(opts.postgres.target.database, "erp_fresh35_20261110_r3");
   assert.equal(opts.capacityAdmission, capacity);
-  assert.equal(opts.authentication.credentialCompatibility, "legacy-pbkdf2-v1");
   assert.ok(opts.documentCommands?.sales);
   assert.ok(opts.documentCommands?.transfers);
 });

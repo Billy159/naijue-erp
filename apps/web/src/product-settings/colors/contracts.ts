@@ -25,10 +25,7 @@ interface CatalogueMaintenanceCapabilityBase {
   readonly newRequestKey: () => string;
   readonly onRecoveryRequired: (command: CatalogueMaintenanceCommand) => void;
 }
-export type CatalogueMaintenanceCapability = CatalogueMaintenanceCapabilityBase & (
-  { readonly kind: 'CATEGORY'; readonly categoryOrderReady?: true }
-  | { readonly kind: 'COLOR' | 'FIT'; readonly categoryOrderReady?: never }
-);
+export type CatalogueMaintenanceCapability = CatalogueMaintenanceCapabilityBase & { readonly kind: 'CATEGORY' | 'COLOR' | 'FIT' };
 export type CatalogueSettingTab = 'colors' | 'groups' | 'fits' | 'seasons';
 export interface CatalogueEntryPageProps extends CatalogueSettingsPageProps {
   readonly onSettingTab?: (tab: CatalogueSettingTab) => void;

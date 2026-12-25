@@ -28,6 +28,7 @@ export function validateTransferDraft(value: unknown, context: TransferDraftVali
     text(row.quantity); if (!/^[1-9]\d*$/.test(row.quantity) || row.quantity.length > 19 || quantity(row.quantity) <= 0n) invalid();
     if (row.transferId !== h.id || row.isCurrent !== true || seen.has(row.id) || !version(row.lineNo) || positions.has(row.lineNo)) invalid(); seen.add(row.id); positions.add(row.lineNo);
     const s = object(row.snapshot, snapshotFields);
+    if (typeof s.barcode === 'string' && !s.barcode.trim() && !context.existingWire) invalid();
     const old = context.previous?.lines.find(line => line.id === row.id && line.skuId === row.skuId);
     for (const key of snapshotFields) {
       if (s[key] !== null) text(s[key]);
