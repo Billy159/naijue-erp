@@ -2,9 +2,10 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PartyKind } from "../../../packages/application/src/party-maintenance-ports.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
+import { checkedActor, checkedRoleActor as checkedApplicationRoleActor, type RoleActorContext } from "../../../packages/application/src/validation-primitives.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
-import { isStaffRole, type StaffRole } from "../../../packages/domain/src/roles.ts";
-import { entityId, type EntityId } from "../../../packages/domain/src/values.ts";
+import type { StaffRole } from "../../../packages/domain/src/roles.ts";
+import type { EntityId } from "../../../packages/domain/src/values.ts";
 import { observeRequestStage } from "./request-diagnostics.ts";
 
 export function exactJson(value: unknown): string {
@@ -14,31 +15,21 @@ export function exactJson(value: unknown): string {
 }
 
 export function checkedActorContext(value: ActorContext): ActorContext {
-  try {
-    if (!value || typeof value !== "object" || !Object.hasOwn(value, "hallId")) throw new Error("Invalid actor");
-    return Object.freeze({ accountId: entityId("account", value.accountId), hallId: value.hallId === null ? null : entityId("hall", value.hallId) });
-  } catch {
-    throw new Error("Invalid trusted authentication result");
-  }
+  return checkedActor(value, "Invalid trusted authentication result");
 }
 
 export function checkedRoleActor<TRole extends StaffRole = StaffRole>(value: {
   readonly accountId: string;
   readonly hallId: string | null;
   readonly role: TRole;
-}): { readonly accountId: EntityId<"account">; readonly hallId: EntityId<"hall"> | null; readonly role: TRole } {
-  try {
-    if (!value || typeof value !== "object" || !Object.hasOwn(value, "accountId") || !Object.hasOwn(value, "hallId") || !Object.hasOwn(value, "role") || !isStaffRole(value.role)) {
-      throw new Error("Invalid actor");
-    }
-    return Object.freeze({
-      accountId: entityId("account", value.accountId),
-      hallId: value.hallId === null ? null : entityId("hall", value.hallId),
-      role: value.role,
-    });
-  } catch {
-    throw new Error("Invalid trusted authentication result");
-  }
+  readonly roles?: readonly StaffRole[] | undefined;
+}): { readonly accountId: EntityId<"account">; readonly hallId: EntityId<"hall"> | null; readonly role: TRole; readonly roles?: readonly StaffRole[] | undefined } {
+  return checkedApplicationRoleActor(value as unknown as RoleActorContext, "Invalid trusted authentication result") as {
+    readonly accountId: EntityId<"account">;
+    readonly hallId: EntityId<"hall"> | null;
+    readonly role: TRole;
+    readonly roles?: readonly StaffRole[] | undefined;
+  };
 }
 
 export function partyPricingWire(value: unknown, kind: PartyKind, version: unknown): unknown {

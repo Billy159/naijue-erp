@@ -6,6 +6,7 @@ import { ProductColorPhotoError, type ColorPhotoCodecPort, type ColorPhotoSlot, 
 import { PRODUCT_IMAGE_UPLOAD_MAX_BYTES } from "../../../packages/application/src/product-query-ports.ts";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import type { HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 export interface ProductColorPhotoHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
@@ -18,7 +19,7 @@ const VALID_SLOTS = new Set<ColorPhotoSlot>(["FRONT", "BACK", "HANG_TAG", "DETAI
 const MIME_EXT: Readonly<Record<string, string>> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const isInside = (root: string, target: string) => { const rel = path.relative(root, target); return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel); };
 const eqToken = (a: string, b: string) => { const ba = Buffer.from(a, "utf8"), bb = Buffer.from(b, "utf8"); return ba.length === bb.length && timingSafeEqual(ba, bb); };
-const canMaintain = (a: TransferActor) => a.role === "ADMIN" || a.role === "WAREHOUSE";
+const canMaintain = (a: TransferActor) => hasAnyStaffRole(a, "ADMIN", "WAREHOUSE");
 function createLimiter(max: number, windowMs = 60_000, maxEntries = 4096) {
   const m = new Map<string, { c: number; r: number }>();
   return (k: string, t = Date.now()) => {

@@ -1,5 +1,6 @@
 import { DEFAULT_CUSTOMER_PRICE_TIER } from "./customer-pricing.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../domain/src/roles.ts";
 import { entityId, nextVersion, version } from "../../domain/src/values.ts";
 import type { CustomerRecord, PartyActor, PartyAuthorization, PartyAuditValues, PartyCommand, PartyDependencies, PartyKind, PartyPage, PartyRecord, PartyResult, PartyTransaction, SupplierRecord } from "./party-maintenance-ports.ts";
 import { assertAllocatedPartyCode, checkedPartyActor, parsePartyCommand, parsePartySearch, partyKind, partyRequestKey } from "./party-maintenance-validation.ts";
@@ -120,6 +121,6 @@ export function createPartyMaintenanceService(dependencies: PartyDependencies) {
 export function createSourcePartyAuthorization(): PartyAuthorization {
   return { async assertAllowed(actor, kind, intent) {
     const current = checkedPartyActor(actor); partyKind(kind);
-    requireDomain(intent === "CANDIDATES" || current.role === "ADMIN" || current.role === "FINANCE" || current.role === "WAREHOUSE", "FORBIDDEN", "Party maintenance requires an approved maintenance role");
+    requireDomain(intent === "CANDIDATES" || hasAnyStaffRole(current, "ADMIN", "FINANCE", "WAREHOUSE"), "FORBIDDEN", "Party maintenance requires an approved maintenance role");
   } };
 }

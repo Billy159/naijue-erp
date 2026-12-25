@@ -880,15 +880,30 @@ test("architecture gate: cross-layer module RBAC matrix (finance ADMIN|FINANCE, 
   const purchaseReaderSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/purchase-query-reader.ts"), "utf8");
   assert.match(
     purchaseReaderSrc,
-    /identity\.role\s*===\s*"ADMIN"\s*\|\|\s*identity\.role\s*===\s*"WAREHOUSE"|hasAnyStaffRole\([^)]*"ADMIN",\s*"WAREHOUSE"\)/,
-    "purchase-query-reader.ts must restrict purchase reads to ADMIN and WAREHOUSE",
+    /hasAnyStaffRole\(identity,\s*"ADMIN",\s*"WAREHOUSE"\)/,
+    "purchase-query-reader.ts must restrict purchase reads via canonical multi-role hasAnyStaffRole(identity, ADMIN, WAREHOUSE)",
   );
   const stocktakeHttpSrc = fs.readFileSync(path.join(REPO_ROOT, "apps/api/src/stocktake-http.ts"), "utf8");
   assert.match(
     stocktakeHttpSrc,
-    /actor\.role\s*!==\s*"ADMIN"\s*&&\s*actor\.role\s*!==\s*"WAREHOUSE"/,
-    "stocktake-http.ts must block non-ADMIN/non-WAREHOUSE roles",
+    /!hasAnyStaffRole\(actor,\s*"ADMIN",\s*"WAREHOUSE"\)/,
+    "stocktake-http.ts must enforce canonical multi-role hasAnyStaffRole(actor, ADMIN, WAREHOUSE)",
   );
+
+  for (const rel of [
+    "apps/api/src/label-printing-http.ts",
+    "apps/api/src/product-color-photo-http.ts",
+    "apps/api/src/purchase-http.ts",
+    "apps/api/src/transfer-http.ts",
+    "apps/api/src/replenishment-http.ts",
+    "packages/application/src/purchase-service.ts",
+    "packages/application/src/party-maintenance-service.ts",
+    "packages/application/src/party-read-service.ts",
+  ]) {
+    const src = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    assert.match(src, /\bhasAnyStaffRole\b/, `${rel} must use canonical multi-role hasAnyStaffRole checks`);
+    assert.doesNotMatch(src, /\b(?:actor|current|responsible|a)\.role\s*(?:===|!==)\s*["']/, `${rel} must not regress to single-role .role === / !== permission checks`);
+  }
 
   const readAuthSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/source-confirmed-read-authorization.ts"), "utf8");
   assert.match(

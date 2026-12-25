@@ -249,6 +249,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     this.identity = Object.freeze({
       accountId: record.accountId, staffId: record.staffId,
       loginEnabled: record.loginEnabled, role: record.operationalRole,
+      ...(record.roles ? { roles: record.roles } : {}),
       employmentStatus: record.employmentStatus, hallId: record.hallId, hallEnabled: record.hallEnabled,
     });
     this.identityLoaded = true;
@@ -298,8 +299,16 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     return row ? { id: id("supplier", row.id), enabled: booleanValue(row.enabled) } : undefined;
   }
   async getResponsibleStaffFact(staffId: EntityId<"staff">): Promise<PurchaseResponsibleStaffFact | undefined> {
-    const row = (await this.query("SELECT id, role, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [staffId])).rows[0];
-    return row ? { id: id("staff", row.id), role: stringValue(row.role), employmentStatus: stringValue(row.employment_status) } : undefined;
+    const row = (await this.query("SELECT id, role, roles, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [staffId])).rows[0];
+    if (!row) return undefined;
+    const rawRole = stringValue(row.role);
+    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([rawRole]);
+    return {
+      id: id("staff", row.id),
+      role: rawRole,
+      ...(roles ? { roles } : {}),
+      employmentStatus: stringValue(row.employment_status),
+    };
   }
   async prefetchSkuFacts(skuIds: readonly EntityId<"sku">[]): Promise<void> {
     const missing = [...new Set(skuIds.map(v => entityId("sku", v)))].filter(sid => !this.skuFacts.has(sid)).sort();

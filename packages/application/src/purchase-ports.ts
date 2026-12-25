@@ -10,7 +10,10 @@ import type { DocumentCategorySummary } from "./sales-query-ports.ts";
 import type { TransferDetailCatalog, TransferWarehousePage, TransferWarehouseQuery } from "./transfer-query-ports.ts";
 
 export type PurchaseAction = "SAVE" | "APPROVE" | "UNAPPROVE" | "VOID";
-export interface PurchaseActor extends ActorContext { readonly role: TransferRole }
+export interface PurchaseActor extends ActorContext {
+  readonly role: TransferRole;
+  readonly roles?: readonly TransferRole[] | undefined;
+}
 export interface PurchaseDocument { readonly header: PurchaseHeaderRow; readonly lines: readonly PurchaseLineRow[] }
 export interface PurchaseSaveProposalLine {
   readonly lineId?: string;
@@ -59,13 +62,19 @@ export interface PurchaseAuditRow {
 export interface StoredPurchase { readonly document: PurchaseDocument; readonly stockBasis: "RUNTIME_LEDGER" | "CUTOFF_HISTORY" }
 export interface PurchaseCurrentIdentity {
   readonly accountId: EntityId<"account">; readonly staffId: EntityId<"staff">;
-  readonly loginEnabled: boolean; readonly role: string; readonly employmentStatus: string;
+  readonly loginEnabled: boolean; readonly role: string; readonly roles?: readonly string[] | undefined;
+  readonly employmentStatus: string;
   readonly hallId: EntityId<"hall"> | null; readonly hallEnabled: boolean | null;
 }
 export interface PurchaseWarehouseFact { readonly id: EntityId<"warehouse">; readonly enabled: boolean; readonly hallEnabled: boolean }
 export interface PurchaseSupplierFact { readonly id: EntityId<"supplier">; readonly enabled: boolean }
 export interface PurchaseSkuFact { readonly id: EntityId<"sku">; readonly enabled: boolean; readonly inSizeGroup?: boolean }
-export interface PurchaseResponsibleStaffFact { readonly id: EntityId<"staff">; readonly role: string; readonly employmentStatus: string }
+export interface PurchaseResponsibleStaffFact {
+  readonly id: EntityId<"staff">;
+  readonly role: string;
+  readonly roles?: readonly string[] | undefined;
+  readonly employmentStatus: string;
+}
 
 export interface PurchaseTransaction extends InventoryPostingTransaction, RuntimeDocumentNumberTransaction {
   resolveDocumentSkus(input: DocumentSpecificationResolution): Promise<readonly EntityId<"sku">[]>;

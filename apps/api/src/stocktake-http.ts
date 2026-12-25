@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import type { StocktakeCommand, StocktakeListQuery, StocktakeStorePort } from "../../../packages/application/src/stocktake-ports.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import { assertNoQuery } from "./input.ts";
 import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
@@ -18,7 +19,7 @@ const statuses: Readonly<Record<string, number>> = {
   INVENTORY_NOT_READY: 409, INVENTORY_INTEGRITY_FAILED: 500,
 };
 function assertStocktakeActor(actor: TransferActor): void {
-  if (actor.role !== "ADMIN" && actor.role !== "WAREHOUSE") throw new DomainError("FORBIDDEN", "仅管理员和仓库人员可操作盘点单");
+  if (!hasAnyStaffRole(actor, "ADMIN", "WAREHOUSE")) throw new DomainError("FORBIDDEN", "仅管理员和仓库人员可操作盘点单");
 }
 function asObject(value: unknown): Record<string, unknown> {
   requireDomain(value !== null && typeof value === "object" && !Array.isArray(value), "INVALID_HTTP_INPUT", "Expected JSON object body");

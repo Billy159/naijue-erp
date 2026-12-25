@@ -9,7 +9,10 @@ import type { DocumentSpecificationResolution } from './document-specification.t
 
 export type TransferAction = "SAVE" | "APPROVE" | "UNAPPROVE" | "VOID";
 export type TransferRole = "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
-export interface TransferActor extends ActorContext { readonly role: TransferRole }
+export interface TransferActor extends ActorContext {
+  readonly role: TransferRole;
+  readonly roles?: readonly TransferRole[] | undefined;
+}
 export interface RuntimeTransferHeader extends TransferHeaderRow {
   readonly responsibleStaffId: EntityId<"staff"> | null;
   readonly note: string | null;

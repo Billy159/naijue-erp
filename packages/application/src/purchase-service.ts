@@ -1,4 +1,5 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
+import { hasAnyStaffRole, tryNormalizeStaffRoles } from "../../domain/src/roles.ts";
 import { planDocumentInventoryTransition } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentInventoryPriorEvidence } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentStatus, PurchaseBusinessType, PurchaseLineRow } from "../../domain/src/documents.ts";
@@ -68,13 +69,16 @@ async function orderSafeLedgerIntents<T extends { readonly warehouseId: EntityId
 }
 
 export function assertPurchaseRole(actor: PurchaseActor): void {
-  requireDomain(actor.role === "ADMIN" || actor.role === "WAREHOUSE", "FORBIDDEN", "进货单仅限管理员与仓库人员访问");
+  requireDomain(hasAnyStaffRole(actor, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "进货单仅限管理员与仓库人员访问");
 }
 
 function assertLivePurchaseIdentity(actor: PurchaseActor, identity: PurchaseCurrentIdentity | undefined): PurchaseCurrentIdentity {
   requireDomain(identity !== undefined && identity.accountId === actor.accountId && identity.loginEnabled
-    && identity.employmentStatus === "在职" && (identity.role === "ADMIN" || identity.role === "WAREHOUSE")
-    && identity.role === actor.role && (identity.hallId === null || identity.hallEnabled === true),
+    && identity.employmentStatus === "在职"
+    && (identity.roles === undefined || tryNormalizeStaffRoles(identity.roles) !== null)
+    && hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE")
+    && (identity.role === actor.role || hasAnyStaffRole(identity, actor.role))
+    && (identity.hallId === null || identity.hallEnabled === true),
   "FORBIDDEN", "当前账号无权操作进货单");
   return identity;
 }
@@ -238,7 +242,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           if (responsibleStaffId !== null) {
             const responsible = await tx.getResponsibleStaffFact(responsibleStaffId);
             requireDomain(responsible !== undefined, "RESPONSIBLE_STAFF_UNAVAILABLE", "所选负责人不存在");
-            requireDomain(responsible.role === "ADMIN" || responsible.role === "WAREHOUSE", "INVALID_RESPONSIBLE_STAFF", "进货单负责人只能是管理员或仓库人员");
+            requireDomain(hasAnyStaffRole(responsible, "ADMIN", "WAREHOUSE"), "INVALID_RESPONSIBLE_STAFF", "进货单负责人只能是管理员或仓库人员");
             const preserveResponsible = previous !== undefined && previous.header.responsibleStaffId === responsibleStaffId;
             requireDomain(responsible.employmentStatus === "在职" || preserveResponsible, "INVALID_RESPONSIBLE_STAFF", "所选负责人已离职，请重新选择在职管理员或仓库人员");
           }

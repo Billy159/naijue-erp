@@ -19,9 +19,6 @@ import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import { createSalesQueryHttpPlugin } from "../sales-query-http.ts";
 import { createCurrentFormHttpPlugin } from "../current-form-http.ts";
 import { createSalesHttpPlugin } from "../sales-http.ts";
-import { resolveSessionPrincipal } from "../authentication.ts";
-import { effectiveOperationalRole } from "../../../../packages/domain/src/roles.ts";
-import { entityId } from "../../../../packages/domain/src/values.ts";
 
 export interface SalesRoutesOptions {
   readonly pool: PgPool;
@@ -91,18 +88,9 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
         },
       }
       : baseSales;
-    const authenticateSalesBatchApprove = async (req: Parameters<typeof auth.authenticateTransfer>[0]) => {
-      const principal = await resolveSessionPrincipal(auth.authentication.service, auth.authentication.trustedOrigin, req);
-      if (principal === null) return null;
-      const role = effectiveOperationalRole(principal);
-      if (!role) return null;
-      const accountId = entityId("account", principal.accountId);
-      const hallId = principal.hallId === null ? null : entityId("hall", principal.hallId);
-      return Object.freeze({ accountId, hallId, role, ...(principal.roles ? { roles: principal.roles } : {}) });
-    };
     app.register(createSalesHttpPlugin({
       authenticate,
-      authenticateBatchApprove: authenticateSalesBatchApprove,
+      authenticateBatchApprove: auth.authenticateTransfer,
       dependencies,
       preparation: createNativeSalesPreparation(dependencies),
       existingPreparation: createNativeSalesExistingPreparation(dependencies),

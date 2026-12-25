@@ -419,12 +419,12 @@ export function SalesDetailDrawerV2(p: {
   useEffect(() => {
     if (!p.visible || isCreate || !data) return;
     const h = data.document.header;
-    const canEdit = caps.role !== 'FINANCE' && !isLegacyExchangeSale(data.document) && ownsSalesDraft(h, principal);
+    const canEdit = caps.canCreate && !isLegacyExchangeSale(data.document) && ownsSalesDraft(h, principal);
     if (canEdit && h.status === 'DRAFT' && !editing && !preservingEdit && !unsupportedEdit && !hasUnresolvedWrite && autoEditVersion.current !== h.version) {
       autoEditVersion.current = h.version;
       void beginEditExisting(data);
     }
-  }, [p.visible, isCreate, data, caps.role, principal, editing, preservingEdit, unsupportedEdit, hasUnresolvedWrite, autoEditRetryEpoch, beginEditExisting]);
+  }, [p.visible, isCreate, data, caps.canCreate, principal, editing, preservingEdit, unsupportedEdit, hasUnresolvedWrite, autoEditRetryEpoch, beginEditExisting]);
 
   const busy = ['submitting', 'checking', 'replaying', 'uncertain', 'committed'].includes(writeState.write.phase)
     || preparing
@@ -1067,7 +1067,7 @@ export function SalesDetailDrawerV2(p: {
   const h = data?.document.header;
   const isHistoryDoc = !isCreate && Boolean(data && data.stockBasis === 'CUTOFF_HISTORY');
   const retiredExchange = Boolean(data && isLegacyExchangeSale(data.document));
-  const canEditDraft = !isCreate && Boolean(data && h && caps.role !== 'FINANCE' && !retiredExchange && ownsSalesDraft(h, principal));
+  const canEditDraft = !isCreate && Boolean(data && h && caps.canCreate && !retiredExchange && ownsSalesDraft(h, principal));
   const canApproveThisDoc = isCreate
     ? caps.canApprove
     : Boolean(data && h && caps.canApprove && !retiredExchange && canApproveSalesDocument(h, principal));

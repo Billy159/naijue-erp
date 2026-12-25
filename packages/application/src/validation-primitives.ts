@@ -1,4 +1,5 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
+import { isStaffRole, tryNormalizeStaffRoles, type StaffRole } from "../../domain/src/roles.ts";
 import { entityId } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
 import { canonicalRequestValue } from "./canonical-request-value.ts";
@@ -26,7 +27,8 @@ export function checkedActor(actor: ActorContext, message = "Invalid trusted act
 }
 
 export interface RoleActorContext extends ActorContext {
-  readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
+  readonly role: StaffRole;
+  readonly roles?: readonly StaffRole[] | undefined;
 }
 
 export function checkedRoleActor<T extends RoleActorContext>(
@@ -37,14 +39,21 @@ export function checkedRoleActor<T extends RoleActorContext>(
   if (!actor || typeof actor !== "object" || !["accountId", "hallId", "role"].every(key => Object.hasOwn(actor, key))) {
     throw new Error(message);
   }
-  if (!["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"].includes(actor.role)) {
+  if (!isStaffRole(actor.role)) {
     throw new Error(options.roleMessage ?? message);
+  }
+  let normalizedRoles: readonly StaffRole[] | undefined;
+  if (actor.roles !== undefined) {
+    const parsed = tryNormalizeStaffRoles(actor.roles);
+    if (!parsed) throw new Error(options.roleMessage ?? message);
+    normalizedRoles = parsed;
   }
   try {
     return Object.freeze({
       accountId: entityId("account", actor.accountId),
       hallId: actor.hallId === null ? null : entityId("hall", actor.hallId),
-      role: actor.role
+      role: actor.role,
+      ...(normalizedRoles ? { roles: normalizedRoles } : {}),
     }) as T;
   } catch {
     throw new Error(options.identityMessage ?? message);

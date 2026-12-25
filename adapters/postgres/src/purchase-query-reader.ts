@@ -9,6 +9,7 @@ import type { DocumentCategorySummary } from "../../../packages/application/src/
 import type { TransferCatalogSizeGroup, TransferCatalogSku, TransferWarehousePage, TransferWarehouseQuery } from "../../../packages/application/src/transfer-query-ports.ts";
 import type { PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
 import { businessDate, decimalToMinor } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
@@ -130,7 +131,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
       if (this.runtime27) {
         await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ");
         const identity = await sourceConfirmedReadIdentityOn({ query }, read.actor, read.signal);
-        requireDomain(identity.role === "ADMIN" || identity.role === "WAREHOUSE", "FORBIDDEN", "进货单仅限管理员与仓库人员查看");
+        requireDomain(hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "进货单仅限管理员与仓库人员查看");
       }
       return work(query, client);
     });

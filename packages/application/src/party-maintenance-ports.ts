@@ -1,11 +1,12 @@
+import type { StaffRole } from "../../domain/src/roles.ts";
 import type { EntityId, EntityKind, Version } from "../../domain/src/values.ts";
 import type { ActorContext } from "./ports.ts";
 import type { CustomerPriceTier } from "./customer-pricing.ts";
 
 export type PartyKind = "CUSTOMER" | "SUPPLIER";
 export type PartyAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE";
-export type PartyRole = "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
-export interface PartyActor extends ActorContext { readonly role: PartyRole }
+export type PartyRole = StaffRole;
+export interface PartyActor extends ActorContext { readonly role: PartyRole; readonly roles?: readonly StaffRole[] | undefined }
 export interface CustomerRecord { readonly id: EntityId<"customer">; readonly code: string; readonly name: string; readonly enabled: boolean; readonly version: Version; readonly createdAt: string | null; readonly updatedAt: string | null; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null }
 export interface SupplierRecord { readonly id: EntityId<"supplier">; readonly code: string; readonly name: string; readonly enabled: boolean; readonly version: Version; readonly createdAt: string | null; readonly updatedAt: string | null }
 export type PartyRecord = CustomerRecord | SupplierRecord;

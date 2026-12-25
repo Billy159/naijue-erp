@@ -1,4 +1,5 @@
 import { requireDomain } from "../../domain/src/errors.ts";
+import { effectiveOperationalRole } from "../../domain/src/roles.ts";
 import { parseOrdinaryTransferTotalsQuery } from "./ordinary-document-query.ts";
 import type { TransferActor } from "./transfer-ports.ts";
 import type { TransferQueryAuthorization, TransferQueryDependencies, TransferReadIntent, TransferScopedRead } from "./transfer-query-ports.ts";
@@ -11,8 +12,9 @@ function checkedActor(actor: TransferActor): TransferActor {
 export function createSourceConfirmedTransferQueryAuthorization(): TransferQueryAuthorization {
   return { async authorize(actor, _intent, signal) {
     const trusted = checkedActor(actor); activeTransferRead(signal);
-    requireDomain(trusted.role !== "FINANCE", "FORBIDDEN", "Finance role is not permitted to access transfers");
-    if (trusted.role !== "SALESPERSON") return { kind: "all" };
+    const opRole = effectiveOperationalRole(trusted);
+    requireDomain(opRole === "ADMIN" || opRole === "WAREHOUSE" || opRole === "SALESPERSON", "FORBIDDEN", "Finance role is not permitted to access transfers");
+    if (opRole !== "SALESPERSON") return { kind: "all" };
     requireDomain(trusted.hallId !== null, "FORBIDDEN", "Salesperson requires an authoritative current hall");
     return { kind: "restricted", clauses: [{ fromHallId: trusted.hallId }, { toHallId: trusted.hallId },
       { createdHallId: trusted.hallId, createdRole: "SALESPERSON" }] };
