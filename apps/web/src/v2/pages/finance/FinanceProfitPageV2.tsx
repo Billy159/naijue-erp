@@ -22,14 +22,14 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
   const [monthKey, setMonthKey] = useState<string>(() => currentMonthKey());
   const [dateFrom, setDateFrom] = useState(initRange.from), [dateTo, setDateTo] = useState(initRange.to);
   const [selectedHallIds, setSelectedHallIds] = useState<string[]>([]);
-  const [appliedHallIds, setAppliedHallIds] = useState<string[]>([]);
-  const [showRetiredZero, setShowRetiredZero] = useState(false);
-  const [applied, setApplied] = useState({ dateFrom: initRange.from, dateTo: initRange.to });
+  const [draftShowRetiredZero, setDraftShowRetiredZero] = useState(false);
+  const [requested, setRequested] = useState({ dateFrom: initRange.from, dateTo: initRange.to, selectedHallIds, showRetiredZero: false });
   const [drillUnitKey, setDrillUnitKey] = useState<string | null>(null);
   const [refs, setRefs] = useState<FinanceReferencesResult | null>(null);
-  const [report, setReport] = useState<ProfitReport | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
+  const [{ report, applied }, setResult] = useState({ report: null as ProfitReport | null, applied: requested }), [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
+  const { selectedHallIds: appliedHallIds, showRetiredZero } = applied;
   const loadReqSeqRef = useRef(0), refsAbort = useAbortableRef(), loadAbort = useAbortableRef(), tableScrollRef = useRef<HTMLDivElement>(null);
-  const openDrill = useCallback((key: string) => setDrillUnitKey(key), []);
+  const openDrill = useCallback((key: string) => { setRequested(applied); setDrillUnitKey(key); }, [applied]);
   const closeDrill = useCallback(() => setDrillUnitKey(null), []);
   const { exporting, runExport } = useExportGuard();
 
@@ -43,12 +43,12 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
     const ctrl = loadAbort.next();
     const reqSeq = ++loadReqSeqRef.current; setLoading(true); setError(null);
     try {
-      const res = await client.queryProfitReport({ dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null, search: '', drillUnitKey }, ctrl.signal);
-      if (reqSeq === loadReqSeqRef.current && !ctrl.signal.aborted) setReport(res);
+      const res = await client.queryProfitReport({ dateFrom: requested.dateFrom || null, dateTo: requested.dateTo || null, search: '', drillUnitKey }, ctrl.signal);
+      if (reqSeq === loadReqSeqRef.current && !ctrl.signal.aborted) setResult({ report: res, applied: requested });
     } catch (err) {
       if (reqSeq === loadReqSeqRef.current && !ctrl.signal.aborted) dispatchFinanceError(err, session.onAccessFailure, setError, '加载经营利润表失败');
     } finally { if (reqSeq === loadReqSeqRef.current) setLoading(false); }
-  }, [client, applied, drillUnitKey, session, loadAbort]);
+  }, [client, requested, drillUnitKey, session, loadAbort]);
   useEffect(() => { void load(); return () => loadAbort.abort(); }, [load, loadAbort]);
 
   const hallPickerOptions = useMemo(() => {
@@ -71,32 +71,30 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
     if (nextMode === 'MONTH') {
       const r = monthDateRange(monthKey);
       setDateFrom(r.from); setDateTo(r.to);
-      setApplied({ dateFrom: r.from, dateTo: r.to });
     }
   };
   const handleMonthChange = (nextYm: string) => {
     setMonthKey(nextYm);
     const r = monthDateRange(nextYm);
     setDateFrom(r.from); setDateTo(r.to);
-    setApplied({ dateFrom: r.from, dateTo: r.to });
   };
   const handlePickYtd = () => {
     const r = quickDateRange('YTD');
     setPeriodMode('RANGE');
     setDateFrom(r.from); setDateTo(r.to);
-    setApplied({ dateFrom: r.from, dateTo: r.to });
   };
+  const filtersChanged = dateFrom !== applied.dateFrom || dateTo !== applied.dateTo || draftShowRetiredZero !== showRetiredZero
+    || selectedHallIds.length !== appliedHallIds.length || selectedHallIds.some(id => !appliedHallIds.includes(id));
   const handleQuery = () => {
-    setApplied({ dateFrom, dateTo });
-    setAppliedHallIds(selectedHallIds);
+    setRequested({ dateFrom, dateTo, selectedHallIds, showRetiredZero: draftShowRetiredZero });
     if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
   };
   const handleReset = () => {
     const r = quickDateRange('YTD');
     setPeriodMode('RANGE'); setMonthKey(currentMonthKey());
     setDateFrom(r.from); setDateTo(r.to);
-    setSelectedHallIds([]); setAppliedHallIds([]); setShowRetiredZero(false);
-    setApplied({ dateFrom: r.from, dateTo: r.to });
+    setSelectedHallIds([]); setDraftShowRetiredZero(false);
+    setRequested({ dateFrom: r.from, dateTo: r.to, selectedHallIds: [], showRetiredZero: false });
     if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
   };
 
@@ -245,7 +243,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
 
   return (
     <UiListPage className="fin-v2-page">
-      <UiPageHeader title="经营利润表" actions={<UiButton disabled={!report || exporting} loading={exporting} onClick={() => void exportReport()}>{exporting ? '导出中…' : '导出 Excel'}</UiButton>} />
+      <UiPageHeader title="经营利润表" actions={<UiButton disabled={!report || loading || exporting} loading={exporting} onClick={() => void exportReport()}>{exporting ? '导出中…' : '导出 Excel'}</UiButton>} />
       <UiFilterRegion className="fin-v2-filter-region" aria-label="经营利润表筛选">
         <div className="fin-v2-filter-row">
           <UiFilterField label="统计周期">
@@ -268,14 +266,15 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
               valueKey="id"
               value={selectedHallIds}
               placeholder="全部营业厅"
-              onChange={next => { setSelectedHallIds(next); setAppliedHallIds(next); }}
+              onChange={setSelectedHallIds}
             />
           </UiFilterField>
           {hiddenRetiredCount > 0 && !isHallSubset ? (
             <div className="fin-v2-filter-switch">
-              <UiSwitch size="small" checked={showRetiredZero} onChange={setShowRetiredZero} label={`显示无经营撤柜店（${hiddenRetiredCount}）`} />
+              <UiSwitch size="small" checked={draftShowRetiredZero} onChange={setDraftShowRetiredZero} label={`显示无经营撤柜店（${hiddenRetiredCount}）`} />
             </div>
           ) : null}
+          {filtersChanged ? <span role="status" className="fin-v2-muted">筛选条件已修改，点击「查询」更新列表</span> : null}
           <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={handleQuery}>查询</UiButton><UiButton onClick={handleReset}>重置</UiButton></div>
         </div>
         {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>{error}</UiAlertBar> : null}
@@ -335,7 +334,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
         <div className="nj-pagination-right"><span className="fin-v2-muted">按单据日期实时计算</span></div>
       </footer>
       {showDrill && report?.drilldown ? (
-        <UiDrawer visible width={760} className="fin-v2-drawer--drill" closeLabel="关闭明细抽屉" bodyClassName="fin-v2-drawer-body" onClose={closeDrill} title={<div className="td-head-left"><span className="td-doc-no">{report.drilldown.unitName} · 明细</span><UiStatusTag tone="info" label={formatYuanExact(report.drilldown.totalAmount, report.drilldown.unitKey === 'SETTLEMENT_ADJUST')} /></div>} footer={<div className="fin-v2-drawer-foot"><span className="fin-v2-muted">共 {report.drilldown.items.length} 笔底层单据</span><UiButton disabled={exporting} loading={exporting} onClick={() => void exportDrill()}>{exporting ? '导出中…' : '导出明细'}</UiButton></div>}>
+        <UiDrawer visible width={760} className="fin-v2-drawer--drill" closeLabel="关闭明细抽屉" bodyClassName="fin-v2-drawer-body" onClose={closeDrill} title={<div className="td-head-left"><span className="td-doc-no">{report.drilldown.unitName} · 明细</span><UiStatusTag tone="info" label={formatYuanExact(report.drilldown.totalAmount, report.drilldown.unitKey === 'SETTLEMENT_ADJUST')} /></div>} footer={<div className="fin-v2-drawer-foot"><span className="fin-v2-muted">共 {report.drilldown.items.length} 笔底层单据</span><UiButton disabled={loading || exporting} loading={exporting} onClick={() => void exportDrill()}>{exporting ? '导出中…' : '导出明细 Excel'}</UiButton></div>}>
           {report.drilldown.unitKey !== 'OTHER_INCOME' && report.drilldown.unitKey !== 'SETTLEMENT_ADJUST' ? <div className="fin-v2-info-strip"><span>人工工资社保 <strong>{formatYuanExact(report.drilldown.groupSummary.staffPayroll)}</strong></span><span>房租扣点物业水电 <strong>{formatYuanExact(report.drilldown.groupSummary.rentUtility)}</strong></span><span>其他经营费用 <strong>{formatYuanExact(report.drilldown.groupSummary.otherExpense)}</strong></span></div> : null}
           <UiDataTable<IndexedDrillItem> className="fin-v2-table fin-v2-drill-table" ariaLabel="经营利润下钻明细" rows={drillRows} columns={drillColumns} rowKey={r => r.rowId} empty={<UiEmpty message="暂无底层单据明细" />} />
           {report.drilldown.truncated ? <UiAlertBar tone="warning" label="数据截断">仅展示最近 500 条明细，请缩小日期区间查看全部。</UiAlertBar> : null}

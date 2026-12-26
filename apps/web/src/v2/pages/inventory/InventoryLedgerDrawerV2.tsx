@@ -3,7 +3,7 @@ import type { RoleSubject } from '../../../../../../packages/domain/src/roles.ts
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { resolveInventorySourceRoute } from '../../../documents/inventory-source-navigation.ts';
 import type { InventoryCellTarget } from '../../../inventory/contracts.ts';
-import { ledgerBalanceTransitionView } from '../../../inventory/ledger-balance-transition-view.ts';
+import { ledgerBalanceTransitionView, unrecordedLedgerBalance } from '../../../inventory/ledger-balance-transition-view.ts';
 import { ledgerBusinessTypeLabel, ledgerBusinessTypeLabels } from '../../../inventory/ledger-business-type.ts';
 import type { InventoryLedgerEntry, InventoryLedgerFilter, InventoryLedgerReader } from '../../../inventory/ledger-contracts.ts';
 import { createInventoryLedgerQuery } from '../../../inventory/ledger-http-reader.ts';
@@ -188,10 +188,13 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
       key: 'transition',
       header: '变化前 → 后',
       className: 'nj-tabular nj-muted-cell',
-      render: entry =>
-        entry.display?.balanceTransition.state === 'KNOWN'
-          ? ledgerBalanceTransitionView(entry.display.balanceTransition).text
-          : '未记录',
+      render: entry => {
+        const transition = entry.display?.balanceTransition;
+        if (transition?.state === 'KNOWN') return ledgerBalanceTransitionView(transition).text;
+        if (transition?.reason !== 'NO_RECORDED_BALANCE_TRANSITION') return <span className="v2-cell-muted">暂未记录</span>;
+        const view = unrecordedLedgerBalance(entry.eventKind, entry.source.kind);
+        return <span className="v2-cell-muted" title={view.title}>{view.text}</span>;
+      },
     },
     {
       key: 'source',
@@ -306,7 +309,7 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
         rows={data?.entries ?? []}
         columns={columns}
         rowKey={entry => entry.id}
-        empty={<UiEmpty message={state.phase === 'success' ? '这次没查到库存流水。' : '尚未取得流水。'} />}
+        empty={<UiEmpty message={state.phase === 'success' ? '所选时段暂无库存变动，可拉宽业务日期再查' : state.phase === 'error' ? '库存流水加载失败' : '正在加载库存流水…'} />}
       />
 
       <UiPagination
@@ -321,7 +324,7 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
             ? '正在读取库存流水…'
             : data
               ? `${state.phase === 'error' ? '上一次成功查询：' : ''}共 ${data.filteredTotal} 条`
-              : '尚未取得流水'
+              : state.phase === 'error' ? '库存流水加载失败' : '正在加载库存流水…'
         }
         onPageChange={nextPage => {
           if (state.success?.parameters.filter) read(nextPage, state.success.parameters.filter);

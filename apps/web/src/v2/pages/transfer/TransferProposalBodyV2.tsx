@@ -116,6 +116,22 @@ export function TransferProposalBodyV2(p: {
   const [groupError, setGroupError] = useState(false);
   const [groupRetry, setGroupRetry] = useState(0);
   const [deleting, setDeleting] = useState<{ key: string; label: string; isPending?: boolean } | null>(null);
+  const [undoRow, setUndoRow] = useState<{
+    label: string;
+    restore: () => boolean;
+    identity?: ReturnType<typeof transferProposalLineIdentity> | undefined;
+    groupId?: string | null | undefined;
+  } | null>(null);
+  const [restoreError, setRestoreError] = useState(false);
+  useEffect(() => {
+    setUndoRow(null);
+    setRestoreError(false);
+  }, [s, p.docNumber, p.busy]);
+  useEffect(() => {
+    if (!undoRow) return;
+    const timer = window.setTimeout(() => setUndoRow(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [undoRow]);
   const [mergePrompt, setMergePrompt] = useState<{
     rowKey: string;
     kind: 'color' | 'fit';
@@ -239,8 +255,10 @@ export function TransferProposalBodyV2(p: {
   }, [p.session.current, p.session.scope, p.denied]);
 
   const identities = draft.lines.map(transferProposalLineIdentity);
+  // Keep the deleted row's lookup targets stable until undo expires.
+  const lookupIdentities = undoRow?.identity ? [...identities, undoRow.identity] : identities;
   const committedProductTargetsKey = JSON.stringify(
-    [...new Map(identities.map(id => [id.productId, id.sizeGroupId] as const)).entries()].sort((a, b) => a[0].localeCompare(b[0])),
+    [...new Map(lookupIdentities.map(id => [id.productId, id.sizeGroupId] as const)).entries()].sort((a, b) => a[0].localeCompare(b[0])),
   );
 
   useEffect(() => {
@@ -317,7 +335,8 @@ export function TransferProposalBodyV2(p: {
 
   const groupIdsWanted = JSON.stringify(
     [...new Set([
-      ...identities.map(row => row.sizeGroupId),
+      ...lookupIdentities.map(row => row.sizeGroupId),
+      ...(undoRow?.groupId ? [undoRow.groupId] : []),
       ...pendingRows.flatMap(row => (row.product.sizeGroupId ? [String(row.product.sizeGroupId)] : [])),
       ...(state.pending.product?.sizeGroupId ? [String(state.pending.product.sizeGroupId)] : []),
     ])].sort(),
@@ -673,11 +692,25 @@ export function TransferProposalBodyV2(p: {
     }
   };
 
+  const deletePending = (row: TransferPendingRow) => {
+    const restore = s.deleteRowWithUndo({ pendingId: row.id });
+    if (!restore) return;
+    setRestoreError(false);
+    setUndoRow({ groupId: row.product.sizeGroupId, label: [row.product.code, row.product.name, row.color?.name, row.fit?.name].filter(Boolean).join(' / '), restore });
+  };
+
+  const deleteGroup = (key: string, label: string) => {
+    const restore = s.deleteRowWithUndo({ group: key });
+    if (!restore) return;
+    setRestoreError(false);
+    setUndoRow({ label, restore, identity: committedMap.get(key)?.identity });
+  };
+
   const handleDeleteRow = (row: UiSizeMatrixRow) => {
     p.onClearRowError(row.key);
     const prow = pendingRowByKey.get(row.key);
     if (prow) {
-      s.removePendingRow(prow.id);
+      deletePending(prow);
       return;
     }
     const crow = committedMap.get(row.key);
@@ -878,6 +911,14 @@ export function TransferProposalBodyV2(p: {
       </div>
 
       <div className="td-alerts">
+        {undoRow && !p.busy ? (
+          <UiAlertBar tone="info" actions={<UiButton style={{ height: 26 }} onClick={() => {
+            if (undoRow.restore()) { setUndoRow(null); setRestoreError(false); } else setRestoreError(true);
+          }}>撤回</UiButton>}>
+            已删除「{undoRow.label}」（5 秒内可撤回）
+          </UiAlertBar>
+        ) : null}
+        {restoreError ? <UiAlertBar tone="warning" onClose={() => setRestoreError(false)}>无法安全合并，请核对规格和数量。</UiAlertBar> : null}
         {whError ? (
           <UiAlertBar tone="warning" label="仓库列表" actions={<UiButton onClick={() => setWhRetry(n => n + 1)}>重试</UiButton>}>
             仓库候选读取失败，可点击重试重新加载。
@@ -904,7 +945,7 @@ export function TransferProposalBodyV2(p: {
             key={row.id}
             tone="warning"
             label="未配尺码组"
-            actions={<UiButton disabled={p.busy} onClick={() => s.removePendingRow(row.id)}>删除该商品</UiButton>}
+            actions={<UiButton disabled={p.busy} onClick={() => deletePending(row)}>删除该商品</UiButton>}
           >
             {row.product.code} {row.product.name} 未配置尺码组，无法参与调拨，请删除后继续保存。
           </UiAlertBar>
@@ -916,8 +957,8 @@ export function TransferProposalBodyV2(p: {
             label="规格读取失败"
             actions={
               <>
-                <UiButton disabled={p.busy} onClick={() => { s.removePendingRow(row.id); void s.addPendingRowDirect(row.product); }}>重试</UiButton>
-                <UiButton disabled={p.busy} onClick={() => s.removePendingRow(row.id)}>删除</UiButton>
+                <UiButton disabled={p.busy} onClick={() => { void s.retryPendingRow(row.id); }}>重试</UiButton>
+                <UiButton disabled={p.busy} onClick={() => deletePending(row)}>删除</UiButton>
               </>
             }
           >
@@ -974,7 +1015,7 @@ export function TransferProposalBodyV2(p: {
                           });
                         } else {
                           p.onClearRowError(prow.id);
-                          s.removePendingRow(prow.id);
+                          deletePending(prow);
                         }
                       } else {
                         handleDeleteRow(row);
@@ -1125,8 +1166,10 @@ export function TransferProposalBodyV2(p: {
               onClick={() => {
                 if (deleting) {
                   p.onClearRowError(deleting.key);
-                  if (deleting.isPending) s.removePendingRow(deleting.key);
-                  else s.removeGroup(deleting.key);
+                  if (deleting.isPending) {
+                    const row = pendingRowByKey.get(deleting.key);
+                    if (row) deletePending(row);
+                  } else deleteGroup(deleting.key, deleting.label);
                 }
                 setDeleting(null);
               }}

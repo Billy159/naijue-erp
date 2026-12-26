@@ -4,6 +4,8 @@ import type { DocumentScanController } from '../../../components/document-scan-c
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
 import {
   playScanErrorBeep,
+  playScanSuccessBeep,
+  UiScanSoundToggle,
   SCAN_BARCODE_PREFIX_ICON,
   SCAN_CLOSE_ICON,
   UiAlertBar,
@@ -11,7 +13,7 @@ import {
   UiDetailTable,
   UiFilterInput,
 } from '../../ui/index.ts';
-import type { SalesMatrixDraft, SalesMatrixDraftRow, V2SalesMatrixSession } from './session.ts';
+import type { SalesMatrixDraft, SalesMatrixDraftRow, SalesMatrixSnapshot, V2SalesMatrixSession } from './session.ts';
 
 interface FlatScanItem { readonly key: string; readonly rowId: string; readonly sizeId: string; readonly code: string; readonly name: string; readonly color: string; readonly fit: string; readonly size: string; readonly quantity: string; }
 
@@ -42,8 +44,9 @@ export function SalesScanEditablePaneV2(p: {
   const isReturn = p.direction === 'IN';
 
   const [raw, setRaw] = useState('');
-  const [feedback, setFeedback] = useState<'idle' | 'success' | 'error'>('idle');
+  const [feedback, setFeedback] = useState<'idle' | 'success' | 'info' | 'error'>('idle');
   const [success, setSuccess] = useState<{
+    draft: SalesMatrixDraft; previous: SalesMatrixSnapshot;
     key: string; before: string | null; after: string;
     code: string; name: string; color: string; fit: string; size: string;
   } | null>(null);
@@ -104,7 +107,7 @@ export function SalesScanEditablePaneV2(p: {
 
   useEffect(() => { if (state.phase === 'disposed') p.onClose(); }, [state.phase, p.onClose]);
   useEffect(() => {
-    if (feedback !== 'success') return;
+    if (feedback !== 'success' && feedback !== 'info') return;
     const t = window.setTimeout(() => setFeedback('idle'), 2700);
     return () => window.clearTimeout(t);
   }, [feedback, success]);
@@ -158,9 +161,10 @@ export function SalesScanEditablePaneV2(p: {
       if (!attached.current || run !== epoch.current) return;
       queuedCodesRef.current.shift();
       const owner = latest.current;
-      const draftBefore = owner.session.getSnapshot().draft;
+      const previous = owner.session.getSnapshot();
+      const draftBefore = previous.draft;
       if (owner.busy || !owner.session.canScan || draftBefore !== expectedDraft.current) {
-        pause(submitted, '当前单据输入或目标已改变，请核对后重新扫描。');
+        pause(submitted, '刚才单据仓库或类型有变动，请重新扫一下这件商品。');
         return;
       }
       const flatBefore = new Map(flattenMatrixRows(draftBefore.rows).map(it => [it.key, it.quantity] as const));
@@ -168,12 +172,14 @@ export function SalesScanEditablePaneV2(p: {
       const ok = await owner.controller.scan(submitted);
       if (!attached.current || run !== epoch.current || owner.controller.getSnapshot().phase === 'disposed') return;
       if (ok) {
+        playScanSuccessBeep();
         const draftAfter = owner.session.getSnapshot().draft;
         expectedDraft.current = draftAfter;
         const flatAfter = flattenMatrixRows(draftAfter.rows);
         const changed = flatAfter.find(it => flatBefore.get(it.key) !== it.quantity);
         if (changed) {
           setSuccess({
+            draft: draftAfter, previous,
             key: changed.key,
             before: flatBefore.get(changed.key) ?? null,
             after: changed.quantity,
@@ -199,6 +205,12 @@ export function SalesScanEditablePaneV2(p: {
       }
       if (pending.current === 0) expectedDraft.current = null;
     });
+  };
+
+  const undoScan = () => {
+    if (!success || p.busy || pending.current || p.session.getSnapshot().draft !== success.draft) return;
+    const restored = p.session.undoScan(success.draft, success.previous);
+    if (restored) { setFeedback('info'); focusScanInput(); }
   };
 
   const failed = feedback === 'error';
@@ -254,6 +266,7 @@ export function SalesScanEditablePaneV2(p: {
           <strong>{isReturn ? '退入扫码录入' : '扫码录入'}</strong>
           <span className="td-scan-doc">{p.number ?? '新增销货单'}</span>
         </div>
+        <UiScanSoundToggle />
         <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
           {SCAN_CLOSE_ICON}
         </UiButton>
@@ -279,6 +292,8 @@ export function SalesScanEditablePaneV2(p: {
                   <UiButton onClick={() => resume(false)}>忽略并继续</UiButton>
                 </div>
               </>
+            ) : feedback === 'info' ? (
+              <strong>已撤销刚才扫入的 1 件（当前 {success?.before ?? '0'} 件）</strong>
             ) : feedback === 'success' && success ? (
               <>
                 <div className="td-scan-card__top">
@@ -287,6 +302,7 @@ export function SalesScanEditablePaneV2(p: {
                     {success.before === null ? `当前 ${success.after} 件` : `${success.before} → ${success.after}`}
                   </span>
                 </div>
+                <UiButton style={{ alignSelf: 'flex-start', height: 26 }} disabled={p.busy || pendingCount > 0 || success.draft !== snap.draft} onClick={undoScan}>撤销本枪</UiButton>
                 <p className="td-scan-card__prod">{success.code} {success.name}</p>
                 <p className="td-scan-card__spec">{success.color} / {success.fit} / {success.size}</p>
               </>

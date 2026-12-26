@@ -825,6 +825,11 @@ export class V2SalesMatrixSession {
     return step.response;
   }
 
+  undoScan(expected: SalesMatrixDraft, previous: SalesMatrixSnapshot): boolean {
+    if (!this.#scope.active || this.#state.draft !== expected || this.hasActiveScan) return false;
+    return this.#edit(previous.draft, null, previous.explicitCreditSale);
+  }
+
   setRowSizeQuantity(rowId: string, sizeId: string, raw: string): boolean {
     const row = this.#state.draft.rows.find(r => r.id === rowId);
     if (!row) return false;

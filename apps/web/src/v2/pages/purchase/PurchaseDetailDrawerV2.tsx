@@ -27,7 +27,7 @@ import { readCatalogProductDetailFast, useCatalogBootstrapSnapshot } from '../..
 import {
   applyPurchaseProductLoadedToRow, buildInitialPurchaseRows, canReplaceRowProduct, computePurchaseSummary,
   convertRowsForBusinessType, countRowsSignCells, DEFAULT_PURCHASE_EMPTY_SIZES, detectProductReplacementMergeConflict,
-  formatPurchaseTableMoney, freshPurchaseRowKey, hasNegativePurchaseUnitPriceMismatch, mergeRowIntoTarget, normalizePurchaseCellInput,
+  formatPurchaseTableMoney, freshPurchaseRowKey, hasNegativePurchaseUnitPriceMismatch, mergeRowIntoTarget, normalizePurchaseCellInput, restorePurchaseRow,
   parsePurchaseQty, parsePurchaseRowUnitPriceToMinor, prepareRowForProductReplacement, replaceRowSpec, resolvePurchaseSectionSizes, resolveRowSkuId,
   validateAndCollectPurchaseLines, type PurchaseFieldErrors, type PurchaseRowState,
 } from './model.ts';
@@ -503,10 +503,41 @@ export function PurchaseDetailDrawerV2(p: {
     setRows(prev => { const next = prev.map(r => (r.key === rowKey ? { ...r, unitPrice: value, pendingOverwritePrice: false } : r)); rowsRef.current = next; return next; });
     markDirty();
   }, [clearRowError, markDirty]);
+  const [undoRow, setUndoRow] = useState<{ row: PurchaseRowState; idx: number } | null>(null);
+  useEffect(() => { setUndoRow(null); }, [docId, reloadTick, savingMode, businessType]);
+  useEffect(() => {
+    if (!undoRow) return;
+    const timer = window.setTimeout(() => setUndoRow(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [undoRow]);
+  const restoredRowRef = useRef<typeof undoRow>(null);
+  const restoreDeletedRow = () => {
+    if (!undoRow || busyRef.current || restoredRowRef.current === undoRow) return;
+    const { row, idx } = undoRow;
+    const restored = restorePurchaseRow(rowsRef.current, row, idx, businessTypeRef.current);
+    if (!restored.ok) { setBannerError(restored.message); return; }
+    restoredRowRef.current = undoRow;
+    rowsRef.current = restored.rows;
+    setRows(restored.rows);
+    setUndoRow(null);
+    if (row.skuPhase === 'loading') {
+      void loadRowProductDetails(row.key, {
+        id: row.productId, code: row.productCode, name: row.productName,
+        sizeGroupId: row.sizeGroupId === 'other' ? null : row.sizeGroupId,
+      }, { overwritePrice: row.pendingOverwritePrice ?? true });
+    }
+    markDirty();
+  };
   const removeRowDirect = useCallback((rowKey: string) => {
     clearRowError(rowKey);
-    rowLoadSeqRef.current.delete(rowKey);
-    setRows(prev => { const next = prev.filter(r => r.key !== rowKey); rowsRef.current = next; return next; });
+    const idx = rowsRef.current.findIndex(r => r.key === rowKey);
+    if (idx < 0) return;
+    setUndoRow({ row: rowsRef.current[idx]!, idx });
+    if (rowsRef.current[idx]?.skuPhase === 'loading') {
+      rowLoadSeqRef.current.set(rowKey, (rowLoadSeqRef.current.get(rowKey) ?? 0) + 1);
+    } else rowLoadSeqRef.current.delete(rowKey);
+    rowsRef.current = rowsRef.current.filter(r => r.key !== rowKey);
+    setRows(rowsRef.current);
     if (viewProductRef.current?.rowKey === rowKey) setViewProduct(null);
     markDirty();
   }, [clearRowError, markDirty]);
@@ -1032,7 +1063,7 @@ export function PurchaseDetailDrawerV2(p: {
   ) : h && !detailLoading ? (
     <div className="td-head-actions">
       <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => setPrintOpen(true)}>打印</UiButton>
-      {!splitActive ? <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => { if (detail) handleExportWorkbook(detail); }}>导出</UiButton> : null}
+      {!splitActive ? <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => { if (detail) handleExportWorkbook(detail); }}>导出 Excel</UiButton> : null}
       {!splitActive && h.status !== 'VOID' ? <UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={() => setLabelModal({ kind: 'whole', labelKind: 'PRICE_TAG', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines })}>打印吊牌</UiButton> : null}
       {h.status !== 'DRAFT' ? <UiScanToggleButton mode="readonly" open={scanOpen} disabled={busy} onClick={toggleScan} /> : null}
       {moreMenuItems.length > 0 ? <UiActionMenu label="更多" buttonType="secondary" items={moreMenuItems} disabled={busy} onSelect={key => { if (key === 'export' && detail) handleExportWorkbook(detail); else if (key === 'labels-price') setLabelModal({ kind: 'whole', labelKind: 'PRICE_TAG', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines }); else if (key === 'labels-care') setLabelModal({ kind: 'whole', labelKind: 'CARE_LABEL', title: `${h.number} · 整单打印洗水唛`, lines: docLabelLines }); else if (key === 'history') setHistoryOpen(true); else if (key === 'void') setConfirmAction('VOID'); }} /> : null}
@@ -1131,6 +1162,11 @@ export function PurchaseDetailDrawerV2(p: {
                 </div>
               </div>
               <div className="td-alerts">
+                {isEditable && undoRow && !busy ? (
+                  <UiAlertBar tone="info" actions={<UiButton style={{ height: 26 }} onClick={restoreDeletedRow}>撤回</UiButton>}>
+                    已删除「{undoRow.row.productCode} {undoRow.row.productName}」（5 秒内可撤回）
+                  </UiAlertBar>
+                ) : null}
                 {notice ? <UiAlertBar tone="success" label="提示" onClose={() => { setNotice(''); setBusinessTypeFlipUndo(null); }} actions={businessTypeFlipUndo ? <UiButton disabled={busy} onClick={() => { const prev = businessTypeFlipUndo.previousRows; setBusinessType('PURCHASE'); businessTypeRef.current = 'PURCHASE'; rowsRef.current = prev; setRows(prev); setBusinessTypeFlipUndo(null); setNotice('已撤销切换，恢复为「普通采购」及原进货数量。'); }}>撤销切换</UiButton> : undefined}>{notice}</UiAlertBar> : null}
                 {bannerError ? <UiAlertBar tone="danger" label="提示" onClose={() => setBannerError('')} actions={committedTerminal?.status === 'APPROVED' ? <UiButton type="primary" onClick={() => { markClean(); setCommittedTerminal(null); if (isCreate) onOpenDocumentRef.current(committedTerminal.id); else setReloadTick(t => t + 1); }}>查看已审核单据</UiButton> : committedTerminal?.status === 'VOID' ? <UiButton type="primary" onClick={() => { markClean(); setCommittedTerminal(null); p.onClose(); }}>返回进货单列表</UiButton> : undefined}>{bannerError}</UiAlertBar> : null}
                 {!isEditable && h?.status === 'VOID' ? <UiAlertBar tone="warning" label="已删除">此单已删除，仅可查看历史记录，不支持修改、审核或打印吊牌。</UiAlertBar> : null}

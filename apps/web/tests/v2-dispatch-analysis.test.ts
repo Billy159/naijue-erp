@@ -251,6 +251,9 @@ test('v2 DispatchPageV2 DOM integration: V3 single-row table, profit isolation, 
 
     try {
       await wait(() => doc.querySelector('button[aria-label="查看 XY33001"]'));
+      const buttons = Array.from(doc.querySelectorAll('button'));
+      assert.ok(!buttons.some(button => button.textContent?.trim() === '查询'));
+      assert.ok(buttons.find(button => button.textContent?.trim() === '重置')?.disabled);
       assert.equal(calls.at(-1)?.searchParams.get('period'), '30d');
       assert.match(doc.body.textContent!, /比前30天/);
       assert.match(doc.body.textContent!, /比去年/);

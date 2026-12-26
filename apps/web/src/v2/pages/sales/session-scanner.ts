@@ -113,7 +113,7 @@ export function createSalesSessionScanner(session: ScannerSession, direction: 'I
           ...draft,
           ...(resetDiscount ? { orderDiscount: '0.00' } : {}),
           rows: draft.rows.map(r => (r.id === existing.id
-            ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { [result.sku.sizeId]: nextQ.toString() } }
+            ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { ...r.sizeQuantities, [result.sku.sizeId]: nextQ.toString() } }
             : r)),
         }, clearDiscount ? mixedSalesDiscountNotice : null);
         return { ok, message: ok ? `已录入 ${result.sku.skuCode}，数量 ${nextQ.toString()}。` : '当前草稿已关闭，未录入。' };

@@ -1,3 +1,4 @@
+import { httpErrorMessage, httpStatusCode, readResponseText, readTransport } from '../transport/http-error-message.ts';
 import type {
   ReplenishmentListPageDto,
   ReplenishmentOrderDetailDto,
@@ -35,12 +36,12 @@ declare global {
 }
 
 async function decodePublicResponse<T>(res: Response): Promise<T> {
-  const text = await res.text();
+  const text = await readResponseText(res);
   let data: unknown = null;
   try { data = text ? JSON.parse(text) : null; } catch {}
   if (!res.ok) {
     const errObj = (data as { error?: { message?: string; code?: string } } | null)?.error;
-    throw new ReplenishmentHttpError(errObj?.message ?? `请求失败（${res.status}）`, res.status, errObj?.code ?? 'HTTP_ERROR');
+    throw new ReplenishmentHttpError(httpErrorMessage(res.status, data), res.status, errObj?.code ?? httpStatusCode(res.status));
   }
   return data as T;
 }
@@ -67,12 +68,12 @@ function takePrefetchedResponse(token: string, kind: 'stores' | 'orders', hallId
 export function createPublicReplenishmentClient(token: string) {
   const prefix = `/api/replenishment/public/${encodeURIComponent(token)}`;
   const req = async <T>(path: string, init?: RequestInit): Promise<T> => {
-    const res = await fetch(`${prefix}${path}`, {
+    const res = await readTransport(() => fetch(`${prefix}${path}`, {
       mode: 'same-origin',
       cache: 'no-store',
       headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}) },
       ...init,
-    });
+    }));
     return decodePublicResponse<T>(res);
   };
   const reqWithPrefetch = async <T>(
@@ -82,9 +83,11 @@ export function createPublicReplenishmentClient(token: string) {
   ): Promise<T> => {
     const prefetched = takePrefetchedResponse(token, kind, hallId);
     if (prefetched) {
-      const outcome = await prefetched;
-      if (outcome.ok) return decodePublicResponse<T>(outcome.r);
-      throw outcome.e;
+      const outcome = await readTransport(() => prefetched.then(result => {
+        if (!result.ok) throw result.e;
+        return result.r;
+      }));
+      return decodePublicResponse<T>(outcome);
     }
     return req<T>(path);
   };

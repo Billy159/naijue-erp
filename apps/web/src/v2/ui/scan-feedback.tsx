@@ -1,21 +1,59 @@
-export function playScanErrorBeep(): void {
+import { useState } from 'react';
+import { UiButton } from './controls.tsx';
+
+const muteKey = 'nj.erp.scanSoundMuted';
+let fallbackMuted: boolean | undefined;
+let context: AudioContext | undefined;
+
+export function isScanSoundMuted(): boolean {
+  if (fallbackMuted !== undefined) return fallbackMuted;
+  try { return window.localStorage.getItem(muteKey) === '1'; }
+  catch { return false; }
+}
+
+export function setScanSoundMuted(muted: boolean): void {
+  try {
+    window.localStorage.setItem(muteKey, muted ? '1' : '0');
+    fallbackMuted = undefined;
+  } catch { fallbackMuted = muted; }
+}
+
+function playTone(success: boolean): void {
+  if (isScanSoundMuted()) return;
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 320;
-    gain.gain.value = 0.06;
+    if (!context || context.state === 'closed') context = new AudioCtx();
+    const ctx = context;
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    const start = ctx.currentTime, end = start + (success ? 0.055 : 0.14);
+    osc.type = success ? 'sine' : 'triangle';
+    osc.frequency.setValueAtTime(success ? 880 : 220, start);
+    if (success) osc.frequency.linearRampToValueAtTime(1046, start + 0.018);
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(success ? 0.08 : 0.06, start + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, end);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.14);
-    osc.onended = () => { void ctx.close().catch(() => {}); };
-  } catch {
-    /* audio optional */
-  }
+    osc.start(start);
+    osc.stop(end);
+  } catch { /* Audio is optional. */ }
+}
+
+export function playScanSuccessBeep(): void { playTone(true); }
+export function playScanErrorBeep(): void { playTone(false); }
+
+export function UiScanSoundToggle() {
+  const [muted, setMuted] = useState(isScanSoundMuted);
+  return (
+    <UiButton type="text" style={{ height: 26, padding: '0 6px', marginLeft: 'auto' }}
+      onMouseDown={event => event.preventDefault()}
+      aria-pressed={!muted} title={muted ? '当前扫码已静音，点击开启提示音' : '点击关闭扫码提示音'}
+      onClick={() => { setScanSoundMuted(!muted); setMuted(!muted); }}>
+      {muted ? '提示音：静音' : '提示音：开'}
+    </UiButton>
+  );
 }
 
 export const SCAN_CLOSE_ICON = (

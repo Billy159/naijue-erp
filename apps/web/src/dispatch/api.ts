@@ -1,3 +1,4 @@
+import { httpErrorMessage, httpStatusCode, readResponseText } from '../transport/http-error-message.ts';
 import type { DispatchReferenceMetaDto } from '../../../../packages/application/src/dispatch-reference-contracts.ts';
 import type { AnalysisList, AnalysisListFilter, AnalysisMeta, AnalysisProduct } from '../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
@@ -17,12 +18,12 @@ class DispatchReferenceHttpError extends Error {
 async function parseJson<T>(res: Response): Promise<T> {
   if (res.status === 401) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401);
   if (res.status === 403) throw new HttpQueryError('forbidden', 'FORBIDDEN', 403);
-  const text = await res.text();
+  const text = await readResponseText(res);
   let data: unknown = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* ignore */ }
   if (!res.ok) {
     const errObj = (data as { error?: { message?: string; code?: string } } | null)?.error;
-    throw new DispatchReferenceHttpError(errObj?.message ?? `请求失败（${res.status}）`, res.status, errObj?.code ?? 'HTTP_ERROR');
+    throw new DispatchReferenceHttpError(httpErrorMessage(res.status, data), res.status, errObj?.code ?? httpStatusCode(res.status));
   }
   if (!data || typeof data !== 'object') throw new Error('服务器返回的数据无效，请重试');
   return data as T;

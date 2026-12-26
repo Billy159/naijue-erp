@@ -1,16 +1,17 @@
+import { httpErrorMessage, readTransport } from '../transport/http-error-message.ts';
 import type { PayrollQuery, PayrollSheetInput } from '../../../../packages/application/src/payroll-ports.ts';
 
 export interface PayrollHttpClient { post<T>(path: string, body?: PayrollQuery | PayrollSheetInput, signal?: AbortSignal): Promise<T>; download(path: string, body?: PayrollQuery): Promise<void>; }
 export function createPayrollHttpClient(fetcher: (input: string, init: RequestInit) => Promise<Response> = fetch, base = ''): PayrollHttpClient {
   async function post<T>(path: string, body: PayrollQuery | PayrollSheetInput = {}, signal?: AbortSignal): Promise<T> {
-    const response = await fetcher(`${base}/payroll/${path}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal ?? null });
-    if (!response.ok) { const payload = await response.json().catch(() => null) as { error?: { message?: string } } | null; throw new Error(payload?.error?.message ?? `工资请求失败 (${response.status})`); }
-    return await response.json() as T;
+    const response = await readTransport(() => fetcher(`${base}/payroll/${path}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal ?? null }));
+    if (!response.ok) throw new Error(httpErrorMessage(response.status, await response.json().catch(() => null)));
+    return await readTransport<T>(() => response.json());
   }
   async function download(path: string, body: PayrollQuery = {}): Promise<void> {
-    const response = await fetcher(`${base}/payroll/export/${path}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const response = await readTransport(() => fetcher(`${base}/payroll/export/${path}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
     if (!response.ok) throw new Error(`工资表导出失败 (${response.status})`);
-    const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a');
+    const blob = await readTransport(() => response.blob()); const url = URL.createObjectURL(blob); const a = document.createElement('a');
     a.href = url; a.download = decodeURIComponent(/filename\*=UTF-8''([^;]+)/i.exec(response.headers.get('content-disposition') ?? '')?.[1] ?? `工资表_${Date.now()}.xlsx`); a.click(); URL.revokeObjectURL(url);
   }
   return { post, download };

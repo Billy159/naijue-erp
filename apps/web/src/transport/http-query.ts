@@ -20,12 +20,12 @@ export type HttpQueryErrorKind = 'unauthenticated' | 'forbidden' | 'conflict' | 
   | 'not-found' | 'not-implemented' | 'invalid-request' | 'too-large' | 'network'
   | 'aborted' | 'timeout' | 'malformed-response' | 'http';
 const messages: Readonly<Record<HttpQueryErrorKind, string>> = {
-  unauthenticated: 'Authentication is required for this read.', forbidden: 'This read is not authorized.',
-  conflict: 'This read conflicts with the current server state.', unavailable: 'The requested facts are not available yet.',
-  'not-found': 'The requested read target was not found.', 'not-implemented': 'This read capability is not configured.',
-  'invalid-request': 'The read parameters were rejected.', 'too-large': 'The read exceeds a technical size limit.',
-  network: 'The read could not reach the server.', aborted: 'The read was cancelled.', timeout: 'The read timed out.',
-  'malformed-response': 'The server did not return a valid read response.', http: 'The server could not complete this read.',
+  unauthenticated: '登录状态已失效，请重新登录。', forbidden: '当前账号无权查看此内容。',
+  conflict: '数据已变化，请刷新后重试。', unavailable: '数据暂不可用，请稍后重试。',
+  'not-found': '未找到对应记录。', 'not-implemented': '暂不支持此查询。',
+  'invalid-request': '查询条件有误，请检查后重试。', 'too-large': '数据量过大，请缩小查询范围。',
+  network: '网络连接异常，请检查网络后重试。', aborted: '请求已取消。', timeout: '查询超时，请稍后重试。',
+  'malformed-response': '服务器返回的数据无效，请重试。', http: '查询失败，请稍后重试。',
 };
 export class HttpQueryError extends Error {
   readonly kind: HttpQueryErrorKind;

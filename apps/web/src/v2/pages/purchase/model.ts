@@ -202,6 +202,27 @@ function findMergeConflictRow(
   }
   return null;
 }
+export function restorePurchaseRow(rows: readonly PurchaseRowState[], row: PurchaseRowState, index: number, businessType: PurchaseBusinessType) {
+  const conflict = { ok: false as const, message: '已有相同规格，单价、数量方向或规格信息不一致，无法安全撤回。' };
+  if (rows.some(item => item.key === row.key)) return conflict;
+  const candidates = rows.filter(item => row.colorId && row.fitId && item.productId === row.productId &&
+    item.colorId === row.colorId && item.fitId === row.fitId);
+  const next = [...rows];
+  next.splice(index, 0, row);
+  if (!candidates.length) return { ok: true as const, rows: next };
+  const target = findMergeConflictRow(candidates, row.key, { ...row, sign: rowDirectionSign(row, businessType) }, businessType);
+  if (!target || row.sourceIsSnapshot || row.sizeGroupId !== target.sizeGroupId || row.skuPhase === 'loading' || target.skuPhase === 'loading') return conflict;
+  const skuBySize = { ...target.skuBySize };
+  for (const sid of Object.keys(row.cells)) {
+    const cell = row.cells[sid]!, existing = target.cells[sid];
+    const skuId = resolveRowSkuId(row, sid), existingId = resolveRowSkuId(target, sid);
+    if (skuId && existingId && skuId !== existingId) return conflict;
+    if (cell.lineId && existing?.lineId && cell.lineId !== existing.lineId) return conflict;
+    if (candidates.some(other => other !== target && parsePurchaseQty(other.cells[sid]?.quantity ?? '', businessType) !== 0n)) return conflict;
+    if (skuId) skuBySize[sid] = skuId;
+  }
+  return mergeRowIntoTarget(next.map(item => item === target ? { ...item, skuBySize } : item), row.key, target.key, businessType);
+}
 export function mergeRowIntoTarget(
   rows: readonly PurchaseRowState[], sourceRowKey: string, targetRowKey: string, businessType: PurchaseBusinessType, skus?: readonly CurrentFormSku[],
 ): { readonly ok: true; readonly rows: readonly PurchaseRowState[] } | { readonly ok: false; readonly message: string } {

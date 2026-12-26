@@ -1,3 +1,4 @@
+import { httpErrorMessage } from '../transport/http-error-message.ts';
 import type { ReplenishmentA4SectionPayload } from '../replenishment/print-a4.ts';
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
 import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, SLIP_PRINTABLE_WIDTH_MM, slipBodyFontPt, slipColumnWidths, slipMetadata, slipVoidNotice } from './slip-print.ts';
@@ -126,7 +127,10 @@ export async function sendToLocalPrintBridge(payload: LocalPrintBridgeRequest, s
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15_000), combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   try {
     const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/print`, { method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/json', 'X-Naijue-Print': '1' }, body: JSON.stringify(payload), signal: combined });
-    if (!response.ok) { const text = await response.text().catch(() => ''); throw new Error(text || `本机打印小助手返回错误（${response.status}）`); }
+    if (!response.ok) { const text = await response.text().catch(() => ''); throw new Error(httpErrorMessage(response.status, { message: text }, `本机打印小助手返回错误（${response.status}）`)); }
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error(httpErrorMessage(0, error, '未能确认打印结果，请检查本机打印小助手。'));
   } finally { clearTimeout(timer); }
 }
 export async function sendA4ToLocalPrintBridge(payload: ReplenishmentA4BridgeRequest, signal?: AbortSignal): Promise<{ readonly pageCount: number }> {
@@ -148,10 +152,13 @@ async function postLocalBridgeJson<T>(path: string, payload: unknown, timeoutMs:
     let parsed: Record<string, unknown> | null = null;
     try { parsed = text ? JSON.parse(text) as Record<string, unknown> : null; } catch { parsed = null; }
     if (!response.ok || !parsed || parsed.ok !== true) {
-      const msg = typeof parsed?.error === 'string' && parsed.error.length > 0 ? parsed.error : (text || `本机打印小助手返回异常（HTTP ${response.status}）`);
+      const msg = typeof parsed?.error === 'string' ? parsed.error : parsed ? '' : text;
       throw new Error(msg);
     }
     return parsed as T;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error(httpErrorMessage(0, error, '未能确认打印结果，请检查本机打印小助手。'));
   } finally { clearTimeout(timer); }
 }
 export async function checkLabelBridgeCache(hashes: readonly string[], signal?: AbortSignal): Promise<readonly string[]> {

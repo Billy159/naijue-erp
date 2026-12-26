@@ -25,14 +25,15 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
   const [tab, setTab] = useState<BookkeepingTab>(initialRoute.tab);
   const tabRef = useRef<BookkeepingTab>(tab); tabRef.current = tab;
   const [refs, setRefs] = useState<FinanceReferencesResult | null>(null);
-  const [pageData, setPageData] = useState<FinanceDocumentListPage | null>(null);
+
   const [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
-  const [subFilter, setSubFilter] = useState<'ALL' | 'PRIMARY' | 'SECONDARY'>('ALL');
+  const [draftSubFilter, setDraftSubFilter] = useState<'ALL' | 'PRIMARY' | 'SECONDARY'>('ALL');
+  const [requestedSub, setSubFilter] = useState<'ALL' | 'PRIMARY' | 'SECONDARY'>('ALL');
   const [scopeFilter, setScopeFilter] = useState(''), [dateFrom, setDateFrom] = useState(''), [dateTo, setDateTo] = useState('');
   const [paymentMethodId, setPaymentMethodId] = useState(''), [accountId, setAccountId] = useState(''), [search, setSearch] = useState('');
   const [resetEpoch, setResetEpoch] = useState(0);
   const [page, setPage] = useState(1), [pageSize, setPageSize] = useState<20 | 50 | 100>(50);
-  const [applied, setApplied] = useState({ scopeFilter: '', dateFrom: '', dateTo: '', paymentMethodId: '', accountId: '', search: '' });
+  const [requested, setRequested] = useState({ scopeFilter: '', dateFrom: '', dateTo: '', paymentMethodId: '', accountId: '', search: '' });
   const [editor, setEditor] = useState<BookkeepingEditorState | null>(null), [baselineSnap, setBaselineSnap] = useState<string | null>(null);
   const originalDetailRef = useRef<FinanceDocumentDetail | null>(null);
   const [drawerErr, setDrawerErr] = useState<string | null>(null), [saving, setSaving] = useState(false);
@@ -77,24 +78,26 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
     try { const r = await client.readReferences(ctrl.signal); if (!ctrl.signal.aborted) setRefs(r); return r; }
     catch (err) { if (!ctrl.signal.aborted) handleErr(err); return null; }
   }, [client, handleErr, refsAbort]);
-  const queryKinds = useMemo(() => resolveBookkeepingQueryKinds(tab, subFilter), [tab, subFilter]);
+  const queryKinds = useMemo(() => resolveBookkeepingQueryKinds(tab, requestedSub), [tab, requestedSub]);
   const scopeParams = useMemo((): { scopeKind: FinanceScopeKind | null; hallId: string | null } => {
-    if (tab !== 'expenses' || subFilter === 'SECONDARY' || !applied.scopeFilter) return { scopeKind: null, hallId: null };
-    if (applied.scopeFilter === 'HQ') return { scopeKind: 'HQ', hallId: null };
-    return applied.scopeFilter.startsWith('HALL:') ? { scopeKind: 'HALL', hallId: applied.scopeFilter.slice(5) } : { scopeKind: null, hallId: null };
-  }, [tab, subFilter, applied.scopeFilter]);
+    if (tab !== 'expenses' || requestedSub === 'SECONDARY' || !requested.scopeFilter) return { scopeKind: null, hallId: null };
+    if (requested.scopeFilter === 'HQ') return { scopeKind: 'HQ', hallId: null };
+    return requested.scopeFilter.startsWith('HALL:') ? { scopeKind: 'HALL', hallId: requested.scopeFilter.slice(5) } : { scopeKind: null, hallId: null };
+  }, [tab, requestedSub, requested.scopeFilter]);
 
+  const [result, setResult] = useState({ data: null as FinanceDocumentListPage | null, applied: requested, subFilter: requestedSub, queryKinds, scopeParams });
+  const { data: pageData, applied, subFilter } = result;
   const loadList = useCallback(async () => {
     const ctrl = listAbort.next();
     const reqSeq = ++listReqSeqRef.current; setLoading(true); setError(null);
     try {
       const data = await client.listDocuments({
         docKinds: queryKinds, status: 'ALL',
-        dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null,
-        paymentMethodId: applied.accountId ? null : (applied.paymentMethodId || null),
-        accountId: applied.accountId || null,
+        dateFrom: requested.dateFrom || null, dateTo: requested.dateTo || null,
+        paymentMethodId: requested.accountId ? null : (requested.paymentMethodId || null),
+        accountId: requested.accountId || null,
         scopeKind: scopeParams.scopeKind, hallId: scopeParams.hallId,
-        search: applied.search, page, pageSize,
+        search: requested.search, page, pageSize,
       }, ctrl.signal);
       if (reqSeq === listReqSeqRef.current && !ctrl.signal.aborted) {
         const currentPage = data.page ?? page;
@@ -106,11 +109,11 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
             return;
           }
         }
-        setPageData(data);
+        setResult({ data, applied: requested, subFilter: requestedSub, queryKinds, scopeParams });
       }
     } catch (err) { if (reqSeq === listReqSeqRef.current && !ctrl.signal.aborted) handleErr(err); }
     finally { if (reqSeq === listReqSeqRef.current) setLoading(false); }
-  }, [client, queryKinds, applied, scopeParams, page, pageSize, handleErr, listAbort]);
+  }, [client, queryKinds, requested, scopeParams, page, pageSize, handleErr, listAbort]);
   const latestLoadListRef = useRef(loadList); latestLoadListRef.current = loadList;
 
   useEffect(() => {
@@ -119,8 +122,8 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
     const syncTabReset = (nextTab: BookkeepingTab) => {
       if (nextTab !== tabRef.current) {
         listAbort.abort();
-        ++listReqSeqRef.current; setTab(nextTab); setSubFilter('ALL'); setScopeFilter('');
-        setApplied(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setPageData(null);
+        ++listReqSeqRef.current; setTab(nextTab); resetSubFilter(); setScopeFilter('');
+        setRequested(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setResult(prev => ({ ...prev, data: null }));
       }
     };
     void (async () => {
@@ -148,10 +151,10 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
 
   const guardDirtyAction = (action: () => void) => { if (saving || uncertainAction !== null || writeLockRef.current) return; if (isDirty) { setDiscardConfirm({ run: action }); return; } action(); };
   const switchTab = (nextTab: BookkeepingTab) => guardDirtyAction(() => {
-    if (nextTab === tab) { if (subFilter !== 'ALL') { setSubFilter('ALL'); setPage(1); } else if (page !== 1) setPage(1); setError(null); return; }
+    if (nextTab === tab) { if (subFilter !== 'ALL') { resetSubFilter(); setPage(1); } else if (page !== 1) setPage(1); setError(null); return; }
     openAbort.abort(); listAbort.abort();
     ++openReqSeqRef.current; ++listReqSeqRef.current; originalDetailRef.current = null; setEditorWithBaseline(null);
-    setTab(nextTab); setSubFilter('ALL'); setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setPageData(null); setError(null);
+    setTab(nextTab); resetSubFilter(); setScopeFilter(''); setRequested(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setResult(prev => ({ ...prev, data: null })); setError(null);
     if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
     onRouteChange({ tab: nextTab, docId: null, createKind: null });
   });
@@ -185,9 +188,9 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
     return runExport(async () => {
       const maxRows = 10_000;
       const res = await client.listDocuments({
-        docKinds: queryKinds, status: 'ALL', dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null,
+        docKinds: result.queryKinds, status: 'ALL', dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null,
         paymentMethodId: applied.accountId ? null : (applied.paymentMethodId || null), accountId: applied.accountId || null,
-        scopeKind: scopeParams.scopeKind, hallId: scopeParams.hallId, search: applied.search, page: 1, pageSize: 0,
+        scopeKind: result.scopeParams.scopeKind, hallId: result.scopeParams.hallId, search: applied.search, page: 1, pageSize: 0,
       });
       if (res.total > maxRows) showNotice(`当前筛选共 ${res.total} 条，已导出前 ${maxRows} 条；建议缩小日期范围分批导出`);
       const statusText = (s: FinanceDocumentListItem['status']) => (s === 'DRAFT' ? '草稿' : s === 'VOID' ? '已删除' : '已入账');
@@ -216,8 +219,8 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
       const switchedTab = targetTab !== tab;
       const subMismatch = !switchedTab && ((subFilter === 'PRIMARY' && (editor.docKind === 'PAYMENT' || editor.docKind === 'OTHER_INCOME')) || (subFilter === 'SECONDARY' && (editor.docKind === 'EXPENSE' || editor.docKind === 'RECEIPT')));
       const scopeMismatch = !switchedTab && editor.docKind === 'PAYMENT' && Boolean(applied.scopeFilter);
-      if (switchedTab) { ++listReqSeqRef.current; setTab(targetTab); setSubFilter('ALL'); setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setPageData(null); }
-      else if (subMismatch || scopeMismatch) { ++listReqSeqRef.current; if (subMismatch) setSubFilter('ALL'); if (scopeMismatch) { setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); } setPage(1); }
+      if (switchedTab) { ++listReqSeqRef.current; setTab(targetTab); resetSubFilter(); setScopeFilter(''); setRequested(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setResult(prev => ({ ...prev, data: null })); }
+      else if (subMismatch || scopeMismatch) { ++listReqSeqRef.current; if (subMismatch) resetSubFilter(); if (scopeMismatch) { setScopeFilter(''); setRequested(prev => ({ ...prev, scopeFilter: '' })); } setPage(1); }
       if (keepNext && action === 'SAVE_AND_APPROVE') {
         const blank = makeBlankEditor(editor.docKind, refs), preservedAcc = refs?.accounts.find(a => a.id === built.preservedAccId && a.enabled) ?? null;
         const nextEd: BookkeepingEditorState = editor.docKind === 'ACCOUNT_TRANSFER' ? { ...blank, businessDate: editor.businessDate, toAccountId: editor.toAccountId, toPaymentMethodId: editor.toPaymentMethodId ?? null }
@@ -249,9 +252,11 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
   const filterMethodChoices = useMemo<readonly UiFilterChoice[]>(() => buildPaymentMethodChoices(refs, { includeDisabled: true }).map(m => ({ value: m.value, label: m.label, ...(m.search ? { search: m.search } : {}) })), [refs]);
   const filterAccountChoices = useMemo(() => buildAccountFilterChoices(refs, { paymentMethodId: paymentMethodId || null, includeDisabled: true }), [refs, paymentMethodId]);
 
-  const handleQuery = () => { setApplied({ scopeFilter, dateFrom, dateTo, paymentMethodId, accountId, search: search.trim() }); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; };
-  // Keep active subFilter (e.g. 费用单 / 付款单) on reset to match legacy finance workflow.
-  const handleReset = () => { setScopeFilter(''); setDateFrom(''); setDateTo(''); setPaymentMethodId(''); setAccountId(''); setSearch(''); setResetEpoch(e => e + 1); setApplied({ scopeFilter: '', dateFrom: '', dateTo: '', paymentMethodId: '', accountId: '', search: '' }); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; };
+  function resetSubFilter() { setSubFilter('ALL'); setDraftSubFilter('ALL'); }
+  const filtersChanged = draftSubFilter !== subFilter || scopeFilter !== applied.scopeFilter || dateFrom !== applied.dateFrom
+    || dateTo !== applied.dateTo || paymentMethodId !== applied.paymentMethodId || accountId !== applied.accountId || search.trim() !== applied.search;
+  const handleQuery = () => { setSubFilter(draftSubFilter); setRequested({ scopeFilter, dateFrom, dateTo, paymentMethodId, accountId, search: search.trim() }); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; };
+  const handleReset = () => { resetSubFilter(); setScopeFilter(''); setDateFrom(''); setDateTo(''); setPaymentMethodId(''); setAccountId(''); setSearch(''); setResetEpoch(e => e + 1); setRequested({ scopeFilter: '', dateFrom: '', dateTo: '', paymentMethodId: '', accountId: '', search: '' }); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; };
   const hasFilter = Boolean(subFilter !== 'ALL' || applied.scopeFilter || applied.dateFrom || applied.dateTo || applied.paymentMethodId || applied.accountId || applied.search);
   const lockDisabled = saving || uncertainAction !== null;
 
@@ -297,7 +302,7 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
         title="财务记账"
         actions={(
           <>
-            <UiButton disabled={lockDisabled || exporting || !pageData} loading={exporting} onClick={() => void exportList()}>{exporting ? '导出中…' : '导出 Excel'}</UiButton>
+            <UiButton disabled={lockDisabled || loading || exporting || !pageData} loading={exporting} onClick={() => void exportList()}>{exporting ? '导出中…' : '导出 Excel'}</UiButton>
             <UiButton disabled={lockDisabled} onClick={() => openCreateDrawer('ACCOUNT_TRANSFER')}>+ 转账</UiButton>
             <UiButton disabled={lockDisabled} onClick={() => openCreateDrawer(tab === 'receipts' && subFilter === 'SECONDARY' ? 'OTHER_INCOME' : 'RECEIPT')}>+ 收入</UiButton>
             <UiButton type="primary" disabled={lockDisabled} onClick={() => openCreateDrawer(tab === 'expenses' && subFilter === 'SECONDARY' ? 'PAYMENT' : 'EXPENSE')}>+ 支出</UiButton>
@@ -309,33 +314,34 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
         <div className="fin-v2-filter-row">
           {tab === 'expenses' ? (
             <UiFilterField label="单据类型" htmlFor={`${filterIdPrefix}-sub`} className="fin-v2-filter-select-xs">
-              <FinanceSingleFilterSelect id={`${filterIdPrefix}-sub`} label="单据类型" choices={EXPENSE_SUB_CHOICES} value={subFilter === 'ALL' ? '' : subFilter} placeholder="全部类型" allLabel="全部类型" resetEpoch={resetEpoch} onChange={v => { const next = (v || 'ALL') as 'ALL' | 'PRIMARY' | 'SECONDARY'; setSubFilter(next); if (next === 'SECONDARY' && (scopeFilter || applied.scopeFilter)) { setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); } setPage(1); }} />
+              <FinanceSingleFilterSelect id={`${filterIdPrefix}-sub`} label="单据类型" choices={EXPENSE_SUB_CHOICES} value={draftSubFilter === 'ALL' ? '' : draftSubFilter} placeholder="全部类型" allLabel="全部类型" resetEpoch={resetEpoch} onChange={v => { const next = (v || 'ALL') as 'ALL' | 'PRIMARY' | 'SECONDARY'; setDraftSubFilter(next); if (next === 'SECONDARY') setScopeFilter(''); }} />
             </UiFilterField>
           ) : tab === 'receipts' ? (
             <UiFilterField label="单据类型" htmlFor={`${filterIdPrefix}-sub`} className="fin-v2-filter-select-xs">
-              <FinanceSingleFilterSelect id={`${filterIdPrefix}-sub`} label="单据类型" choices={RECEIPT_SUB_CHOICES} value={subFilter === 'ALL' ? '' : subFilter} placeholder="全部类型" allLabel="全部类型" resetEpoch={resetEpoch} onChange={v => { setSubFilter((v || 'ALL') as 'ALL' | 'PRIMARY' | 'SECONDARY'); setPage(1); }} />
+              <FinanceSingleFilterSelect id={`${filterIdPrefix}-sub`} label="单据类型" choices={RECEIPT_SUB_CHOICES} value={draftSubFilter === 'ALL' ? '' : draftSubFilter} placeholder="全部类型" allLabel="全部类型" resetEpoch={resetEpoch} onChange={v => { setDraftSubFilter((v || 'ALL') as typeof draftSubFilter); }} />
             </UiFilterField>
           ) : null}
-          {tab === 'expenses' && subFilter !== 'SECONDARY' ? (
+          {tab === 'expenses' && draftSubFilter !== 'SECONDARY' ? (
             <UiFilterField label="费用归属" htmlFor={`${filterIdPrefix}-scope`} className="fin-v2-filter-select-sm">
-              <FinanceSingleFilterSelect id={`${filterIdPrefix}-scope`} label="费用归属" choices={filterScopeChoices} value={scopeFilter} placeholder="全部归属" allLabel="全部归属" searchPlaceholder="总部 / 门店 / 城市" resetEpoch={resetEpoch} onChange={v => { setScopeFilter(v); setApplied(prev => ({ ...prev, scopeFilter: v })); setPage(1); }} />
+              <FinanceSingleFilterSelect id={`${filterIdPrefix}-scope`} label="费用归属" choices={filterScopeChoices} value={scopeFilter} placeholder="全部归属" allLabel="全部归属" searchPlaceholder="总部 / 门店 / 城市" resetEpoch={resetEpoch} onChange={setScopeFilter} />
             </UiFilterField>
           ) : null}
           <UiFilterField label="单据日期" htmlFor={`${filterIdPrefix}-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-date`} label="单据日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
           <UiFilterField label={tab === 'receipts' ? '收款方式' : '付款方式'} htmlFor={`${filterIdPrefix}-method`} className="fin-v2-filter-select-xs">
-            <FinanceSingleFilterSelect id={`${filterIdPrefix}-method`} label={tab === 'receipts' ? '收款方式' : '付款方式'} choices={filterMethodChoices} value={paymentMethodId} placeholder="全部方式" allLabel="全部方式" resetEpoch={resetEpoch} onChange={nextM => { const curAcc = refs?.accounts.find(a => a.id === accountId), keepAcc = nextM && curAcc && curAcc.paymentMethodId === nextM ? accountId : ''; setPaymentMethodId(nextM); setAccountId(keepAcc); setApplied(prev => ({ ...prev, paymentMethodId: nextM, accountId: keepAcc })); setPage(1); }} />
+            <FinanceSingleFilterSelect id={`${filterIdPrefix}-method`} label={tab === 'receipts' ? '收款方式' : '付款方式'} choices={filterMethodChoices} value={paymentMethodId} placeholder="全部方式" allLabel="全部方式" resetEpoch={resetEpoch} onChange={nextM => { const curAcc = refs?.accounts.find(a => a.id === accountId), keepAcc = nextM && curAcc && curAcc.paymentMethodId === nextM ? accountId : ''; setPaymentMethodId(nextM); setAccountId(keepAcc); }} />
           </UiFilterField>
           <UiFilterField label="资金账户" htmlFor={`${filterIdPrefix}-acc`} className="fin-v2-filter-select-md">
-            <FinanceSingleFilterSelect id={`${filterIdPrefix}-acc`} label="资金账户" choices={filterAccountChoices} value={accountId} placeholder="全部资金账户" allLabel="全部资金账户" searchPlaceholder="搜索账户名或尾号" resetEpoch={resetEpoch} onChange={nextA => { const acc = nextA ? refs?.accounts.find(a => a.id === nextA) : undefined, nextM = acc ? acc.paymentMethodId : paymentMethodId; setPaymentMethodId(nextM); setAccountId(nextA); setApplied(prev => ({ ...prev, paymentMethodId: nextM, accountId: nextA })); setPage(1); }} />
+            <FinanceSingleFilterSelect id={`${filterIdPrefix}-acc`} label="资金账户" choices={filterAccountChoices} value={accountId} placeholder="全部资金账户" allLabel="全部资金账户" searchPlaceholder="搜索账户名或尾号" resetEpoch={resetEpoch} onChange={nextA => { const acc = nextA ? refs?.accounts.find(a => a.id === nextA) : undefined, nextM = acc ? acc.paymentMethodId : paymentMethodId; setPaymentMethodId(nextM); setAccountId(nextA); }} />
           </UiFilterField>
-          <UiFilterField label="关键词" htmlFor={`${filterIdPrefix}-search`} className="fin-v2-filter-grow"><UiFilterInput id={`${filterIdPrefix}-search`} value={search} onChange={setSearch} onPressEnter={handleQuery} placeholder={tab === 'transfers' ? '搜索单号或备注…' : '单号 / 往来单位 / 项目 / 备注'} aria-label="搜索单据" /></UiFilterField>
+          <UiFilterField label="关键词" htmlFor={`${filterIdPrefix}-search`} className="fin-v2-filter-grow"><UiFilterInput id={`${filterIdPrefix}-search`} value={search} onChange={setSearch} placeholder={tab === 'transfers' ? '搜索单号或备注…' : '单号 / 往来单位 / 项目 / 备注'} aria-label="搜索单据" /></UiFilterField>
+          {filtersChanged ? <span role="status" className="fin-v2-muted">筛选条件已修改，点击「查询」更新列表</span> : null}
           <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={handleQuery}>查询</UiButton><UiButton onClick={handleReset}>重置</UiButton></div>
         </div>
         {notice ? <UiAlertBar tone="success" label="操作完成" onClose={clearNotice}>{notice}</UiAlertBar> : null}
         {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadList()}>重试</UiButton>}>{error}</UiAlertBar> : null}
       </UiFilterRegion>
-      <UiDataTable<FinanceDocumentListItem> className="fin-v2-table fin-v2-table--bk" scrollRef={tableScrollRef} ariaLabel="财务记账单据列表" rows={pageData?.items ?? []} columns={columns} rowKey={item => item.id} loading={loading && !pageData} onRowClick={item => void openDocument(item)} empty={<UiEmpty message={error ? '财务单据尚未读取' : '暂无符合条件的单据'} actions={hasFilter ? <UiButton onClick={() => { setSubFilter('ALL'); handleReset(); }}>重置筛选</UiButton> : undefined} />} />
-      <UiPagination className="fin-v2-footer" total={pageData?.total ?? 0} current={pageData?.page ?? page} pageSize={pageData?.pageSize || pageSize} pageSizes={[20, 50, 100]} unit="张" pageSizeAriaLabel="每页单据数" summary={summaryNode} onPageChange={next => { if (!loading) { setPage(next); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; } }} onPageSizeChange={next => { if (!loading) { setPageSize(next as 20 | 50 | 100); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; } }} />
+      <UiDataTable<FinanceDocumentListItem> className="fin-v2-table fin-v2-table--bk" scrollRef={tableScrollRef} ariaLabel="财务记账单据列表" rows={pageData?.items ?? []} columns={columns} rowKey={item => item.id} loading={loading && !pageData} onRowClick={item => void openDocument(item)} empty={<UiEmpty message={error ? '财务单据尚未读取' : '暂无符合条件的单据'} actions={hasFilter ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />} />
+      <UiPagination className="fin-v2-footer" total={pageData?.total ?? 0} current={pageData?.page ?? page} pageSize={pageData?.pageSize || pageSize} pageSizes={[20, 50, 100]} unit="张" pageSizeAriaLabel="每页单据数" summary={summaryNode} onPageChange={next => { if (!loading) { setRequested(applied); setSubFilter(subFilter); setPage(next); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; } }} onPageSizeChange={next => { if (!loading) { setRequested(applied); setSubFilter(subFilter); setPageSize(next as 20 | 50 | 100); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; } }} />
       {editor ? (
         <FinanceBookkeepingDrawerV2
           editor={editor} originalDetail={originalDetailRef.current} refs={refs} currentHallId={principal.hallId} dirty={isDirty} drawerErr={drawerErr} saving={saving} uncertainAction={uncertainAction} setEditor={setEditor}

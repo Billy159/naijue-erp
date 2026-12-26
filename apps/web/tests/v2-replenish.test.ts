@@ -796,3 +796,24 @@ test('other-store stock priority: editor 3-tier status, zero-warehouse outer hin
   assert.equal(detailSecs[0]!.rows[0]!.sizeMeta?.['175/L']?.hint, '总0·外4');
   assert.equal(detailSecs[0]!.rows[0]!.sizeMeta?.['175/L']?.cellTone, 'transfer');
 });
+
+test('broken error bodies retain authenticated and public replenishment status and codes', async t => {
+  const { createReplenishmentHttpClient, createPublicReplenishmentClient } = await import('../src/replenishment/http-client.ts');
+  const { HttpQueryError } = await import('../src/transport/http-query.ts');
+  let status = 401;
+  const broken = async () => new Response(new ReadableStream({
+    start(controller) { controller.error(new TypeError('connection reset')); },
+  }), { status });
+  t.mock.method(globalThis, 'fetch', broken);
+  const erp = createReplenishmentHttpClient({ origin: 'https://example.test', basePath: '/api', fetch: broken });
+  const mobile = createPublicReplenishmentClient('test');
+  for (const [n, code] of [[401, 'UNAUTHENTICATED'], [403, 'FORBIDDEN'], [409, 'HTTP_409']] as const) {
+    status = n;
+    await assert.rejects(erp.listStores(), e => {
+      if (n === 409) return e instanceof ReplenishmentHttpError && e.status === n && e.code === code;
+      return e instanceof HttpQueryError && e.status === n && e.code === code
+        && e.kind === (n === 401 ? 'unauthenticated' : 'forbidden');
+    });
+    await assert.rejects(mobile.listStores(), e => e instanceof ReplenishmentHttpError && e.status === n && e.code === code);
+  }
+});

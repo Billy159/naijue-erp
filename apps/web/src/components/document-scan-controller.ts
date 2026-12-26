@@ -25,7 +25,7 @@ export class DocumentScanController {
     if (!target) { this.#publish('blocked', barcode, '请先选择本单所需的营业厅和仓库。'); return false; }
     let query;
     try { query = parseCurrentFormBarcodeQuery({ context: target.context, barcode }); }
-    catch { this.#publish('blocked', barcode, '请输入有效原条码；不支持控制字符或超过 512 个字符。'); return false; }
+    catch { this.#publish('blocked', barcode, '条码格式不对，请检查键盘输入法是否切到了英文状态后再扫。'); return false; }
     const request = new AbortController(); this.#request = request;
     const signal = AbortSignal.any([request.signal, this.#options.scope.signal]);
     const deadline = this.#options.timeoutMs === undefined ? null : performance.now() + this.#options.timeoutMs;
@@ -44,10 +44,10 @@ export class DocumentScanController {
       });
       if (deadline !== null && performance.now() >= deadline) { timedOut = true; request.abort(); throw new HttpQueryError('timeout', 'SCAN_LOOKUP_TIMEOUT'); }
       if (signal.aborted || this.#request !== request || !this.#options.scope.active) return false;
-      if (this.#options.target()?.key !== target.key) { this.#publish('blocked', barcode, '当前单据输入或目标已改变，请重新扫描。'); return false; }
+      if (this.#options.target()?.key !== target.key) { this.#publish('blocked', barcode, '刚才单据仓库或类型有变动，请重新扫一下这件商品。'); return false; }
       if (result.barcode !== barcode) throw new TypeError('Wrong exact barcode result.');
-      if (result.state === 'NOT_FOUND') { this.#publish('not-found', barcode, '未找到这个原条码，未录入任何明细。'); return false; }
-      if (result.state === 'UNAVAILABLE') { this.#publish('unavailable', barcode, '这个条码或规格当前不可用，未录入明细。'); return false; }
+      if (result.state === 'NOT_FOUND') { this.#publish('not-found', barcode, '系统里没查到这个条码，请确认吊牌是否建档，或先搜款号手录。'); return false; }
+      if (result.state === 'UNAVAILABLE') { this.#publish('unavailable', barcode, '该条码对应的商品或规格已停用，未录入明细。'); return false; }
       if (result.state !== 'FOUND') throw new TypeError('Unknown exact barcode state.');
       const applied = this.#options.apply(result);
       if (signal.aborted || this.getSnapshot().phase === 'disposed') return false;

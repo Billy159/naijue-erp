@@ -440,11 +440,16 @@ export function SalesDetailDrawerV2(p: {
     onOpenDocumentRef.current(salesId, initialNotice ? { initialNotice } : undefined);
   }, [stopScan, editor, matrix]);
 
+  const showingCommit = !isCreate && docId && writeState.write.phase === 'committed' && writeState.write.result?.salesId === docId;
+  const attemptedRefresh = useRef<typeof writeState.write | null>(null);
+  const [failedRefresh, setFailedRefresh] = useState<typeof writeState.write | null>(null);
   const refreshCommitted = useCallback(async (suppressAutoEdit = false): Promise<boolean> => {
     if (!docId) return false;
     const write = commands.getSnapshot().write;
     const isActive = () => scope.active && detailQuery.getSnapshot().phase !== 'disposed';
-    if (!isActive() || write.phase !== 'committed' || write.result?.salesId !== docId) return false;
+    if (!isActive() || write.phase !== 'committed' || write.result?.salesId !== docId || commands.getSnapshot().editor?.phase === 'loading') return false;
+    attemptedRefresh.current = write;
+    setFailedRefresh(null);
     const ok = await commands.readCurrent();
     if (ok && isActive() && commands.getSnapshot().write === write) {
       const current = commands.getSnapshot().editor?.current;
@@ -462,10 +467,20 @@ export function SalesDetailDrawerV2(p: {
       }
     }
     if (isActive() && commands.getSnapshot().write === write) {
-      setNotice('已保存成功，请点「刷新单据」查看最新内容。');
+      setFailedRefresh(write);
     }
     return false;
   }, [docId, commands, scope.active, detailQuery, editor, matrix]);
+
+  useEffect(() => {
+    const write = writeState.write;
+    if (!showingCommit || writeState.editor?.phase === 'loading' || attemptedRefresh.current === write) return;
+    // Let save / save-and-approve claim the read first, preserving the approval continuation.
+    const timer = window.setTimeout(() => {
+      if (commands.getSnapshot().write === write && attemptedRefresh.current !== write) void refreshCommitted();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [showingCommit, writeState.write, writeState.editor?.phase, commands, refreshCommitted]);
 
   const submitDisplayedAction = useCallback(async (
     shown: SalesDetailDto,
@@ -1072,7 +1087,7 @@ export function SalesDetailDrawerV2(p: {
       >
         <div className="td-alerts">
           {(() => {
-            const displayNotice = negativeStockModal ? null : (notice || editorState.notice || writeState.notice);
+            const displayNotice = negativeStockModal || showingCommit ? null : (notice || editorState.notice || writeState.notice);
             return displayNotice ? (
               <UiAlertBar tone="info" label="提示" onClose={() => { preserveInitialNoticeRef.current = false; setNotice(''); }}>
                 {displayNotice}
@@ -1137,7 +1152,9 @@ export function SalesDetailDrawerV2(p: {
             </UiAlertBar>
           ) : null}
 
-          {!isCreate && docId && writeState.write.phase === 'committed' && writeState.write.result?.salesId === docId && writeState.editor?.phase !== 'loading' ? (
+          {showingCommit && failedRefresh !== writeState.write ? (
+            <UiAlertBar tone="info">已存好，正在加载最新单据…</UiAlertBar>
+          ) : showingCommit ? (
             <UiAlertBar
               tone="warning"
               label="待同步"
@@ -1154,11 +1171,11 @@ export function SalesDetailDrawerV2(p: {
                     }
                   }}
                 >
-                  刷新单据
+                  重新加载
                 </UiButton>
               }
             >
-              {notice || '已保存成功，请点「刷新单据」查看最新内容。'}
+              单据已保存，最新内容加载失败，请点「重新加载」。
             </UiAlertBar>
           ) : null}
 

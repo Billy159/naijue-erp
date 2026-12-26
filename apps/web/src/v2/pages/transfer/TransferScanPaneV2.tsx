@@ -11,6 +11,8 @@ import {
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
 import {
   playScanErrorBeep,
+  playScanSuccessBeep,
+  UiScanSoundToggle,
   SCAN_BARCODE_PREFIX_ICON,
   SCAN_CLOSE_ICON,
   UiAlertBar,
@@ -32,8 +34,10 @@ export function TransferScanEditablePaneV2(p: {
   const proposal = useSyncExternalStore(p.session.subscribe, p.session.getSnapshot, p.session.getSnapshot);
 
   const [raw, setRaw] = useState('');
-  const [feedback, setFeedback] = useState<'idle' | 'success' | 'error'>('idle');
+  const [feedback, setFeedback] = useState<'idle' | 'success' | 'info' | 'error'>('idle');
   const [success, setSuccess] = useState<{
+    expected: TransferProposalSnapshot;
+    prior: TransferProposalSnapshot;
     key: string; before: string | null; after: string;
     code: string; name: string; color: string; fit: string; size: string;
   } | null>(null);
@@ -94,7 +98,7 @@ export function TransferScanEditablePaneV2(p: {
 
   useEffect(() => { if (state.phase === 'disposed') p.onClose(); }, [state.phase, p.onClose]);
   useEffect(() => {
-    if (feedback !== 'success') return;
+    if (feedback !== 'success' && feedback !== 'info') return;
     const t = window.setTimeout(() => setFeedback('idle'), 2700);
     return () => window.clearTimeout(t);
   }, [feedback, success]);
@@ -163,46 +167,27 @@ export function TransferScanEditablePaneV2(p: {
       const owner = latest.current;
       const draft = owner.session.getSnapshot().draft;
       if (owner.busy || !owner.session.canScan || draft !== expectedDraft.current) {
-        pause(submitted, '当前单据输入或目标已改变，请核对后重新扫描。');
+        pause(submitted, '刚才单据仓库或类型有变动，请重新扫一下这件商品。');
         return;
       }
-      const before = new Map(draft.lines.map(line => {
-        const id = transferProposalLineIdentity(line);
-        return [JSON.stringify([id.productId, id.colorId, id.fitId, id.sizeId]), line.quantity] as const;
-      }));
-      for (const cell of Object.values(owner.session.getSnapshot().matrixQuantities)) {
-        const key = JSON.stringify([cell.product.id, cell.colorId, cell.fitId, cell.sizeId]);
-        if (!before.has(key) && cell.quantity !== '' && cell.quantity !== '0') before.set(key, cell.quantity);
-      }
-      for (const prow of owner.session.getSnapshot().pendingRows ?? []) {
-        if (prow.color && prow.fit) {
-          for (const [sid, val] of Object.entries(prow.sizeQuantities)) {
-            const t = val.trim();
-            const key = JSON.stringify([prow.product.id, prow.color.id, prow.fit.id, sid]);
-            if (t !== '' && t !== '0') {
-              try {
-                const prev = before.get(key);
-                before.set(key, prev ? (quantity(prev) + quantity(t)).toString() : quantity(t).toString());
-              } catch { /* ignore */ }
-            }
-          }
-        }
-      }
-      const previous = (sku: NonNullable<TransferProposalLine['sku']>) =>
-        before.get(JSON.stringify([sku.productId, sku.colorId, sku.fitId, sku.sizeId]));
       setFeedback('idle');
       const ok = await owner.controller.scan(submitted);
       if (!attached.current || run !== epoch.current || owner.controller.getSnapshot().phase === 'disposed') return;
       if (ok) {
+        playScanSuccessBeep();
         const after = owner.session.getSnapshot().draft;
+        const origin = owner.session.scanOrigin(after);
         expectedDraft.current = after;
-        const changed = after.lines.find(line => line.sku && previous(line.sku) !== line.quantity);
-        if (changed?.sku) {
+        const changed = after.lines.find(line => line.sku?.id === origin?.skuId);
+        if (origin && changed?.sku) {
+          const { expected, prior } = origin;
           const identity = transferProposalLineIdentity(changed);
           const labels = changed.sourceSnapshot;
+          const oldQty = changed.quantity === '1' ? null : (quantity(changed.quantity) - 1n).toString();
           setSuccess({
+            expected, prior,
             key: changed.sku.id,
-            before: previous(changed.sku) ?? null,
+            before: oldQty ?? null,
             after: changed.quantity,
             code: labels?.productCode ?? identity.productCode,
             name: labels?.productName ?? identity.productName,
@@ -226,6 +211,14 @@ export function TransferScanEditablePaneV2(p: {
       }
       if (pending.current === 0) expectedDraft.current = null;
     });
+  };
+
+  const undoScan = () => {
+    if (!success || p.busy || pending.current) return;
+    if (p.session.undoScan(success.expected, success.prior)) {
+      setFeedback('info');
+      focusScanInput();
+    }
   };
 
   const failed = feedback === 'error';
@@ -278,6 +271,7 @@ export function TransferScanEditablePaneV2(p: {
           <strong>扫码录入</strong>
           <span className="td-scan-doc">{p.number ?? '新增调拨单'}</span>
         </div>
+        <UiScanSoundToggle />
         <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
           {SCAN_CLOSE_ICON}
         </UiButton>
@@ -298,6 +292,8 @@ export function TransferScanEditablePaneV2(p: {
                   <UiButton onClick={() => resume(false)}>忽略并继续</UiButton>
                 </div>
               </>
+            ) : feedback === 'info' ? (
+              <strong>已撤销刚才扫入的 1 件（当前 {success?.before ?? '0'} 件）</strong>
             ) : feedback === 'success' && success ? (
               <>
                 <div className="td-scan-card__top">
@@ -306,6 +302,11 @@ export function TransferScanEditablePaneV2(p: {
                     {success.before === null ? `当前 ${success.after} 件` : `${success.before} → ${success.after}`}
                   </span>
                 </div>
+                <UiButton style={{ alignSelf: 'flex-start', height: 26 }} onClick={undoScan}
+                  disabled={p.busy || pendingCount > 0 || proposal.draft !== success.expected.draft ||
+                    proposal.pendingRows !== success.expected.pendingRows || proposal.matrixQuantities !== success.expected.matrixQuantities || !!proposal.replacement}>
+                  撤销本枪
+                </UiButton>
                 <p className="td-scan-card__prod">{success.code} {success.name}</p>
                 <p className="td-scan-card__spec">{success.color} / {success.fit} / {success.size}</p>
               </>

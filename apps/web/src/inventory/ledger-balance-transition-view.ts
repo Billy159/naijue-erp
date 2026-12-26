@@ -9,3 +9,9 @@ export function ledgerBalanceTransitionView(transition: InventoryLedgerBalanceTr
   if (transition.state === 'UNKNOWN') return Object.freeze({ text: '未知 → 未知', title: '未保存本条流水的变化前后库存' });
   throw new TypeError('Invalid inventory ledger balance transition view');
 }
+
+export function unrecordedLedgerBalance(eventKind: string, sourceKind: string) {
+  return eventKind === 'CUTOFF_BASELINE' && sourceKind === 'CUTOFF_BASELINE'
+    ? { text: '历史期初导入', title: '切账时导入的期初库存' }
+    : { text: '未记前后结存', title: '切账前或历史导入单据未逐笔记录前后结存' };
+}

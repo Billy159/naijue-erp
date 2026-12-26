@@ -6,6 +6,8 @@ import type { PurchaseBusinessType, PurchaseDetailDto } from '../../../purchases
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
   playScanErrorBeep,
+  playScanSuccessBeep,
+  UiScanSoundToggle,
   SCAN_BARCODE_PREFIX_ICON,
   SCAN_CLOSE_ICON,
   UiAlertBar,
@@ -29,14 +31,14 @@ export function PurchaseScanEditablePaneV2(p: {
   onScanGuardChange: (state: PurchaseScanGuardState) => void; onClose: () => void; denied: (error: HttpQueryError) => void;
 }) {
   const [raw, setRaw] = useState('');
-  const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'info' | 'error'>('idle');
   const [failedCode, setFailedCode] = useState('');
   const [failedReason, setFailedReason] = useState('');
   const [queuedCount, setQueuedCount] = useState(0);
   const [retryPending, setRetryPending] = useState(false);
   const [activeCellKey, setActiveCellKey] = useState<string | null>(null);
   const [latestKey, setLatestKey] = useState<string | null>(null);
-  const [successInfo, setSuccessInfo] = useState<{ readonly key: string; readonly delta: bigint; readonly before: string | null; readonly after: string; readonly code: string; readonly name: string; readonly color: string; readonly fit: string; readonly size: string; readonly priceLabel: string } | null>(null);
+  const [successInfo, setSuccessInfo] = useState<{ previous: readonly PurchaseRowState[]; expected: readonly PurchaseRowState[]; businessType: PurchaseBusinessType; readonly key: string; readonly delta: bigint; readonly before: string | null; readonly after: string; readonly code: string; readonly name: string; readonly color: string; readonly fit: string; readonly size: string; readonly priceLabel: string } | null>(null);
   const [undoItem, setUndoItem] = useState<{ readonly rowKey: string; readonly sizeId: string; readonly previousQty: string; readonly label: string } | null>(null);
   const paneRef = useRef<HTMLElement>(null), rawRef = useRef(''), statusRef = useRef(status); statusRef.current = status;
   const businessTypeRef = useRef(p.businessType); businessTypeRef.current = p.businessType;
@@ -79,21 +81,27 @@ export function PurchaseScanEditablePaneV2(p: {
         if (busyRef.current || isScanLocked()) break;
         const { code, delta, enqueuedType } = queueRef.current.shift()!;
         setQueuedCount(queueRef.current.length);
-        if (businessTypeRef.current !== enqueuedType) { lockError(code, delta, '扫码核对期间业务类型已变更，已暂停写入，请确认后再重新扫码。'); return; }
+        if (businessTypeRef.current !== enqueuedType) { lockError(code, delta, '刚才单据仓库或类型有变动，请重新扫一下这件商品。'); return; }
         try {
+          if (code.length > 512 || /[\x00-\x1f\x7f]/.test(code)) {
+            lockError(code, delta, '条码格式不对，请检查键盘输入法是否切到了英文状态后再扫。');
+            return;
+          }
           const res = await cur.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code }, cur.scope.signal);
           if (!mountedRef.current || cur.scope.signal.aborted) return;
-          if (res.state !== 'FOUND' || !res.sku) { lockError(code, delta, res.state === 'UNAVAILABLE' ? '该条码对应的商品规格已停用，请核对吊牌。' : '未找到对应商品条码，请检查吊牌或商品条码档案。'); return; }
+          if (res.state !== 'FOUND' || !res.sku) { lockError(code, delta, res.state === 'UNAVAILABLE' ? '该条码对应的商品或规格已停用，未录入明细。' : '系统里没查到这个条码，请确认吊牌是否建档，或先搜款号手录。'); return; }
           const sku = res.sku, defaultPrice = await cur.onResolveProductDefault(sku.productId);
           if (!mountedRef.current || cur.scope.signal.aborted) return;
-          if (businessTypeRef.current !== enqueuedType) { lockError(code, delta, '扫码核对期间业务类型已变更，已暂停写入，请确认后再重新扫码。'); return; }
+          if (businessTypeRef.current !== enqueuedType) { lockError(code, delta, '刚才单据仓库或类型有变动，请重新扫一下这件商品。'); return; }
           cur.onRememberSizeName(sku.sizeId, sku.sizeName);
-          const hit = applyPurchaseScanHit({ rows: cur.rowsRef.current, businessType: enqueuedType, sku, defaultPrice, delta });
+          const previous = cur.rowsRef.current;
+          const hit = applyPurchaseScanHit({ rows: previous, businessType: enqueuedType, sku, defaultPrice, delta });
           if (!hit.ok) { lockError(code, delta, hit.message); return; }
           cur.onApplyRows(hit.rows);
+          playScanSuccessBeep();
           const cellKey = `${hit.rowKey}:${hit.sizeId}`;
           setLatestKey(cellKey);
-          setSuccessInfo({ key: cellKey, delta, before: hit.before, after: hit.after, code: sku.productCode, name: sku.productName, color: sku.colorName, fit: sku.fitName, size: sku.sizeName, priceLabel: formatScanUnitPrice(hit.unitPrice, enqueuedType === 'RETURN' || delta < 0n) });
+          setSuccessInfo({ previous, expected: hit.rows, businessType: enqueuedType, key: cellKey, delta, before: hit.before, after: hit.after, code: sku.productCode, name: sku.productName, color: sku.colorName, fit: sku.fitName, size: sku.sizeName, priceLabel: formatScanUnitPrice(hit.unitPrice, enqueuedType === 'RETURN' || delta < 0n) });
         } catch (err) {
           if (!mountedRef.current) return;
           if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { queueRef.current.length = 0; cur.denied(err); return; }
@@ -132,11 +140,20 @@ export function PurchaseScanEditablePaneV2(p: {
     if (latestKey) { const idx = out.findIndex(it => it.key === latestKey); if (idx > 0) { const [top] = out.splice(idx, 1); out.unshift(top!); } }
     return out;
   }, [p.rows, p.businessType, p.sizeGroups, p.sizeNames, activeCellKey, latestKey]);
+  const undoScan = () => {
+    if (!successInfo || p.busy || drainingRef.current || queueRef.current.length ||
+        p.rowsRef.current !== successInfo.expected || p.businessType !== successInfo.businessType) return;
+    p.onApplyRows(successInfo.previous);
+    setStatus('info');
+    setLatestKey(null);
+    focusScanInput();
+  };
   const failed = status === 'error';
   return (
     <aside ref={paneRef} className="td-scan-pane is-split" aria-label="进货扫码录入" onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); if (canDismiss) p.onClose(); } }}>
       <div className="td-scan-head">
         <div className="td-scan-head-title"><strong>扫码录入</strong><span className="td-scan-doc">{p.number ?? '新增进货单'}</span>{p.businessType === 'RETURN' ? <span className="pu-biz-tag pu-biz-tag--return">退货 -1</span> : null}</div>
+        <UiScanSoundToggle />
         <UiButton type="text" className="nj-close-btn" disabled={!canDismiss} title={!canDismiss ? '请先完成当前扫码处理后再关闭' : '关闭扫码录入'} onClick={() => { if (canDismiss) p.onClose(); }} aria-label="关闭扫码录入">{SCAN_CLOSE_ICON}</UiButton>
       </div>
       <div>
@@ -146,8 +163,12 @@ export function PurchaseScanEditablePaneV2(p: {
               <><div className="td-scan-card__top"><strong>扫码失败 · 已暂停</strong><span className="td-scan-card__detail" title={failedCode}>{failedCode}</span></div><p className="td-scan-card__detail">{failedReason}</p>{queuedCount > 0 ? <p className="td-scan-card__detail">队列中还有 {queuedCount} 条已扫条码待继续处理。</p> : null}<div className="td-scan-card__btns"><UiButton data-scan-retry="true" onClick={handleRetryScan}>重新扫码</UiButton><UiButton onClick={handleIgnoreAndContinue}>忽略并继续</UiButton></div></>
             ) : retryPending ? (
               <><div className="td-scan-card__top"><strong>待补扫确认</strong><span className="td-scan-card__detail" title={failedCode}>{failedCode}</span></div><p className="td-scan-card__detail">请重新扫描或修改条码并回车，或点击忽略跳过此条。</p><div className="td-scan-card__btns"><UiButton onClick={handleIgnoreAndContinue}>忽略并继续</UiButton></div></>
+            ) : status === 'info' ? (
+              <strong>已撤销刚才扫入的 1 件（当前 {successInfo?.before ?? '0'} 件）</strong>
             ) : status === 'success' && successInfo ? (
-              <><div className="td-scan-card__top"><strong>✓ {successInfo.before === null ? '新增成功' : successInfo.delta < 0n ? '数量 -1' : '数量 +1'}</strong><span className="td-scan-card__delta">{successInfo.before === null ? `当前 ${successInfo.after} 件` : `${successInfo.before} → ${successInfo.after}`}</span></div><p className="td-scan-card__prod">{successInfo.code} {successInfo.name}</p><p className="td-scan-card__spec">{successInfo.color} / {successInfo.fit} / {successInfo.size} · 单价 {successInfo.priceLabel}</p></>
+              <><div className="td-scan-card__top"><strong>✓ {successInfo.before === null ? '新增成功' : successInfo.delta < 0n ? '数量 -1' : '数量 +1'}</strong><span className="td-scan-card__delta">{successInfo.before === null ? `当前 ${successInfo.after} 件` : `${successInfo.before} → ${successInfo.after}`}</span></div>
+                <UiButton style={{ alignSelf: 'flex-start', height: 26 }} disabled={p.busy || !canDismiss || p.rows !== successInfo.expected || p.businessType !== successInfo.businessType} onClick={undoScan}>撤销本枪</UiButton>
+                <p className="td-scan-card__prod">{successInfo.code} {successInfo.name}</p><p className="td-scan-card__spec">{successInfo.color} / {successInfo.fit} / {successInfo.size} · 单价 {successInfo.priceLabel}</p></>
             ) : (
               <><div className="td-scan-card__top"><strong>{status === 'loading' ? '正在核对条码…' : queuedCount > 0 ? '已接收条码，等待核对…' : '待扫码'}</strong></div><p className="td-scan-card__detail">{p.busy ? '正在提交，请稍候' : queuedCount > 0 ? `队列中还有 ${queuedCount} 次扫码，正在按顺序核对` : p.businessType === 'RETURN' ? '扫描条码并回车，按采购退货（-1）连续录入' : '扫描条码并回车，自动累加数量并带出默认进货价'}</p></>
             )}

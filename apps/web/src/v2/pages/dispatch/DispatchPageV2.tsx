@@ -131,7 +131,6 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
     setFilters(prev => startDate && endDate ? { ...prev, period: 'custom', startDate, endDate, page: 1 } : { ...prev, period: '30d', startDate: '', endDate: '', page: 1 });
     scrollTop();
   };
-  const handleQuerySubmit = () => { setListAttempt(n => n + 1); scrollTop(); };
   const handleReset = () => { setSelectedProduct(null); setFilters(DEFAULT_DISPATCH_FILTERS); scrollTop(); };
   const handleExitSearch = () => { setSelectedProduct(null); setFilters(prev => exitKeywordSearch(prev)); scrollTop(); };
   const handleOpenProduct = (item: AnalysisItem) => {
@@ -226,8 +225,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
             </UiFilterField>
           </div>
           <UiFilterActions>
-            <UiButton type="primary" onClick={handleQuerySubmit}>查询</UiButton>
-            <UiButton onClick={handleReset}>重置</UiButton>
+            <UiButton disabled={metaState.status === 'loading' || listLoading || (!selectedProduct && JSON.stringify(filters) === JSON.stringify(DEFAULT_DISPATCH_FILTERS))} onClick={handleReset}>重置</UiButton>
           </UiFilterActions>
         </UiFilterGrid>
 

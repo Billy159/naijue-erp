@@ -9,7 +9,7 @@ import { createPurchaseHttpClient, PurchaseCommandError } from '../src/purchases
 import { buildSupplierChoice, inferSupplierCity } from '../src/v2/pages/purchase/adapters.ts';
 import {
   applyPurchaseProductLoadedToRow,
-  applyPurchaseScanHit,
+  applyPurchaseScanHit, restorePurchaseRow,
   canReplaceRowProduct,
   computePurchaseSummary,
   convertRowsForBusinessType,
@@ -488,4 +488,20 @@ test('negative unit price input on purchase return/negative-qty rows computes ne
   });
   assert.equal(posValidated.ok, false);
   assert.equal(posValidated.rowErrors[badPosRow.key]?.extra?.unitPrice, '退货请先将数量改为负数');
+});
+
+test('purchase row undo after rescanning the same SKU merges quantities and preserves the saved line', () => {
+  const sku = { id: ID_SKU_WM, productId: ID_PROD_1, productCode: 'NJ001', productName: '纯棉短袖', sizeGroupId: ID_SG_TOP, colorId: ID_COLOR_WHITE, colorName: '白色', fitId: ID_FIT_STD, fitName: '标准', sizeId: ID_SIZE_M, sizeName: '170/M' };
+  for (const businessType of ['PURCHASE', 'RETURN'] as const) {
+    const delta = businessType === 'RETURN' ? -1n : 1n;
+    const scan = () => applyPurchaseScanHit({ rows: [], businessType, sku, defaultPrice: '88.50', delta });
+    const original = scan(), fresh = scan();
+    assert.ok(original.ok && fresh.ok);
+    const deleted = { ...original.rows[0]!, cells: { [ID_SIZE_M]: { skuId: sku.id, lineId: 'saved', quantity: String(delta * 4n) } } };
+    const restored = restorePurchaseRow(fresh.rows, deleted, 0, businessType);
+    assert.ok(restored.ok);
+    assert.equal(restored.rows.length, 1);
+    assert.deepEqual(restored.rows[0]!.cells[ID_SIZE_M], { skuId: sku.id, lineId: 'saved', quantity: String(delta * 5n) });
+    assert.equal(restorePurchaseRow(fresh.rows, { ...deleted, unitPrice: '90.00' }, 0, businessType).ok, false);
+  }
 });

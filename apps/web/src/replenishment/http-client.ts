@@ -1,3 +1,4 @@
+import { httpErrorMessage, httpStatusCode, readResponseText, readTransport } from '../transport/http-error-message.ts';
 import type { ReplenishmentConfigDto, ReplenishmentCreateInput, ReplenishmentListFilter, ReplenishmentListPageDto, ReplenishmentOrderDetailDto, ReplenishmentProductStockDto, ReplenishmentStoreOption, ReplenishmentTrackingResultDto } from '../../../../packages/application/src/replenishment-contracts.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
 import { resolveSameOriginBase } from '../transport/http-stream.ts';
@@ -6,12 +7,17 @@ import { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicRep
 export { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicReplenishmentClient };
 
 async function parseJson<T>(res: Response): Promise<T> {
-  if (res.status === 401) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401);
-  if (res.status === 403) throw new HttpQueryError('forbidden', 'FORBIDDEN', 403);
-  const text = await res.text(); let data: unknown = null; try { data = text ? JSON.parse(text) : null; } catch {}
+  const text = await readResponseText(res); let data: unknown = null; try { data = text ? JSON.parse(text) : null; } catch {}
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      const error = res.status === 401
+        ? new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401)
+        : new HttpQueryError('forbidden', 'FORBIDDEN', 403);
+      error.message = httpErrorMessage(res.status, data);
+      throw error;
+    }
     const errObj = (data as { error?: { message?: string; code?: string } } | null)?.error;
-    throw new ReplenishmentHttpError(errObj?.message ?? `请求失败（${res.status}）`, res.status, errObj?.code ?? 'HTTP_ERROR');
+    throw new ReplenishmentHttpError(httpErrorMessage(res.status, data), res.status, errObj?.code ?? httpStatusCode(res.status));
   }
   return data as T;
 }
@@ -19,9 +25,9 @@ async function parseJson<T>(res: Response): Promise<T> {
 export const replenishmentChanged = 'replenishment:changed';
 
 export function createReplenishmentHttpClient(options: HttpQueryOptions) {
-  const base = resolveSameOriginBase(options.origin, options.basePath, { originMessage: 'Explicit origin required.', clientMessage: 'Explicit same-origin required.' });
-  const get = async <T>(path: string, signal?: AbortSignal) => parseJson<T>(await options.fetch(`${base}${path}`, { method: 'GET', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) }));
-  const post = async <T>(path: string, body: unknown, signal?: AbortSignal, keepalive = false) => parseJson<T>(await options.fetch(`${base}${path}`, { method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(signal ? { signal } : {}), ...(keepalive ? { keepalive: true } : {}) })).then(result => {
+  const base = resolveSameOriginBase(options.origin, options.basePath, { originMessage: '缺少服务地址，请检查配置。', clientMessage: '服务地址与当前页面不一致，请检查配置。' });
+  const get = async <T>(path: string, signal?: AbortSignal) => parseJson<T>(await readTransport(() => options.fetch(`${base}${path}`, { method: 'GET', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) })));
+  const post = async <T>(path: string, body: unknown, signal?: AbortSignal, keepalive = false) => parseJson<T>(await readTransport(() => options.fetch(`${base}${path}`, { method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(signal ? { signal } : {}), ...(keepalive ? { keepalive: true } : {}) }))).then(result => {
     if (typeof window !== 'undefined' && (!path.endsWith('/mark-printed') || (body as { mode?: string }).mode === 'confirm')) {
       window.dispatchEvent(new Event(replenishmentChanged));
     }
