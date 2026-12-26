@@ -4,7 +4,7 @@ import type { SettingsErrors } from './stores/maintenance-contracts.ts';
 export function immutableClone<T>(value: T): T {
   const copy: T = structuredClone(value);
   const freeze = (item: unknown): void => {
-    if (!item || typeof item !== 'object') return;
+    if (!item || typeof item !== 'object' || Object.isFrozen(item)) return;
     for (const child of Object.values(item)) freeze(child);
     Object.freeze(item);
   };

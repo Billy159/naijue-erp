@@ -1,3 +1,4 @@
+import { immutableClone } from '../settings/maintenance-editor-core.ts';
 import type { CurrentFormProduct } from '../../../../packages/application/src/current-form-ports.ts';
 import { ReadScope } from '../loading/read-scope.ts';
 import { HttpQueryError } from '../transport/http-query.ts';
@@ -5,7 +6,6 @@ import type { createCurrentFormHttpReader } from './http-reader.ts';
 import type { TransferDetailDto } from '../transfers/contracts.ts';
 import type { TransferCommandWorkspace } from '../transfers/commands/controller.ts';
 import type { TransferFormInput } from '../transfers/commands/contracts.ts';
-import { frozenSnapshot } from '../transfers/commands/validation.ts';
 import { TransferProposalSession, type TransferProposal } from './transfer-proposal.ts';
 
 type Reader = ReturnType<typeof createCurrentFormHttpReader>;
@@ -18,7 +18,7 @@ export class TransferExistingDocumentSession {
   readonly #listeners = new Set<() => void>(); #unsubscribe: (() => void) | null = null; #request: AbortController | null = null; #sequence = 0;
   #state: TransferExistingDocumentSnapshot = Object.freeze({ phase: 'idle', proposal: null, preparing: false, notice: null, disposed: false });
   constructor(options: { readonly owner: TransferCommandWorkspace; readonly scope: ReadScope; readonly reader: Reader; readonly original: TransferDetailDto; readonly input: TransferFormInput; readonly dirty: boolean }) {
-    this.owner = options.owner; this.#original = options.original; this.#reader = options.reader; this.#input = frozenSnapshot(options.input); this.#inputReference = options.input; this.#initialDirty = options.dirty;
+    this.owner = options.owner; this.#original = options.original; this.#reader = options.reader; this.#input = immutableClone(options.input); this.#inputReference = options.input; this.#initialDirty = options.dirty;
     this.#scope = new ReadScope(options.scope.identity, `${options.scope.routeInstanceId}:existing-transfer:${options.original.document.header.id}:${options.original.document.header.version}`, options.original.document.header.id, () => {});
     const abort = () => this.dispose(); options.scope.signal.addEventListener('abort', abort, { once: true }); this.#scope.signal.addEventListener('abort', () => options.scope.signal.removeEventListener('abort', abort), { once: true }); if (!options.scope.active) this.dispose();
   }

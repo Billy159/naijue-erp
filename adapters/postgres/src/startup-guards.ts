@@ -1,5 +1,5 @@
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
-import type { PgSalesClient } from './sales-unit-of-work.ts';
+import type { PgClient } from './pg-transactions.ts';
 import { assertDocumentBarcodeSuccessor } from './document-barcode-successor-admission.ts';
 
 /** Constant-size native capability proof, exact table/trigger pairs. Not protection against a privileged owner bypassing guards. */
@@ -41,7 +41,7 @@ EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid = 'naijue_erp.inve
       JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid WHERE n.nspname = 'naijue_erp' AND c.relname = required.table_name
       AND x.relname = required.index_name AND i.indisunique AND i.indisvalid AND i.indisready)) AS integrity_guards_present`;
 
-export async function verifyStaticGuards(client: PgSalesClient): Promise<void> {
+export async function verifyStaticGuards(client: PgClient): Promise<void> {
   const posting = await client.query(GUARDS);
   requireDomain(posting.rows.length === 1 && posting.rows[0]?.integrity_guards_present === true,
     'DATABASE_SCHEMA_NOT_READY', 'Inventory posting guards unavailable');

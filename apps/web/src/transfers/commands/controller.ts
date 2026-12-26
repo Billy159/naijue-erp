@@ -1,3 +1,4 @@
+import { immutableClone } from '../../settings/maintenance-editor-core.ts';
 import { HttpQueryError } from '../../transport/http-query.ts';
 import { TransferExistingDocumentSession } from '../../current-form/transfer-existing-document.ts';
 import { entityId } from '../../../../../packages/domain/src/values.ts';
@@ -5,7 +6,7 @@ import { parseNativeTransferSaveProposal, type NativeTransferSaveProposal } from
 import { transferDetailResponse } from '../response-validation.ts';
 import type { TransferDetailDto } from '../contracts.ts';
 import { TransferCommandError, type TransferCommandDto, type TransferCommandReceiptDto, type TransferCommandResultDto, type TransferCommandSnapshot, type TransferCommandWorkspaceOptions, type TransferCommandWriteState, type TransferDraftDto, type TransferFormInput } from './contracts.ts';
-import { draftFromTransferDetail, frozenSnapshot, validRequestKey, validTransferId, validateTransferCommand, validateTransferDraft, validateTransferReceipt, validateTransferResult, inputFromTransferDraft, draftFromTransferInput } from './validation.ts';
+import { draftFromTransferDetail, validRequestKey, validTransferId, validateTransferCommand, validateTransferDraft, validateTransferReceipt, validateTransferResult, inputFromTransferDraft, draftFromTransferInput } from './validation.ts';
 
 const idle = (): TransferCommandWriteState => Object.freeze({ phase: 'idle', command: null, result: null, receipt: null, recovery: 'unqueried', error: null });
 const unresolved = (write: TransferCommandWriteState) => ['submitting', 'checking', 'replaying', 'uncertain'].includes(write.phase);
@@ -91,8 +92,8 @@ export class TransferCommandWorkspace {
     if (!this.#active() || !editor?.draft || editor.phase !== 'ready' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || editor.current || this.#state.stale) return false;
     let draft: TransferDraftDto;
     try { draft = draftFromTransferInput(editor.draft, input); }
-    catch { this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, input: frozenSnapshot(input), inputError: true }), notice: '请输入有效日期和正整数调拨数量，非法输入未发送。' }); return false; }
-    this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draft, input: frozenSnapshot(input), inputError: false }), notice: null }); return true;
+    catch { this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, input: immutableClone(input), inputError: true }), notice: '请输入有效日期和正整数调拨数量，非法输入未发送。' }); return false; }
+    this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draft, input: immutableClone(input), inputError: false }), notice: null }); return true;
   }
   submit(action: TransferCommandDto['action'], options?: { readonly confirmNegativeStock?: true }): Promise<boolean> { return action === 'SAVE' && this.#existing?.getSnapshot().phase === 'ready' ? this.#existing.save() : this.#submit(action, options); }
   submitProposal(value: NativeTransferSaveProposal, beforeDispatch?: () => boolean): Promise<boolean> {
@@ -211,7 +212,7 @@ export class TransferCommandWorkspace {
       const value = await (view ? view.readDetail(read) : this.#options.reader.readDetail(read));
       if (!this.#current(generation, request, 'read')) return false;
       if (view && !this.matchesIdentity(view.scope)) throw new TransferCommandError('aborted', 'DETAIL_DETACHED', 'read');
-      const detail = frozenSnapshot(transferDetailResponse(value, parameters, view && this.ordinaryDocuments ? true : undefined));
+      const detail = immutableClone(transferDetailResponse(value, parameters, view && this.ordinaryDocuments ? true : undefined));
       if (this.#stockBasis !== null && detail.stockBasis !== this.#stockBasis) throw new TransferCommandError('malformed-response', 'CHANGED_STOCK_BASIS', 'read');
       const minimum = Math.max(editor.detail?.document.header.version ?? 0, editor.current?.document.header.version ?? 0, this.#state.write.result?.version ?? 0, this.#knownDocument?.version ?? 0);
       if (detail.document.header.version < minimum) throw new TransferCommandError('malformed-response', 'REGRESSING_VERSION', 'read');

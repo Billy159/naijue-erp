@@ -122,7 +122,51 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 142,000 and no web source file exceeds 1,800 lines", () => {
+test("architecture gate: Beijing clock arithmetic belongs to domain values", () => {
+  const offset = /\b(?:8\s*\*\s*(?:3_?600(?:_?000|\s*\*\s*1_?000)?|60\s*\*\s*60(?:\s*\*\s*1_?000)?)|28_?800_?000)\b/;
+  const canonical = path.join(REPO_ROOT, "packages/domain/src/values.ts");
+  const violations = collectBusinessTsFiles().filter(file => file !== canonical && offset.test(fs.readFileSync(file, "utf8")));
+  assert.deepEqual(violations, [], "Use beijingDateIso, beijingTimeHhmm, beijingDateTimeMinute, beijingClock or BEIJING_OFFSET_MS");
+});
+
+test("architecture gate: Postgres transaction control stays in approved runners and runtime files", () => {
+  const root = path.join(REPO_ROOT, "adapters/postgres/src");
+  const approved = new Set([
+    "pg-transactions.ts", "db-runtime-session.ts", "auth-store.ts",
+    "inventory-query-reader.ts", "product-management-query-reader.ts",
+  ]);
+  const violations = collectFiles(root, (_, name) => name.endsWith(".ts") && !isTestFile(name))
+    .filter(file => !approved.has(path.relative(root, file)) && /\bBEGIN\s+ISOLATION\s+LEVEL\b/i.test(fs.readFileSync(file, "utf8")));
+  assert.deepEqual(violations, [], "Use the transaction runners in pg-transactions.ts");
+});
+
+test("architecture gate: web uses canonical capabilities and immutable snapshots", () => {
+  const root = path.join(REPO_ROOT, "apps/web/src");
+  assert.ok(!fs.existsSync(path.join(root, "application")), "Use documents/responsible-capability.ts instead of the retired shim");
+  const core = path.join(root, "settings/maintenance-editor-core.ts");
+  const violations: string[] = [];
+  for (const file of collectBusinessTsFiles()) {
+    if (!file.startsWith(root + path.sep) || file === core) continue;
+    const text = fs.readFileSync(file, "utf8");
+    if (!/\bstructuredClone\s*\(/.test(text)) continue;
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+    function visit(node: ts.Node): void {
+      if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)) && node.body) {
+        const body = node.body.getText(source);
+        if (/\bstructuredClone\s*\(/.test(body) && (node.name?.text === "immutable"
+          || (/Object\.freeze\s*\(/.test(body) && /Object\.(values|entries|keys)\s*\(/.test(body)))) {
+          violations.push(path.relative(REPO_ROOT, file));
+          return;
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  assert.deepEqual(violations, [], "Reuse immutableClone from settings/maintenance-editor-core.ts");
+});
+
+test("architecture gate: non-test code and SQL total line count stays <= 141,000 and no web source file exceeds 1,550 lines", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
   const oversizedWebFiles: string[] = [];
@@ -131,15 +175,15 @@ test("architecture gate: non-test code and SQL total line count stays <= 142,000
     const lines = (content.match(/\n/g) ?? []).length;
     totalLines += lines;
     const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
-    if (rel.startsWith("apps/web/src/") && lines > 1_800) {
+    if (rel.startsWith("apps/web/src/") && lines > 1_550) {
       oversizedWebFiles.push(`${rel} (${lines} lines)`);
     }
   }
-  assert.ok(totalLines <= 142_000, `Non-test code+SQL line count ${totalLines} exceeds 142,000 limit across ${files.length} files.`);
+  assert.ok(totalLines <= 141_000, `Non-test code+SQL line count ${totalLines} exceeds 141,000 limit across ${files.length} files.`);
   assert.deepEqual(
     oversizedWebFiles,
     [],
-    `Frontend modules under apps/web/src/ must stay <= 1,800 lines (split large components/sessions into cohesive submodules):\n${oversizedWebFiles.join("\n")}`,
+    `Frontend modules under apps/web/src/ must stay <= 1,550 lines (split large components/sessions into cohesive submodules):\n${oversizedWebFiles.join("\n")}`,
   );
 });
 
