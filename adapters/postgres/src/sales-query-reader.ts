@@ -1,7 +1,6 @@
 import { HISTORICAL_SALES_HALL_PROJECTION_SQL, decodeHistoricalSalesHallProjection } from "./sales-historical-hall-projection.ts";
 import { historicalSaleOriginProjection } from "../../../packages/application/src/sales-retained-approval.ts";
 import { readSalesRetainedApprovalEvidence } from "./sales-retained-approval-reader.ts";
-import type { PublishedDocumentAnchorProfile } from "./published-document-inventory-anchor-reader.ts";
 import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from "./ordinary-document-list-reader.ts";
 import { nullableEffectiveDocumentQuantity as normalNullableQuantity } from "../../../packages/application/src/authorized-effective-documents.ts";
 import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authorization.ts";
@@ -45,8 +44,7 @@ const SUMMARY_COLUMNS = `h.id, h.number, h.business_type, to_char(h.business_dat
 const HEADER_COLUMNS = `${SUMMARY_COLUMNS}, h.note, h.created_by_account_id, h.created_hall_id,
   ${sqlUtcTimestamp("h.created_at")} AS created_at,
   h.approved_by_account_id, ${sqlUtcTimestamp("h.approved_at")} AS approved_at, h.stock_basis,
-  to_jsonb(h) ? 'created_by_staff_id' AS unified_staff_columns,
-  to_jsonb(h)->>'created_by_staff_id' AS created_by_staff_id, to_jsonb(h)->>'approved_by_staff_id' AS approved_by_staff_id`;
+  h.created_by_staff_id, h.approved_by_staff_id`;
 function decodeSummary(row: Record<string, unknown>, quantities: SalesSummaryQuantities): SalesSummary {
   return { id: id("sales", row.id), number: stringValue(row.number), businessType: choice(row.business_type, ["SALE", "RETURN", "EXCHANGE"]),
     businessDate: businessDate(stringValue(row.business_date)), hallId: nullableId("hall", row.hall_id), customerId: id("customer", row.customer_id),
@@ -101,10 +99,7 @@ function rowOf(result: PgSalesQueryResult): Record<string, unknown> {
 export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
   private readonly pool: PgSalesQueryPool;
   private readonly ordinaryDetail: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions | undefined;
-  private readonly anchorProfile: PublishedDocumentAnchorProfile;
-  constructor(pool: PgSalesQueryPool, options?: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions,
-    anchorProfile: PublishedDocumentAnchorProfile = "EXACT27") {
-    this.anchorProfile = anchorProfile;
+  constructor(pool: PgSalesQueryPool, options?: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions) {
     if (options) this.ordinaryDetail = checkedOrdinaryDocumentListOptions(options);
     if (typeof pool?.connect !== "function") throw new TypeError("Sales query reader requires an explicit PostgreSQL pool");
     this.pool = pool;
@@ -160,8 +155,8 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const rows = (await query(`SELECT ${SUMMARY_COLUMNS}, hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, sp.name AS salesperson_name
         FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.hall hall ON hall.id = h.hall_id
         JOIN naijue_erp.warehouse wh ON wh.id = h.warehouse_id JOIN naijue_erp.customer c ON c.id = h.customer_id
-        LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.user_account creator_account ON creator_account.id=h.created_by_account_id LEFT JOIN naijue_erp.staff creator ON creator.id=CASE WHEN to_jsonb(h) ? 'created_by_staff_id' THEN (to_jsonb(h)->>'created_by_staff_id')::uuid ELSE creator_account.staff_id END
-        LEFT JOIN naijue_erp.user_account approver_account ON approver_account.id=h.approved_by_account_id LEFT JOIN naijue_erp.staff approver ON approver.id=CASE WHEN to_jsonb(h) ? 'approved_by_staff_id' THEN (to_jsonb(h)->>'approved_by_staff_id')::uuid ELSE approver_account.staff_id END WHERE ${p.where()}
+        LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.staff creator ON creator.id = h.created_by_staff_id
+        LEFT JOIN naijue_erp.staff approver ON approver.id = h.approved_by_staff_id WHERE ${p.where()}
         ORDER BY h.created_at DESC, h.number COLLATE "C" ASC, h.id ASC ${paging}`, p.values)).rows;
       requireDomain(rows.length <= parameters.pageSize && BigInt(rows.length) <= exactTotal, "INVALID_DATABASE_VALUE", "Sales page exceeds exact scope");
       // Only authorized, already-paged native IDs enter this one bounded batch.
@@ -213,8 +208,8 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, c.price_tier AS customer_price_tier, c.credit_limit::text AS customer_credit_limit, EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = c.id) AS customer_is_hall_default, sp.name AS salesperson_name
         FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.hall hall ON hall.id = h.hall_id
         JOIN naijue_erp.warehouse wh ON wh.id = h.warehouse_id JOIN naijue_erp.customer c ON c.id = h.customer_id
-        LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.user_account creator_account ON creator_account.id=h.created_by_account_id LEFT JOIN naijue_erp.staff creator ON creator.id=CASE WHEN to_jsonb(h) ? 'created_by_staff_id' THEN (to_jsonb(h)->>'created_by_staff_id')::uuid ELSE creator_account.staff_id END
-        LEFT JOIN naijue_erp.user_account approver_account ON approver_account.id=h.approved_by_account_id LEFT JOIN naijue_erp.staff approver ON approver.id=CASE WHEN to_jsonb(h) ? 'approved_by_staff_id' THEN (to_jsonb(h)->>'approved_by_staff_id')::uuid ELSE approver_account.staff_id END WHERE ${p.where()}`, p.values)).rows;
+        LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.staff creator ON creator.id = h.created_by_staff_id
+        LEFT JOIN naijue_erp.staff approver ON approver.id = h.approved_by_staff_id WHERE ${p.where()}`, p.values)).rows;
       requireDomain(rows.length > 0, "DOCUMENT_NOT_FOUND", "Sales document is unavailable");
       const row = rowOf({ rows, rowCount: rows.length }); const header = decodeHeader(row);
       const lineRows = (await query(`/* sales-detail:lines */ SELECT l.id, l.sales_id, l.line_no, l.sku_id, l.quantity::text, l.reference_price::text, l.deal_price::text, l.line_amount::text,
@@ -244,7 +239,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
             l.fit_name_snapshot, l.size_name_snapshot, l.barcode_snapshot, l.is_current FROM naijue_erp.sales_line l
             WHERE l.sales_id=$1::uuid AND NOT l.is_current ORDER BY l.line_no,l.id LIMIT $2`,[header.id,SALES_DETAIL_MAX_CURRENT_LINES+1])).rows;
           if(inactive.length<=SALES_DETAIL_MAX_CURRENT_LINES){
-            const evidence=header.version===1?{events:[]}:await readSalesRetainedApprovalEvidence(query,header.id,header.version,this.ordinaryDetail!==undefined,false,this.anchorProfile);
+            const evidence=header.version===1?{events:[]}:await readSalesRetainedApprovalEvidence(query,header.id,header.version);
             historicalSaleOrigin=historicalSaleOriginProjection({...document,lines:[...document.lines,...inactive.map(decodeLine)]},stockBasis,{...evidence,assertCurrent(){activeSalesRead(read.signal);}});
           }
         } catch(error) {

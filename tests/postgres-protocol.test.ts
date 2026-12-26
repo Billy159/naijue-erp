@@ -33,8 +33,7 @@ class ProtocolClient implements PgSalesClient {
   readonly releases: (Error | boolean | undefined)[] = [];
   private readonly steps: Step[];
   constructor(steps: Step[]) {
-    this.steps = steps.flatMap(step => step.sql.test("BEGIN ISOLATION LEVEL READ COMMITTED") && !step.error
-      ? [step, { sql: /sales:current-schema/, rows: [{ current_sales_schema_ready: true }], inspect(_values: unknown[], sql: string) { assert.match(sql, /schema_migration WHERE version = 10/); } }] : [step]);
+    this.steps = steps;
   }
   async query(sql: string, values: unknown[] = []): Promise<PgSalesResult> {
     this.calls.push({ sql, values: structuredClone(values) });
@@ -62,7 +61,7 @@ function headerRow(document: SalesDocument, basis = "RUNTIME_LEDGER"): Record<st
   return { id: h.id, number: h.number, business_type: h.businessType, business_date: h.businessDate, hall_id: h.hallId, customer_id: h.customerId,
     salesperson_id: h.salespersonId, warehouse_id: h.warehouseId, status: h.status, version: h.version, gross_amount: moneyToSql(h.grossAmount),
     order_discount: moneyToSql(h.orderDiscount), net_due: moneyToSql(h.netDue), note: h.note, responsible_staff_id: h.responsibleStaffId, created_by_account_id: h.createdByAccountId,
-    created_hall_id: h.createdHallId, created_at: h.createdAt, updated_at: h.updatedAt, approved_by_account_id: h.approvedByAccountId, approved_at: h.approvedAt, stock_basis: basis, unified_staff_columns: true, created_by_staff_id: h.createdByStaffId ?? null, approved_by_staff_id: h.approvedByStaffId ?? null };
+    created_hall_id: h.createdHallId, created_at: h.createdAt, updated_at: h.updatedAt, approved_by_account_id: h.approvedByAccountId, approved_at: h.approvedAt, stock_basis: basis, created_by_staff_id: h.createdByStaffId ?? null, approved_by_staff_id: h.approvedByStaffId ?? null };
 }
 function lineRows(document: SalesDocument): Record<string, unknown>[] {
   return document.lines.map(l => ({ id: l.id, sales_id: l.salesId, line_no: l.lineNo, sku_id: l.skuId, quantity: l.quantity.toString(),
@@ -284,7 +283,7 @@ test("pg protocol: known sealed cutoff provenance lets unchanged draft APPROVE w
     source_system: "synthetic_only", source_entity_type: "SALES_HEADER", source_key: "original/001", source_record_hash: "1".repeat(64),
     baseline_batch_id: baseline, baseline_manifest_sha256: "2".repeat(64), cutoff_at: time,
     snapshot: { header: { ...headerRow(document, "CUTOFF_HISTORY"), import_batch_id: batch }, lines: lineRows(document), settlements: settlementRows(document) },
-    schema_ready: true, anchor_valid: true };
+    anchor_valid: true };
   const client = new ProtocolClient([...cutoffApproveReads(command, document, anchor), ...balanceLocks(document),
     { sql: /^INSERT INTO naijue_erp.inventory_ledger/, inspect(values, sql) {
       assert.equal(values[2], "APPROVE"); assert.equal(values[5], "-2"); assert.equal(values[6], ids.line);
@@ -630,11 +629,10 @@ test("pg protocol sales authorization: genuine null-hall ADMIN skips hall lookup
   assert.ok(client.calls.every(call => !/sales-authorization:hall/.test(call.sql))); client.done();
 });
 
-test("pg protocol schema10: absent current schema fails before callback, has no legacy writer retry and rolls back", async () => {
-  const calls: string[] = []; let callbacks = 0, released = 0;
-  const client: PgSalesClient = { async query(sql) { calls.push(sql); return { rows: sql.includes("sales:current-schema") ? [{ current_sales_schema_ready: false }] : [], rowCount: 0 }; }, release() { released++; } };
-  await assert.rejects(() => new PostgresSalesUnitOfWork({ async connect() { return client; } }).transaction(async () => { callbacks++; }), { code: "SALES_SCHEMA_NOT_READY" });
-  assert.equal(callbacks, 0); assert.equal(released, 1); assert.deepEqual(calls.map(sql => sql.includes("sales:current-schema") ? "SCHEMA10" : sql), ["BEGIN ISOLATION LEVEL READ COMMITTED", "SCHEMA10", "ROLLBACK"]);
+test("pg protocol opens and commits without static schema probes", async () => {
+  const client = new ProtocolClient([begin(), commit()]);
+  await new PostgresSalesUnitOfWork({ async connect() { return client; } }).transaction(async () => {});
+  client.done();
 });
 test("pg protocol method identity: amount edits preserve original known ID, changed account captures explicit new method in original transaction", async () => {
   for (const changedAccount of [false, true]) {

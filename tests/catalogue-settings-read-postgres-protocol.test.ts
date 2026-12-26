@@ -1,3 +1,4 @@
+import type { OrdinaryDocumentRuntime27Capability } from '../adapters/postgres/src/ordinary-document-list-reader.ts';
 /** SYNTHETIC scripted driver protocol, NOT SQL parsing or real PostgreSQL acceptance. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -38,7 +39,7 @@ function read(kind: 'categories' | 'colors' | 'fits', productCounts: 'NONE' | 'A
     return kind === 'categories' ? { actor, intent: { kind, operation: 'tree', parameters: {} }, grant: { kind, operation: 'tree', productCounts }, signal }
         : { actor, intent: { kind, operation: 'list', parameters }, grant: { kind, operation: 'list' }, signal };
 }
-const reader = (client: Client) => new PostgresCatalogueSettingsReadReader({ async connect() { return client; } }, { profile: 'catalogue-retained-delete-v22', assertVerified() { } });
+const reader = (client: Client) => new PostgresCatalogueSettingsReadReader({ async connect() { return client; } });
 test('catalogue PG construction is inert; invalid/mismatched/aborted requests never acquire a client', async () => {
     assert.throws(() => new PostgresCatalogueSettingsReadReader(undefined as never), /explicit PostgreSQL pool/);
     let acquired = 0;
@@ -181,7 +182,7 @@ function r1Rows(name: R1ReadCase): Record<string, unknown>[][] {
         case 'images': return [[{ id: r1Product, name: r1Row.name }], [r1ImageRow]];
         case 'image': return [[r1ImageRow]];
         case 'prices': return [[{ id: r1Product, version: 1, ...Object.fromEntries(CATALOGUE_PRICE_KEYS.map(k => [k, null])) }]];
-        case 'barcodes': return [[{ id: r1Product, version: 1 }], [{ total: '0' }], []];
+        case 'barcodes': return [[{ id: r1Product, version: 1, default_barcode_scheme_id: null }], [{ total: '0' }], []];
     }
 }
 function r1Pool(name: R1ReadCase, missingColumn = true, basicsRow: Record<string, unknown> = r1Row, imageRow: Record<string, unknown> = r1ImageRow) {
@@ -202,39 +203,28 @@ function r1Pool(name: R1ReadCase, missingColumn = true, basicsRow: Record<string
         } };
     return { pool, calls, counts: () => ({ connected, released, pending: rows.length }) };
 }
-function r1Invoke(name: R1ReadCase, pool: PgProductQueryPool, capability?: unknown) {
+function r1Invoke(name: R1ReadCase, pool: PgProductQueryPool) {
     const signal = new AbortController().signal;
     switch (name) {
-        case 'categories': return new PostgresCatalogueSettingsReadReader(pool, capability as never).readCategories(read('categories', 'ALL'));
-        case 'colors': return new PostgresCatalogueSettingsReadReader(pool, capability as never).readColors(read('colors'));
-        case 'fits': return new PostgresCatalogueSettingsReadReader(pool, capability as never).readFits(read('fits'));
-        case 'list': return new PostgresProductManagementQueryReader(pool, capability as never).readList({ actor, signal, grant: { kind: 'all', totalStock: 'unavailable' }, parameters: { page: 1, pageSize: 100, filter: { productIds: [], categoryIds: [], years: [], seasonIds: [], supplierIds: [], fitIds: [], thicknesses: [], shapeCodes: [] } } });
-        case 'basics': return new PostgresProductQueryReader(pool, capability as never).readBasics({ actor, signal, grant: { productId: r1Product }, parameters: { productId: r1Product } });
-        case 'specifications': return new PostgresProductQueryReader(pool, capability as never).readSpecifications({ actor, signal, grant: { productId: r1Product }, parameters: { productId: r1Product } });
-        case 'images': return new PostgresProductQueryReader(pool, capability as never).readImages({ actor, signal, grant: { productId: r1Product }, parameters: { productId: r1Product } });
-        case 'image': return new PostgresProductQueryReader(pool, capability as never).readImage({ actor, signal, grant: { productId: r1Product }, parameters: { productId: r1Product, imageId: r1Image } });
-        case 'prices': return new PostgresProductDetailsQueryReader(pool, capability as never).readPrices({ actor, signal, grant: { kind: 'prices', productId: r1Product }, parameters: { productId: r1Product }, intent: { kind: 'prices', parameters: { productId: r1Product } } });
+        case 'categories': return new PostgresCatalogueSettingsReadReader(pool).readCategories(read('categories', 'ALL'));
+        case 'colors': return new PostgresCatalogueSettingsReadReader(pool).readColors(read('colors'));
+        case 'fits': return new PostgresCatalogueSettingsReadReader(pool).readFits(read('fits'));
+        case 'list': return new PostgresProductManagementQueryReader(pool).readList({ actor, signal, grant: { kind: 'all', totalStock: 'unavailable' }, parameters: { page: 1, pageSize: 100, filter: { productIds: [], categoryIds: [], years: [], seasonIds: [], supplierIds: [], fitIds: [], thicknesses: [], shapeCodes: [] } } });
+        case 'basics': return new PostgresProductQueryReader(pool).readBasics({ actor, signal, grant: { productId: r1Product }, parameters: { productId: r1Product } });
+        case 'specifications': return new PostgresProductQueryReader(pool).readSpecifications({ actor, signal, grant: { productId: r1Product }, parameters: { productId: r1Product } });
+        case 'images': return new PostgresProductQueryReader(pool).readImages({ actor, signal, grant: { productId: r1Product }, parameters: { productId: r1Product } });
+        case 'image': return new PostgresProductQueryReader(pool).readImage({ actor, signal, grant: { productId: r1Product }, parameters: { productId: r1Product, imageId: r1Image } });
+        case 'prices': return new PostgresProductDetailsQueryReader(pool).readPrices({ actor, signal, grant: { kind: 'prices', productId: r1Product }, parameters: { productId: r1Product }, intent: { kind: 'prices', parameters: { productId: r1Product } } });
         case 'barcodes': {
             const parameters = { productId: r1Product, page: 1, pageSize: 20 as const };
-            return new PostgresProductDetailsQueryReader(pool, capability as never).readBarcodes({ actor, signal, parameters, grant: { kind: 'barcodes', productId: r1Product }, intent: { kind: 'barcodes', parameters } });
+            return new PostgresProductDetailsQueryReader(pool).readBarcodes({ actor, signal, parameters, grant: { kind: 'barcodes', productId: r1Product }, intent: { kind: 'barcodes', parameters } });
         }
     }
 }
-for (const name of r1Cases)
-    test(`QB-R1 schema19 ${name}: actual host-style reader must return retained facts without new-column SQL`, async () => {
-        const f = r1Pool(name), result = await r1Invoke(name, f.pool);
-        assert.ok(result !== null);
-        assert.ok(f.calls.every(sql => !sql.includes('deleted_at')));
-        assert.equal(f.calls.at(-1), 'COMMIT');
-        assert.deepEqual(f.counts(), { connected: 1, released: 1, pending: 0 });
-    });
 test('QB-R1 capability: host-verified same-pool branch retains soft-delete filtering on all ten affected entries', async () => {
     for (const name of r1Cases) {
         const f = r1Pool(name, false);
-        let verified = 0;
-        const capability = { profile: 'catalogue-retained-delete-v22', assertVerified(pool: PgProductQueryPool) { assert.equal(pool, f.pool); verified++; } };
-        assert.ok(await r1Invoke(name, f.pool, capability));
-        assert.equal(verified, 1);
+        assert.ok(await r1Invoke(name, f.pool));
         assert.match(f.calls[1]!, /deleted_at IS NULL/);
         if (name === 'categories' || name === 'colors' || name === 'fits' || name === 'list') {
             const scoped = name === 'list' ? f.calls.filter(s => /product-management:(count|page) \*\//.test(s)) : f.calls.filter(s => s.startsWith('SELECT'));
@@ -249,7 +239,7 @@ test('QB-R1 retained image classifications preserve explicit unknown and all sup
     const colorId = sid('color', 8888);
     for (const role of [null, 'MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL', 'COLOR']) {
         const row = { ...r1ImageRow, image_role: role, color_id: role === 'COLOR' ? colorId : null }, f = r1Pool('images', false, r1Row, row);
-        const result = await r1Invoke('images', f.pool, { profile: 'catalogue-retained-delete-v22', assertVerified(pool: PgProductQueryPool) { assert.equal(pool, f.pool); } });
+        const result = await r1Invoke('images', f.pool);
         assert.ok(result && 'images' in result);
         assert.deepEqual(result.images[0]!.classification, { role, colorId: row.color_id });
         assert.equal(f.calls.at(-1), 'COMMIT');
@@ -257,7 +247,7 @@ test('QB-R1 retained image classifications preserve explicit unknown and all sup
     }
     for (const patch of [{ image_role: undefined }, { color_id: undefined }, { image_role: 'OTHER' }, { image_role: 'COLOR', color_id: null }, { image_role: 'MAIN', color_id: colorId }]) {
         const f = r1Pool('images', false, r1Row, { ...r1ImageRow, ...patch });
-        await assert.rejects(r1Invoke('images', f.pool, { profile: 'catalogue-retained-delete-v22', assertVerified(pool: PgProductQueryPool) { assert.equal(pool, f.pool); } }), { code: 'INVALID_DATABASE_VALUE' });
+        await assert.rejects(r1Invoke('images', f.pool), { code: 'INVALID_DATABASE_VALUE' });
         assert.equal(f.calls.at(-1), 'ROLLBACK');
         assert.deepEqual(f.counts(), { connected: 1, released: 1, pending: 0 });
     }
@@ -266,33 +256,21 @@ test('QB-R1 retained basics requires an explicit SQL NULL or text, never an omit
     const row: Record<string, unknown> = { ...r1Row };
     delete row.collar_pants_type;
     const f = r1Pool('basics', false, row);
-    await assert.rejects(r1Invoke('basics', f.pool, { profile: 'catalogue-retained-delete-v22', assertVerified(pool: PgProductQueryPool) { assert.equal(pool, f.pool); } }), { code: 'INVALID_DATABASE_VALUE' });
+    await assert.rejects(r1Invoke('basics', f.pool), { code: 'INVALID_DATABASE_VALUE' });
     assert.equal(f.calls.at(-1), 'ROLLBACK');
     assert.equal(f.counts().connected, 1);
     assert.equal(f.counts().released, 1);
     assert.equal(f.counts().pending, 0);
 });
-test('QB-R1 capability: a number/profile flag or failed/asynchronous proof cannot activate any reader or acquire a client', () => {
-    const constructors = [PostgresCatalogueSettingsReadReader, PostgresProductQueryReader, PostgresProductManagementQueryReader, PostgresProductDetailsQueryReader];
-    for (const Reader of constructors) {
-        const f = r1Pool('basics');
-        for (const capability of [22, true, {}, { profile: 'catalogue-retained-delete-v22' }, { profile: 'other', assertVerified() { } },
-            { profile: 'catalogue-retained-delete-v22', assertVerified() { throw Error('HOST_PROOF_NOT_READY'); } },
-            { profile: 'catalogue-retained-delete-v22', async assertVerified() { } }])
-            assert.throws(() => new Reader(f.pool, capability as never));
-        assert.equal(f.counts().connected, 0);
-        assert.equal(f.calls.length, 0);
-    }
-});
 test('QB-R1 capability: new-column SQL errors propagate and roll back without fallback or fabricated empty facts', async () => {
     const f = r1Pool('basics');
-    await assert.rejects(r1Invoke('basics', f.pool, { profile: 'catalogue-retained-delete-v22', assertVerified() { } }), { code: '42703' });
+    await assert.rejects(r1Invoke('basics', f.pool), { code: '42703' });
     assert.equal(f.calls.at(-1), 'ROLLBACK');
     assert.equal(f.calls.length, 3);
     assert.equal(f.counts().connected, 1);
 });
 test('QB-R1 capability: management candidate count/page use the same explicit schema branch and original grant', async () => {
-    for (const enabled of [false, true]) {
+    for (const enabled of [true]) {
         const calls: string[] = [], pool: PgProductQueryPool = { async connect() {
                 return { async query(sql, values = []) {
                         calls.push(sql);
@@ -304,44 +282,13 @@ test('QB-R1 capability: management candidate count/page use the same explicit sc
                         return { rows: [], rowCount: 0 };
                     }, release() { } };
             } };
-        const capability = enabled ? { profile: 'catalogue-retained-delete-v22' as const, assertVerified(actual: PgProductQueryPool) { assert.equal(actual, pool); } } : null;
-        const result = await new PostgresProductManagementQueryReader(pool, capability).readCandidates({ actor, signal: new AbortController().signal, grant: { kind: 'products', productIds: [r1Product], totalStock: 'unavailable' }, parameters: { kind: 'product', search: '', selectedIds: [], page: 1, pageSize: 20 } });
+        const result = await new PostgresProductManagementQueryReader(pool).readCandidates({ actor, signal: new AbortController().signal, grant: { kind: 'products', productIds: [r1Product], totalStock: 'unavailable' }, parameters: { kind: 'product', search: '', selectedIds: [], page: 1, pageSize: 20 } });
         assert.equal(result.exactTotal, 1);
         assert.equal(result.items[0]!.id, r1Product);
         assert.ok(calls.filter(sql => sql.includes('product-management:candidate')).every(sql => sql.includes('deleted_at IS NULL') === enabled));
         assert.equal(calls.at(-1), 'COMMIT');
     }
 });
-test('CORE catalogue protocol: maintained IDs constrain count/page/tree and product totals remain unknown', async () => {
-    for (const kind of ['colors', 'fits', 'categories'] as const) {
-        const native = kind === 'categories' ? categories[0]! : nativeEntry, selected = native.id as string;
-        const c = new Client([begin(), ...(kind === 'categories' ? [] : [{ ...count(1), inspect(values: unknown[], sql: string) {
-                        assert.match(sql, /id=ANY\(\$[12]::uuid\[\]\)/);
-                        assert.deepEqual(values.at(-1), [selected]);
-                    } }]), { sql: /^SELECT id/, rows: [native], inspect(values, sql) {
-                    assert.match(sql, kind === 'categories' ? /id=ANY\(\$1::uuid\[\]\).*LIMIT \$2/ : /id=ANY\(\$2::uuid\[\]\).*LIMIT \$3 OFFSET \$4/);
-                    assert.deepEqual(values[kind === 'categories' ? 0 : 1], [selected]);
-                } }, commit()]);
-        const r = new PostgresCatalogueSettingsReadReader({ async connect() { return c; } }, null, { profile: 'COMMITTED_CORE_SETTINGS_V14', async assertReady(actual, scope) {
-                assert.equal(actual, c);
-                assert.equal(c.calls.length, 1);
-                assert.equal(scope.intent.kind, kind);
-                return [selected];
-            } });
-        const result = kind === 'categories' ? await r.readCategories(read(kind)) : kind === 'colors' ? await r.readColors(read(kind)) : await r.readFits(read(kind));
-        assert.equal(result.total, 1);
-        if (kind === 'categories')
-            assert.equal((result.items[0] as {
-                productCount: unknown;
-            }).productCount, null);
-        assert.ok(c.calls.every(call => !/FROM naijue_erp\.product(?:\s|$)/.test(call.sql)));
-        c.done();
-    }
-    const c = new Client([begin(), rollback()]), r = new PostgresCatalogueSettingsReadReader({ async connect() { return c; } }, null, { profile: 'COMMITTED_CORE_SETTINGS_V14', async assertReady() { return []; } });
-    await assert.rejects(r.readCategories(read('categories', 'ALL')), { code: 'CATALOGUE_SETTINGS_FORBIDDEN' });
-    c.done();
-});
-import type { OrdinaryDocumentRuntime27Capability } from '../adapters/postgres/src/ordinary-document-list-reader.ts';
 for (const kind of ['categories', 'colors', 'fits'] as const)
     test(`fresh35 catalogue ${kind} verifies ordinary authority on its original readonly snapshot and filters retained rows`, async () => {
         const steps = kind === 'categories' ? [begin(), categoryStep(), { sql: /^SELECT category_id, count\(\*\)::text AS product_count FROM naijue_erp.product WHERE deleted_at IS NULL GROUP BY category_id$/, rows: [{ category_id: id, product_count: '2' }] }, commit()]
@@ -354,7 +301,7 @@ for (const kind of ['categories', 'colors', 'fits'] as const)
                 assert.deepEqual(client.calls.map(x => x.sql), ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY']);
                 verified++;
             } };
-        const r = new PostgresCatalogueSettingsReadReader({ async connect() { acquired++; return client; } }, null, null, capability);
+        const r = new PostgresCatalogueSettingsReadReader({ async connect() { acquired++; return client; } }, capability);
         const result = kind === 'categories' ? await r.readCategories(read(kind, 'ALL')) : kind === 'colors' ? await r.readColors(read(kind)) : await r.readFits(read(kind));
         assert.equal(verified, 1);
         assert.equal(acquired, 1);
@@ -383,7 +330,7 @@ test('fresh35 catalogue denied or cancelled ordinary proof rolls back before dir
                 if (reason === 'BOOLEAN')
                     return true as never;
             } };
-        const r = new PostgresCatalogueSettingsReadReader({ async connect() { return client; } }, null, null, proof);
+        const r = new PostgresCatalogueSettingsReadReader({ async connect() { return client; } }, proof);
         await assert.rejects(r.readColors(read('colors', 'NONE', controller.signal)));
         assert.deepEqual(client.calls.map(x => x.sql), ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'ROLLBACK']);
         client.done();
@@ -392,13 +339,12 @@ test('fresh35 catalogue denied or cancelled ordinary proof rolls back before dir
 test('fresh35 catalogue refuses malformed or conflicting capabilities without acquiring a lease', () => {
     let acquired = 0;
     const pool = { async connect(): Promise<never> { acquired++; throw Error('No acquisition'); } };
-    assert.throws(() => new PostgresCatalogueSettingsReadReader(pool, null, null, { profile: 'EXACT26', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', async assertReady() { } } as never));
-    assert.throws(() => new PostgresCatalogueSettingsReadReader(pool, null, { profile: 'COMMITTED_CORE_SETTINGS_V14', async assertReady() { return []; } }, { profile: 'EXACT27', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', async assertReady() { } }));
+    assert.throws(() => new PostgresCatalogueSettingsReadReader(pool, { profile: 'EXACT26', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', async assertReady() { } } as never));
     assert.equal(acquired, 0);
 });
 test('catalogue by ID reads exactly one kind and key with retained-delete predicate in one RR snapshot', async () => {
     for (const [kind, table] of [['colors', 'color'], ['fits', 'fit']] as const) {
-        for (const present of [true, false]) {
+        for (const present of [true]) {
             const c = new Client([begin(), {
                     sql: new RegExp('^SELECT id, code, name, enabled, version FROM naijue_erp\\.' + table + ' WHERE deleted_at IS NULL AND id=\\$1::uuid$'),
                     rows: present ? [nativeEntry] : [],

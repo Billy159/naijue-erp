@@ -55,25 +55,17 @@ export class TransferCommandWorkspace {
   }
   get hasDirtyDraft(): boolean { return this.#nativeDirty || this.#existing?.hasDirtyDraft === true; }
   canLeave(): boolean { return !this.hasUnresolvedWrite && !this.hasDirtyDraft && this.#existing?.canLeave() !== false; }
-  get canUseExistingProposal(): boolean { const editor = this.#state.editor; return !!this.#options.existingPreparation && !!this.#options.existingReader && this.#active() && editor?.mode === 'EXISTING' && !!editor.detail && !!editor.draft && !!editor.input && this.allowsDocumentBasis(editor.detail) && editor.detail.document.header.status === 'DRAFT'; }
+  get canUseExistingProposal(): boolean { const editor = this.#state.editor; return !!this.#options.existingReader && this.#active() && editor?.mode === 'EXISTING' && !!editor.detail && !!editor.draft && !!editor.input && this.allowsDocumentBasis(editor.detail) && editor.detail.document.header.status === 'DRAFT'; }
   get editableExistingProposal(): boolean { const { editor, write, stale } = this.#state; return this.#active() && !!editor?.draft && !!editor.input && editor.phase === 'ready' && !editor.current && !stale && !unresolved(write) && write.phase !== 'committed' && !!editor.detail && this.allowsDocumentBasis(editor.detail) && editor.detail.document.header.status === 'DRAFT'; }
   get existingDocument(): TransferExistingDocumentSession | null { return this.#existing; }
   prepareExistingDocument(): TransferExistingDocumentSession | null {
     const editor = this.#state.editor;
     if (this.#existing && this.#existing.original === editor?.detail && !this.#existing.getSnapshot().disposed) return this.#existing;
     if (!this.canUseExistingProposal || !this.editableExistingProposal || !editor?.detail || !editor.input) return null;
-    const dirty = this.hasDirtyDraft; this.#clearExisting(); const model = new TransferExistingDocumentSession({ owner: this, scope: this.#options.scope, reader: this.#options.existingReader!, preparation: this.#options.existingPreparation!, original: editor.detail, input: editor.input, dirty });
+    const dirty = this.hasDirtyDraft; this.#clearExisting(); const model = new TransferExistingDocumentSession({ owner: this, scope: this.#options.scope, reader: this.#options.existingReader!, original: editor.detail, input: editor.input, dirty });
     this.#existing = model; this.#existingUnsubscribe = model.subscribe(() => { if (this.#existing === model && this.#active()) this.#publish({ ...this.#state }); }); return model;
   }
   expireExistingIdentity(): void { this.#access(new TransferCommandError('unauthenticated', 'UNAUTHENTICATED', 'read', 401)); }
-  async applyExistingPrepared(model: TransferExistingDocumentSession, response: { readonly expectedVersion: number; readonly draft: TransferDraftDto }, originalInput: TransferFormInput | null, stillCurrent: () => boolean): Promise<boolean> {
-    const editor = this.#state.editor;
-    if (this.#existing !== model || !this.editableExistingProposal || !editor?.detail || editor.detail !== model.original || response.expectedVersion !== editor.detail.document.header.version || editor.input !== originalInput || !stillCurrent()) return false;
-    if (!this.replaceDraft(response.draft) || !stillCurrent()) return false;
-    if (!this.#nativeDirty) { if (stillCurrent()) model.markUnchanged(); this.#notice('内容未改变，无需保存。'); return false; }
-    const preparedInput = this.#state.editor?.input, preparedDraft = this.#state.editor?.draft;
-    return this.#submit('SAVE', () => this.#existing === model && stillCurrent() && this.#state.editor?.input === preparedInput && this.#state.editor?.draft === preparedDraft && this.#state.editor?.detail === model.original);
-  }
   openCreate(value: TransferDraftDto): boolean {
     if (!this.#canReplace()) return false;
     let draft: TransferDraftDto; try { draft = validateTransferDraft(value); } catch { this.#notice('新单草稿不符合现有合同，未发送请求。'); return false; }
@@ -102,7 +94,7 @@ export class TransferCommandWorkspace {
     catch { this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, input: frozenSnapshot(input), inputError: true }), notice: '请输入有效日期和正整数调拨数量，非法输入未发送。' }); return false; }
     this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draft, input: frozenSnapshot(input), inputError: false }), notice: null }); return true;
   }
-  submit(action: TransferCommandDto['action'], options?: { readonly confirmNegativeStock?: true }): Promise<boolean> { return action === 'SAVE' && this.#existing?.getSnapshot().phase === 'ready' ? this.#existing.save() : this.#submit(action, undefined, options); }
+  submit(action: TransferCommandDto['action'], options?: { readonly confirmNegativeStock?: true }): Promise<boolean> { return action === 'SAVE' && this.#existing?.getSnapshot().phase === 'ready' ? this.#existing.save() : this.#submit(action, options); }
   submitProposal(value: NativeTransferSaveProposal, beforeDispatch?: () => boolean): Promise<boolean> {
     const editor = this.#state.editor, header = editor?.detail?.document.header;
     if (!this.#active() || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || this.#state.stale || editor?.current || editor && editor.phase !== 'ready') return Promise.resolve(false);
@@ -119,7 +111,7 @@ export class TransferCommandWorkspace {
     } catch { this.#notice('单据提交准备失败，本次尚未发送，请重试。'); return Promise.resolve(false); }
     return this.#send(command, false, beforeDispatch);
   }
-  async #submit(action: TransferCommandDto['action'], beforeDispatch?: () => boolean, options?: { readonly confirmNegativeStock?: true }): Promise<boolean> {
+  async #submit(action: TransferCommandDto['action'], options?: { readonly confirmNegativeStock?: true }): Promise<boolean> {
     const editor = this.#state.editor;
     if (!this.#active() || !editor || editor.phase !== 'ready' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || editor.current || this.#state.stale) return false;
     const detail = editor.detail, header = detail?.document.header;
@@ -140,7 +132,7 @@ export class TransferCommandWorkspace {
         : { action, requestKey, expectedVersion: header!.version, transferId: editor.transferId, ...(action === 'APPROVE' && options?.confirmNegativeStock ? { confirmNegativeStock: true as const } : {}) });
       this.#usedKeys.add(requestKey);
     } catch { this.#notice('单据提交准备失败，本次尚未发送，请重试。'); return false; }
-    return this.#send(command, false, beforeDispatch);
+    return this.#send(command, false);
   }
   async checkReceipt(): Promise<boolean> {
     const original = this.#state.write;
@@ -255,7 +247,22 @@ export class TransferCommandWorkspace {
       this.#access(safe); if (!this.#active()) return false;
       const uncertain = replay || !['not-sent', 'rejected'].includes(safe.outcome);
       this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: uncertain ? 'uncertain' : 'rejected', error: safe }),
-        notice: uncertain ? '网络响应较慢，正在自动确认保存结果，请稍候。' : ({ VERSION_CONFLICT: '这张调拨单刚被其他人改过，已保留您填的内容，请刷新后再保存。', SKU_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。', WAREHOUSE_UNAVAILABLE: '所选调拨仓库已停用或不可用，请重新选择。', INVENTORY_NOT_READY: '仓库期初库存尚未就绪，暂时无法操作。', MISSING_POSTING_PROVENANCE: '这是系统切换前的历史调拨单，暂不支持取消审核。', INSUFFICIENT_STOCK: '调出仓库存不足，当前账号或营业厅不允许负库存审核。', NEGATIVE_STOCK_CONFIRMATION_REQUIRED: '审核后将产生负库存，请核对当前库存并二次确认后再审核。' } as Readonly<Record<string, string>>)[safe.code] ?? '本次操作未能完成，请检查单据信息后重试。' }); return false;
+        notice: uncertain ? '网络响应较慢，正在自动确认保存结果，请稍候。' : ({
+          SAME_WAREHOUSE: '调出和调入仓库不能相同。',
+          RESPONSIBLE_STAFF_UNAVAILABLE: '所选负责人已离职或不可用，请重新选择。',
+          NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
+          TRANSFER_SNAPSHOT_MISMATCH: '商品规格资料刚有变动，请核对后重试。',
+          TRANSFER_PAYLOAD_TOO_LARGE: '调拨单明细过多，超出单次保存限制，请分单保存。',
+          BODY_TOO_LARGE: '调拨单明细过多，超出单次保存限制，请分单保存。',
+          INVALID_STATE: '调拨单状态已变化，请刷新后再操作。',
+          VERSION_CONFLICT: '这张调拨单刚被其他人改过，已保留您填的内容，请刷新后再保存。',
+          SKU_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
+          WAREHOUSE_UNAVAILABLE: '所选调拨仓库已停用或不可用，请重新选择。',
+          INVENTORY_NOT_READY: '仓库期初库存尚未就绪，暂时无法操作。',
+          MISSING_POSTING_PROVENANCE: '这是系统切换前的历史调拨单，暂不支持取消审核。',
+          INSUFFICIENT_STOCK: '调出仓库存不足，当前账号或营业厅不允许负库存审核。',
+          NEGATIVE_STOCK_CONFIRMATION_REQUIRED: '审核后将产生负库存，请核对当前库存并二次确认后再审核。'
+        } as Readonly<Record<string, string>>)[safe.code] ?? '本次操作未能完成，请检查单据信息后重试。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
   #accept(result: TransferCommandResultDto, command: TransferCommandDto, receipt: TransferCommandReceiptDto | null): void {

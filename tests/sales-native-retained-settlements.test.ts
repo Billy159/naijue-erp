@@ -12,7 +12,7 @@ const product = sid("product", 12), color = sid("color", 13), fit = sid("fit", 1
 function liveDraft(): SalesDraft {
   const draft = syntheticDraft(); return { ...draft, header: { ...draft.header, salespersonId: sid("staff", 103) } };
 }
-function pgFixture(options: { count?: number; priceChange?: Record<string, unknown>; schema?: boolean; barcode?: string; verifier?: NativeCatalogueCompletenessVerifier } = {}) {
+function pgFixture(options: { count?: number; priceChange?: Record<string, unknown>; barcode?: string; verifier?: NativeCatalogueCompletenessVerifier } = {}) {
   const count = options.count ?? 1; const draft = liveDraft();
   const skuIds = Array.from({ length: count }, (_, index) => index === 0 ? ids.sku : sid("sku", 5000 + index));
   const sizeIds = Array.from({ length: count }, (_, index) => index === 0 ? size : sid("size", 6000 + index));
@@ -25,8 +25,7 @@ function pgFixture(options: { count?: number; priceChange?: Record<string, unkno
   const query: NativeSalesFactQuery = async (sql, values = []) => {
     assert.equal(active, true); calls.push({ sql, values: structuredClone(values) }); assert.ok(!/BEGIN|COMMIT|ROLLBACK|password|token|session|INSERT|UPDATE|DELETE/.test(sql));
     let rows: Record<string, unknown>[];
-    if (sql.includes("native-sales-facts:schema")) rows = [{ installed: options.schema !== false }];
-    else if (sql.includes("native-sales-facts:hall")) rows = [{ id: ids.hall, enabled: true }];
+    if (sql.includes("native-sales-facts:hall")) rows = [{ id: ids.hall, enabled: true }];
     else if (sql.includes("native-sales-facts:warehouse")) rows = [{ id: ids.warehouse, hall_id: ids.hall, enabled: true }];
     else if (sql.includes("native-sales-facts:staff")) rows = [{ id: draft.header.salespersonId, employment_status: "在职" }];
     else if (sql.includes("native-sales-facts:customer")) rows = [{ id: ids.customer, enabled: true }];

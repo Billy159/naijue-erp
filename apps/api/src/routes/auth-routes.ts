@@ -3,7 +3,6 @@ import { PostgresAuthenticationStore } from "../../../../adapters/postgres/src/a
 import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { createAuthenticationService } from "../../../../packages/authentication/src/service.ts";
 import { createNodeScryptPasswords, isNodeScryptPasswordHash, NODE_SCRYPT_DUMMY_HASH } from "../../../../packages/authentication/src/passwords.ts";
-import { createNodeMigratedLegacyPasswords, isNodeMigratedPasswordHash } from "../../../../packages/authentication/src/legacy-passwords.ts";
 import { createAuthenticationPasswordWork } from "../../../../packages/authentication/src/password-work-gate.ts";
 import type { CapacityAdmission } from "../capacity-admission.ts";
 import type { PostgresReadApiOptions } from "./types.ts";
@@ -27,7 +26,6 @@ export function registerAuthRoutes(
   sessionCacheTtlMs = 0,
 ): RegisteredAuthRoutes {
   const work = auth.work!;
-  const migrated = auth.credentialCompatibility === "legacy-pbkdf2-v1";
   const store = new PostgresAuthenticationStore(pool, sessionCacheTtlMs);
   const service = createAuthenticationService({
     store,
@@ -35,9 +33,9 @@ export function registerAuthRoutes(
     policy: auth.policy,
     sessionAdmission: { acquire: signal => capacity.acquire("session", signal) },
     passwords: createAuthenticationPasswordWork(
-      migrated ? createNodeMigratedLegacyPasswords() : createNodeScryptPasswords(),
+      createNodeScryptPasswords(),
       work.passwordGate,
-      { supports: migrated ? isNodeMigratedPasswordHash : isNodeScryptPasswordHash, dummyHash: NODE_SCRYPT_DUMMY_HASH },
+      { supports: isNodeScryptPasswordHash, dummyHash: NODE_SCRYPT_DUMMY_HASH },
     ),
   });
   const authentication: AuthenticationHttpOptions = Object.freeze({

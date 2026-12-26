@@ -4,7 +4,6 @@ import { hasAnyStaffRole, type RoleSubject } from '../../../../../../packages/do
 import { productCollarOptions, productShapeOptions, productThicknessOptions, productTrouserOptions } from '../../../products/attribute-options.ts';
 import type { CategoryTreeIndex } from '../../../product-categories/tree-model.ts';
 import type { ProductSettingTab } from '../../../product-settings/size-groups/contracts.ts';
-import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import {
   PRODUCTS_V2_ROUTE_SPECS,
   createProductRoutePrompts,
@@ -314,33 +313,6 @@ export function parsePastedPrices(
   return { ok: true, multiCell: true, next };
 }
 
-export function canMaintainProducts(
-  principal: RoleSubject | undefined,
-  configuration: Pick<ProductionHostConfiguration, 'routes'>,
-): boolean {
-  return Boolean(
-    configuration.routes.maintenance?.products === true
-    && principal
-    && hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'),
-  );
-}
-
-export function canMaintainProductMedia(
-  principal: RoleSubject | undefined,
-  configuration: Pick<ProductionHostConfiguration, 'routes'>,
-): boolean {
-  return Boolean(
-    configuration.routes.productMediaReady === true
-    && canMaintainProducts(principal, configuration),
-  );
-}
-
-export function canMaintainCatalogue(
-  principal: RoleSubject | undefined,
-  configuration: Pick<ProductionHostConfiguration, 'routes'>,
-  kind: 'CATEGORY' | 'COLOR' | 'FIT',
-): boolean {
-  const flags = configuration.routes.maintenance;
-  const flag = kind === 'CATEGORY' ? flags?.categories : kind === 'COLOR' ? flags?.colors : flags?.fits;
-  return Boolean(flag === true && principal && hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'));
+export function canMaintainProducts(principal: RoleSubject | undefined): boolean {
+  return Boolean(principal && hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'));
 }

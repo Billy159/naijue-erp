@@ -1,8 +1,7 @@
 import { runDocumentTransaction } from "./pg-transactions.ts";
-import { readPublishedDocumentInventoryAnchor, type PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
+import { readPublishedDocumentInventoryAnchor } from './published-document-inventory-anchor-reader.ts';
 import { checkedDbRuntimeCapability, type DbRuntimeCapability } from './db-runtime-capability.ts';
 import { createCatalogueTransactionGuard } from './catalogue-transaction-guard.ts';
-import { readDocumentInventoryAnchor } from './document-inventory-anchor-reader.ts';
 import type { DocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import { createStandardTransferSnapshotReader, loadNativeTransferSnapshots } from "./native-transfer-snapshots.ts";
@@ -29,7 +28,7 @@ function header(row: Record<string, unknown>): RuntimeTransferHeader {
     responsibleStaffId: nullableId("staff", row.responsible_staff_id), createdByAccountId: nullableId("account", row.created_by_account_id), createdHallId: nullableId("hall", row.created_hall_id),
     createdRole: row.created_role === null ? null : choice(row.created_role, ["ADMIN", "WAREHOUSE", "SALESPERSON"] as const), createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at),
     approvedByAccountId: nullableId("account", row.approved_by_account_id), approvedAt: nullableString(row.approved_at),
-    ...(row.unified_staff_columns === true ? { createdByStaffId: nullableId("staff", row.created_by_staff_id), approvedByStaffId: nullableId("staff", row.approved_by_staff_id) } : {}) };
+    createdByStaffId: nullableId("staff", row.created_by_staff_id), approvedByStaffId: nullableId("staff", row.approved_by_staff_id) };
 }
 function line(row: Record<string, unknown>): TransferLineRow {
   return { id: id("transferLine", row.id), transferId: id("transfer", row.transfer_id), lineNo: integerValue(row.line_no), skuId: id("sku", row.sku_id),
@@ -48,10 +47,8 @@ function result(value: unknown): TransferResult {
 export class PostgresTransferUnitOfWork implements TransferUnitOfWork {
   private readonly pool: PgSalesPool;
   private readonly runtime27: DbRuntimeCapability | undefined;
-  private readonly anchorProfile: PublishedDocumentAnchorProfile;
   private readonly enforceNegativeStockPolicy: boolean;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27: DbRuntimeCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
-    this.anchorProfile = anchorProfile;
+  constructor(pool: PgSalesPool, options?: { readonly runtime27: DbRuntimeCapability }, enforceNegativeStockPolicy = false) {
     this.enforceNegativeStockPolicy = enforceNegativeStockPolicy;
     this.pool = pool;
     if (options !== undefined) {
@@ -68,8 +65,8 @@ export class PostgresTransferUnitOfWork implements TransferUnitOfWork {
   }
   async transaction<T>(work: (tx: TransferTransaction) => Promise<T>, beforeWork?: (client: PgSalesClient) => Promise<void>): Promise<T> {
     return runDocumentTransaction<T, PostgresTransferTransaction>(this.pool, this.runtime27,
-      client => new PostgresTransferTransaction(client, this.pool, this.runtime27, this.anchorProfile, this.enforceNegativeStockPolicy),
-      work, beforeWork
+      client => new PostgresTransferTransaction(client, this.pool, this.runtime27, this.enforceNegativeStockPolicy),
+      work, { beforeWork }
     );
   }
 }
@@ -101,8 +98,7 @@ class PostgresTransferTransaction implements TransferTransaction {
   private readonly standardCatalogue: ReturnType<typeof createCatalogueTransactionGuard> | undefined;
   private readonly specificationPool: PgSalesPool | undefined;
   readonly getWarehouseAllowNegativeStock?: (warehouseId: EntityId<"warehouse">) => Promise<boolean>;
-  constructor(client: PgSalesClient, pool?: PgSalesPool, runtime27?: DbRuntimeCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
-    this.anchorProfile = anchorProfile;
+  constructor(client: PgSalesClient, pool?: PgSalesPool, runtime27?: DbRuntimeCapability, enforceNegativeStockPolicy = false) {
     this.runtime27 = runtime27;
     if (enforceNegativeStockPolicy) {
       this.getWarehouseAllowNegativeStock = async (warehouseId: EntityId<"warehouse">): Promise<boolean> => {
@@ -204,8 +200,7 @@ class PostgresTransferTransaction implements TransferTransaction {
     const row = (await this.query(`SELECT id, number, to_char(business_date, 'YYYY-MM-DD') AS business_date, from_warehouse_id, to_warehouse_id, status, version, note, responsible_staff_id,
       created_by_account_id, created_hall_id, created_role, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at,
       approved_by_account_id, ${sqlUtcTimestamp("approved_at")} AS approved_at, stock_basis,
-      to_jsonb(transfer_header) ? 'created_by_staff_id' AS unified_staff_columns,
-      to_jsonb(transfer_header)->>'created_by_staff_id' AS created_by_staff_id, to_jsonb(transfer_header)->>'approved_by_staff_id' AS approved_by_staff_id FROM naijue_erp.transfer_header WHERE id = $1 FOR UPDATE`, [transferId])).rows[0];
+      transfer_header.created_by_staff_id, transfer_header.approved_by_staff_id FROM naijue_erp.transfer_header WHERE id = $1 FOR UPDATE`, [transferId])).rows[0];
     if (!row) { this.loaded = { id: transferId, version: null, stockBasis: "RUNTIME_LEDGER" }; return undefined; }
     const h = header(row); const stockBasis = choice(row.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"]);
     this.loaded = { id: transferId, version: h.version, stockBasis, creation: { createdByAccountId: h.createdByAccountId, ...(h.createdByStaffId === undefined ? {} : { createdByStaffId: h.createdByStaffId }), createdHallId: h.createdHallId, createdRole: h.createdRole, createdAt: h.createdAt } };
@@ -243,14 +238,11 @@ class PostgresTransferTransaction implements TransferTransaction {
     this.skuFacts.set(skuId, fact); return structuredClone(fact);
   }
   private readonly runtime27: DbRuntimeCapability | undefined;
-  private readonly anchorProfile: PublishedDocumentAnchorProfile;
   async getDocumentInventoryAnchor(kind: 'SALES' | 'TRANSFER', documentId: EntityId<'sales'> | EntityId<'transfer'>): Promise<DocumentInventoryAnchor | undefined> {
     requireDomain(this.active && kind === 'TRANSFER' && this.loaded?.id === documentId, 'TRANSACTION_SCOPE', 'Anchor must belong to the loaded ordinary transfer');
     if (!this.anchorRead) {
       const query = (sql: string, values?: unknown[]) => this.query(sql, values);
-      const anchor = this.runtime27
-        ? await readPublishedDocumentInventoryAnchor(query, kind, documentId, this.anchorProfile)
-        : await readDocumentInventoryAnchor(query, kind, documentId);
+      const anchor = await readPublishedDocumentInventoryAnchor(query, kind, documentId);
       requireDomain(this.active, 'TRANSACTION_CLOSED', 'Anchor read must remain on its original transaction');
       this.anchor = anchor; this.anchorRead = true;
     }

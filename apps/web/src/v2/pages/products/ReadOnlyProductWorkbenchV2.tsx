@@ -5,7 +5,6 @@ import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import type { ProductBasics, ProductImages, ProductSpecifications } from '../../../inventory/product-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
-import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import { createProductFullPageHttpReader } from '../../../products/product-page-http-reader.ts';
 import { canViewConfidentialProductPrices, canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
 import type { HttpQueryError, HttpQueryOptions } from '../../../transport/http-query.ts';
@@ -25,7 +24,6 @@ export function ReadOnlyProductWorkbench(p: {
   scope: ReadScope;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
-  configuration: ProductionHostConfiguration;
   canEdit: boolean;
   activeTab: DrawerTab;
   onTabChange: (tab: DrawerTab) => void;

@@ -178,8 +178,10 @@ export function runDocumentTransaction<T, Tx extends { assertPostingComplete(): 
   runtime: DbRuntimeCapability | undefined,
   create: (client: PgClient) => Tx,
   work: (tx: Tx) => Promise<T>,
-  beforeWork?: (client: PgClient) => Promise<void>,
-  mapError?: (error: unknown) => unknown,
+  { beforeWork, mapError }: {
+    readonly beforeWork?: ((client: PgClient) => Promise<void>) | undefined;
+    readonly mapError?: (error: unknown) => unknown;
+  } = {},
 ): Promise<T> {
   let tx: Tx;
   return runReadCommittedTransaction(pool, async (_query, client) => {
@@ -188,7 +190,6 @@ export function runDocumentTransaction<T, Tx extends { assertPostingComplete(): 
     const result = await work(tx);
     tx.assertPostingComplete();
     tx.close();
-    if (runtime) await runtime.assertReady(client, "DOCUMENT_COMMAND");
     return result;
   }, {
     label: "PostgreSQL",

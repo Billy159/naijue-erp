@@ -10,7 +10,6 @@ import type { CatalogueSettingsCategory, CatalogueSettingsEntry } from '../../..
 import { createCatalogueSettingsHttpReader } from '../../../product-settings/colors/http-reader.ts';
 import type { DictionarySizeGroup } from '../../../product-settings/size-groups/contracts.ts';
 import { createDictionaryHttpReader } from '../../../product-settings/size-groups/http-reader.ts';
-import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import type {
   ProductBarcodeInput,
   ProductEditorDraft,
@@ -54,7 +53,6 @@ import { ProductEditorBarcodesPanelV2 } from './ProductBarcodesStockV2.tsx';
 import { MobileColorPhotosPanelV2, RetouchedPhotosPanelV2, useV2EditorMedia, type MobilePhotoSummary } from './ProductMediaPanelsV2.tsx';
 import {
   PRODUCT_THICKNESS_OPTIONS,
-  canMaintainProductMedia,
   canMaintainProducts,
   extractDefaultSystemItemCode,
   isSuitCategoryPath,
@@ -129,7 +127,6 @@ export function ProductWorkbenchDrawerV2(p: {
   reads: ReadContext;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
-  configuration: ProductionHostConfiguration;
   categories: readonly CatalogueSettingsCategory[];
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -139,7 +136,7 @@ export function ProductWorkbenchDrawerV2(p: {
   onSwitchToEdit?: () => void;
   onClose: () => void;
 }) {
-  const canEdit = canMaintainProducts(p.principal, p.configuration);
+  const canEdit = canMaintainProducts(p.principal);
   const useEditor = canEdit && (p.mode === 'create' || p.mode === 'edit');
   const targetEntityId = p.mode === 'create' ? null : p.productId;
   const [sharedTab, setSharedTab] = useState<DrawerTab>('main');
@@ -161,7 +158,6 @@ export function ProductWorkbenchDrawerV2(p: {
         scope={drawerScope}
         http={p.http}
         principal={p.principal}
-        configuration={p.configuration}
         canEdit={canEdit}
         activeTab={sharedTab}
         onTabChange={setSharedTab}
@@ -179,7 +175,6 @@ export function ProductWorkbenchDrawerV2(p: {
       scope={drawerScope}
       http={p.http}
       principal={p.principal}
-      configuration={p.configuration}
       categories={p.categories}
       activeTab={sharedTab}
       onTabChange={setSharedTab}
@@ -201,7 +196,6 @@ function EditableProductWorkbench(p: {
   scope: ReadScope;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
-  configuration: ProductionHostConfiguration;
   categories: readonly CatalogueSettingsCategory[];
   activeTab: DrawerTab;
   onTabChange: (tab: DrawerTab) => void;
@@ -235,7 +229,6 @@ function EditableProductWorkbenchSession(p: {
   scope: ReadScope;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
-  configuration: ProductionHostConfiguration;
   categories: readonly CatalogueSettingsCategory[];
   activeTab: DrawerTab;
   onTabChange: (tab: DrawerTab) => void;
@@ -251,19 +244,19 @@ function EditableProductWorkbenchSession(p: {
   const productReader = useMemo(() => createProductHttpReader(p.http), [p.http]);
   const mediaReader = useMemo(() => createProductEditorMediaHttpReader(p.http), [p.http]);
   const mediaUpload = useMemo(
-    () => (canMaintainProductMedia(p.principal, p.configuration) ? createProductMediaUploadHttpClient(p.http) : undefined),
-    [p.http, p.principal, p.configuration],
+    () => (canMaintainProducts(p.principal) ? createProductMediaUploadHttpClient(p.http) : undefined),
+    [p.http, p.principal],
   );
   const dictReader = useMemo(() => createDictionaryHttpReader(p.http), [p.http]);
   const catalogueReader = useMemo(() => createCatalogueSettingsHttpReader(p.http), [p.http]);
 
   const colorCapability = useMemo(
-    () => buildCatalogueCapability({ http: p.http, principal: p.principal, configuration: p.configuration, kind: 'COLOR' }),
-    [p.http, p.principal, p.configuration],
+    () => buildCatalogueCapability({ http: p.http, principal: p.principal, kind: 'COLOR' }),
+    [p.http, p.principal],
   );
   const fitCapability = useMemo(
-    () => buildCatalogueCapability({ http: p.http, principal: p.principal, configuration: p.configuration, kind: 'FIT' }),
-    [p.http, p.principal, p.configuration],
+    () => buildCatalogueCapability({ http: p.http, principal: p.principal, kind: 'FIT' }),
+    [p.http, p.principal],
   );
 
   const deniedHttp = useCallback((err: HttpQueryError) => {

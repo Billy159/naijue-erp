@@ -49,14 +49,16 @@ export function createPaymentSettingsViewState(tab: PaymentSettingsKind = 'metho
     method: null, tableScroll: { top: 0, left: 0 } };
 }
 interface PaymentWorkspaceOptions extends Omit<PaymentEditorOptions, 'hasOtherUnresolvedWrite'> { readonly scope: ReadScope }
-export function createPaymentSettingsWorkspace(options: PaymentWorkspaceOptions) {
+export function createPaymentSettingsWorkspace(options: PaymentWorkspaceOptions): PaymentSettingsWorkspace {
   return createKindedMaintenanceWorkspace(
     options.scope, { methods: null, accounts: null }, createPaymentSettingsViewState,
     (kind, record: PaymentSettingsRecord | null, hasOtherUnresolvedWrite) =>
       new PaymentSettingsController(options.scope, kind, record, { ...options, hasOtherUnresolvedWrite }),
   );
 }
-export type PaymentSettingsWorkspace = ReturnType<typeof createPaymentSettingsWorkspace>;
+export type PaymentSettingsWorkspace = ReturnType<typeof createKindedMaintenanceWorkspace<
+  PaymentSettingsKind, PaymentSettingsRecord, PaymentSettingsController, PaymentSettingsViewState
+>>;
 
 export function paymentRejectionMessage(code: string): string {
   return ({ VERSION_CONFLICT: '资料已被他人修改，已填内容已保留；请关闭后重新打开查看最新资料，不能强制覆盖。',

@@ -29,20 +29,16 @@ function hostLog(write?: (line: string) => void) {
   };
 }
 const forbidden = (name: string): boolean => name.startsWith(".")
-  || /^(?:source(?:[-_.].*)?|incoming(?:[-_.].*)?|provenance(?:[-_.].*)?|metafile(?:[-_.].*)?)$/i.test(name)
+  || /^(?:source.*|incoming(?:[-_.].*)?|provenance(?:[-_.].*)?|metafile(?:[-_.].*)?)$/i.test(name)
   || /(?:^|[-_.])(?:keys?|private|secrets?|pem|crt|cert)(?:[-_.]|$)/i.test(name);
 const mime: Readonly<Record<string, string>> = Object.freeze({ ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2" });
-function safeRelative(value: string, directory = false): boolean {
+function safeRelative(value: string): boolean {
   const segments = value.split("/");
-  const compiledStyles = segments[0] === "source-styles" && (directory ? segments.length === 1
-    : segments.length === 2 && path.extname(segments[1]!) === ".css");
-  const compiledSourceHelper = !directory && segments.length === 2 && segments[0] === "chunks"
-    && /^source-helpers-[A-Z0-9]{8}\.js$/.test(segments[1]!);
   return value.length > 0 && value.length < 2048 && !/[\\\x00-\x1f\x7f]/.test(value)
-    && segments.every((segment, index) => segment.length > 0 && segment !== "." && segment !== ".."
-      && (!forbidden(segment) || index === 0 && compiledStyles || index === 1 && compiledSourceHelper));
+    && segments.every(segment => segment.length > 0 && segment !== "." && segment !== ".."
+      && !forbidden(segment));
 }
 interface CapturedAsset { readonly bytes: Buffer; readonly type: string; readonly hash8: string; readonly gzip?: Buffer; readonly br?: Buffer }
 const gzipAsset = promisify(gzip), brotliAsset = promisify(brotliCompress);
@@ -63,7 +59,7 @@ async function captureBuild(root: string, entry: string): Promise<ReadonlyMap<st
       if (++entries > 8192) throw new TypeError("Build exceeds directory entry limit");
       const absolute = path.join(directory, item.name), relative = prefix + item.name, stat = await lstat(absolute);
       if (stat.isSymbolicLink()) throw new TypeError("Build output may not contain symbolic links");
-      if (!safeRelative(relative, stat.isDirectory())) continue;
+      if (!safeRelative(relative)) continue;
       if (stat.isDirectory()) { await walk(absolute, relative + "/", depth + 1); continue; }
       const type = mime[path.extname(relative).toLowerCase()];
       if (!stat.isFile() || !type) continue;

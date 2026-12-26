@@ -21,8 +21,6 @@ import { createTransferHttpPlugin } from '../apps/api/src/transfer-http.ts';
 import { createSalesSessionAuthenticator } from '../apps/api/src/authentication.ts';
 import { createTransferSessionAuthenticator } from '../apps/api/src/transfer-authentication.ts';
 import { requestHash } from '../packages/application/src/request-hash.ts';
-import { createNativeSalesPreparation } from '../packages/application/src/native-sales-preparation.ts';
-import { createNativeTransferPreparation } from '../packages/application/src/native-transfer-preparation.ts';
 import { createNativeTransactionSalesBusinessRules } from '../packages/application/src/sales-native-facts.ts';
 const spec={productId:sid('product',100),colorId:sid('color',101),fitId:sid('fit',102),sizeId:sid('size',103)};
 const transferProposal=()=>({transferId:null,businessDate:'2026-10-23',note:null,fromWarehouseId:transferIds.fromWarehouse,toWarehouseId:transferIds.toWarehouse,
@@ -92,11 +90,10 @@ test('v11 sales proposal uses original exact pricing and receipt, with one callb
 test('v11 manual barcode distinguishes actual absence from missing SKU, duplicate MAIN and failed MAIN read',async()=>{
   const target={id:ids.sku,product_code:'P',product_name:'N',color_name:'C',fit_name:'F',size_name:'S'};
   for(const barcode of [null,'000123']){
-    const queries:string[]=[];const result=await loadNativeTransferSnapshots(async sql=>{queries.push(sql);const rows=sql.includes(':schema')?[{installed:true}]:sql.includes(':targets')?[target]:barcode===null?[]:[{sku_id:ids.sku,barcode}];return {rows,rowCount:rows.length};},[ids.sku]);
-    assert.equal(result.get(ids.sku)!.barcode,barcode);assert.equal(queries.length,3);assert.ok(queries[1]!.includes('FOR SHARE OF s, p, c, f, sz, m'));assert.ok(queries[2]!.includes("barcode_kind='MAIN'"));
+    const queries:string[]=[];const result=await loadNativeTransferSnapshots(async sql=>{queries.push(sql);const rows=sql.includes(':targets')?[target]:barcode===null?[]:[{sku_id:ids.sku,barcode}];return {rows,rowCount:rows.length};},[ids.sku]);
+    assert.equal(result.get(ids.sku)!.barcode,barcode);assert.equal(queries.length,2);assert.ok(queries[0]!.includes('FOR SHARE OF s, p, c, f, sz, m'));assert.ok(queries[1]!.includes("barcode_kind='MAIN'"));
   }
   for(const failure of ['missing','duplicate','read'] as const){await assert.rejects(loadNativeTransferSnapshots(async sql=>{
-    if(sql.includes(':schema'))return {rows:[{installed:true}],rowCount:1};
     if(sql.includes(':targets'))return {rows:failure==='missing'?[]:[target],rowCount:failure==='missing'?0:1};
     if(failure==='read')throw Error('SYNTHETIC query failure');return {rows:[{sku_id:ids.sku,barcode:'000123'},{sku_id:ids.sku,barcode:'000456'}],rowCount:2};
   },[ids.sku]));}
@@ -210,8 +207,8 @@ test('ordinary composed SAVE runs one native validation at preparation and one a
           return invalidateOnFinal && authCalls.transfers === 2 ? new Map() : new Map([[transferIds.sku, snapshot]]);
         }
       })); } } };
-    await app.register(createSalesHttpPlugin({ authenticate: createSalesSessionAuthenticator(authConfig), dependencies: salesDeps, preparation: createNativeSalesPreparation(salesDeps) }));
-    await app.register(createTransferHttpPlugin({ authenticate: createTransferSessionAuthenticator(authConfig), dependencies: transferDeps, preparation: createNativeTransferPreparation(transferDeps) }));
+    await app.register(createSalesHttpPlugin({ authenticate: createSalesSessionAuthenticator(authConfig), dependencies: salesDeps }));
+    await app.register(createTransferHttpPlugin({ authenticate: createTransferSessionAuthenticator(authConfig), dependencies: transferDeps }));
     const bodies = { sales: t02Body(), transfers: { action: 'SAVE', requestKey: 'transfer', expectedVersion: null, proposal: transferProposal() } };
     const post = (kind: keyof typeof bodies, requestKey: string) => app.inject({
       method: 'POST', url: '/' + kind + '/commands', headers, payload: { ...bodies[kind], requestKey }

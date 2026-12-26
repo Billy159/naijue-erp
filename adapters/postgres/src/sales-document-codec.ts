@@ -25,9 +25,7 @@ export function decodeSalesHeader(row: Record<string, unknown>): SalesHeaderRow 
     updatedAt: nullableString(row.updated_at),
     approvedByAccountId: nullableId("account", row.approved_by_account_id),
     approvedAt: nullableString(row.approved_at),
-    ...(row.unified_staff_columns === true
-      ? { createdByStaffId: nullableId("staff", row.created_by_staff_id), approvedByStaffId: nullableId("staff", row.approved_by_staff_id) }
-      : {})
+    createdByStaffId: nullableId("staff", row.created_by_staff_id), approvedByStaffId: nullableId("staff", row.approved_by_staff_id)
   };
 }
 

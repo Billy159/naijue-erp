@@ -9,42 +9,5 @@
   },
   "session": {
     "verifyOnMount": true
-  },
-  "routes": {
-    "inventory": true,
-    "inventoryOutput": true,
-    "sales": true,
-    "transfers": true,
-    "products": true,
-    "productMediaReady": true,
-    "staffSettings": true,
-    "paymentSettings": true,
-    "parties": {
-      "readOnly": false
-    },
-    "maintenance": {
-      "categories": true,
-      "colors": true,
-      "fits": true,
-      "paymentSettings": true,
-      "products": true,
-      "staffSettings": true,
-      "storeSettings": true
-    },
-    "productSettings": {
-      "colors": true,
-      "fits": true,
-      "groups": true,
-      "initialTab": "colors",
-      "seasons": true
-    },
-    "storeSettings": {
-      "allowHallDirectoryRead": true,
-      "allowedTabs": [
-        "stores",
-        "warehouses"
-      ],
-      "initialTab": "stores"
-    }
   }
 }

@@ -54,7 +54,7 @@ export function createStoreSettingsViewState(tab: StoreSettingsKind = 'stores'):
   return { tab, tabs: { stores: empty(), warehouses: empty() } };
 }
 interface StoreWorkspaceOptions extends Omit<StoreEditorOptions, 'hasOtherUnresolvedWrite'> { readonly scope: ReadScope }
-export function createStoreMaintenanceWorkspace(options: StoreWorkspaceOptions) {
+export function createStoreMaintenanceWorkspace(options: StoreWorkspaceOptions): StoreMaintenanceWorkspace {
   const workspace = createKindedMaintenanceWorkspace(
     options.scope, { stores: null, warehouses: null }, createStoreSettingsViewState,
     (kind, record: StoreSettingsEntry | null, hasOtherUnresolvedWrite) =>
@@ -62,7 +62,9 @@ export function createStoreMaintenanceWorkspace(options: StoreWorkspaceOptions) 
   );
   return Object.freeze({ ...workspace, writesEnabled: () => options.scope.active && options.writesEnabled() === true });
 }
-export type StoreMaintenanceWorkspace = ReturnType<typeof createStoreMaintenanceWorkspace>;
+export type StoreMaintenanceWorkspace = ReturnType<typeof createKindedMaintenanceWorkspace<
+  StoreSettingsKind, StoreSettingsEntry, StoreMaintenanceController, StoreSettingsViewState
+>> & { readonly writesEnabled: () => boolean };
 
 export function storeRejectionMessage(code: string): string {
   return ({ VERSION_CONFLICT: '资料已被他人修改，已填内容已保留；请关闭后重新打开查看最新资料，不能强制覆盖。',

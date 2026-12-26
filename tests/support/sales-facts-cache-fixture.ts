@@ -46,7 +46,7 @@ export function salesFactsFixture() {
       const h = historical.header;
       rows = [{ id: h.id, number: h.number, business_type: h.businessType, business_date: h.businessDate, hall_id: h.hallId, customer_id: h.customerId, salesperson_id: h.salespersonId, warehouse_id: h.warehouseId,
         responsible_staff_id: h.responsibleStaffId, status: h.status, version: h.version, gross_amount: moneyToSql(h.grossAmount), order_discount: moneyToSql(h.orderDiscount), net_due: moneyToSql(h.netDue), note: h.note,
-        created_by_account_id: h.createdByAccountId, created_hall_id: h.createdHallId, created_at: h.createdAt, updated_at: h.updatedAt, approved_by_account_id: h.approvedByAccountId, approved_at: h.approvedAt, stock_basis: "CUTOFF_HISTORY" }];
+        created_by_staff_id: null, approved_by_staff_id: null, created_by_account_id: h.createdByAccountId, created_hall_id: h.createdHallId, created_at: h.createdAt, updated_at: h.updatedAt, approved_by_account_id: h.approvedByAccountId, approved_at: h.approvedAt, stock_basis: "CUTOFF_HISTORY" }];
     } else if (sql.includes("FROM naijue_erp.sales_line") && historical) rows = historical.lines.map(l => ({ id: l.id, sales_id: l.salesId, line_no: l.lineNo, sku_id: l.skuId, quantity: l.quantity.toString(), reference_price: l.referencePrice === null ? null : moneyToSql(l.referencePrice), deal_price: moneyToSql(l.dealPrice), line_amount: moneyToSql(l.lineAmount), allocated_discount: l.allocatedDiscount === null ? null : moneyToSql(l.allocatedDiscount), is_gift: l.isGift, pricing_rule: l.pricingRule, discount_tenths: l.discountTenths, zero_confirmed: l.zeroConfirmed, is_current: l.isCurrent,
       product_code_snapshot: l.snapshot.productCode, product_name_snapshot: l.snapshot.productName, color_name_snapshot: l.snapshot.colorName, fit_name_snapshot: l.snapshot.fitName, size_name_snapshot: l.snapshot.sizeName, barcode_snapshot: l.snapshot.barcode }));
     else if (sql.includes("FROM naijue_erp.sales_settlement") && historical) rows = historical.settlements.map(r => ({ id: r.id, sales_id: r.salesId, line_no: r.lineNo, payment_account_id: r.paymentAccountId, payment_method_id_snapshot: r.paymentMethodId, direction: r.direction, amount: moneyToSql(r.amount) }));
@@ -63,13 +63,11 @@ export function salesFactsFixture() {
     else if (sql.includes("maintained-catalogue26:reference:")) rows = (values[0] as string[]).map(id => ({ facts: { id } }));
     else if (sql.includes("maintained-catalogue26:category")) rows = [{ id: h06.category, parent_id: null, deleted_at: null }];
     else if (sql.includes("maintained-catalogue26:membership") || sql.includes("native-sales-facts:membership")) rows = [{ size_group_id: h06.group, size_id: h06.size }];
-    else if (sql.includes("sales:current-schema")) rows = [{ current_sales_schema_ready: true }];
     else if (sql.includes("sales-authorization:identity")) rows = [{ account_id: ids.account, staff_id: sid("staff", 16), login_enabled: true, role: "ADMIN", employment_status: "在职", hall_id: ids.hall }];
     else if (sql.includes("sales-authorization:hall") || sql.includes("native-sales-facts:hall")) rows = [{ id: values[0], enabled: true }];
     else if (sql.includes("native-sales-facts:warehouse")) rows = [{ id: values[0], hall_id: ids.hall, enabled: true }];
     else if (sql.includes("native-sales-facts:customer")) rows = [{ id: values[0], enabled: true }];
     else if (sql.includes("native-sales-facts:staff")) rows = [{ id: values[0], employment_status: "在职" }];
-    else if (sql.includes("native-sales-facts:schema") || sql.includes("native-transfer-snapshots:schema")) rows = [{ installed: true }];
     else if (sql.includes("native-transfer-snapshots:targets")) rows = (values[0] as string[]).map(id => ({ id, product_code: labels.productCode, product_name: labels.productName, color_name: labels.colorName, fit_name: labels.fitName, size_name: labels.sizeName }));
     else if (sql.includes("native-transfer-snapshots:main")) rows = (values[0] as string[]).map(sku_id => ({ sku_id, barcode: labels.barcode }));
     else if (sql.includes("native-sales-facts:barcodes")) rows = (values[0] as string[]).map(barcode => ({ barcode, sku_id: h06.sku, enabled: true }));

@@ -19,11 +19,11 @@ const IDLE = Object.freeze({ phase: 'idle' as const, request: null, success: nul
 type Queries = { list: LatestQuery<PaymentSettingsQuery, PaymentSettingsPage>; detail: LatestQuery<{ id: string }, PaymentSettingsRecord | null> };
 const pendingReadback = (ws: PaymentSettingsWorkspace) => Object.values(ws.getSnapshot()).some(e => e?.getSnapshot().write.phase === 'committed');
 
-export function PaymentsPageV2({ session, principal, configuration, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<PaymentsRouteState>) {
+export function PaymentsPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<PaymentsRouteState>) {
   const [tab, setTab] = useState<PaymentSettingsKind>(initialRoute.tab), scope = useMemo(() => session.reads.createScope(`v2-settings-payments:${principal.accountId}`), [session, principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
   const onAccessFailure = useCallback((k: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind: k }), [session]);
-  const writesEnabled = useCallback(() => canWriteSettings(principal, configuration, 'payments'), [principal, configuration]);
+  const writesEnabled = useCallback(() => canWriteSettings(principal, 'payments'), [principal]);
   const reader = useMemo(() => createPaymentSettingsHttpReader(session.http), [session.http]);
   const directory = useMemo(() => createOrganizationSettingsDirectory({ scope, http: session.http }), [scope, session.http]);
   const workspace = useMemo(() => createPaymentSettingsWorkspace({ scope, client: createPaymentSettingsCommandClient(session.http), newRequestKey: makeRequestKey, writesEnabled, onAccessFailure }), [scope, session.http, writesEnabled, onAccessFailure]);

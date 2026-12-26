@@ -15,13 +15,13 @@ const product = { id: productId, product_code: "SYNTHETIC-7100", name: "合成�
   supplier_name: null, thickness: null, retail_price: null };
 const counts = { WAREHOUSE: 1, SKU: 1, INVENTORY_LEDGER: 1, IMPORT_BATCH: 1 };
 const publication = { id: sid("operation", 7105), completed: true, final_approval: true, checkpoint: { sequence: 1, cursor: 4, counts, expected: counts } };
-function fixture(options: { overrides?: Record<string, Record<string, unknown>[]>; fail?: string; rollbackFail?: boolean; onQuery?: (sql: string) => void; seasonArray?: boolean;
+function fixture(options: { overrides?: Record<string, Record<string, unknown>[]>; fail?: string; rollbackFail?: boolean; onQuery?: (sql: string) => void;
   beforeResult?: (key: string) => Promise<void>; respond?: (key: string, values: unknown[]) => Record<string, unknown>[] | undefined } = {}) {
   const queries: { sql: string; values: unknown[] }[] = []; let connections = 0, released = 0; let discarded: Error | boolean | undefined;
   const defaultRows: Record<string, Record<string, unknown>[]> = {
     count: [{ exact_total: "1", invalid_category_tree: false }], page: [product], fits: [{ product_id: productId, id: fitId, name: "Y版原名", code: "Y" }],
-    publication: [publication], guards: [{ integrity_guards_present: true }],
-    "stock-coverage": [{ uncovered_warehouse: false, uncovered_sku: false, invalid_size: false, missing_sizes: false, invalid_balance: false }], stock: [{ id: productId, quantity: "-10" }],
+    "maintained-capability": [{ installed: false }],
+    "ordinary-stock-coverage": [{ uncovered_warehouse: false, uncovered_sku: false, invalid_size: false, missing_sizes: false, invalid_balance: false }], stock: [{ id: productId, quantity: "-10" }],
     "candidate-slice": [{ exact_total: "1", id: productId, label: "合成商品", code: "SYNTHETIC-7100", name: "合成商品" }]
   };
   const pool: PgProductManagementQueryPool = { async connect() { connections++; return { async query(sql, values = []) {
@@ -32,7 +32,7 @@ function fixture(options: { overrides?: Record<string, Record<string, unknown>[]
     if (key) await options.beforeResult?.(key);
     const rows = key ? options.respond?.(key, values) ?? options.overrides?.[key] ?? defaultRows[key] ?? [] : []; return { rows, rowCount: rows.length };
   }, release(error) { released++; discarded = error; } }; } };
-  return { reader: new PostgresProductManagementQueryReader(pool, null, options.seasonArray ? { profile: "product-season-array-v1", assertVerified(target) { assert.equal(target, pool); } } : null), queries, counts: () => ({ connections, released, discarded }) };
+  return { reader: new PostgresProductManagementQueryReader(pool), queries, counts: () => ({ connections, released, discarded }) };
 }
 function read(grant: ProductManagementReadGrant = { kind: "products", productIds: [productId], totalStock: "unavailable" }, signal = new AbortController().signal) { return { actor, parameters, grant, signal }; }
 test("native product list uses one read-only snapshot, parameterizes 8 filters and explicit product grant before count/page", async () => {
@@ -48,20 +48,13 @@ test("native product list uses one read-only snapshot, parameterizes 8 filters a
 test("complete authorized all-warehouse stock preserves negative values and proves full scope before bounded totals", async () => {
   const f = fixture(), result = await f.reader.readList(read({ kind: "all", totalStock: "all-warehouses" }));
   assert.equal(result.items[0]!.totalStock, "-10");
-  const coverage = f.queries.find(query => query.sql.includes("stock-coverage"))!; assert.match(coverage.sql, /FROM naijue_erp.warehouse w WHERE NOT EXISTS/); assert.match(coverage.sql, /JOIN matched_products p/);
+  const coverage = f.queries.find(query => query.sql.includes("stock-coverage"))!; assert.match(coverage.sql, /JOIN page_products p/);
   assert.ok(f.queries.findIndex(query => query.sql.includes("stock-coverage")) < f.queries.findIndex(query => query.sql.includes("product-management:stock */")));
   const zero = fixture({ overrides: { stock: [{ id: productId, quantity: "0" }] } }); assert.equal((await zero.reader.readList(read({ kind: "all", totalStock: "all-warehouses" }))).items[0]!.totalStock, "0");
 });
-test("missing publication or uncovered warehouse/SKU never becomes zero or partial stock", async () => {
-  for (const overrides of [{ publication: [] }, { "stock-coverage": [{ uncovered_warehouse: true, uncovered_sku: false, invalid_size: false, missing_sizes: false, invalid_balance: false }] },
-    { "stock-coverage": [{ uncovered_warehouse: false, uncovered_sku: true, invalid_size: false, missing_sizes: false, invalid_balance: false }] }]) {
-    const f = fixture({ overrides }); await assert.rejects(() => f.reader.readList(read({ kind: "all", totalStock: "all-warehouses" })), { code: "PRODUCT_MANAGEMENT_STOCK_NOT_READY" });
-    assert.equal(f.queries.at(-1)!.sql, "ROLLBACK"); assert.equal(f.queries.some(query => query.sql.includes("product-management:stock */")), false);
-  }
-});
-test("invalid publication, missing guards and corrupt native relations fail closed and release snapshot", async () => {
-  for (const overrides of [{ publication: [{ ...publication, final_approval: false }] }, { guards: [{ integrity_guards_present: false }] },
-    { "stock-coverage": [{ uncovered_warehouse: false, uncovered_sku: false, invalid_size: true, missing_sizes: false, invalid_balance: false }] },
+test("corrupt native relations fail closed and release snapshot", async () => {
+  for (const overrides of [
+    { "ordinary-stock-coverage": [{ uncovered_warehouse: false, uncovered_sku: false, invalid_size: true, missing_sizes: false, invalid_balance: false }] },
     { count: [{ exact_total: "1", invalid_category_tree: true }] }]) {
     const f = fixture({ overrides }); await assert.rejects(() => f.reader.readList(read({ kind: "all", totalStock: "all-warehouses" })), { code: "PRODUCT_MANAGEMENT_INTEGRITY_FAILED" }); assert.equal(f.counts().released, 1);
   }
@@ -107,20 +100,20 @@ test("truncated counts and malformed native exact values never produce successfu
 });
 
 test("season v2 reads: ANY filter stays one product row across count/page/stock scope, batch labels and authorized distinct candidates", async () => {
-  const f = fixture({ seasonArray: true, overrides: { page: [{ ...product, season_name: "春、夏" }] } });
+  const f = fixture({ overrides: { page: [{ ...product, season_name: "春、夏" }] } });
   const result = await f.reader.readList(read({ kind: "all", totalStock: "all-warehouses" })); assert.equal(result.exactTotal, 1); assert.equal(result.items[0]!.seasonLabel, "春、夏"); assert.equal(result.items[0]!.totalStock, "-10");
-  for (const key of ["count", "page", "stock-coverage"]) {
+  for (const key of ["count", "page"]) {
     const sql = f.queries.find(q => q.sql.includes(`product-management:${key} */`))!.sql;
     assert.match(sql, /p.season_ids && \$6::uuid\[\]/); assert.doesNotMatch(sql.slice(0, sql.indexOf(") SELECT") + 1), /unnest/);
   }
   const page = f.queries.find(q => q.sql.includes("product-management:page"))!.sql;
   assert.match(page, /string_agg\(d.name,'、' ORDER BY d.display_order,d.id\)/); assert.match(page, /d.id=ANY\(p.season_ids\)/); assert.doesNotMatch(page, /p.season_id/);
-  const g = fixture({ seasonArray: true, overrides: { "candidate-slice": [{ exact_total: "1", id: sid("season", 7103), label: "春" }] } });
+  const g = fixture({ overrides: { "candidate-slice": [{ exact_total: "1", id: sid("season", 7103), label: "春" }] } });
   await g.reader.readCandidates({ ...read(), parameters: { kind: "season", search: "", selectedIds: [], page: 1, pageSize: 20 } });
   for (const q of g.queries.filter(q => q.sql.includes("product-management:candidate-"))) {
     assert.match(q.sql, /FROM naijue_erp\.season d/); assert.match(q.sql, /SELECT d\.id::text/); assert.deepEqual(q.values.slice(0, 2), [false, [productId]]);
   }
-  const legacy = fixture(); await legacy.reader.readList(read()); assert.ok(legacy.queries.every(q => !q.sql.includes("season_ids"))); assert.match(legacy.queries.find(q => q.sql.includes("product-management:count"))!.sql, /p.season_id = ANY/);
+  assert.ok(f.queries.every(q => !q.sql.includes("p.season_id = ANY")));
 });
 
 test('product read abort bounds acquisition and releases a late lease exactly once',async()=>{

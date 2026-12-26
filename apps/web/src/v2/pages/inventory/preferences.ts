@@ -13,7 +13,6 @@ import {
 import { inventorySourceRowVisible } from '../../../inventory/display-projection.ts';
 import type { InventoryLedgerEntry } from '../../../inventory/ledger-contracts.ts';
 import { inventoryColorFitKey } from '../../../inventory/windowing/model.ts';
-import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import {
   formatInventoryRouteHash,
   parseInventoryRouteHash,
@@ -144,16 +143,15 @@ export function buildCategoryFilterChoices(items: readonly Candidate[]): readonl
 export function canOpenLedgerSource(
   entry: InventoryLedgerEntry,
   subject: RoleSubject,
-  routes: Pick<ProductionHostConfiguration['routes'], 'sales' | 'transfers'>,
 ): boolean {
   if (!entry.display?.sourceNumber) return false;
   const source = entry.source;
-  if (source.kind === 'SALES') return Boolean(routes.sales) && source.salesId !== null;
+  if (source.kind === 'SALES') return source.salesId !== null;
   if (source.kind === 'TRANSFER') {
-    return Boolean(routes.transfers) && source.transferId !== null && hasAnyStaffRole(subject, 'ADMIN', 'WAREHOUSE', 'SALESPERSON');
+    return source.transferId !== null && hasAnyStaffRole(subject, 'ADMIN', 'WAREHOUSE', 'SALESPERSON');
   }
   if (source.kind === 'PURCHASE') {
-    return Boolean(routes.transfers) && source.purchaseId !== null && hasAnyStaffRole(subject, 'ADMIN', 'WAREHOUSE');
+    return source.purchaseId !== null && hasAnyStaffRole(subject, 'ADMIN', 'WAREHOUSE');
   }
   return false;
 }

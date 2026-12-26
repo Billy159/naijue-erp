@@ -1,9 +1,10 @@
+import { inspectSalesSave, inspectTransferSave } from './support/proposal-save.ts';
 /** Synthetic native-fact seam only: no PostgreSQL, SKU creation or cross-group admission claim. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createNativeSalesPreparation, createNativeSalesExistingPreparation, createNativeManualSalesBusinessRules } from "../packages/application/src/native-sales-preparation.ts";
+import { createNativeManualSalesBusinessRules } from "../packages/application/src/native-sales-preparation.ts";
 import type { NativeSalesCreateProposal, NativeSalesExistingProposal } from "../packages/application/src/native-sales-preparation.ts";
-import { createNativeTransferPreparation, createNativeTransferExistingPreparation, createNativeManualTransferReferences } from "../packages/application/src/native-transfer-preparation.ts";
+import { createNativeManualTransferReferences } from "../packages/application/src/native-transfer-preparation.ts";
 import { createSalesService } from "../packages/application/src/sales-service.ts";
 import { createSalesActionAuthorization } from "../packages/application/src/sales-authorization.ts";
 import { createTransferService } from "../packages/application/src/transfer-service.ts";
@@ -63,21 +64,21 @@ test("native size editing: existing SALE appends known 160/S and a sold unsized 
     lines: [line(ids.sku, "1")], settlements: [] };
   for(const mode of ['missing','inactive'] as const){
     const before=store.snapshot();salespersonStatus=mode==='inactive'?'离职':'在职';
-    await assert.rejects(createNativeSalesPreparation(dependencies).prepareCreate(actor,{...initial,salespersonId:mode==='missing'?null:salespersonId}),{code:'SALES_REFERENCE_UNAVAILABLE'});
+    await assert.rejects(inspectSalesSave(dependencies).create(actor,{...initial,salespersonId:mode==='missing'?null:salespersonId}),{code:'SALES_REFERENCE_UNAVAILABLE'});
     assert.deepEqual(store.snapshot(),before);
   }
   salespersonStatus='在职';
-  const first = await createNativeSalesPreparation(dependencies).prepareCreate(actor, initial);
+  const first = await inspectSalesSave(dependencies).create(actor, initial);
   const service = createSalesService(dependencies);
   await service.execute({ actor, action: "SAVE", expectedVersion: null, requestKey: "size-sales-initial", draft: first });
   const before = store.snapshot();
   const proposal: NativeSalesExistingProposal = { ...initial, salesId: first.header.id, expectedVersion: 1, settlements: [],
     lines: [{ ...line(ids.sku, "1"), existingLineId: first.lines[0]!.id },
       { ...line(small, "2"), existingLineId: null }, { ...line(unsized, "1"), existingLineId: null }] };
-  const preparation = createNativeSalesExistingPreparation(dependencies);
-  await assert.rejects(preparation.prepareExisting(actor, { ...proposal, lines: [{ ...proposal.lines[1]!, skuId: missing }] }), { code: "SKU_UNAVAILABLE" });
+  const preparation = inspectSalesSave(dependencies);
+  await assert.rejects(preparation.edit(actor, { ...proposal, lines: [{ ...proposal.lines[1]!, skuId: missing }] }), { code: "SKU_UNAVAILABLE" });
   assert.deepEqual(store.snapshot(), before);
-  const prepared = await preparation.prepareExisting(actor, proposal);
+  const prepared = await preparation.edit(actor, proposal);
   assert.deepEqual(store.snapshot(), before);
   assert.equal(prepared.draft.header.businessType, "SALE");
   assert.deepEqual(prepared.draft.lines.map(row => row.skuId), [ids.sku, small, unsized]);
@@ -104,16 +105,16 @@ test("native size editing: transfer full proposal replaces the original SKU with
     })); } } };
   const initial = { businessDate: "2026-10-23", note: null, fromWarehouseId: transferIds.fromWarehouse,
     toWarehouseId: transferIds.toWarehouse, lines: [{ skuId: transferIds.sku, quantity: "1" }] };
-  const first = await createNativeTransferPreparation(dependencies).prepareCreate(transferActor, initial);
+  const first = await inspectTransferSave(dependencies).create(transferActor, initial);
   const service = createTransferService(dependencies);
   await service.execute({ actor: transferActor, action: "SAVE", expectedVersion: null, requestKey: "size-transfer-initial", draft: first });
   const before = f.store.snapshot();
   const proposal = { ...initial, transferId: first.header.id, expectedVersion: 1,
     lines: [{ existingLineId: first.lines[0]!.id, skuId: small, quantity: "2" }, { existingLineId: null, skuId: unsized, quantity: "3" }] };
-  const preparation = createNativeTransferExistingPreparation(dependencies);
-  await assert.rejects(preparation.prepareExisting(transferActor, { ...proposal, lines: [{ ...proposal.lines[0]!, skuId: missing }] }), { code: "SKU_UNAVAILABLE" });
+  const preparation = inspectTransferSave(dependencies);
+  await assert.rejects(preparation.edit(transferActor, { ...proposal, lines: [{ ...proposal.lines[0]!, skuId: missing }] }), { code: "SKU_UNAVAILABLE" });
   assert.deepEqual(f.store.snapshot(), before);
-  const prepared = await preparation.prepareExisting(transferActor, proposal);
+  const prepared = await preparation.edit(transferActor, proposal);
   assert.deepEqual(f.store.snapshot(), before);
   assert.deepEqual(prepared.draft.lines.map(row => row.skuId), [small, unsized]);
   assert.deepEqual(prepared.draft.lines.map(row => row.quantity), [2n, 3n]);

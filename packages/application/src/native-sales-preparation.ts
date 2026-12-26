@@ -39,7 +39,6 @@ export interface NativeSalesExistingProposal extends Omit<NativeSalesCreatePropo
   readonly lines: readonly (Omit<NativeSalesCreateProposal["lines"][number],"pricingRule"|"isGift"|"zeroConfirmed"> & { readonly existingLineId: string | null; readonly pricingRule:"UNIT_PRICE"|"DISCOUNT"|null; readonly isGift:boolean|null; readonly zeroConfirmed:boolean|null })[];
   readonly settlements: readonly (Omit<NativeSalesCreateProposal["settlements"][number], "paymentMethodId"> & { readonly existingSettlementId: string | null; readonly paymentMethodId: string | null })[];
 }
-export interface NativeSalesExistingPrepared { readonly expectedVersion: number; readonly draft: SalesDraft }
 export interface NativeSalesSaveProposal extends Omit<NativeSalesCreateProposal,'lines'|'settlements'|'hallId'> {
   readonly hallId: string | null; readonly salesId:string|null; readonly responsibleStaffId?: string | null;
   readonly lines:readonly (DocumentSkuSelection & Omit<NativeSalesExistingProposal['lines'][number],'skuId'>)[];
@@ -83,87 +82,6 @@ async function assertPreparedDraft(dependencies: SalesDependencies, ...args: Par
   if (rules !== ordinarySalesRules) await rules.assertDraftChange(...args);
 }
 
-export function createNativeSalesPreparation(dependencies: SalesDependencies) {
-  return Object.freeze({ async prepareCreate(actorInput: ActorContext, input: NativeSalesCreateProposal): Promise<SalesDraft> {
-    const actor = structuredClone(actorInput), proposal = structuredClone(input);
-    requireDomain(proposal && typeof proposal === "object" && (proposal.businessType === "SALE" || proposal.businessType === "RETURN" || proposal.businessType === "EXCHANGE")
-      && (proposal.note === null || typeof proposal.note === "string" && proposal.note.length <= DOCUMENT_PREPARE_MAX_NOTE_LENGTH)
-      && Array.isArray(proposal.lines) && proposal.lines.length > 0 && proposal.lines.length <= NATIVE_DOCUMENT_PREPARE_MAX_LINES
-      && Array.isArray(proposal.settlements) && proposal.settlements.length <= DOCUMENT_PREPARE_MAX_LINES, "INVALID_HTTP_INPUT", "Bounded native sales proposal required");
-    requireDomain(documentJsonByteLength(proposal) <= DOCUMENT_PREPARE_MAX_REQUEST_BYTES, "SALES_PAYLOAD_TOO_LARGE", "Preparation exceeds request budget");
-    assertActiveSalesWrite(proposal.businessType, proposal.lines);
-    const used = new Set<string>();
-    const nextId: SalesDependencies["newId"] = kind => {
-      const value = entityId(kind, dependencies.newId(kind));
-      requireDomain(!used.has(value), "INVALID_ID", "Generated identities must be distinct"); used.add(value); return value;
-    };
-    const id = nextId("sales"), zero = minorAmount("0");
-    const header = { id, number: sourceConfirmedCreateDocumentNumber("SALE", id), businessType: proposal.businessType,
-      businessDate: businessDate(proposal.businessDate), hallId: proposal.hallId===null?null:entityId("hall", proposal.hallId), customerId: entityId("customer", proposal.customerId),
-      salespersonId: proposal.salespersonId === null ? null : entityId("staff", proposal.salespersonId), warehouseId: entityId("warehouse", proposal.warehouseId),
-      note: proposal.note, orderDiscount: money(proposal.orderDiscount), grossAmount: zero, netDue: zero };
-    requireDomain(header.businessType === "SALE" || header.orderDiscount === 0n, "INDEPENDENT_RETURN_DISCOUNT",
-      "Independent return requires zero whole-document discount");
-    const lines: SalesLineRow[] = proposal.lines.map((line, index) => {
-      requireDomain(line && (line.pricingRule === "UNIT_PRICE" || line.pricingRule === "DISCOUNT")
-        && typeof line.isGift === "boolean" && typeof line.zeroConfirmed === "boolean", "UNKNOWN_PRICING_FACTS", "Explicit pricing intent required");
-      requireDomain(line.pricingRule === "UNIT_PRICE" ? line.discountTenths === null && (line.isGift || line.dealPrice !== null)
-        : line.dealPrice === null && Number.isInteger(line.discountTenths) && line.discountTenths! >= 0 && line.discountTenths! <= 100,
-      "INVALID_LINE_DISCOUNT", "Direct price and discount intent must be unambiguous");
-      const count = quantity(line.quantity); requireDomain(count !== 0n, "INVALID_SALES_QUANTITY", "Sales quantities must be nonzero");
-      return { id: nextId("salesLine"), salesId: id, lineNo: index + 1, skuId: entityId("sku", line.skuId), quantity: count,
-        referencePrice: null, dealPrice: line.dealPrice === null ? zero : money(line.dealPrice), pricingRule: line.pricingRule,
-        discountTenths: line.discountTenths, zeroConfirmed: line.zeroConfirmed, lineAmount: zero, allocatedDiscount: zero,
-        isGift: line.isGift, snapshot: { productCode: "", productName: "", colorName: "", fitName: "", sizeName: "", barcode: null }, isCurrent: true };
-    });
-    const settlements = proposal.settlements.map((row, index) => {
-      requireDomain(row && (row.direction === "RECEIVE" || row.direction === "REFUND"), "INVALID_SETTLEMENT", "Explicit settlement direction required");
-      return { id: nextId("settlement"), salesId: id, lineNo: index + 1, paymentAccountId: entityId("paymentAccount", row.paymentAccountId),
-        paymentMethodId: entityId("paymentMethod", row.paymentMethodId), direction: row.direction, amount: money(row.amount) };
-    });
-    const skeleton: SalesDraft = { header, lines, settlements };
-    return dependencies.unitOfWork.transaction(async tx => {
-      requireDomain(!await tx.getReceipt(actor.accountId, `prepare-sales:${nextId("operation")}`), "IDEMPOTENCY_CONFLICT", "Preparation identity already exists");
-      requireDomain(!await tx.getSales(id), "VERSION_CONFLICT", "Generated sales identity already exists");
-      await dependencies.authorization.assertAllowed(actor, "SAVE", skeleton, tx);
-      requireDomain(tx.getCurrentSalesSnapshots && tx.getCurrentSalesReferenceFacts,
-        "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Native transaction preparation capabilities required");
-      const snapshots = await tx.getCurrentSalesSnapshots(lines.map(row => row.skuId));
-      const selected: SalesDraft = { ...skeleton, lines: lines.map(row => {
-        const snapshot = snapshots.get(row.skuId); requireDomain(snapshot, "SKU_UNAVAILABLE", "Actual native MAIN snapshot required");
-        return { ...row, snapshot: { ...snapshot } };
-      }) };
-      const facts = await tx.getCurrentSalesReferenceFacts(selected);
-      const skus = new Map(facts.skus.map(row => [row.id, row])), products = new Map(facts.products.map(row => [row.id, row]));
-      const priced = selected.lines.map(row => {
-        const sku = skus.get(row.skuId), product = sku && products.get(sku.productId);
-        requireDomain(product && product.referencePrice !== undefined, "PRODUCT_PRICING_UNAVAILABLE", "Complete current product reference price required");
-        let dealPrice = row.dealPrice;
-        if (row.isGift) { requireDomain(dealPrice === 0n, "INVALID_GIFT_PRICE", "Gift price must be explicitly zero or absent"); dealPrice = zero; }
-        else if (row.pricingRule === "DISCOUNT") {
-          requireDomain(product.referencePrice !== null, "PRODUCT_PRICING_UNAVAILABLE", "Discount requires actual reference price");
-          dealPrice = discountUnitPrice(product.referencePrice, row.discountTenths!);
-        }
-        return { ...row, referencePrice: product.referencePrice, dealPrice, lineAmount: multiplyMoney(dealPrice, row.quantity) };
-      });
-      const allocations = header.businessType === "SALE"
-        ? allocateCurrentSalesDiscount(priced, header.orderDiscount) : priced.map(() => zero);
-      const grossAmount = minorAmount(priced.reduce((sum, row) => sum + row.lineAmount, 0n).toString());
-      requireDomain(grossAmount >= -999999999999999999n && grossAmount <= 999999999999999999n
-        && priced.every(row => row.lineAmount >= -999999999999999999n && row.lineAmount <= 999999999999999999n),
-        "MONEY_STORAGE_OVERFLOW", "Calculated amounts must fit existing decimal(18,2) storage");
-      const draft: SalesDraft = { header: { ...header, grossAmount, netDue: minorAmount((grossAmount - header.orderDiscount).toString()) },
-        lines: priced.map((row, index) => ({ ...row, allocatedDiscount: allocations[index]! })), settlements };
-      await assertPreparedDraft(dependencies, undefined, draft, tx);
-      const prepared: SalesDraft = tx.reserveRuntimeDocumentNumber ? { ...draft, header: { ...draft.header,
-        number: await tx.reserveRuntimeDocumentNumber({ kind: "SALES", documentId: id, actorAccountId: actor.accountId, businessDate: header.businessDate }) } } : draft;
-      requireDomain(documentPreparedDraftFitsSaveBudget(prepared),
-        "SALES_PAYLOAD_TOO_LARGE", "Prepared draft exceeds SAVE request budget");
-      return structuredClone(prepared);
-    });
-  } });
-}
-
 function existingData(input: unknown, keys: readonly string[]): Record<string, unknown> {
   requireDomain(input !== null && typeof input === "object" && Object.getPrototypeOf(input) === Object.prototype
     && Object.keys(input).length === keys.length, "INVALID_HTTP_INPUT", "Exact existing sales proposal required");
@@ -184,45 +102,6 @@ function existingArray(input: unknown, minimum: number, maximum: number): unknow
   });
 }
 /** Separate closed successor parser; the original CREATE parser/hash is untouched. */
-export function parseNativeSalesExistingProposal(input: unknown): NativeSalesExistingProposal {
-  const p = existingData(input, ["salesId", "expectedVersion", "businessType", "businessDate", "note", "hallId", "customerId", "salespersonId", "warehouseId", "orderDiscount", "lines", "settlements"]);
-  const text = (v: unknown): string => { requireDomain(typeof v === "string", "INVALID_HTTP_INPUT", "Explicit proposal text required"); return v; };
-  const pointer = (v: unknown, kind: "salesLine" | "settlement"): string | null => v === null ? null : entityId(kind, text(v));
-  requireDomain(typeof p.expectedVersion === "number" && Number.isInteger(p.expectedVersion) && p.expectedVersion > 0 && p.expectedVersion <= 2147483647,
-    "INVALID_VERSION", "Existing native integer version required");
-  requireDomain(p.businessType === "SALE" || p.businessType === "RETURN" || p.businessType === "EXCHANGE", "INVALID_HTTP_INPUT", "Explicit business type required");
-  const note = p.note === null ? null : text(p.note);
-  requireDomain(note === null || note.length <= DOCUMENT_PREPARE_MAX_NOTE_LENGTH, "INVALID_HTTP_INPUT", "Bounded note required");
-  const lines = existingArray(p.lines, 1, DOCUMENT_PREPARE_MAX_LINES).map((value): NativeSalesExistingProposal["lines"][number] => {
-    const line = existingData(value, ["existingLineId", "skuId", "quantity", "dealPrice", "pricingRule", "discountTenths", "isGift", "zeroConfirmed"]);
-    const retainedUnknown=typeof line.dealPrice==='string' && (line.pricingRule===null||line.isGift===null||line.zeroConfirmed===null);
-    requireDomain(retainedUnknown || (line.pricingRule === "UNIT_PRICE" || line.pricingRule === "DISCOUNT") && typeof line.isGift === "boolean" && typeof line.zeroConfirmed === "boolean",
-      "INVALID_HTTP_INPUT", "Explicit pricing and confirmation intent required");
-    requireDomain(retainedUnknown || (line.pricingRule === "UNIT_PRICE" ? line.discountTenths === null && (line.isGift || line.dealPrice !== null)
-      : line.dealPrice === null && typeof line.discountTenths === "number" && Number.isInteger(line.discountTenths) && line.discountTenths >= 0 && line.discountTenths <= 100),
-    "INVALID_LINE_DISCOUNT", "Unambiguous explicit pricing intent required");
-    requireDomain((line.pricingRule===null||line.pricingRule==='UNIT_PRICE'||line.pricingRule==='DISCOUNT')&&(line.isGift===null||typeof line.isGift==='boolean')&&(line.zeroConfirmed===null||typeof line.zeroConfirmed==='boolean')&&(line.discountTenths===null||typeof line.discountTenths==='number'&&Number.isInteger(line.discountTenths)&&line.discountTenths>=0&&line.discountTenths<=100),'INVALID_HTTP_INPUT','Exact retained pricing scalars required');
-    const q = text(line.quantity), price = line.dealPrice === null ? null : text(line.dealPrice);
-    requireDomain(quantity(q) !== 0n, "INVALID_SALES_QUANTITY", "Actual nonzero signed quantity required");
-    if (price !== null) money(price);
-    return { existingLineId: pointer(line.existingLineId, "salesLine"), skuId: entityId("sku", text(line.skuId)), quantity: q, dealPrice: price,
-      pricingRule: line.pricingRule, discountTenths: line.discountTenths as number | null, isGift: line.isGift, zeroConfirmed: line.zeroConfirmed };
-  });
-  const settlements = existingArray(p.settlements, 0, DOCUMENT_PREPARE_MAX_LINES).map((value): NativeSalesExistingProposal["settlements"][number] => {
-    const row = existingData(value, ["existingSettlementId", "paymentAccountId", "paymentMethodId", "direction", "amount"]);
-    requireDomain(row.direction === "RECEIVE" || row.direction === "REFUND", "INVALID_HTTP_INPUT", "Explicit settlement direction required");
-    const amount = text(row.amount); money(amount);
-    return { existingSettlementId: pointer(row.existingSettlementId, "settlement"), paymentAccountId: entityId("paymentAccount", text(row.paymentAccountId)),
-      paymentMethodId: row.paymentMethodId===null && row.existingSettlementId!==null ? null : entityId("paymentMethod", text(row.paymentMethodId)), direction: row.direction, amount };
-  });
-  const proposal: NativeSalesExistingProposal = { salesId: entityId("sales", text(p.salesId)), expectedVersion: p.expectedVersion, businessType: p.businessType,
-    businessDate: businessDate(text(p.businessDate)), note, hallId: p.hallId === null ? null : entityId("hall", text(p.hallId)), customerId: entityId("customer", text(p.customerId)),
-    salespersonId: p.salespersonId === null ? null : entityId("staff", text(p.salespersonId)), warehouseId: entityId("warehouse", text(p.warehouseId)), orderDiscount: text(p.orderDiscount), lines, settlements };
-  money(proposal.orderDiscount);
-  requireDomain(proposal.businessType === "SALE" || money(proposal.orderDiscount) === 0n, "INDEPENDENT_RETURN_DISCOUNT", "Independent return/exchange whole discount must be zero");
-  requireDomain(documentJsonByteLength(proposal) <= DOCUMENT_PREPARE_MAX_REQUEST_BYTES, "SALES_PAYLOAD_TOO_LARGE", "Preparation exceeds request budget"); return proposal;
-}
-
 export function parseNativeSalesSaveProposal(input:unknown):NativeSalesSaveProposal {
   const extraKeys = input !== null && typeof input === 'object' && Object.hasOwn(input, 'responsibleStaffId') ? ['responsibleStaffId'] : [];
   const p=existingData(input,['salesId','businessType','businessDate','note','hallId','customerId','salespersonId','warehouseId','orderDiscount','lines','settlements',...extraKeys]);
@@ -265,7 +144,7 @@ function unchangedProposalLine(row: Omit<NativeSalesExistingProposal['lines'][nu
  return row.existingLineId===old.id && quantity(row.quantity)===old.quantity && row.dealPrice!==null && money(row.dealPrice)===old.dealPrice && row.pricingRule===old.pricingRule && row.discountTenths===old.discountTenths && row.zeroConfirmed===old.zeroConfirmed && row.isGift===old.isGift;
 }
 
-function retainedHistoricalProposal(proposal:NativeSalesSaveProposal|NativeSalesExistingProposal,stored:StoredSales|undefined,skuIds:readonly string[]):SalesDraft|undefined {
+function retainedHistoricalProposal(proposal:NativeSalesSaveProposal,stored:StoredSales|undefined,skuIds:readonly string[]):SalesDraft|undefined {
  const previous=stored?.document;
  if(stored?.stockBasis!=='CUTOFF_HISTORY'||!previous||previous.header.businessType!=='SALE')return undefined;
  const signed=previous.lines.some(l=>l.isCurrent&&l.quantity<0n);
@@ -277,7 +156,7 @@ function retainedHistoricalProposal(proposal:NativeSalesSaveProposal|NativeSales
  if(!proposal.settlements.every((r,i)=>{const l=previous.settlements[i]!;return r.existingSettlementId===l.id&&r.paymentAccountId===l.paymentAccountId&&r.paymentMethodId===l.paymentMethodId&&r.direction===l.direction;}))return undefined;
  const settlements=previous.settlements.map((row,index)=>({...row,amount:money(proposal.settlements[index]!.amount)}));
  const responsible = Object.hasOwn(proposal, 'responsibleStaffId')
-   ? { responsibleStaffId: (proposal as NativeSalesSaveProposal).responsibleStaffId === null ? null : entityId('staff', (proposal as NativeSalesSaveProposal).responsibleStaffId as string) }
+   ? { responsibleStaffId: proposal.responsibleStaffId === null ? null : entityId('staff', proposal.responsibleStaffId as string) }
    : {};
  const draft:SalesDraft={header:{id:previous.header.id,number:previous.header.number,grossAmount:previous.header.grossAmount,netDue:previous.header.netDue,businessType:proposal.businessType,businessDate:businessDate(proposal.businessDate),note:proposal.note,hallId:proposal.hallId===null?null:entityId('hall',proposal.hallId),customerId:entityId('customer',proposal.customerId),salespersonId:proposal.salespersonId===null?null:entityId('staff',proposal.salespersonId),warehouseId:entityId('warehouse',proposal.warehouseId),orderDiscount:money(proposal.orderDiscount),...responsible},lines:structuredClone(old),settlements};
  return (signed&&preservesHistoricalSignedSale(previous,draft,stored.stockBasis))
@@ -350,106 +229,4 @@ export async function prepareNativeSalesOnTransaction(dependencies:SalesDependen
   await assertPreparedDraft(dependencies, previous, draft, tx, stored?.stockBasis);
   const result=!previous&&tx.reserveRuntimeDocumentNumber?{...draft,header:{...draft.header,number:await tx.reserveRuntimeDocumentNumber({kind:'SALES',documentId:header.id,actorAccountId:actor.accountId,businessDate:header.businessDate})}}:draft;
   requireDomain(documentPreparedDraftFitsSaveBudget(result),'SALES_PAYLOAD_TOO_LARGE','Prepared SAVE exceeds original budget');return result;
-}
-
-/** No write or number-allocation port reaches either policy through this view.
- * A caught mutation attempt also poisons preparation; it cannot become success. */
-function existingReadTransaction(original: SalesTransaction) {
-  let active = true, attemptedWrite = false;
-  const check = () => requireDomain(active, "TRANSACTION_CLOSED", "Preparation context closed");
-  const denied = (): never => { attemptedWrite = true; throw Error("Existing sales preparation is read-only"); };
-  const tx: SalesTransaction = Object.freeze({
-    getRetainedSalesApprovalHistory: (id:EntityId<"sales">, v:import("../../domain/src/values.ts").Version, requireMigrationOrigin?:boolean) => { check(); requireDomain(original.getRetainedSalesApprovalHistory,'UNKNOWN_PRICING_FACTS','Bound historical audit required'); return original.getRetainedSalesApprovalHistory(id,v,requireMigrationOrigin); },
-    getCurrentSalesIdentity: (id: Parameters<SalesTransaction["getCurrentSalesIdentity"]>[0]) => { check(); return original.getCurrentSalesIdentity(id); },
-    getSales: (id: Parameters<SalesTransaction["getSales"]>[0]) => { check(); return original.getSales(id); },
-    getReceipt: (...args: Parameters<SalesTransaction["getReceipt"]>) => { check(); return original.getReceipt(...args); },
-    getCurrentSalesSnapshots: (ids: Parameters<NonNullable<SalesTransaction["getCurrentSalesSnapshots"]>>[0]) => {
-      check(); requireDomain(original.getCurrentSalesSnapshots, "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Native snapshot capability required"); return original.getCurrentSalesSnapshots(ids);
-    },
-    getCurrentSalesReferenceFacts: (document: Parameters<NonNullable<SalesTransaction["getCurrentSalesReferenceFacts"]>>[0]) => {
-      check(); requireDomain(original.getCurrentSalesReferenceFacts, "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Native reference capability required"); return original.getCurrentSalesReferenceFacts(document);
-    },
-    putRuntimeSales: denied, insertReceipt: denied, putBalance: denied, appendLedger: denied, appendAudit: denied,
-    reserveRuntimeDocumentNumber: denied, assertRuntimeDocumentNumber: denied, getBalance: denied, listSalesLedger: denied
-  });
-  return { tx, finish() { check(); requireDomain(!attemptedWrite, "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Preparation policy attempted a forbidden write"); }, close() { active = false; } };
-}
-
-/** Independent opt-in provider. READ COMMITTED row/advisory locks are permitted;
- * this claims zero business DML, not a PostgreSQL READ ONLY transaction. */
-export function createNativeSalesExistingPreparation(dependencies: SalesDependencies) {
-  return Object.freeze({ async prepareExisting(actorInput: ActorContext, input: NativeSalesExistingProposal): Promise<NativeSalesExistingPrepared> {
-    const proposal = parseNativeSalesExistingProposal(input), actor = structuredClone(actorInput), salesId = entityId("sales", proposal.salesId), zero = minorAmount("0");
-    return dependencies.unitOfWork.transaction(async original => {
-      const scope = existingReadTransaction(original), tx = scope.tx, used = new Set<string>([salesId]);
-      const nextId: SalesDependencies["newId"] = kind => {
-        const id = entityId(kind, dependencies.newId(kind)); requireDomain(!used.has(id), "INVALID_ID", "New native preparation ids must be distinct from all retained identities"); used.add(id); return id;
-      };
-      try {
-        requireDomain(!await tx.getReceipt(actor.accountId, `prepare-existing-sales:${nextId("operation")}`), "IDEMPOTENCY_CONFLICT", "Private preparation nonce already exists");
-        const stored = await tx.getSales(salesId); requireDomain(stored, "DOCUMENT_NOT_FOUND", "Existing sales document unavailable");
-        const previous = stored.document;
-        await dependencies.authorization.assertAllowed(actor, "SAVE", previous, tx);
-        requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "Only an existing draft may be prepared for SAVE");
-        requireDomain(previous.header.version === proposal.expectedVersion, "VERSION_CONFLICT", "Existing document version changed");
-        await loadHistoricalSaleOrigin(previous,stored.stockBasis,tx);
-        assertActiveSalesWrite(proposal.businessType, proposal.lines, previous, isHistoricalSignedSale(previous, stored.stockBasis, tx));
-        const preserved=retainedHistoricalProposal(proposal,stored,proposal.lines.map(l=>l.skuId));
-        if(preserved){requireDomain(documentPreparedDraftFitsSaveBudget(preserved),'SALES_PAYLOAD_TOO_LARGE','Retained draft exceeds SAVE budget');await dependencies.authorization.assertAllowed(actor,'SAVE',preserved,tx);await assertPreparedDraft(dependencies, previous, preserved, tx, stored.stockBasis);scope.finish();return {expectedVersion:previous.header.version,draft:preserved};}
-        for (const row of [...previous.lines, ...previous.settlements]) used.add(row.id);
-        const oldLines = new Map(previous.lines.map(row => [row.id as string, row])), oldSettlements = new Map(previous.settlements.map(row => [row.id as string, row]));
-        const linePointers = new Set<string>(), settlementPointers = new Set<string>(), fresh = new Set<string>();
-        const header = { id: salesId, number: previous.header.number, businessType: proposal.businessType, businessDate: businessDate(proposal.businessDate),
-          hallId: proposal.hallId===null?null:entityId("hall", proposal.hallId), customerId: entityId("customer", proposal.customerId), salespersonId: proposal.salespersonId === null ? null : entityId("staff", proposal.salespersonId),
-          warehouseId: entityId("warehouse", proposal.warehouseId), note: proposal.note, orderDiscount: money(proposal.orderDiscount), grossAmount: zero, netDue: zero };
-        const lines: SalesLineRow[] = proposal.lines.map((row, index) => {
-          const old = row.existingLineId === null ? undefined : oldLines.get(row.existingLineId);
-          requireDomain(row.existingLineId === null || old?.salesId === salesId && old.isCurrent && !linePointers.has(row.existingLineId), "INVALID_HTTP_INPUT", "Existing line pointer must be unique, current and owned by this document");
-          if (row.existingLineId !== null) linePointers.add(row.existingLineId);
-          const retain = old?.skuId === row.skuId, id = retain ? old.id : nextId("salesLine"); if (!retain) fresh.add(id);
-          if (old && retain && unchangedProposalLine(row, old)) return {...structuredClone(old),lineNo:index+1};
-          return { id, salesId, lineNo: index + 1, skuId: entityId("sku", row.skuId), quantity: quantity(row.quantity),
-            referencePrice: retain ? old.referencePrice : null, dealPrice: row.dealPrice === null ? zero : money(row.dealPrice), pricingRule: row.pricingRule,
-            discountTenths: row.discountTenths, zeroConfirmed: row.zeroConfirmed, isGift: row.isGift, isCurrent: true,
-            lineAmount: zero, allocatedDiscount: zero, snapshot: retain ? { ...old.snapshot } : { productCode: "", productName: "", colorName: "", fitName: "", sizeName: "", barcode: null } };
-        });
-        const settlements = proposal.settlements.map((row, index) => {
-          const old = row.existingSettlementId === null ? undefined : oldSettlements.get(row.existingSettlementId);
-          requireDomain(row.existingSettlementId === null || old?.salesId === salesId && !settlementPointers.has(row.existingSettlementId), "INVALID_HTTP_INPUT", "Existing settlement pointer must be unique and owned by this document");
-          if (row.existingSettlementId !== null) settlementPointers.add(row.existingSettlementId);
-          const retain = old?.paymentAccountId === row.paymentAccountId;
-          if (retain) requireDomain(old.paymentMethodId === row.paymentMethodId, "IMMUTABLE_SETTLEMENT_METHOD", "Retained same-account method cannot be replaced or inferred");
-          if(row.paymentMethodId===null){requireDomain(retain && old.paymentMethodId===null && old.direction===row.direction && old.amount===money(row.amount), 'UNKNOWN_SETTLEMENT_FACTS', 'Only the exact unchanged historical settlement may retain an unknown method');return {...structuredClone(old),lineNo:index+1};}
-          return { id: retain ? old.id : nextId("settlement"), salesId, lineNo: index + 1, paymentAccountId: entityId("paymentAccount", row.paymentAccountId),
-            paymentMethodId: entityId("paymentMethod", row.paymentMethodId), direction: row.direction, amount: money(row.amount) };
-        });
-        const skeleton: SalesDraft = { header, lines, settlements };
-        await dependencies.authorization.assertAllowed(actor, "SAVE", skeleton, tx);
-        const freshLines = lines.filter(row => fresh.has(row.id));
-        const snapshots = freshLines.length ? await tx.getCurrentSalesSnapshots!(freshLines.map(row => row.skuId)) : new Map();
-        const selected: SalesDraft = { ...skeleton, lines: lines.map(row => {
-          if (!fresh.has(row.id)) return row; const snapshot = snapshots.get(row.skuId);
-          requireDomain(snapshot, "SKU_UNAVAILABLE", "New or replaced line requires actual native MAIN snapshot"); return { ...row, snapshot: { ...snapshot } };
-        }) };
-        const facts = await tx.getCurrentSalesReferenceFacts!(selected), skus = new Map(facts.skus.map(row => [row.id, row])), products = new Map(facts.products.map(row => [row.id, row]));
-        const priced = selected.lines.map(row => {
-          if(previous.lines.some(old=>sameSalesLinePricingFacts(old,row))) return row;
-          const sku = skus.get(row.skuId), product = sku && products.get(sku.productId);
-          requireDomain(product && product.referencePrice !== undefined, "PRODUCT_PRICING_UNAVAILABLE", "Current complete pricing facts required");
-          const referencePrice = fresh.has(row.id) ? product.referencePrice : row.referencePrice; let dealPrice = row.dealPrice;
-          if (row.isGift) { requireDomain(dealPrice === 0n, "INVALID_GIFT_PRICE", "Gift price must be explicit zero or absent"); dealPrice = zero; }
-          else if (row.pricingRule === "DISCOUNT") { requireDomain(referencePrice !== null, "PRODUCT_PRICING_UNAVAILABLE", "Discount requires actual reference snapshot"); dealPrice = discountUnitPrice(referencePrice, row.discountTenths!); }
-          return { ...row, referencePrice, dealPrice, lineAmount: multiplyMoney(dealPrice, row.quantity) };
-        });
-        const allocations = header.businessType === "SALE" && !(isHistoricalSignedSale(previous,stored.stockBasis,tx)) ? allocateCurrentSalesDiscount(priced, header.orderDiscount) : priced.map(() => zero);
-        const grossAmount = minorAmount(priced.reduce((sum, row) => sum + row.lineAmount, 0n).toString());
-        requireDomain(grossAmount >= -999999999999999999n && grossAmount <= 999999999999999999n
-          && priced.every(row => row.lineAmount >= -999999999999999999n && row.lineAmount <= 999999999999999999n), "MONEY_STORAGE_OVERFLOW", "Calculated amounts must fit existing decimal storage");
-        const draft: SalesDraft = { header: { ...header, grossAmount, netDue: minorAmount((grossAmount - header.orderDiscount).toString()) }, lines: priced.map((row, index) => ({ ...row, allocatedDiscount: isHistoricalSignedSale(previous,stored.stockBasis,tx)?(previous.lines.find(old=>old.id===row.id)?.allocatedDiscount??(previous.lines.some(old=>old.id===row.id&&old.allocatedDiscount===null)?null:zero)):allocations[index]! })), settlements };
-        await assertPreparedDraft(dependencies, previous, draft, tx, stored.stockBasis);
-        requireDomain(documentPreparedDraftFitsSaveBudget(draft), "SALES_PAYLOAD_TOO_LARGE", "Prepared existing draft exceeds SAVE budget"); scope.finish();
-        return structuredClone({ expectedVersion: previous.header.version, draft });
-      } finally { scope.close(); }
-    });
-  } });
 }

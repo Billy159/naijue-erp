@@ -19,15 +19,15 @@ test('27 absent scope or an out-of-domain key remains unknown after the same-cli
 import { PostgresSalesUnitOfWork } from '../adapters/postgres/src/sales-unit-of-work.ts';
 import { PostgresTransferUnitOfWork } from '../adapters/postgres/src/transfer-unit-of-work.ts';
 for(const kind of ['sales','transfers'])test(`27 ${kind} checks original client inside transaction and before commit`,async()=>{
- const events:string[]=[];const client={release(){},async query(sql:string){events.push(sql);return {rows:sql.includes('current-schema')?[{current_sales_schema_ready:true}]:[],rowCount:0};}};
+ const events:string[]=[];const client={release(){},async query(sql:string){events.push(sql);return {rows:[],rowCount:0};}};
  const proof={...capability,async assertReady(actual:object,purpose:string){assert.equal(actual,client);events.push(purpose);}};
  const pool={async connect(){return client;}};
  const uow=kind==='sales'?new PostgresSalesUnitOfWork(pool,{runtime27:proof}):new PostgresTransferUnitOfWork(pool,{runtime27:proof});
  await uow.transaction(async()=>{events.push('WORK');});
  assert.equal(events[0],'BEGIN ISOLATION LEVEL READ COMMITTED');
- assert.equal(events.filter(x=>x==='DOCUMENT_COMMAND').length,2);
+ assert.equal(events.filter(x=>x==='DOCUMENT_COMMAND').length,1);
  assert.ok(events.indexOf('DOCUMENT_COMMAND')<events.indexOf('WORK'));
- assert.equal(events.at(-2),'DOCUMENT_COMMAND');assert.equal(events.at(-1),'COMMIT');
+ assert.equal(events.at(-2),'WORK');assert.equal(events.at(-1),'COMMIT');
 });
 test('27 a scope zero cannot recreate an already-used or unexpectedly present balance',async()=>{
  for(const [balance_absent,ledger_absent]of [[false,true],[true,false]]){const client={release(){},async query(sql:string){return {rows:sql.includes('runtime27:baseline-scope-zero')?[{state:'EXPLICIT_ZERO',balance_absent,ledger_absent}]:[],rowCount:0};}};

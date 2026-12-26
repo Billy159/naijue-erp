@@ -1,9 +1,6 @@
 import { NegativeStockError } from "../../../packages/domain/src/negative-stock-error.ts";
 import { SalesCreditLimitExceededError, SalesSettlementMismatchError } from "../../../packages/domain/src/sales-settlement-error.ts";
-import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_COMMAND_MAX_REQUEST_BYTES, documentPreparedDraftFitsSaveBudget } from "../../../packages/application/src/document-payload-budget.ts";
-import type { NativeSalesCreateProposal, NativeSalesExistingProposal, NativeSalesExistingPrepared } from "../../../packages/application/src/native-sales-preparation.ts";
-import type { SalesDraft } from "../../../packages/domain/src/documents.ts";
-import { parseSalesCreateProposal, parseSalesExistingProposal } from "./sales-preparation-input.ts";
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/document-payload-budget.ts";
 import type { FastifyPluginAsync } from "fastify";
 import type { ActorContext, SalesDependencies } from "../../../packages/application/src/ports.ts";
 import { createSalesService } from "../../../packages/application/src/sales-service.ts";
@@ -20,8 +17,6 @@ export interface SalesHttpOptions {
   readonly authenticate: (input: SalesAuthenticationInput) => Promise<ActorContext | null>;
   readonly authenticateBatchApprove?: (input: SalesAuthenticationInput) => Promise<{ readonly accountId: string; readonly hallId: string | null; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON"; readonly roles?: readonly string[] | undefined } | null>;
   readonly dependencies: SalesDependencies;
-  readonly preparation?: { prepareCreate(actor: ActorContext, proposal: NativeSalesCreateProposal): Promise<SalesDraft> };
-  readonly existingPreparation?: { prepareExisting(actor: ActorContext, proposal: NativeSalesExistingProposal): Promise<NativeSalesExistingPrepared> };
 }
 const statuses: Readonly<Record<string, number>> = {
   RESPONSIBLE_STAFF_UNAVAILABLE: 409, PRODUCT_REFERENCE_UNAVAILABLE: 409, PRODUCT_SIZE_GROUP_MISMATCH: 409, PRODUCT_SPEC_CONFLICT: 409,
@@ -52,10 +47,6 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
     throw new TypeError("Sales HTTP requires explicit trusted authentication, authorization, business rules, and storage providers");
   }
   const service = createSalesService(dependencies);
-  if (options.preparation !== undefined && typeof options.preparation?.prepareCreate !== "function") throw new TypeError("Sales preparation requires an explicit trusted provider");
-  const prepare = options.preparation?.prepareCreate.bind(options.preparation);
-  if (options.existingPreparation !== undefined && typeof options.existingPreparation?.prepareExisting !== "function") throw new TypeError("Existing sales preparation requires an explicit trusted provider");
-  const prepareExisting = options.existingPreparation?.prepareExisting.bind(options.existingPreparation);
   return async function salesHttp(app) {
     const { getActor } = installAuthenticatedPlugin(app, {
       authenticate: options.authenticate, mapActor: checkedActorContext, pragmaNoCache: false, statuses, exactSerialize: exactJson,
@@ -70,21 +61,6 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
             ? { negativeStock: { allowNegativeStock: error.allowNegativeStock, shortages: error.shortages } }
             : undefined,
       internalErrorMessage: "The request could not be completed",
-    });
-    if (prepare) app.post("/sales/prepare-create", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
-      assertNoQuery(request.query);
-      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
-      const draft = await prepare(getActor(request), parseSalesCreateProposal(request.body));
-      requireDomain(documentPreparedDraftFitsSaveBudget(draft), "SALES_PAYLOAD_TOO_LARGE", "Prepared sales exceeds SAVE budget");
-      return reply.type("application/json").send(exactJson(draft));
-    });
-    if (prepareExisting) app.post("/sales/prepare-existing", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
-      assertNoQuery(request.query);
-      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
-      const proposal = parseSalesExistingProposal(request.body), prepared = await prepareExisting(getActor(request), proposal);
-      requireDomain(prepared.expectedVersion === proposal.expectedVersion && prepared.draft.header.id === proposal.salesId, "VERSION_CONFLICT", "Prepared target/version differs from the original existing proposal");
-      requireDomain(documentPreparedDraftFitsSaveBudget(prepared.draft), "SALES_PAYLOAD_TOO_LARGE", "Prepared existing sales exceeds SAVE budget");
-      return reply.type("application/json").send(exactJson({ expectedVersion: prepared.expectedVersion, draft: prepared.draft }));
     });
     app.post("/sales/commands", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
       assertNoQuery(request.query);

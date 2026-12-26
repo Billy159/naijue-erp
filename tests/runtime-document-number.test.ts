@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { checkedAllocatedDocumentNumber } from "../packages/application/src/runtime-document-number.ts";
 import { createSalesService } from "../packages/application/src/sales-service.ts";
 import { createTransferService } from "../packages/application/src/transfer-service.ts";
-import { createNativeTransferPreparation } from "../packages/application/src/native-transfer-preparation.ts";
+import { transferProposal } from './support/proposal-save.ts';
 import { SyntheticStore } from "./support/synthetic-store.ts";
 import { actor, ids, sid, snapshot, SYNTHETIC_RULES, syntheticDraft } from "./support/synthetic-fixtures.ts";
 import { fixture as transferFixture, ids as transferIds, actor as transferActor } from "./support/synthetic-transfer.ts";
@@ -56,18 +56,22 @@ test("transfer preparation reserves only after references; SAVE failure/retry pr
     if (!referencesAllowed) throw new DomainError("FORBIDDEN", "SYNTHETIC references revoked");
     await f.dependencies.references.assertValid(...args); referencesReady = true;
   } }, unitOfWork: { transaction(work) { return f.store.transaction(tx => work({ ...tx,
+    async resolveDocumentSkus() { return [transferIds.sku]; },
     async getCurrentTransferSnapshots() { return new Map([[transferIds.sku, snapshot]]); },
     async reserveRuntimeDocumentNumber(input) { assert.equal(referencesReady, true); assert.equal(input.kind, "TRANSFER"); reserves++; mapped = number; return number; },
     async assertRuntimeDocumentNumber(input) { validates++; if (input.number !== mapped) throw new DomainError("DOCUMENT_NUMBER_MISMATCH", "SYNTHETIC mapping"); }
   })); } } };
   const proposal = { businessDate: "2026-10-22", note: null, fromWarehouseId: transferIds.fromWarehouse, toWarehouseId: transferIds.toWarehouse, lines: [{ skuId: transferIds.sku, quantity: "2" }] };
-  const prepare = createNativeTransferPreparation(dependencies); referencesAllowed = false;
-  await assert.rejects(prepare.prepareCreate(transferActor, proposal), { code: "FORBIDDEN" }); assert.equal(reserves, 0);
-  referencesAllowed = true; const draft = await prepare.prepareCreate(transferActor, proposal); assert.equal(draft.header.number, number); assert.equal(reserves, 1);
-  const before = f.store.snapshot(), service = createTransferService(dependencies), command = { actor: transferActor, action: "SAVE" as const, expectedVersion: null, requestKey: "number-transfer", draft };
-  referencesAllowed = false; await assert.rejects(service.execute(command), { code: "FORBIDDEN" }); assert.deepEqual(f.store.snapshot(), before); assert.equal(mapped, number);
+  const before = f.store.snapshot(), service = createTransferService(dependencies);
+  const command = { actor: transferActor, action: "SAVE" as const, expectedVersion: null, requestKey: "number-transfer", proposal: transferProposal(proposal) };
+  referencesAllowed = false;
+  await assert.rejects(service.execute(command), { code: "FORBIDDEN" });
+  assert.deepEqual(f.store.snapshot(), before);
+  assert.equal(reserves, 0);
   referencesAllowed = true; const saved = await service.execute(command), committed = f.store.snapshot();
   assert.deepEqual(await service.execute(command), saved); assert.deepEqual(f.store.snapshot(), committed); assert.equal(reserves, 1); assert.equal(validates, 1);
-  await assert.rejects(service.execute({ ...command, requestKey: "number-change", expectedVersion: saved.version, draft: { ...draft, header: { ...draft.header, number: "AL-2026-10-0002" } } }), { code: "DOCUMENT_NUMBER_MISMATCH" });
+  const draft = committed.transfers.get(saved.transferId)!.document;
+  assert.equal(draft.header.number, number);
+  await assert.rejects(service.execute({ actor: transferActor, action: "SAVE", requestKey: "number-change", expectedVersion: saved.version, draft: { ...draft, header: { ...draft.header, number: "AL-2026-10-0002" } } }), { code: "DOCUMENT_NUMBER_MISMATCH" });
   assert.deepEqual(f.store.snapshot(), committed);
 });

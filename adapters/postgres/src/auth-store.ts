@@ -117,36 +117,31 @@ export class PostgresAuthenticationStore implements AuthenticationStore {
       session: decodeSession({...row, account_id: row.session_account_id, auth_version: row.session_auth_version})
     }));
   }
-  async transaction<T>(work: (tx: AuthenticationTransaction) => Promise<T>, onOutcome?: (known: boolean) => void): Promise<T> {
+  async transaction<T>(work: (tx: AuthenticationTransaction) => Promise<T>): Promise<T> {
     this.clearSessionCache();
     const client = await this.pool.connect();
     const tx = new PostgresAuthenticationTransaction(client);
-    let began = false; let commitAttempted = false; let known = true; let discard: Error | undefined;
+    let began = false; let commitAttempted = false; let discard: Error | undefined;
     let refusedBeforeDispatch = false;
     try {
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
       const result = await work(tx);
-      tx.close(); commitAttempted = true; known = false;
+      tx.close(); commitAttempted = true;
       await client.query("COMMIT");
-      known = true;
       return result;
     } catch (error) {
       tx.close();
       refusedBeforeDispatch = commitAttempted && error instanceof PostgresCommitNotDispatched;
       if (!began || commitAttempted) discard = error instanceof Error ? error : new Error("Authentication transaction failed");
-      if (began && (!commitAttempted || refusedBeforeDispatch)) try { await client.query("ROLLBACK"); known = true; }
+      if (began && (!commitAttempted || refusedBeforeDispatch)) try { await client.query("ROLLBACK"); }
       catch (rollbackError) {
-        known = false;
         discard = rollbackError instanceof Error ? rollbackError : new Error("Authentication rollback failed");
         throw new AggregateError([error, rollbackError], "Authentication transaction and rollback failed; connection discarded");
       }
       throw error;
     } finally {
-      try {
-        client.release(discard);
-        this.clearSessionCache();
-        if (refusedBeforeDispatch && discard) known = true;
-      } finally { onOutcome?.(known); }
+      client.release(discard);
+      this.clearSessionCache();
     }
   }
 }

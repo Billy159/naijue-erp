@@ -8,7 +8,6 @@ import { readProductionCredentialRequestKey } from './production-credential-key.
 import {
   createProductionApplicationApi,
   parseProductionServerConfiguration,
-  toProductionHostConfiguration,
 } from './production-provider-composition.ts';
 
 async function readStaffCredentialTag(
@@ -78,7 +77,7 @@ async function runServeCli(args: readonly string[]): Promise<void> {
   }
   host = await startProductionApplicationHost({
     api,
-    configuration: toProductionHostConfiguration(config),
+    configuration: config,
   });
   process.stdout.write(JSON.stringify({
     event: 'NAIJUE_HOST_STARTED',

@@ -18,11 +18,11 @@ const LOGIN_ENABLED_OPTS = [{ value: 'true', label: '已开通' }, { value: 'fal
 const EMP_MULTI_CHOICES = [{ value: '在职', label: '在职员工' }, { value: '离职', label: '离职员工' }] as const;
 const IDLE = Object.freeze({ phase: 'idle' as const, request: null, success: null, error: null }), NO_SUB = () => () => {};
 type Queries = { list: LatestQuery<StaffSettingsQuery, StaffSettingsPage>; detail: LatestQuery<{ id: string }, StaffSettingsRecord | null> };
-export function StaffPageV2({ session, principal, configuration, registerLeaveGuard }: V2RegisteredPageProps<StaffRouteState>) {
+export function StaffPageV2({ session, principal, registerLeaveGuard }: V2RegisteredPageProps<StaffRouteState>) {
   const scope = useMemo(() => session.reads.createScope(`v2-settings-staff:${principal.accountId}`), [session, principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
   const onAccessFailure = useCallback((k: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind: k }), [session]);
-  const writesEnabled = useCallback(() => canWriteSettings(principal, configuration, 'staff'), [principal, configuration]), canWrite = writesEnabled();
+  const writesEnabled = useCallback(() => canWriteSettings(principal, 'staff'), [principal]), canWrite = writesEnabled();
   const reader = useMemo(() => createStaffSettingsHttpReader(session.http), [session.http]), directory = useMemo(() => createOrganizationSettingsDirectory({ scope, http: session.http }), [scope, session.http]);
   const workspace = useMemo(() => createStaffSettingsWorkspace({ scope, roles: SETTINGS_ROLES, reader, client: createStaffSettingsCommandClient(session.http), newRequestKey: makeRequestKey, writesEnabled, onAccessFailure }), [scope, reader, session.http, writesEnabled, onAccessFailure]);
   useEffect(() => () => workspace.dispose(), [workspace]);

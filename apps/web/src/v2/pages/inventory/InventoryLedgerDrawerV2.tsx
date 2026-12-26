@@ -9,7 +9,6 @@ import type { InventoryLedgerEntry, InventoryLedgerFilter, InventoryLedgerReader
 import { createInventoryLedgerQuery } from '../../../inventory/ledger-http-reader.ts';
 import { formatQuantity } from '../../../inventory/model.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
-import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
@@ -42,7 +41,6 @@ interface InventoryLedgerDrawerV2Props {
   readonly scope: ReadScope;
   readonly http: HttpQueryOptions;
   readonly reader: InventoryLedgerReader;
-  readonly routes: ProductionHostConfiguration['routes'];
   readonly onAccessFailure: (error: HttpQueryError) => void;
   readonly onNavigateSource: (route: string) => void;
   readonly onClose: () => void;
@@ -126,7 +124,7 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
 
   const handleOpenSource = async (entry: InventoryLedgerEntry) => {
     if (!mountedRef.current || closedRef.current || !p.scope.active || openingId === entry.id) return;
-    if (!canOpenLedgerSource(entry, roleSubject, p.routes)) return;
+    if (!canOpenLedgerSource(entry, roleSubject)) return;
     navCtrlRef.current?.abort();
     const ctrl = new AbortController();
     navCtrlRef.current = ctrl;
@@ -201,7 +199,7 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
       render: entry => {
         const num = entry.display?.sourceNumber;
         if (!num) return <span className="nj-muted-cell">未记录</span>;
-        if (canOpenLedgerSource(entry, roleSubject, p.routes)) {
+        if (canOpenLedgerSource(entry, roleSubject)) {
           return (
             <UiCellLink
               variant="number"

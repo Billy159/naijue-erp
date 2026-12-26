@@ -50,7 +50,7 @@ export interface AuthenticationStore {
   readLoginSnapshot(loginName: string): Promise<AuthenticationLoginSnapshot | undefined>;
   readSessionSnapshot(tokenHash: string): Promise<AuthenticationSessionSnapshot | undefined>;
   readPasswordChangeSnapshot(tokenHash: string): Promise<AuthenticationPasswordChangeSnapshot | undefined>;
-  transaction<T>(work: (tx: AuthenticationTransaction) => Promise<T>, onOutcome?: (known: boolean) => void): Promise<T>;
+  transaction<T>(work: (tx: AuthenticationTransaction) => Promise<T>): Promise<T>;
 }
 export type AuthenticationLoginTransaction = Pick<AuthenticationTransaction, 'getAccount' | 'insertSession'>;
 export interface PasswordCodec {
@@ -74,7 +74,7 @@ export interface AuthenticationDependencies {
   readonly policy: AuthenticationPolicy;
   readonly passwords: AuthenticationPasswordWork;
   readonly sessionAdmission?: {
-    acquire(signal?: AbortSignal): Promise<{ assertValid(): void; release(): void; assertOperational?(): Promise<void>; complete?(known: boolean): Promise<void> }>;
+    acquire(signal?: AbortSignal): Promise<{ assertValid(): void; release(): void }>;
   };
 }
 export interface AuthenticationPrincipal {

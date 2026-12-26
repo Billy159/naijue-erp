@@ -1,7 +1,6 @@
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
-import { createTransferExistingPreparationHttpClient } from '../../../current-form/existing-document-preparation.ts';
 import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
-import { createTransferPreparationHttpClient, TransferNewDocumentSession } from '../../../current-form/transfer-create.ts';
+import { TransferNewDocumentSession } from '../../../current-form/transfer-create.ts';
 import { TransferProposalSession } from '../../../current-form/transfer-proposal.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
 import { createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
@@ -11,7 +10,7 @@ import type { TransferListQuery } from '../../../transfers/contracts.ts';
 import { createTransferHttpReader, createTransferWarehouseHttpReader } from '../../../transfers/http-reader.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { createOrdinaryListReader, type NormalTransferPage, type NormalTransferRow, type OrdinaryTransferPage } from '../../../documents/normal-list-reader.ts';
-import { createResponsibleCapability, type DocumentResponsibleStaffCapability } from '../../../documents/responsible-capability.ts';
+import { createResponsibleCapability } from '../../../documents/responsible-capability.ts';
 import type { V2Session } from '../../app/runtime.ts';
 
 export type { NormalTransferRow };
@@ -29,9 +28,6 @@ export function createV2TransferSession(
   options: {
     instanceId: string;
     newRequestKey: () => string;
-    responsibleReady?: boolean;
-    newTransferResponsibleReady?: true;
-    existingTransferResponsibleReady?: true;
   },
 ) {
   const principal = runtime.auth.getSnapshot().principal;
@@ -63,11 +59,7 @@ export function createV2TransferSession(
     }
   });
 
-  const makeResponsible = (): DocumentResponsibleStaffCapability => createResponsibleCapability(runtime, scope);
-  const responsibleStaff = options.responsibleReady === true ? makeResponsible() : undefined;
-  const newTransferResponsibleStaff = responsibleStaff ?? (options.newTransferResponsibleReady === true ? makeResponsible() : undefined);
-  const editingResponsibleStaff = responsibleStaff ?? (options.existingTransferResponsibleReady === true ? makeResponsible() : undefined);
-
+  const responsibleStaff = createResponsibleCapability(runtime, scope);
   const workspace = new TransferCommandWorkspace({
     scope,
     reader,
@@ -75,9 +67,7 @@ export function createV2TransferSession(
     client: createTransferCommandHttpClient(runtime.http),
     newRequestKey: options.newRequestKey,
     onAccessFailure: runtime.onAccessFailure,
-    existingPreparation: createTransferExistingPreparationHttpClient(runtime.http),
     existingReader: current,
-    ...(editingResponsibleStaff ? { responsibleStaff: editingResponsibleStaff } : {}),
   });
 
   let committedOperation: string | null = null;
@@ -95,8 +85,6 @@ export function createV2TransferSession(
     scope,
     proposal,
     workspace,
-    preparation: createTransferPreparationHttpClient(runtime.http),
-    onAccessFailure: runtime.onAccessFailure,
   });
 
   const staffReader = createStaffSettingsHttpReader(runtime.http);
@@ -165,7 +153,7 @@ export function createV2TransferSession(
     workspace,
     proposal,
     create,
-    newTransferResponsibleStaff,
+    responsibleStaff,
     currentEmployee: { id: principal.staffId, name: principal.staffName ?? null, hallId: principal.hallId },
     dispose() {
       stopList();

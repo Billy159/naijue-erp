@@ -1,24 +1,27 @@
-import type { DocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';
+import type { DocumentInventoryAnchor, DocumentInventorySnapshot } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { canonicalDocumentInventorySnapshot, planPublishedDocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
+import { businessDate } from '../../../packages/domain/src/values.ts';
 import type { EntityId } from '../../../packages/domain/src/values.ts';
-import { entityIdFromSql as id, jsonObject, sqlUtcTimestamp, stringValue, versionFromSql } from './codec.ts';
+import { booleanValue, entityIdFromSql as id, enumFromSql, integerValue, jsonObject, quantityFromSql, sqlUtcTimestamp, stringValue, versionFromSql } from './codec.ts';
 import type { PgSalesResult } from './sales-unit-of-work.ts';
-import { decodeInventorySnapshot } from './document-inventory-anchor-reader.ts';
-type Query=(sql:string,values?:unknown[])=>Promise<PgSalesResult>;
-export type PublishedDocumentAnchorProfile = 'EXACT27' | 'EXACT35';
+
+type Query = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
+const choice = <T extends string>(value: unknown, choices: readonly T[]): T =>
+  enumFromSql(value, choices, 'INVALID_BASELINE_ANCHOR', 'Unexpected sealed migration enum');
+
 /** Runtime reads only the published ordinary audit, receipt and baseline control facts.
  * Import-time source validation is retained; no source identity is invented here. */
-export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'SALES'|'TRANSFER'|'PURCHASE',documentId:EntityId<'sales'>|EntityId<'transfer'>|EntityId<'purchase'>,_profile:PublishedDocumentAnchorProfile='EXACT27'):Promise<{readonly anchor:DocumentInventoryAnchor;readonly snapshot:Record<string,unknown>}|undefined>{
+export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'SALES'|'TRANSFER'|'PURCHASE',documentId:EntityId<'sales'>|EntityId<'transfer'>|EntityId<'purchase'>):Promise<{readonly anchor:DocumentInventoryAnchor;readonly snapshot:Record<string,unknown>}|undefined>{
   const rows = (await query(`/* document-inventory:anchor */ WITH current_document AS (
-    SELECT to_jsonb(h) AS h FROM naijue_erp.sales_header h WHERE $1::text='SALES' AND h.id=$2::uuid
-    UNION ALL SELECT to_jsonb(h) FROM naijue_erp.transfer_header h WHERE $1::text='TRANSFER' AND h.id=$2::uuid
-    UNION ALL SELECT to_jsonb(h) FROM naijue_erp.purchase_header h WHERE $1::text='PURCHASE' AND h.id=$2::uuid
+    SELECT h.id, h.stock_basis, h.import_batch_id FROM naijue_erp.sales_header h WHERE $1::text='SALES' AND h.id=$2::uuid
+    UNION ALL SELECT h.id, h.stock_basis, h.import_batch_id FROM naijue_erp.transfer_header h WHERE $1::text='TRANSFER' AND h.id=$2::uuid
+    UNION ALL SELECT h.id, h.stock_basis, h.import_batch_id FROM naijue_erp.purchase_header h WHERE $1::text='PURCHASE' AND h.id=$2::uuid
   ), sealed AS (
     SELECT r.*, a.operation_id AS audit_operation_id, a.actor_account_id AS audit_actor, a.occurred_at,
       a.old_version, a.new_version, a.object_type, a.object_id, a.action AS audit_action, a.before_values,
       a.after_values, a.after_values-ARRAY['baseline','sourceRecordId'] AS snapshot,
-      a.after_values->'baseline' AS coverage, c.h AS current_header
+      a.after_values->'baseline' AS coverage, c.id AS current_id, c.stock_basis AS current_basis, c.import_batch_id AS current_batch
     FROM naijue_erp.operation_receipt r JOIN naijue_erp.audit_change a ON a.operation_id=r.id
     CROSS JOIN current_document c WHERE r.target_type=$1::text AND r.target_id=$2::uuid AND r.action='MIGRATE_DOCUMENT'
   ) SELECT r.id, r.target_type, r.target_id, r.actor_account_id, r.new_version AS target_version,
@@ -31,24 +34,9 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
       'settlements',(SELECT COALESCE(jsonb_agg(item||jsonb_build_object('amount',item->>'amount')),'[]'::jsonb) FROM jsonb_array_elements(r.snapshot->'settlements') item)) AS financial_snapshot,
     b.id AS batch_id, baseline.id AS baseline_batch_id, baseline.source_hash AS baseline_manifest_sha256,
     ${sqlUtcTimestamp('baseline.cutoff_at')} AS cutoff_at,
-    (EXISTS(SELECT 1 FROM naijue_erp.schema_migration WHERE version=27)
-      AND EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid='naijue_erp.inventory_ledger'::regclass
-        AND attname='baseline_anchor_operation_id' AND NOT attisdropped)
-      AND EXISTS(SELECT 1 FROM pg_catalog.pg_constraint con WHERE con.conrelid='naijue_erp.inventory_ledger'::regclass
-        AND con.conname='ledger_reversal_evidence_xor' AND con.convalidated AND con.contype='c')
-      AND NOT EXISTS(SELECT 1 FROM (VALUES
-        ('sales_header','sales_cutoff_freeze'),
-        ('transfer_header','transfer_header_provenance'),
-        ('inventory_ledger','baseline_reversal_source'),
-        ('operation_receipt','unified_ordinary_operation_consistency'),
-        ('operation_receipt','immutable_receipt'),
-        ('audit_change','immutable_audit'),
-        ('sales_settlement','retained_settlement_identity')) required(table_name,trigger_name)
-        WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=to_regclass('naijue_erp.'||required.table_name)
-          AND t.tgname=required.trigger_name AND t.tgenabled='O' AND NOT t.tgisinternal))) AS schema_ready,
     ((r.status='COMMITTED' AND r.target_type=$1::text AND r.target_id=$2::uuid
-      AND r.current_header->>'id'=$2::text AND r.current_header->>'stock_basis'='CUTOFF_HISTORY'
-      AND r.current_header->>'import_batch_id'=b.id::text
+      AND r.current_id::text=$2::text AND r.current_basis='CUTOFF_HISTORY'
+      AND r.current_batch::text=b.id::text
       AND r.snapshot->'header'->>'id'=$2::text AND r.snapshot->'header'->>'stock_basis'='CUTOFF_HISTORY'
       AND r.snapshot->'header'->>'import_batch_id'=b.id::text
       AND r.result_data->>'operationId'=r.id::text
@@ -80,7 +68,7 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
   requireDomain(rows.length <= 1, 'INVALID_BASELINE_ANCHOR', 'One immutable migration anchor per ordinary document is required');
   const row = rows[0];
   if (!row) return undefined;
-  requireDomain(row.schema_ready === true && row.anchor_valid === true, 'INVALID_BASELINE_ANCHOR', 'Sealed ordinary migration, baseline and PostgreSQL snapshot digest must all verify');
+  requireDomain(row.anchor_valid === true, 'INVALID_BASELINE_ANCHOR', 'Sealed ordinary migration, baseline and PostgreSQL snapshot digest must all verify');
   requireDomain(row.target_type === kind && row.target_id === documentId && row.old_version === null,
     'INVALID_BASELINE_ANCHOR', 'Migration anchor must match the loaded ordinary document');
   const snapshot = decodeInventorySnapshot(row.financial_snapshot ?? row.snapshot, kind, documentId);
@@ -97,6 +85,33 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
   return {anchor,snapshot:jsonObject(row.financial_snapshot ?? row.snapshot)};
 }
 
-export async function readPublishedDocumentInventoryAnchor(query:Query,kind:'SALES'|'TRANSFER'|'PURCHASE',documentId:EntityId<'sales'>|EntityId<'transfer'>|EntityId<'purchase'>,profile:PublishedDocumentAnchorProfile='EXACT27'):Promise<DocumentInventoryAnchor|undefined>{
- return (await readVerifiedPublishedDocumentMigration(query,kind,documentId,profile))?.anchor;
+export async function readPublishedDocumentInventoryAnchor(query:Query,kind:'SALES'|'TRANSFER'|'PURCHASE',documentId:EntityId<'sales'>|EntityId<'transfer'>|EntityId<'purchase'>):Promise<DocumentInventoryAnchor|undefined>{
+ return (await readVerifiedPublishedDocumentMigration(query,kind,documentId))?.anchor;
+}
+
+export function decodeInventorySnapshot(value: unknown, kind: 'SALES' | 'TRANSFER' | 'PURCHASE', documentId: EntityId<'sales'> | EntityId<'transfer'> | EntityId<'purchase'>): DocumentInventorySnapshot {
+  const snapshot = jsonObject(value), header = jsonObject(snapshot.header);
+  requireDomain(Array.isArray(snapshot.lines) && Array.isArray(snapshot.settlements), 'INVALID_BASELINE_ANCHOR', 'Complete original ordinary detail and settlement arrays required');
+  requireDomain(header.id === documentId, 'INVALID_BASELINE_ANCHOR', 'Sealed snapshot document identity differs');
+  const shared = { businessDate: businessDate(stringValue(header.business_date)), status: choice(header.status, ['DRAFT','APPROVED','VOID']), version: versionFromSql(header.version) };
+  const ids = new Set<string>(), positions = new Set<number>();
+  const lines = snapshot.lines.map(value => {
+    const line = jsonObject(value), lineNo = integerValue(line.line_no), lineId = stringValue(line.id);
+    requireDomain(lineNo > 0 && !ids.has(lineId) && (!booleanValue(line.is_current) || !positions.has(lineNo)), 'INVALID_BASELINE_ANCHOR', 'Sealed current line identity and position must be unique');
+    ids.add(lineId); if (line.is_current) positions.add(lineNo);
+    const owner = kind === 'SALES' ? line.sales_id : kind === 'TRANSFER' ? line.transfer_id : line.purchase_id;
+    requireDomain(owner === documentId, 'INVALID_BASELINE_ANCHOR', 'Sealed line owner differs');
+    return { line, lineNo, lineId };
+  });
+  const decodeLineQuantity = (raw: unknown) => quantityFromSql(typeof raw === 'number' && Number.isSafeInteger(raw) ? String(raw) : raw);
+  if (kind === 'SALES') return { kind, header: { ...shared, id: id('sales', header.id), businessType: choice(header.business_type, ['SALE','RETURN','EXCHANGE']), warehouseId: id('warehouse', header.warehouse_id) },
+    lines: lines.map(({line,lineNo,lineId}) => ({ id: id('salesLine',lineId), salesId:id('sales',line.sales_id), lineNo, skuId:id('sku',line.sku_id), quantity:decodeLineQuantity(line.quantity), isCurrent:booleanValue(line.is_current) })) };
+  if (kind === 'PURCHASE') {
+    requireDomain(snapshot.settlements.length === 0, 'INVALID_BASELINE_ANCHOR', 'Purchase migration cannot contain sales settlements');
+    return { kind, header: { ...shared, id: id('purchase', header.id), businessType: choice(header.business_type, ['PURCHASE','RETURN']), warehouseId: id('warehouse', header.warehouse_id) },
+      lines: lines.map(({line,lineNo,lineId}) => ({ id: id('purchaseLine',lineId), purchaseId:id('purchase',line.purchase_id), lineNo, skuId:id('sku',line.sku_id), quantity:decodeLineQuantity(line.quantity), isCurrent:booleanValue(line.is_current) })) };
+  }
+  requireDomain(snapshot.settlements.length === 0, 'INVALID_BASELINE_ANCHOR', 'Transfer migration cannot contain sales settlements');
+  return { kind, header: { ...shared, id:id('transfer',header.id), fromWarehouseId:id('warehouse',header.from_warehouse_id), toWarehouseId:id('warehouse',header.to_warehouse_id) },
+    lines: lines.map(({line,lineNo,lineId}) => ({ id:id('transferLine',lineId), transferId:id('transfer',line.transfer_id), lineNo, skuId:id('sku',line.sku_id), quantity:decodeLineQuantity(line.quantity), isCurrent:booleanValue(line.is_current) })) };
 }

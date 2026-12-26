@@ -1,7 +1,6 @@
 import { hasAnyStaffRole, hasStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import { settingsAuditModulesFor } from '../../../../../../packages/application/src/settings-audit-validation.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
-import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import { blankAuditDraft, type SettingsAuditCapability, type SettingsAuditModule } from '../../../settings/audit/contracts.ts';
 import { createSettingsAuditHttpReader } from '../../../settings/audit/http-reader.ts';
 import type { StaffRoleOption } from '../../../staff-settings/contracts.ts';
@@ -17,12 +16,11 @@ export const SETTINGS_PAGE_SIZES = [20, 50, 100] as const;
 export const toSettingsPageSize = (size: number): 20 | 50 | 100 => (size === 50 || size === 100 ? size : 20);
 export const makeRequestKey = (): string => typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 export const isAccessHttpError = (e: unknown): e is HttpQueryError & { readonly kind: 'unauthenticated' | 'forbidden' } => e instanceof HttpQueryError && (e.kind === 'unauthenticated' || e.kind === 'forbidden');
-export function canWriteSettings(p: AuthenticationPrincipal, cfg: ProductionHostConfiguration, d: SettingsWriteDomain): boolean {
-  const f = cfg.routes.maintenance;
-  if (d === 'stores') return f?.storeSettings === true && hasAnyStaffRole(p, 'ADMIN', 'WAREHOUSE');
-  if (d === 'parties') return cfg.routes.parties !== false && !(cfg.routes.parties && cfg.routes.parties.readOnly) && hasAnyStaffRole(p, 'ADMIN', 'WAREHOUSE', 'FINANCE');
-  if (d === 'staff') return f?.staffSettings === true && hasStaffRole(p, 'ADMIN');
-  if (d === 'payments') return f?.paymentSettings === true && hasAnyStaffRole(p, 'ADMIN', 'WAREHOUSE', 'FINANCE');
+export function canWriteSettings(p: AuthenticationPrincipal, d: SettingsWriteDomain): boolean {
+  if (d === 'stores') return hasAnyStaffRole(p, 'ADMIN', 'WAREHOUSE');
+  if (d === 'parties') return hasAnyStaffRole(p, 'ADMIN', 'WAREHOUSE', 'FINANCE');
+  if (d === 'staff') return hasStaffRole(p, 'ADMIN');
+  if (d === 'payments') return hasAnyStaffRole(p, 'ADMIN', 'WAREHOUSE', 'FINANCE');
   return hasAnyStaffRole(p, 'ADMIN', 'FINANCE');
 }
 export function allowedSettingsAuditModules(p: AuthenticationPrincipal): readonly SettingsAuditModule[] {

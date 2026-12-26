@@ -32,10 +32,7 @@ export function TransferPageV2(p: {
   const transferSession = useMemo(() => createV2TransferSession(p.session, {
     instanceId: `v2-transfer:${p.principal.accountId}`,
     newRequestKey,
-    responsibleReady: p.configuration.routes.transfers,
-    newTransferResponsibleReady: true,
-    existingTransferResponsibleReady: true,
-  }), [p.session, p.principal.accountId, newRequestKey, p.configuration.routes.transfers]);
+  }), [p.session, p.principal.accountId, newRequestKey]);
 
   useEffect(() => () => transferSession.dispose(), [transferSession]);
 

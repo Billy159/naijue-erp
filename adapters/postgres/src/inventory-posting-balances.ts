@@ -21,47 +21,6 @@ interface PendingLiveLedgerAppend {
 }
 const key = (warehouse: string, sku: string): string => JSON.stringify([warehouse, sku]);
 const integrity = (condition: unknown, message: string): void => requireDomain(condition, "INVENTORY_INTEGRITY_FAILED", message);
-/** Constant-size native capability proof, exact table/trigger pairs. Not protection against a privileged owner bypassing guards. */
-const GUARDS = `/* posting:guards */ SELECT
-  EXISTS (SELECT 1 FROM naijue_erp.schema_migration WHERE version = 8)
-  AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid = 'naijue_erp.inventory_ledger'::regclass
-    AND confrelid = 'naijue_erp.inventory_balance'::regclass AND conname = 'ledger_retains_balance'
-    AND contype = 'f' AND convalidated AND condeferrable AND confdeltype = 'a')
-  AND (NOT EXISTS(SELECT 1 FROM naijue_erp.schema_migration WHERE version=27) OR NOT EXISTS(
-    SELECT 1 FROM (VALUES ('sales_header','sales_cutoff_freeze','guard_unified_document'),
-      ('transfer_header','transfer_header_provenance','guard_unified_document'),
-      ('inventory_ledger','baseline_reversal_source','validate_unified_baseline_reversal'),
-      ('operation_receipt','unified_ordinary_operation_consistency','validate_unified_ordinary_operation')) required(table_name,trigger_name,function_name)
-    WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid
-      JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE t.tgrelid=to_regclass('naijue_erp.'||required.table_name)
-        AND t.tgname=required.trigger_name AND t.tgenabled='O' AND n.nspname='naijue_erp' AND p.proname=required.function_name)))
-  AND NOT EXISTS (SELECT 1 FROM (VALUES
-    ('inventory_ledger', 'immutable_ledger'), ('import_record', 'immutable_import_record'),
-    ('audit_change', 'immutable_audit'), ('operation_receipt', 'immutable_receipt'),
-    ('import_batch', 'import_batch_transition'), ('import_batch', 'import_batch_command_consistency'),
-    ('inventory_balance', 'inventory_balance_identity'), ('inventory_balance', 'sparse_balance_final_consistency'),
-    ('inventory_ledger', 'cutoff_ledger_guard'), ('import_record', 'import_record_identity'),
-    ('warehouse', 'warehouse_import_identity'), ('sku', 'sku_import_identity'),
-    ('import_record', 'import_source_final_consistency'), ('inventory_ledger', 'baseline_source_final_consistency'),
-    ('operation_receipt', 'import_operation_consistency'), ('inventory_ledger', 'cutoff_ledger_no_truncate'),
-    ('inventory_balance', 'cutoff_balance_no_truncate'), ('import_record', 'cutoff_sources_no_truncate'),
-    ('import_batch', 'cutoff_batch_no_truncate'), ('operation_receipt', 'cutoff_receipts_no_truncate'),
-    ('audit_change', 'cutoff_audits_no_truncate'), ('warehouse', 'cutoff_warehouse_no_truncate'), ('sku', 'cutoff_sku_no_truncate'),
-    ('inventory_ledger', 'validate_sales_ledger_source'), ('inventory_ledger', 'validate_transfer_ledger_source'),
-    ('inventory_ledger', 'ledger_receipt_source_coherence'), ('operation_receipt', 'sales_receipt_final_consistency'),
-    ('operation_receipt', 'transfer_receipt_final_consistency')
-  ) AS required(table_name, trigger_name) WHERE NOT EXISTS (
-    SELECT 1 FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
-    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'naijue_erp'
-      AND c.relname = required.table_name AND t.tgname = required.trigger_name AND t.tgenabled = 'O'))
-  AND NOT EXISTS (SELECT 1 FROM (VALUES ('import_batch', 'import_one_published_cutoff'), ('import_record',
-    CASE WHEN EXISTS(SELECT 1 FROM naijue_erp.schema_migration WHERE version=27)
-      THEN 'import_document_target_once' ELSE 'import_scope_target_once' END))
-    AS required(table_name, index_name) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index i
-      JOIN pg_catalog.pg_class c ON c.oid = i.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-      JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid WHERE n.nspname = 'naijue_erp' AND c.relname = required.table_name
-      AND x.relname = required.index_name AND i.indisunique AND i.indisvalid AND i.indisready)) AS integrity_guards_present`;
-
 /** One command transaction owns this object. No proof/cache survives COMMIT, rollback or callback close. */
 export class PostgresPostingBalances {
   private readonly query: Query;
@@ -135,8 +94,6 @@ export class PostgresPostingBalances {
     integrity(checkpoint.sequence > 0 && checkpoint.expected.IMPORT_BATCH === 1
       && Object.entries(checkpoint.expected).every(([kind, expected]) => checkpoint.counts[kind as keyof typeof checkpoint.counts] === expected)
       && checkpoint.cursor === Object.values(checkpoint.counts).reduce((sum, value) => sum + value, 0), "Published checkpoint is incomplete");
-    const guards = (await this.query(GUARDS)).rows;
-    integrity(guards.length === 1 && booleanValue(guards[0]!.integrity_guards_present), "Native runtime sparse first-use guards are unavailable");
     this.batchId = entityId("operation", stringValue(row.id));
     return this.batchId;
   }

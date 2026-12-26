@@ -185,7 +185,7 @@ test("sales service: awaits both async original-tx rules gates before document/e
   assert.deepEqual(await service.execute(command), result); assert.equal(store.snapshot().ledger.length, 1);
 });
 
-function pgFixture(options: { count?: number; priceChange?: Record<string, unknown>; schema?: boolean; barcode?: string; verifier?: NativeCatalogueCompletenessVerifier } = {}) {
+function pgFixture(options: { count?: number; priceChange?: Record<string, unknown>; barcode?: string; verifier?: NativeCatalogueCompletenessVerifier } = {}) {
   const count = options.count ?? 1; const draft = liveDraft();
   const skuIds = Array.from({ length: count }, (_, index) => index === 0 ? ids.sku : sid("sku", 5000 + index));
   const sizeIds = Array.from({ length: count }, (_, index) => index === 0 ? size : sid("size", 6000 + index));
@@ -198,8 +198,7 @@ function pgFixture(options: { count?: number; priceChange?: Record<string, unkno
   const query: NativeSalesFactQuery = async (sql, values = []) => {
     assert.equal(active, true); calls.push({ sql, values: structuredClone(values) }); assert.ok(!/BEGIN|COMMIT|ROLLBACK|password|token|session|INSERT|UPDATE|DELETE/.test(sql));
     let rows: Record<string, unknown>[];
-    if (sql.includes("native-sales-facts:schema")) rows = [{ installed: options.schema !== false }];
-    else if (sql.includes("native-sales-facts:hall")) rows = [{ id: ids.hall, enabled: true, default_customer_id: ids.customer }];
+    if (sql.includes("native-sales-facts:hall")) rows = [{ id: ids.hall, enabled: true, default_customer_id: ids.customer }];
     else if (sql.includes("native-sales-facts:warehouse")) rows = [{ id: ids.warehouse, hall_id: ids.hall, enabled: true }];
     else if (sql.includes("native-sales-facts:staff")) rows = [{ id: draft.header.salespersonId, employment_status: "在职" }];
     else if (sql.includes("native-sales-facts:customer")) rows = [{ id: ids.customer, enabled: true }];
@@ -226,12 +225,11 @@ test("native sales pg facts: original-query bounded target locks, actual member 
   assert.equal(f.calls.filter(row => /native-sales-facts:sku \*\//.test(row.sql)).length, 2);
   assert.equal(f.calls.filter(row => /native-sales-facts:product \*\//.test(row.sql)).length, 1);
   assert.equal(f.calls.filter(row => row.sql.includes("native-sales-facts:membership")).length, 2);
-  assert.ok(f.calls.filter(row => row.sql.includes("native-sales-facts:") && !row.sql.includes(":schema") && !row.sql.includes(":sku-products")).every(row => /FOR SHARE/.test(row.sql)));
+  assert.ok(f.calls.filter(row => row.sql.includes("native-sales-facts:") && !row.sql.includes(":sku-products")).every(row => /FOR SHARE/.test(row.sql)));
 });
-test("native sales pg facts: missing real verifier, schema10 and incomplete/invalid nine-price facts fail closed", async () => {
+test("native sales pg facts: missing real verifier, and incomplete/invalid nine-price facts fail closed", async () => {
   let queried = false; const missing = new PostgresNativeSalesFacts(async () => { queried = true; return { rows: [], rowCount: 0 }; }, () => {}, () => []);
   await assert.rejects(() => missing.load(liveDraft()), { code: "NATIVE_CATALOGUE_FACTS_UNAVAILABLE" }); assert.equal(queried, false);
-  const old = pgFixture({ schema: false }); await assert.rejects(() => old.reader.load(old.draft), { code: "NATIVE_CATALOGUE_FACTS_UNAVAILABLE" }); assert.equal(old.calls.length, 1); assert.equal(old.completeCalls(), 0);
   for (const priceChange of [{ minimum_price: undefined }, { purchase_price: undefined }, { wholesale10_price: "-1.00" }, { retail_price: "1.234" }]) {
     const f = pgFixture({ priceChange }); await assert.rejects(() => f.reader.load(f.draft), { code: "retail_price" in priceChange ? "MONEY_PRECISION" : "INVALID_DATABASE_VALUE" });
   }
@@ -253,7 +251,6 @@ test("native sales pg facts: captured document cannot be redirected during async
 test("native sales UoW: missing verifier fails native capability on original bound actor/target and an escaped transaction stays closed", async () => {
   const calls: string[] = []; let connections = 0, released = 0, escaped: SalesTransaction | undefined;
   const client: PgSalesClient = { async query(sql) { calls.push(sql); let rows: Record<string, unknown>[] = [];
-    if (sql.includes("sales:current-schema")) rows = [{ current_sales_schema_ready: true }];
     if (sql.includes("sales-authorization:identity")) rows = [{ account_id: actor.accountId, staff_id: syntheticSalesIdentity().staffId, login_enabled: true, role: "SALESPERSON", employment_status: "在职", hall_id: ids.hall }];
     if (sql.includes("sales-authorization:hall")) rows = [{ id: ids.hall, enabled: true }];
     return { rows, rowCount: rows.length }; }, release() { released++; } };
@@ -274,7 +271,6 @@ test("native sales UoW/service: real seam uses one original scripted client thro
     calls.push(sql);
     if (sql.includes("document-number:validate")) return { rows: [{ number: "SA-2026-10-0001", actor_account_id: actor.accountId }], rowCount: 1 };
     if (sql.includes("native-sales-facts:customer")) assert.match(sql, /NOT naijue_erp\.is_exact_historical_customer_only\(customer\.id\)/);
-    if (sql.includes("sales:current-schema")) return { rows: [{ current_sales_schema_ready: true }], rowCount: 1 };
     if (sql.includes("native-sales-facts:") || sql.includes("SYNTHETIC-persisted-completeness")) return f.query(sql, values);
     if (sql.includes("sales-authorization:identity")) return { rows: [{ account_id: actor.accountId, staff_id: syntheticSalesIdentity().staffId, login_enabled: true, role: "SALESPERSON", employment_status: "在职", hall_id: ids.hall }], rowCount: 1 };
     if (sql.includes("sales-authorization:hall")) return { rows: [{ id: ids.hall, enabled: true }], rowCount: 1 };
@@ -311,7 +307,6 @@ test("native sales rules: salesperson SAVE/APPROVE enforce hall default retail c
 test("native sales UoW/service: unproven complete prices reject before native writes and roll back the same client", async () => {
   const f = pgFixture(); const calls: string[] = []; let releases = 0, sequence = 9500;
   const client: PgSalesClient = { async query(sql, values = []) { calls.push(sql);
-    if (sql.includes("sales:current-schema")) return { rows: [{ current_sales_schema_ready: true }], rowCount: 1 };
     if (sql.includes("native-sales-facts:")) return f.query(sql, values);
     if (sql.includes("sales-authorization:identity")) return { rows: [{ account_id: actor.accountId, staff_id: syntheticSalesIdentity().staffId, login_enabled: true, role: "SALESPERSON", employment_status: "在职", hall_id: ids.hall }], rowCount: 1 };
     if (sql.includes("sales-authorization:hall")) return { rows: [{ id: ids.hall, enabled: true }], rowCount: 1 };

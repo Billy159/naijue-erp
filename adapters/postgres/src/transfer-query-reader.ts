@@ -26,17 +26,16 @@ const SUMMARY_COLUMNS = `h.id, h.number, to_char(h.business_date, 'YYYY-MM-DD') 
   h.responsible_staff_id, h.from_warehouse_id, h.to_warehouse_id, h.status, h.version, h.created_by_account_id, ${sqlUtcTimestamp("h.created_at")} AS created_at, ${sqlUtcTimestamp("h.updated_at")} AS updated_at`;
 const HEADER_COLUMNS = `${SUMMARY_COLUMNS}, h.note, h.created_hall_id, h.created_role,
   h.approved_by_account_id, ${sqlUtcTimestamp("h.approved_at")} AS approved_at, h.stock_basis,
-  to_jsonb(h) ? 'created_by_staff_id' AS unified_staff_columns,
-  to_jsonb(h)->>'created_by_staff_id' AS created_by_staff_id, to_jsonb(h)->>'approved_by_staff_id' AS approved_by_staff_id`;
+  h.created_by_staff_id, h.approved_by_staff_id`;
 const REFERENCES = `fw.name AS from_warehouse_name, tw.name AS to_warehouse_name, fh.name AS from_hall_name, th.name AS to_hall_name,
   responsible.name AS responsible_name, creator.name AS created_by_name, approver.name AS approved_by_name`;
 /** Count and page use the SAME native relation joins; a missing reference is not a fabricated display label. */
 const RELATIONS = `FROM naijue_erp.transfer_header h
   JOIN naijue_erp.warehouse fw ON fw.id = h.from_warehouse_id JOIN naijue_erp.warehouse tw ON tw.id = h.to_warehouse_id
   JOIN naijue_erp.hall fh ON fh.id = fw.hall_id JOIN naijue_erp.hall th ON th.id = tw.hall_id
-  LEFT JOIN naijue_erp.user_account ca ON ca.id = h.created_by_account_id LEFT JOIN naijue_erp.staff creator ON creator.id = CASE WHEN to_jsonb(h) ? 'created_by_staff_id' THEN (to_jsonb(h)->>'created_by_staff_id')::uuid ELSE ca.staff_id END
+  LEFT JOIN naijue_erp.staff creator ON creator.id = h.created_by_staff_id
   LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id
-  LEFT JOIN naijue_erp.user_account aa ON aa.id = h.approved_by_account_id LEFT JOIN naijue_erp.staff approver ON approver.id = CASE WHEN to_jsonb(h) ? 'approved_by_staff_id' THEN (to_jsonb(h)->>'approved_by_staff_id')::uuid ELSE aa.staff_id END`;
+  LEFT JOIN naijue_erp.staff approver ON approver.id = h.approved_by_staff_id`;
 function decodeReferences(row: Record<string, unknown>): TransferReferenceNames {
   return { responsibleName: nullableString(row.responsible_name), fromWarehouseName: stringValue(row.from_warehouse_name), toWarehouseName: stringValue(row.to_warehouse_name),
     fromHallName: stringValue(row.from_hall_name), toHallName: stringValue(row.to_hall_name), createdByName: nullableString(row.created_by_name), approvedByName: nullableString(row.approved_by_name) };
@@ -55,7 +54,7 @@ function decodeHeader(row: Record<string, unknown>): RuntimeTransferHeader {
     responsibleStaffId: nullableId("staff", row.responsible_staff_id), createdByAccountId: nullableId("account", row.created_by_account_id), createdHallId: nullableId("hall", row.created_hall_id),
     createdRole: row.created_role === null ? null : choice(row.created_role, ["ADMIN", "WAREHOUSE", "SALESPERSON"] as const), createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at),
     approvedByAccountId: nullableId("account", row.approved_by_account_id), approvedAt: nullableString(row.approved_at),
-    ...(row.unified_staff_columns === true ? { createdByStaffId: nullableId("staff", row.created_by_staff_id), approvedByStaffId: nullableId("staff", row.approved_by_staff_id) } : {}) };
+    createdByStaffId: nullableId("staff", row.created_by_staff_id), approvedByStaffId: nullableId("staff", row.approved_by_staff_id) };
 }
 function decodeLine(row: Record<string, unknown>): TransferLineRow {
   const quantity = quantityFromSql(row.quantity); const lineNo = integerValue(row.line_no); const isCurrent = booleanValue(row.is_current);

@@ -29,20 +29,20 @@ test("cache: economics and labels are checked every call; identity runs before h
       { ...d, header: { ...d.header, orderDiscount: minorAmount("1") } }
     ]) assert.equal(await tx.getCurrentSalesReferenceFacts!(change), first);
     // The previous staff-bearing draft was a distinct reference key.
-    assert.equal(f.count("native-sales-facts:schema"), 2);
+    assert.equal(f.count("native-sales-facts:warehouse"), 2);
     const staffed = { ...d, header: { ...d.header, salespersonId: sid("staff", 16) } };
     await rules.assertDraftChange(undefined, staffed, tx);
-    const before = f.count("native-sales-facts:schema");
+    const before = f.count("native-sales-facts:warehouse");
     await assert.rejects(async () => rules.assertDraftChange(undefined, { ...staffed, lines: staffed.lines.map(l => ({ ...l, quantity: quantity("0") })) }, tx), { code: "INVALID_SALES_QUANTITY" });
     await assert.rejects(async () => rules.assertDraftChange(undefined, { ...staffed, lines: staffed.lines.map(l => ({ ...l, snapshot: { ...l.snapshot, productName: "FORGED" } })) }, tx), { code: "SALES_SNAPSHOT_MISMATCH" });
     await assert.rejects(async () => rules.assertDraftChange(undefined, { ...staffed, lines: staffed.lines.map(l => ({ ...l, pricingRule: "DISCOUNT", discountTenths: 50 })) }, tx), { code: "DISCOUNT_PRICE_MISMATCH" });
-    assert.equal(f.count("native-sales-facts:schema"), before);
+    assert.equal(f.count("native-sales-facts:warehouse"), before);
     assert.ok(Object.isFrozen(first) && Object.isFrozen(first.skus) && Object.isFrozen(first.skus[0]!.snapshot));
     const one = await tx.getCurrentSalesSnapshots!([h06.sku, h06.sku]);
     (one as Map<unknown, unknown>).clear();
     const two = await tx.getCurrentSalesSnapshots!([h06.sku]);
     assert.equal(two.size, 1); assert.ok(Object.isFrozen(two.get(h06.sku))); assert.notEqual(one, two);
-    assert.equal(f.count("native-transfer-snapshots:schema"), 1);
+    assert.equal(f.count("native-transfer-snapshots:targets"), 1);
     assert.equal(identities, 12);
     tx.getCurrentSalesIdentity = async () => { throw Object.assign(Error("SYNTHETIC revoked"), { code: "FORBIDDEN" }); };
     await assert.rejects(() => tx.getCurrentSalesReferenceFacts!(staffed), { code: "FORBIDDEN" });
@@ -66,9 +66,9 @@ test("cache: every reference, observation, row membership and supplied version c
   await f.original.transaction(async tx => {
     await ready(tx); await tx.getCurrentSalesReferenceFacts!(d);
     for (const changed of changes) {
-      const before = f.count("native-sales-facts:schema");
+      const before = f.count("native-sales-facts:warehouse");
       await tx.getCurrentSalesReferenceFacts!(changed);
-      assert.equal(f.count("native-sales-facts:schema"), before + 1);
+      assert.equal(f.count("native-sales-facts:warehouse"), before + 1);
     }
     for (const invalid of [
       { ...d, lines: d.lines.map(l => ({ ...l, salesId: sid("sales", 99) })) },
@@ -82,11 +82,11 @@ test("cache: every reference, observation, row membership and supplied version c
       await assert.rejects(() => tx.getCurrentSalesReferenceFacts!(invalid as SalesDraft));
       assert.equal(f.calls.length, before);
     }
-    const snapshotBefore = f.count("native-transfer-snapshots:schema");
+    const snapshotBefore = f.count("native-transfer-snapshots:targets");
     await tx.getCurrentSalesSnapshots!([h06.sku]);
     await tx.getCurrentSalesSnapshots!([h06.sku, ids.sku2]);
     await tx.getCurrentSalesSnapshots!([ids.sku2, h06.sku, h06.sku]);
-    assert.equal(f.count("native-transfer-snapshots:schema"), snapshotBefore + 2);
+    assert.equal(f.count("native-transfer-snapshots:targets"), snapshotBefore + 2);
     await assert.rejects(() => tx.getCurrentSalesSnapshots!([]), { code: "INVALID_LINES" });
     await assert.rejects(() => tx.getCurrentSalesSnapshots!(["invalid" as never]), { code: "INVALID_ID" });
     await assert.rejects(() => tx.getCurrentSalesSnapshots!(Array.from({ length: 201 }, (_, i) => sid("sku", 23000 + i))), { code: "INVALID_LINES" });
@@ -101,15 +101,15 @@ test("cache: failures are retried; successful and failed specification resolutio
   await f.original.transaction(async tx => {
     await ready(tx);
     f.fail("native-sales-facts:product"); await assert.rejects(() => tx.getCurrentSalesReferenceFacts!(d), /SYNTHETIC read failed/);
-    await tx.getCurrentSalesReferenceFacts!(d); assert.equal(f.count("native-sales-facts:schema"), 2);
+    await tx.getCurrentSalesReferenceFacts!(d); assert.equal(f.count("native-sales-facts:warehouse"), 2);
     f.fail("native-transfer-snapshots:main"); await assert.rejects(() => tx.getCurrentSalesSnapshots!([h06.sku]), /SYNTHETIC read failed/);
-    await tx.getCurrentSalesSnapshots!([h06.sku]); assert.equal(f.count("native-transfer-snapshots:schema"), 2);
+    await tx.getCurrentSalesSnapshots!([h06.sku]); assert.equal(f.count("native-transfer-snapshots:targets"), 2);
     await resolve(tx);
     await tx.getCurrentSalesReferenceFacts!(d); await tx.getCurrentSalesSnapshots!([h06.sku]);
-    assert.equal(f.count("native-sales-facts:schema"), 3); assert.equal(f.count("native-transfer-snapshots:schema"), 3);
+    assert.equal(f.count("native-sales-facts:warehouse"), 3); assert.equal(f.count("native-transfer-snapshots:targets"), 3);
     await assert.rejects(() => resolve(tx, [{ skuId: "invalid" as never }]));
     await tx.getCurrentSalesReferenceFacts!(d); await tx.getCurrentSalesSnapshots!([h06.sku]);
-    assert.equal(f.count("native-sales-facts:schema"), 4); assert.equal(f.count("native-transfer-snapshots:schema"), 4);
+    assert.equal(f.count("native-sales-facts:warehouse"), 4); assert.equal(f.count("native-transfer-snapshots:targets"), 4);
   });
 });
 
@@ -118,14 +118,14 @@ test("cache: close rejects hits and in-flight publication; transactions and clie
   for (let i = 0; i < 2; i++) await f.original.transaction(async tx => {
     await ready(tx); escaped = tx; await tx.getCurrentSalesReferenceFacts!(d); await tx.getCurrentSalesSnapshots!([h06.sku]);
   });
-  assert.equal(f.count("native-sales-facts:schema"), 2); assert.equal(f.count("native-transfer-snapshots:schema"), 2);
+  assert.equal(f.count("native-sales-facts:warehouse"), 2); assert.equal(f.count("native-transfer-snapshots:targets"), 2);
   const before = f.calls.length;
   await assert.rejects(() => escaped!.getCurrentSalesReferenceFacts!(d), { code: "TRANSACTION_SCOPE" });
   await assert.rejects(() => escaped!.getCurrentSalesSnapshots!([h06.sku]), { code: "TRANSACTION_SCOPE" });
   assert.equal(f.calls.length, before);
   const other = salesFactsFixture();
   await other.original.transaction(async tx => { await ready(tx); await tx.getCurrentSalesReferenceFacts!(d); });
-  assert.equal(other.count("native-sales-facts:schema"), 1);
+  assert.equal(other.count("native-sales-facts:warehouse"), 1);
   let release!: () => void, pending!: Promise<unknown>;
   f.pause("native-transfer-snapshots:targets", new Promise<void>(r => { release = r; }));
   await f.original.transaction(async tx => {
@@ -159,7 +159,7 @@ test("cache: loaded retained snapshots cannot be replaced through caller aliases
     const later = await tx.getCurrentSalesReferenceFacts!(d);
     assert.notEqual(later, oldFacts); assert.equal(later.retainedLines[0]!.snapshot.productName, "SYNTHETIC later observation");
   });
-  assert.equal(f.count("native-sales-facts:schema"), 2);
+  assert.equal(f.count("native-sales-facts:warehouse"), 2);
 });
 
 test("cache: a specification generation change rejects an in-flight facts read before publication", async () => {
@@ -172,6 +172,6 @@ test("cache: a specification generation change rejects an in-flight facts read b
     await resolve(tx); f.unpause(); release();
     await assert.rejects(() => pending, { code: "TRANSACTION_SCOPE" });
     await tx.getCurrentSalesReferenceFacts!(d); await tx.getCurrentSalesReferenceFacts!(d);
-    assert.equal(f.count("native-sales-facts:schema"), 2);
+    assert.equal(f.count("native-sales-facts:warehouse"), 2);
   });
 });

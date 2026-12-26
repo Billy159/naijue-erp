@@ -31,7 +31,6 @@ export interface TransferCommandWorkspaceOptions {
   readonly responsibleStaff?: import('../../documents/responsible-capability.ts').DocumentResponsibleStaffCapability;
   readonly scope: ReadScope; readonly client: TransferCommandClient; readonly reader: Pick<TransferReader, 'readDetail'>;
   readonly newRequestKey: () => string; readonly onAccessFailure: (error: TransferCommandError) => void;
-  readonly existingPreparation?: import('../../current-form/existing-document-preparation.ts').TransferExistingPreparation;
   readonly existingReader?: ReturnType<typeof import('../../current-form/http-reader.ts').createCurrentFormHttpReader>;
 }
 export interface TransferFormInput { readonly businessDate: string; readonly note: string; readonly quantities: Readonly<Record<string, string>> }

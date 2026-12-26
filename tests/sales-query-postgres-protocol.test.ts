@@ -39,7 +39,7 @@ const scope: SalesReadScope = { kind: "restricted", clauses: [{ hallId: ids.hall
 const read = <P>(parameters: P, granted: SalesReadScope = scope, signal = new AbortController().signal) => ({ actor, scope: granted, parameters, signal });
 const reader = (client: ProtocolClient) => new PostgresSalesQueryReader({ async connect() { return client; } });
 const time = "2026-10-20T12:00:00.000000Z";
-const header = () => ({ responsible_staff_id: null, responsible_name: null, approved_by_name: null, created_by_name: "SYNTHETIC CREATOR", id: ids.sales, number: "SYNTHETIC-ONLY", business_type: "SALE", business_date: "2026-10-20", hall_id: ids.hall,
+const header = () => ({ created_by_staff_id: null, approved_by_staff_id: null, responsible_staff_id: null, responsible_name: null, approved_by_name: null, created_by_name: "SYNTHETIC CREATOR", id: ids.sales, number: "SYNTHETIC-ONLY", business_type: "SALE", business_date: "2026-10-20", hall_id: ids.hall,
   customer_id: ids.customer, salesperson_id: null, warehouse_id: ids.warehouse, status: "DRAFT", version: 1, gross_amount: "90071992547409.93", order_discount: "0.00", net_due: "90071992547409.93",
   note: null, created_by_account_id: ids.account, created_hall_id: ids.hall, created_at: time, updated_at: time, approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER", hall_name: "SYNTHETIC HALL", warehouse_name: "SYNTHETIC WAREHOUSE", customer_name: "SYNTHETIC CUSTOMER", salesperson_name: null });
 const summary = () => ({ ...header(), hall_name: "SYNTHETIC HALL", warehouse_name: "SYNTHETIC WAREHOUSE", customer_name: "SYNTHETIC CUSTOMER", salesperson_name: null });
@@ -49,8 +49,8 @@ const line = () => ({ product_id: sid('product',600), category_id: null, categor
   is_gift: false, pricing_rule: null, discount_tenths: null, zero_confirmed: null, product_code_snapshot: "SYNTHETIC", product_name_snapshot: "SYNTHETIC", color_name_snapshot: "SYNTHETIC", fit_name_snapshot: "SYNTHETIC", size_name_snapshot: "SYNTHETIC", barcode_snapshot: null, is_current: true });
 function assertApproverJoin(sql: string) {
   assert.match(sql, /approver\.name AS approved_by_name/);
-  assert.match(sql, /LEFT JOIN naijue_erp\.user_account approver_account ON approver_account\.id=h\.approved_by_account_id/);
-  assert.match(sql, /LEFT JOIN naijue_erp\.staff approver ON approver\.id=CASE WHEN to_jsonb\(h\) \? 'approved_by_staff_id' THEN \(to_jsonb\(h\)->>'approved_by_staff_id'\)::uuid ELSE approver_account\.staff_id END/);
+  assert.doesNotMatch(sql, /user_account/);
+  assert.match(sql, /approver.id = h.approved_by_staff_id/);
 }
 function scoped(values: unknown[], sql: string) {
   assert.deepEqual(values.slice(0, 3), [ids.hall, ids.warehouse, ids.account]);
@@ -90,7 +90,7 @@ test("sales query pg protocol: exact count, relational page and one page-batched
 test('ordinary native list preserves null creator/time and unknown non-gift aggregates without dropping actual rows', async () => {
   const client = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: '1' }] },
     { sql: /^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/, rows: [{ ...summary(), created_by_name: null, updated_at: null }], inspect(_values, sql) {
-      assert.match(sql, /LEFT JOIN naijue_erp.user_account creator_account/);
+      assert.doesNotMatch(sql, /user_account/);
     } },
     { sql: /^SELECT page.id AS sales_id/, rows: [{ sales_id: ids.sales, quantity: null, incoming_quantity: null, outgoing_quantity: null }], inspect(_values, sql) {
       assert.match(sql, /COALESCE\(SUM\(l\.quantity::numeric\), 0\)::text AS quantity/);
@@ -169,9 +169,9 @@ test("sales query pg protocol: detail reads authorized native header/current sna
 test('ordinary sales creator projection uses explicit stored staff before any current account mapping', async () => {
   for (const [accountId, staffId, creatorName] of [[null, sid('staff', 905), 'SYNTHETIC ORIGINAL STAFF'], [null, null, null], [ids.account, sid('staff', 905), 'SYNTHETIC ORIGINAL STAFF']] as const) {
     const client = new ProtocolClient([begin(), { sql: /^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/, rows: [{ ...header(), created_by_account_id: accountId,
-      unified_staff_columns: true, created_by_staff_id: staffId, approved_by_staff_id: null, created_by_name: creatorName }], inspect(_values, sql) {
+      created_by_staff_id: staffId, approved_by_staff_id: null, created_by_name: creatorName }], inspect(_values, sql) {
       assertApproverJoin(sql);
-      assert.match(sql, /creator.id=CASE WHEN to_jsonb\(h\) \? 'created_by_staff_id' THEN \(to_jsonb\(h\)->>'created_by_staff_id'\)::uuid ELSE creator_account.staff_id END/);
+      assert.match(sql, /creator.id = h.created_by_staff_id/);
     } }, { sql: /FROM naijue_erp.sales_line/, rows: [] }, { sql: /FROM naijue_erp.sales_settlement/, rows: [] }, commit()]);
     const result = await reader(client).readDetail(read({ salesId: ids.sales }));
     assert.equal(result.document.header.createdByAccountId, accountId); assert.equal(result.document.header.createdByStaffId, staffId);

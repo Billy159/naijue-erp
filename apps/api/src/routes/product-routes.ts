@@ -53,15 +53,14 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
   }
 
   const productReader = issuer
-    ? new PostgresProductQueryReader(pool, null, null, issuer.ordinaryRead, mvccCache)
-    : new PostgresProductQueryReader(pool, null, null);
+    ? new PostgresProductQueryReader(pool, issuer.ordinaryRead, mvccCache)
+    : new PostgresProductQueryReader(pool);
   let productMedia = options.productMedia;
 
   if (media !== undefined) {
     if (!issuer || !maintenanceProof) throw new TypeError("Private media requires the exact35 runtime");
     const driver = new PostgresMaintenanceCommandUnitOfWork(pool);
     const originalWork = new PostgresProductMaintenanceUnitOfWork(driver, {
-      deletionGuard: null,
       ordinary27Capacity: createProductWriteCapacityFactory(pool, issuer.runtime27),
       mediaWriteCapability: maintenanceProof.productMediaWrite,
       imageColorSwapCapability: maintenanceProof.imageColorSwap,
@@ -128,7 +127,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
       authenticate,
       dependencies: {
         authorization: extensions.productManagement,
-        reader: issuer ? new PostgresProductManagementQueryReader(pool, null, null, issuer.ordinaryRead, mvccCache) : new PostgresProductManagementQueryReader(pool),
+        reader: issuer ? new PostgresProductManagementQueryReader(pool, issuer.ordinaryRead, mvccCache) : new PostgresProductManagementQueryReader(pool),
       },
     }));
     if (issuer) {
@@ -136,7 +135,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
         authenticate,
         dependencies: {
           authorization: extensions.productDetails,
-          reader: new PostgresProductDetailsQueryReader(pool, null, issuer.ordinaryRead),
+          reader: new PostgresProductDetailsQueryReader(pool, issuer.ordinaryRead),
           stockReader: new PostgresProductWarehouseStockReader(pool, policies.inventory, issuer.ordinaryRead),
         },
       }));
