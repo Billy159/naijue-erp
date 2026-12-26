@@ -1,7 +1,8 @@
+import { immutableClone } from '../../settings/maintenance-editor-core.ts';
 import { allocateSalesDiscount, discountUnitPrice } from '../../../../../packages/domain/src/sales-money.ts';
 import { minorAmount, quantity } from '../../../../../packages/domain/src/values.ts';
 import type { SalesDraftDto } from './contracts.ts';
-import { frozenSnapshot, validateSalesDraft } from './validation.ts';
+import { validateSalesDraft } from './validation.ts';
 
 export interface SalesFormInput {
   readonly businessDate: string; readonly note: string; readonly orderDiscount: string;
@@ -9,7 +10,7 @@ export interface SalesFormInput {
     readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null; readonly discount: string; readonly isGift: boolean | null; readonly zeroConfirmed: boolean | null }[];
   readonly settlements: readonly { readonly id: string; readonly direction: 'RECEIVE' | 'REFUND'; readonly amount: string }[];
 }
-export type SalesFormResult = { readonly ok: true; readonly draft: SalesDraftDto }
+type SalesFormResult = { readonly ok: true; readonly draft: SalesDraftDto }
   | { readonly ok: false; readonly errors: Readonly<Record<string, string>> };
 
 export function salesInputMoney(value: string): string {
@@ -18,7 +19,7 @@ export function salesInputMoney(value: string): string {
 }
 export function salesFormInput(draft: SalesDraftDto): SalesFormInput {
   draft = validateSalesDraft(draft, { previous: draft });
-  return frozenSnapshot({ businessDate: draft.header.businessDate, note: draft.header.note ?? '', orderDiscount: salesInputMoney(draft.header.orderDiscount),
+  return immutableClone({ businessDate: draft.header.businessDate, note: draft.header.note ?? '', orderDiscount: salesInputMoney(draft.header.orderDiscount),
     lines: draft.lines.map(line => ({ id: line.id, quantity: line.quantity, dealPrice: salesInputMoney(line.dealPrice), pricingRule: line.pricingRule,
       discount: line.discountTenths === null ? '' : `${Math.trunc(line.discountTenths / 10)}.${line.discountTenths % 10}`, isGift: line.isGift, zeroConfirmed: line.zeroConfirmed })),
     settlements: draft.settlements.map(row => ({ id: row.id, direction: row.direction as 'RECEIVE' | 'REFUND', amount: salesInputMoney(row.amount) })) });

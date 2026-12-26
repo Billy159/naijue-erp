@@ -16,8 +16,8 @@ export interface TransferCommandClient {
   execute(command: TransferCommandDto, signal: AbortSignal): Promise<TransferCommandResultDto>;
   receipt(command: TransferCommandDto, signal: AbortSignal): Promise<TransferCommandReceiptDto>;
 }
-export type TransferCommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
-export type TransferCommandOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
+type TransferCommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
+type TransferCommandOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
 export class TransferCommandError extends Error {
   readonly kind: TransferCommandErrorKind; readonly code: string; readonly outcome: TransferCommandOutcome; readonly status: number | null; readonly negativeStock: NegativeStockDiagnostic | null;
   constructor(kind: TransferCommandErrorKind, code: string, outcome: TransferCommandOutcome, status: number | null = null, negativeStock: unknown = null) {
@@ -26,11 +26,9 @@ export class TransferCommandError extends Error {
     this.negativeStock = (code === 'INSUFFICIENT_STOCK' || code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') ? validatedNegativeStockDiagnostic(negativeStock) : null;
   }
 }
-export interface TransferCommandCapability { readonly workspace: import('./controller.ts').TransferCommandWorkspace;
-  readonly manualCreate?: { readonly open: () => Promise<import('../../current-form/transfer-create.ts').TransferNewDocumentSession>; readonly canLeave: () => boolean };
-}
 export interface TransferCommandWorkspaceOptions {
   readonly documentListProfile?: 'source-confirmed-ordinary-documents-v1';
+  readonly responsibleStaff?: import('../../documents/responsible-capability.ts').DocumentResponsibleStaffCapability;
   readonly scope: ReadScope; readonly client: TransferCommandClient; readonly reader: Pick<TransferReader, 'readDetail'>;
   readonly newRequestKey: () => string; readonly onAccessFailure: (error: TransferCommandError) => void;
   readonly existingReader?: ReturnType<typeof import('../../current-form/http-reader.ts').createCurrentFormHttpReader>;
@@ -41,7 +39,7 @@ export interface TransferCommandWriteState {
   readonly command: TransferCommandDto | null; readonly result: TransferCommandResultDto | null; readonly receipt: TransferCommandReceiptDto | null;
   readonly recovery: 'unqueried' | 'absent' | 'failed' | 'found'; readonly error: TransferCommandError | null;
 }
-export interface TransferCommandEditor {
+interface TransferCommandEditor {
   readonly mode: 'CREATE' | 'EXISTING'; readonly transferId: string; readonly phase: 'ready' | 'loading' | 'error';
   readonly detail: TransferDetailDto | null; readonly draft: TransferDraftDto | null; readonly input: TransferFormInput | null; readonly inputError: boolean;
   readonly current: TransferDetailDto | null; readonly readError: TransferCommandError | null;

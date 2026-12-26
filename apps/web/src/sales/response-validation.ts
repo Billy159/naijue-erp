@@ -1,43 +1,21 @@
 import { historicalHallFields, validateHistoricalHall } from './historical-hall.ts';
-import { businessDate, entityId, quantity } from '../../../../packages/domain/src/values.ts';
-import type { EntityKind } from '../../../../packages/domain/src/values.ts';
+import { businessDate, quantity } from '../../../../packages/domain/src/values.ts';
+import { createStrictResponseReaders } from '../transport/response-validation.ts';
 import { isCustomerPriceTier } from '../../../../packages/application/src/customer-pricing.ts';
 import type { SalesDetailDto, SalesDetailQuery, SalesListDto, SalesListQuery, SalesReferencePage, SalesReferenceParameters } from './contracts.ts';
 
-function invalid(): never { throw new TypeError('Invalid sales read response.'); }
-function record(value: unknown, fields: readonly string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalid();
-  const row = value as Record<string, unknown>;
-  if (Object.keys(row).length !== fields.length || fields.some(key => !Object.hasOwn(row, key))) invalid();
-  return row;
-}
-function text(value: unknown): asserts value is string { if (typeof value !== 'string') invalid(); }
-function id(kind: EntityKind, value: unknown): asserts value is string { text(value); entityId(kind, value); }
-function nullableId(kind: EntityKind, value: unknown): void { if (value !== null) id(kind, value); }
-function integer(value: unknown, minimum = 1): asserts value is number { if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) invalid(); }
-function exact(value: unknown, unsigned = false): asserts value is string {
-  text(value); if (value.length > 100 || !(unsigned ? /^(?:0|[1-9]\d*)$/ : /^(?:0|[1-9]\d*|-[1-9]\d*)$/).test(value)) invalid();
-}
-function choice(value: unknown, allowed: readonly unknown[]): void { if (!allowed.includes(value)) invalid(); }
-function array(value: unknown, maximum: number): readonly unknown[] { if (!Array.isArray(value) || value.length > maximum) invalid(); return value; }
-function nullableText(value: unknown): void { if (value !== null) text(value); }
-function nullableStamp(value: unknown): void { if (value !== null) stamp(value); }
-function stamp(value: unknown): void {
-  text(value); if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 19) !== value.slice(0, 19)) invalid();
-}
+const readers = createStrictResponseReaders('Invalid sales read response.');
+const { invalid, record, nullableId, choice, array, nullableText, stamp, nullableStamp, page } = readers;
+const text: typeof readers.text = readers.text;
+const id: typeof readers.id = readers.id;
+const integer: typeof readers.integer = readers.integer;
+const exact: typeof readers.exact = readers.exact;
 const summaryFields = ['id', 'number', 'businessType', 'businessDate', 'hallId', 'salespersonId', 'customerId', 'warehouseId', 'status', 'version', 'grossAmount', 'orderDiscount', 'netDue', 'responsibleStaffId'] as const;
 function header(row: Record<string, unknown>, allowUnknownHall = false): void {
   id('sales', row.id); text(row.number); text(row.businessDate); businessDate(row.businessDate);
   choice(row.businessType, ['SALE', 'RETURN', 'EXCHANGE']); choice(row.status, ['DRAFT', 'APPROVED', 'VOID']);
   if (row.hallId !== null || !allowUnknownHall) id('hall', row.hallId); nullableId('staff', row.salespersonId); nullableId('staff', row.responsibleStaffId); id('customer', row.customerId); id('warehouse', row.warehouseId); integer(row.version);
   exact(row.grossAmount); exact(row.orderDiscount); exact(row.netDue);
-}
-function page(row: Record<string, unknown>, parameters: { page: number; pageSize: number }, items: readonly unknown[]): void {
-  integer(row.page); integer(row.pageSize); exact(row.exactTotal, true);
-  if (row.page !== parameters.page || row.pageSize !== parameters.pageSize) invalid();
-  const remaining = BigInt(row.exactTotal) - BigInt(parameters.page - 1) * BigInt(parameters.pageSize);
-  const expected = remaining < 0n ? 0n : remaining < BigInt(parameters.pageSize) ? remaining : BigInt(parameters.pageSize);
-  if (BigInt(items.length) !== expected) invalid();
 }
 export function salesListResponse(value: unknown, parameters: Readonly<SalesListQuery>): SalesListDto {
   const result = record(value, ['page', 'pageSize', 'exactTotal', 'items']); const items = array(result.items, parameters.pageSize); page(result, parameters, items);

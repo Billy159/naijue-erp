@@ -7,38 +7,21 @@ import type { ProductReadOnlyReader } from '../../../inventory/product-contracts
 import { LatestQuery } from '../../../loading/latest-query.ts';
 import type { SalesDetailDto, SalesDetailQuery } from '../../../sales/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import {
-  UiActionMenu,
-  UiAlertBar,
-  UiButton,
-  UiDocumentStatus,
-  UiDrawer,
-  UiScanToggleButton,
-} from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiDrawer } from '../../ui/index.ts';
 import { SalesDetailSkeletonV2, SalesDrawerFooterV2 } from './SalesDrawerFooterV2.tsx';
-import {
-  SalesDrawerModalsV2,
-  type SalesBelowMinModalState,
-  type SalesDrawerConfirmAction,
-} from './SalesDrawerModalsV2.tsx';
+import { SalesDrawerModalsV2, type SalesBelowMinModalState, type SalesDrawerConfirmAction } from './SalesDrawerModalsV2.tsx';
 import {
   SalesEditableBodyV2,
   type SalesEditableFooterStats,
   type SalesHeaderFieldErrors,
   type SalesSkuRowError,
 } from './SalesEditableBodyV2.tsx';
-import type {
-  DocumentLabelLineInput as SalesLabelLineInput,
-  DocumentLabelModalRequest as SalesLabelModalRequest,
-} from '../labels/DocumentLabelModalHostV2.tsx';
+import type { DocumentLabelModalRequest as SalesLabelModalRequest } from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesProductSidePanelV2, type SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesReadBodyV2 } from './SalesReadBodyV2.tsx';
 import { SalesScanEditablePaneV2, SalesScanReadOnlyPaneV2 } from './SalesScanPaneV2.tsx';
 import {
-  computeSalesDetailStockCells,
-  computeSalesMatrixStockCells,
   countShortageStockCells,
-  downloadSalesWorkbook,
   findBelowMinimumDetailLines,
   parseSalesNegativeStockError,
   validateSalesMatrixDraftForSave,
@@ -59,6 +42,8 @@ import {
   type SalespersonSpecialBlockInfo,
 } from './sales-v2-core.ts';
 import { canLeaveV2Sales, type V2SalesSession } from './session.ts';
+import { useSalesDrawerHeader } from './useSalesDrawerHeader.tsx';
+import { useSalesDrawerStock } from './useSalesDrawerStock.ts';
 
 export function SalesDetailDrawerV2(p: {
   visible: boolean;
@@ -419,12 +404,12 @@ export function SalesDetailDrawerV2(p: {
   useEffect(() => {
     if (!p.visible || isCreate || !data) return;
     const h = data.document.header;
-    const canEdit = caps.role !== 'FINANCE' && !isLegacyExchangeSale(data.document) && ownsSalesDraft(h, principal);
+    const canEdit = caps.canCreate && !isLegacyExchangeSale(data.document) && ownsSalesDraft(h, principal);
     if (canEdit && h.status === 'DRAFT' && !editing && !preservingEdit && !unsupportedEdit && !hasUnresolvedWrite && autoEditVersion.current !== h.version) {
       autoEditVersion.current = h.version;
       void beginEditExisting(data);
     }
-  }, [p.visible, isCreate, data, caps.role, principal, editing, preservingEdit, unsupportedEdit, hasUnresolvedWrite, autoEditRetryEpoch, beginEditExisting]);
+  }, [p.visible, isCreate, data, caps.canCreate, principal, editing, preservingEdit, unsupportedEdit, hasUnresolvedWrite, autoEditRetryEpoch, beginEditExisting]);
 
   const busy = ['submitting', 'checking', 'replaying', 'uncertain', 'committed'].includes(writeState.write.phase)
     || preparing
@@ -434,74 +419,9 @@ export function SalesDetailDrawerV2(p: {
   const customerRefreshing = matrixState.customerRefreshing;
   const activeMatrix = isCreate || editing;
 
-  const stockLookupTarget = useMemo(() => {
-    if (!p.visible) return null;
-    if (activeMatrix) {
-      const whId = matrixState.draft.warehouse?.id ?? null;
-      if (!whId) return null;
-      const skuSet = new Set<string>();
-      for (const row of matrixState.draft.rows) {
-        const sku = row.color && row.fit && row.size
-          ? row.skus.find(s => s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === row.size!.id) ?? null
-          : null;
-        const skuId = sku?.id ?? (row.size ? row.sourceLineBySize[row.size.id]?.skuId ?? null : null);
-        if (skuId) skuSet.add(skuId);
-      }
-      const skuIds = [...skuSet].sort();
-      return skuIds.length > 0 ? { warehouseId: whId, skuIds, key: `${whId}:${skuIds.join(',')}` } : null;
-    }
-    if (data && data.document.header.status === 'DRAFT' && data.document.header.warehouseId) {
-      const whId = data.document.header.warehouseId;
-      const skuIds = [...new Set(data.document.lines.map(l => l.skuId))].sort();
-      return skuIds.length > 0 ? { warehouseId: whId, skuIds, key: `${whId}:${skuIds.join(',')}` } : null;
-    }
-    return null;
-  }, [p.visible, activeMatrix, matrixState.draft.warehouse?.id, matrixState.draft.rows, data]);
-
-  useEffect(() => {
-    if (!stockLookupTarget || !scope.active) {
-      setStockSnap(null);
-      return;
-    }
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const allBalances: Record<string, string> = {};
-          let allowNeg = false;
-          for (let i = 0; i < stockLookupTarget.skuIds.length; i += 200) {
-            const chunk = stockLookupTarget.skuIds.slice(i, i + 200).map(id => entityId('sku', id));
-            const res = await session.current.readWarehouseStock(
-              { warehouseId: entityId('warehouse', stockLookupTarget.warehouseId), skuIds: chunk },
-              AbortSignal.any([scope.signal, ctrl.signal]),
-            );
-            allowNeg = res.allowNegativeStock;
-            Object.assign(allBalances, res.balances);
-          }
-          if (!ctrl.signal.aborted && scope.active) {
-            setStockSnap({ warehouseId: stockLookupTarget.warehouseId, allowNegativeStock: allowNeg, balances: allBalances });
-          }
-        } catch {
-          // Non-blocking hint; server approval remains authoritative
-        }
-      })();
-    }, 150);
-    return () => {
-      window.clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [stockLookupTarget?.key, scope, session.current]);
-
-  const stockCellsByRowId = useMemo(() => {
-    const activeWhId = matrixState.draft.warehouse?.id ?? null;
-    if (!activeMatrix || !stockSnap || !activeWhId || stockSnap.warehouseId !== activeWhId) return undefined;
-    return computeSalesMatrixStockCells(matrixState.draft.rows, stockSnap, caps.restrictSpecialApprove);
-  }, [activeMatrix, stockSnap, matrixState.draft.warehouse?.id, matrixState.draft.rows, caps.restrictSpecialApprove]);
-
-  const stockCellsByLineId = useMemo(() => {
-    if (activeMatrix || !data || data.document.header.status !== 'DRAFT' || !stockSnap || stockSnap.warehouseId !== data.document.header.warehouseId) return undefined;
-    return computeSalesDetailStockCells(data.document.lines, stockSnap, caps.restrictSpecialApprove);
-  }, [activeMatrix, data, stockSnap, caps.restrictSpecialApprove]);
+  const { stockCellsByRowId, stockCellsByLineId } = useSalesDrawerStock(
+    p.visible, activeMatrix, session, matrixState, data, caps.restrictSpecialApprove, stockSnap, setStockSnap,
+  );
 
   const sizeGroupBlocked = Boolean(activeMatrix && footerStats.sizeGroupBlocked);
   const salespersonBelowMin = Boolean(
@@ -1067,7 +987,7 @@ export function SalesDetailDrawerV2(p: {
   const h = data?.document.header;
   const isHistoryDoc = !isCreate && Boolean(data && data.stockBasis === 'CUTOFF_HISTORY');
   const retiredExchange = Boolean(data && isLegacyExchangeSale(data.document));
-  const canEditDraft = !isCreate && Boolean(data && h && caps.role !== 'FINANCE' && !retiredExchange && ownsSalesDraft(h, principal));
+  const canEditDraft = !isCreate && Boolean(data && h && caps.canCreate && !retiredExchange && ownsSalesDraft(h, principal));
   const canApproveThisDoc = isCreate
     ? caps.canApprove
     : Boolean(data && h && caps.canApprove && !retiredExchange && canApproveSalesDocument(h, principal));
@@ -1086,185 +1006,14 @@ export function SalesDetailDrawerV2(p: {
   const existingDirty = Boolean((editing && matrixState.dirty) || (preservingEdit && editor.hasDirtyDraft));
   const canOutput = !isCreate && !busy && !autoEditPending && Boolean(data) && detailState.phase === 'success' && scope.active && !existingDirty;
 
-  const docLabelLines: SalesLabelLineInput[] = useMemo(() => {
-    if (!data || data.document.header.status === 'VOID') return [];
-    return data.document.lines.map(ln => ({
-      skuId: ln.skuId,
-      productCode: ln.snapshot.productCode ?? '',
-      productName: ln.snapshot.productName ?? '',
-      colorName: ln.snapshot.colorName ?? '',
-      fitName: ln.snapshot.fitName ?? '',
-      sizeName: ln.snapshot.sizeName ?? '',
-      quantity: ln.quantity,
-    }));
-  }, [data]);
-
-  const openWholeDocLabels = () => {
-    if (!caps.canPrintLabels || !h || !canOutput || docLabelLines.length === 0) return;
-    setLabelModal({ kind: 'whole', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines });
-  };
-
-  const drawerTitle = (
-    <div className="td-head-left">
-      <span className="td-doc-no">{isCreate ? '新增销货单' : (h?.number ?? '销货单详情')}</span>
-      <UiDocumentStatus status={isCreate ? 'DRAFT' : (h?.status ?? 'DRAFT')} />
-      {existingDirty ? (
-        <span className="td-save-state is-dirty">· 有未保存修改</span>
-      ) : !isCreate && h?.status === 'APPROVED' && !splitActive ? (
-        <span className="td-save-state">修改前请先弃审</span>
-      ) : !isCreate && isHistoryDoc && !splitActive ? (
-        <span className="td-save-state">历史归档单据</span>
-      ) : null}
-    </div>
-  );
-
-  const collapseOutputIntoMore = Boolean(!isCreate && h && splitActive);
-  const handleExportWorkbook = () => {
-    if (!data || !canOutput) return;
-    try {
-      downloadSalesWorkbook(data);
-    } catch {
-      setNotice('导出 Excel 失败，请稍后重试。');
-    }
-  };
-  const moreMenuItems = [
-    ...(collapseOutputIntoMore ? [{ key: 'export', label: '导出 Excel', disabled: !canOutput }] : []),
-    ...(collapseOutputIntoMore && h?.status !== 'VOID' && caps.canPrintLabels
-      ? [{ key: 'labels', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 }]
-      : []),
-    ...(!isCreate && session.reader.readHistory ? [{ key: 'history', label: '操作历史', dividerBefore: collapseOutputIntoMore }] : []),
-    ...(!isCreate && h?.status === 'DRAFT' && canEditDraft ? [{ key: 'void', label: '删除销货单', danger: true, dividerBefore: true }] : []),
-  ];
-
-  const hasRightPrimaryAction = isCreate
-    || editing
-    || preservingEdit
-    || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || canApproveThisDoc))
-    || (canApproveThisDoc && h?.status === 'DRAFT')
-    || (caps.canUnapprove && !retiredExchange && h?.status === 'APPROVED');
-  const outputDisabledTitle = existingDirty ? '请先保存当前修改后再输出' : undefined;
-  const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于销售底价，营业员无法审核，请调高单价或先保存草稿联系主管审核' : undefined;
-
-  const drawerExtra = isCreate ? (
-    <div className="td-head-actions">
-      <UiScanToggleButton
-        mode="edit"
-        open={scanOpen}
-        disabled={busy || !matrix.canScan}
-        onClick={toggleScan}
-      />
-      <span className="td-head-sep" aria-hidden="true" />
-      <UiButton
-        type={caps.canApprove ? 'secondary' : 'primary'}
-        disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
-        onClick={() => void handleSaveCreate(false)}
-      >
-        {busy && !approving ? '保存中…' : '保存'}
-      </UiButton>
-      {caps.canApprove ? (
-        <UiButton
-          type="primary"
-          disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
-          title={belowMinBlockTitle}
-          onClick={() => void handleSaveCreate(true)}
-        >
-          {approving ? '保存并审核中…' : '保存并审核'}
-        </UiButton>
-      ) : null}
-    </div>
-  ) : h && !autoEditPending ? (
-    <div className="td-head-actions">
-      <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => setPrintOpen(true)}>
-        打印
-      </UiButton>
-      {!splitActive ? (
-        <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={handleExportWorkbook}>
-          导出 Excel
-        </UiButton>
-      ) : null}
-      {!splitActive && h.status !== 'VOID' && caps.canPrintLabels ? (
-        <UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={openWholeDocLabels}>
-          打印吊牌
-        </UiButton>
-      ) : null}
-      {!editing ? (
-        <UiScanToggleButton mode="readonly" open={scanOpen} onClick={toggleScan} />
-      ) : null}
-      {moreMenuItems.length > 0 ? (
-        <UiActionMenu
-          label="更多"
-          buttonType="secondary"
-          items={moreMenuItems}
-          disabled={busy}
-          onSelect={key => {
-            if (key === 'export') handleExportWorkbook();
-            else if (key === 'labels') openWholeDocLabels();
-            else if (key === 'history') setHistoryOpen(true);
-            else if (key === 'void') setConfirm('VOID');
-          }}
-        />
-      ) : null}
-      {hasRightPrimaryAction ? <span className="td-head-sep" aria-hidden="true" /> : null}
-      {editing ? (
-        <>
-          <UiScanToggleButton
-            mode="edit"
-            open={scanOpen}
-            disabled={busy || !matrix.canScan}
-            onClick={toggleScan}
-          />
-          <UiButton
-            type={canApproveThisDoc ? 'secondary' : 'primary'}
-            disabled={busy || customerRefreshing || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
-            title={!existingDirty ? '暂无未保存修改' : undefined}
-            onClick={() => void handleSaveExisting()}
-          >
-            {busy && !preparing ? '保存中…' : '保存'}
-          </UiButton>
-          {canApproveThisDoc ? (
-            <UiButton
-              type="primary"
-              disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
-              title={belowMinBlockTitle}
-              onClick={requestExistingApprove}
-            >
-              {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
-            </UiButton>
-          ) : null}
-        </>
-      ) : preservingEdit ? (
-        <>
-          <UiButton
-            type={canApproveThisDoc ? 'secondary' : 'primary'}
-            disabled={busy || !existingDirty}
-            title={!existingDirty ? '暂无未保存修改' : undefined}
-            onClick={() => void handleSaveExisting()}
-          >
-            {busy && !preparing ? '保存中…' : '保存'}
-          </UiButton>
-          {canApproveThisDoc ? (
-            <UiButton
-              type="primary"
-              disabled={busy}
-              title={belowMinBlockTitle}
-              onClick={requestExistingApprove}
-            >
-              {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
-            </UiButton>
-          ) : null}
-        </>
-      ) : (canEditDraft || canApproveThisDoc) && h.status === 'DRAFT' ? (
-        <>
-          {canEditDraft && !unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
-          {canApproveThisDoc ? (
-            <UiButton type="primary" disabled={busy} title={belowMinBlockTitle} onClick={requestExistingApprove}>审核</UiButton>
-          ) : null}
-        </>
-      ) : caps.canUnapprove && !retiredExchange && h.status === 'APPROVED' ? (
-        <UiButton disabled={busy} onClick={() => setConfirm('UNAPPROVE')}>弃审</UiButton>
-      ) : null}
-    </div>
-  ) : null;
+  const { drawerTitle, drawerExtra } = useSalesDrawerHeader({
+    data, caps, isCreate, existingDirty, splitActive, isHistoryDoc, canOutput, canEditDraft,
+    editing, preservingEdit, unsupportedEdit, canApproveThisDoc, retiredExchange, salespersonBelowMin,
+    scanOpen, busy, customerRefreshing, scanPendingCount, sizeGroupBlocked, approving, autoEditPending,
+    preparing, toggleScan, handleSaveCreate, handleSaveExisting, requestExistingApprove, beginEditExisting,
+    setLabelModal, setNotice, setPrintOpen, setHistoryOpen, setConfirm,
+    canScan: matrix.canScan, hasHistory: Boolean(session.reader.readHistory),
+  });
 
   const sidePanelNode: ReactNode = viewProduct ? (
     <SalesProductSidePanelV2

@@ -9,7 +9,7 @@ import type { ProductManagementQueryDependencies } from "../../../packages/appli
 import { createProductManagementQueryService } from "../../../packages/application/src/product-management-query-service.ts";
 import { invalidProductManagementQuery } from "../../../packages/application/src/product-management-query-validation.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
-export interface ProductManagementQueryAuthenticationInput {
+interface ProductManagementQueryAuthenticationInput {
   readonly headers: Readonly<IncomingHttpHeaders>; readonly ip: string; readonly method: string; readonly url: string;
 }
 export interface ProductManagementQueryHttpOptions {

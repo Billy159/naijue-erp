@@ -8,7 +8,7 @@ export function invalidProductQuery(): never { throw new DomainError("INVALID_PR
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
   return plainRecord(value, keys, invalidProductQuery);
 }
-export function productImageId(value: unknown): string {
+function productImageId(value: unknown): string {
   try { if (typeof value !== "string") invalidProductQuery(); return entityId("productImage", value); } catch { return invalidProductQuery(); }
 }
 function productId(value: unknown) {

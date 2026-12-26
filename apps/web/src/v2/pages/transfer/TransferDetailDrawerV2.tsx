@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Message } from '@arco-design/web-react';
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
-import { entityId, quantity } from '../../../../../../packages/domain/src/values.ts';
+import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { transferProposalLineIdentity, transferProposalRowKey } from '../../../current-form/transfer-proposal.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';

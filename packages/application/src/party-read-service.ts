@@ -14,6 +14,7 @@ import { isCustomerPriceTier } from "./customer-pricing.ts";
 import { checkedPartyActor, parsePartySearch, partyKind } from "./party-maintenance-validation.ts";
 import { entityId, version } from "../../domain/src/values.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../domain/src/roles.ts";
 
 function bag(value: unknown, keys: readonly string[]): boolean {
   return !!value && typeof value === "object" && !Array.isArray(value)
@@ -99,7 +100,7 @@ export function createSourcePartyReadAuthorization(): PartyReadAuthorization {
   const policy: PartyReadAuthorization = { async authorize(actor, intent, signal) {
     activePartyRead(signal); const current = checkedPartyActor(actor), kind = partyKind(intent.kind);
     requireDomain(["LIST", "DETAIL", "CANDIDATES"].includes(intent.operation), "FORBIDDEN", "Only party reads may be authorized");
-    requireDomain((kind === "CUSTOMER" && intent.operation === "CANDIDATES") || current.role === "ADMIN" || current.role === "FINANCE" || current.role === "WAREHOUSE", "FORBIDDEN", "Party directory role required");
+    requireDomain((kind === "CUSTOMER" && intent.operation === "CANDIDATES") || hasAnyStaffRole(current, "ADMIN", "FINANCE", "WAREHOUSE"), "FORBIDDEN", "Party directory role required");
     return Object.freeze({ kind, operation: intent.operation, targetId: intent.operation === "DETAIL" ? intent.id : null });
   } };
   return Object.freeze(policy);

@@ -1,4 +1,4 @@
-import { quantity } from '../../../../packages/domain/src/values.ts';
+import { entityId, type EntityKind, quantity } from '../../../../packages/domain/src/values.ts';
 import type { CandidatePage, CandidateParameters, InventoryFilter, InventoryPage, InventoryParameters, InventoryPageView, InventoryProduct, StockTotal } from '../inventory/contracts.ts';
 import { assertInventoryPage, assertInventoryViewPage } from '../inventory/model.ts';
 import type { ProductBasics, ProductImage, ProductImageParameters, ProductImages, ProductParameters, ProductSpecifications } from '../inventory/product-contracts.ts';
@@ -8,7 +8,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const isLowercaseUuid = (value: unknown): value is string => typeof value === 'string' && UUID_RE.test(value);
 export const isSafeVersion = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 2147483647;
 export const isRequestKey = (value: unknown): value is string => typeof value === 'string' && REQUEST_KEY_RE.test(value);
-export const isIsoTimestamp = (value: unknown): value is string => typeof value === 'string' && value.length <= 64 && ISO_OFFSET_RE.test(value) && Number.isFinite(Date.parse(value));
+export const isOffsetTimestamp = (value: unknown): value is string => typeof value === 'string' && ISO_OFFSET_RE.test(value) && Number.isFinite(Date.parse(value));
+export const isIsoTimestamp = (value: unknown): value is string => typeof value === 'string' && value.length <= 64 && isOffsetTimestamp(value);
+export const isNullableOffsetTimestamp = (value: unknown): value is string | null => value === null || isOffsetTimestamp(value);
 export function exactRecord(value: unknown, keys: readonly string[], message = 'Invalid response shape', allowNullPrototype = false): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(message);
   const proto = Object.getPrototypeOf(value); if (proto !== Object.prototype && !(allowNullPrototype && proto === null)) throw new TypeError(message);
@@ -19,7 +21,36 @@ export function expectedPageRowCount(total: string | number | bigint, page: numb
   const remaining = BigInt(total) - BigInt(page - 1) * BigInt(pageSize), limit = BigInt(pageSize);
   return Number(remaining < 0n ? 0n : remaining > limit ? limit : remaining);
 }
-export interface MaintenanceMutationCommandShape { readonly action: string; readonly id?: string; readonly expectedVersion?: number; }
+export function createStrictResponseReaders(errorMessage: string) {
+  function invalid(): never { throw new TypeError(errorMessage); }
+  function record(value: unknown, fields: readonly string[]) { return exactRecord(value, fields, errorMessage); }
+  function text(value: unknown): asserts value is string { if (typeof value !== 'string') invalid(); }
+  function named(value: unknown): asserts value is string { text(value); if (!value.trim()) invalid(); }
+  function id(kind: EntityKind, value: unknown): asserts value is string { text(value); entityId(kind, value); }
+  function nullableId(kind: EntityKind, value: unknown): void { if (value !== null) id(kind, value); }
+  function integer(value: unknown, minimum = 1): asserts value is number { if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) invalid(); }
+  function exact(value: unknown, unsigned = false): asserts value is string {
+    text(value); if (value.length > 100 || !(unsigned ? /^(?:0|[1-9]\d*)$/ : /^(?:0|[1-9]\d*|-[1-9]\d*)$/).test(value)) invalid();
+  }
+  function choice(value: unknown, allowed: readonly unknown[]): void { if (!allowed.includes(value)) invalid(); }
+  function array(value: unknown, maximum: number): readonly unknown[] { if (!Array.isArray(value) || value.length > maximum) invalid(); return value; }
+  function nullableText(value: unknown): void { if (value !== null) text(value); }
+  function nullableStamp(value: unknown): void { if (value !== null) stamp(value); }
+  function stamp(value: unknown): void {
+    text(value); if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 19) !== value.slice(0, 19)) invalid();
+  }
+  function unsignedExact(value: unknown): asserts value is string { exact(value, true); }
+  function page(row: Record<string, unknown>, parameters: { page: number; pageSize: number }, items: readonly unknown[]): void {
+    integer(row.page);
+    integer(row.pageSize);
+    unsignedExact(row.exactTotal);
+    if (row.page !== parameters.page || row.pageSize !== parameters.pageSize
+      || items.length !== expectedPageRowCount(row.exactTotal, parameters.page, parameters.pageSize)) invalid();
+  }
+  return { invalid, record, text, named, id, nullableId, integer, exact, unsignedExact, choice, array, nullableText, stamp, nullableStamp, page };
+}
+
+interface MaintenanceMutationCommandShape { readonly action: string; readonly id?: string; readonly expectedVersion?: number; }
 export function validateMaintenanceMutationResult<K extends string>(value: unknown, expectedKind: K, original: MaintenanceMutationCommandShape, options?: { readonly allowNullPrototype?: boolean; readonly message?: string }): { readonly operationId: string; readonly kind: K; readonly targetId: string; readonly version: number } {
   const message = options?.message ?? 'Invalid maintenance result', row = exactRecord(value, ['operationId', 'kind', 'targetId', 'version'], message, options?.allowNullPrototype), expectedVersion = original.action === 'CREATE' ? 1 : (original.expectedVersion ?? 0) + 1;
   if (!isLowercaseUuid(row.operationId) || !isLowercaseUuid(row.targetId) || row.kind !== expectedKind || !isSafeVersion(row.version) || row.version !== expectedVersion || (original.action !== 'CREATE' && row.targetId !== original.id)) throw new TypeError(message);

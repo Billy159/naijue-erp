@@ -221,3 +221,116 @@ test("ReadContext authentication lifecycle preserves multi-role array on ReadSco
   assert.equal(hasAnyStaffRole({ role: scope.identity.role!, roles: scope.identity.roles }, "ADMIN", "WAREHOUSE"), false);
   scope.dispose();
 });
+
+test("multi-role session authenticators, party authorization, and purchase responsible staff preserve full role union", async () => {
+  const { createPartySessionAuthenticator } = await import("../apps/api/src/party-authentication.ts");
+  const { createTransferSessionAuthenticator } = await import("../apps/api/src/transfer-authentication.ts");
+  const { createSourcePartyAuthorization } = await import("../packages/application/src/party-maintenance-service.ts");
+  const { createSourcePartyReadAuthorization } = await import("../packages/application/src/party-read-service.ts");
+  const { createPurchaseService } = await import("../packages/application/src/purchase-service.ts");
+  const { entityId } = await import("../packages/domain/src/values.ts");
+
+  const token = Buffer.alloc(32, 9).toString("base64url");
+  const origin = "https://erp.example.test";
+  const accountId = entityId("account", "00000000-0000-4000-8000-000000000001");
+  const staffId = entityId("staff", "00000000-0000-4000-8000-000000000002");
+  const hallId = entityId("hall", "00000000-0000-4000-8000-000000000003");
+  const authOpts = {
+    trustedOrigin: origin,
+    service: {
+      async resolve() {
+        return {
+          accountId,
+          staffId,
+          loginName: "multi.role",
+          role: "SALESPERSON",
+          roles: ["FINANCE", "SALESPERSON"],
+          hallId,
+          authVersion: 1,
+        };
+      },
+      async login() { throw new Error("unused"); },
+      async logout() {},
+      async changeOwnPassword() {},
+    },
+  };
+  const reqInput = {
+    method: "POST",
+    url: "/customers/commands",
+    ip: "127.0.0.1",
+    headers: { origin, cookie: `__Host-naijue_session=${token}` },
+  };
+  const partyActor = await createPartySessionAuthenticator(authOpts)(reqInput);
+  assert.ok(partyActor);
+  assert.deepEqual(partyActor.roles, ["FINANCE", "SALESPERSON"]);
+  await createSourcePartyAuthorization().assertAllowed(partyActor, "CUSTOMER", "CREATE", {} as never);
+  const readGrant = await createSourcePartyReadAuthorization().authorize(
+    partyActor,
+    { kind: "SUPPLIER", operation: "LIST", query: { search: "", enabled: "ALL", page: 1, pageSize: 20 } },
+    new AbortController().signal,
+  );
+  assert.equal(readGrant.kind, "SUPPLIER");
+
+  const transferActor = await createTransferSessionAuthenticator(authOpts)(reqInput);
+  assert.ok(transferActor);
+  assert.equal(transferActor.role, "SALESPERSON");
+  assert.deepEqual(transferActor.roles, ["FINANCE", "SALESPERSON"]);
+
+  // Purchase responsible staff with primary FINANCE + secondary WAREHOUSE role is accepted in SAVE
+  const supplierId = entityId("supplier", "00000000-0000-4000-8000-000000000011");
+  const warehouseId = entityId("warehouse", "00000000-0000-4000-8000-000000000012");
+  const skuId = entityId("sku", "00000000-0000-4000-8000-000000000013");
+  const multiRespStaffId = entityId("staff", "00000000-0000-4000-8000-000000000014");
+  let seq = 20;
+  const purchaseSvc = createPurchaseService({
+    now: () => "2026-12-25T00:00:00.000Z",
+    newId: kind => entityId(kind, `00000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`),
+    unitOfWork: {
+      async transaction(work) {
+        return work({
+          async resolveDocumentSkus() { return [skuId]; },
+          async getCurrentPurchaseIdentity() {
+            return { accountId, staffId, loginEnabled: true, role: "FINANCE", roles: ["WAREHOUSE", "FINANCE"], employmentStatus: "在职", hallId: null, hallEnabled: null };
+          },
+          async getCurrentPurchaseSnapshots() {
+            return new Map([[skuId, { productCode: "P01", productName: "外套", colorName: "黑", fitName: "标准", sizeName: "L", barcode: null }]]);
+          },
+          async getPurchase() { return undefined; },
+          async putRuntimePurchase() {},
+          async getReceipt() { return undefined; },
+          async insertReceipt() {},
+          async getWarehouseFact(id) { return { id, enabled: true, hallEnabled: true }; },
+          async getSupplierFact(id) { return { id, enabled: true }; },
+          async getResponsibleStaffFact(id) {
+            return { id, role: "FINANCE", roles: ["WAREHOUSE", "FINANCE"], employmentStatus: "在职" };
+          },
+          async getSkuFact(id) { return { id, enabled: true }; },
+          async lockBalances() {},
+          async getBalance() { return undefined; },
+          async putBalance() {},
+          async listPurchaseLedger() { return []; },
+          async appendLedger() {},
+          async appendAudit() {},
+          async reserveRuntimeDocumentNumber() { return "PS-2026-12-0001"; },
+        });
+      },
+    },
+  });
+  const saved = await purchaseSvc.execute({
+    actor: { accountId, hallId: null, role: "FINANCE", roles: ["WAREHOUSE", "FINANCE"] },
+    requestKey: "pur-multi-role-1",
+    action: "SAVE",
+    expectedVersion: null,
+    proposal: {
+      purchaseId: null,
+      businessDate: "2026-12-25",
+      businessType: "PURCHASE",
+      supplierId,
+      warehouseId,
+      responsibleStaffId: multiRespStaffId,
+      note: null,
+      lines: [{ skuId, quantity: "2", unitPrice: "100.00" }],
+    },
+  });
+  assert.equal(saved.status, "DRAFT");
+});

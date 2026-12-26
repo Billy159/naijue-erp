@@ -2,7 +2,7 @@ import type { StocktakeStatus } from "../../domain/src/stocktake.ts";
 import type { EntityId } from "../../domain/src/values.ts";
 import type { ActorContext } from "./ports.ts";
 
-export interface StocktakeReferenceOption { readonly id: string; readonly label: string; }
+interface StocktakeReferenceOption { readonly id: string; readonly label: string; }
 export interface StocktakeReferences { readonly warehouses: readonly StocktakeReferenceOption[]; readonly staff: readonly StocktakeReferenceOption[]; }
 export interface StocktakeListQuery {
   readonly search: string; readonly status: StocktakeStatus | null; readonly warehouseId: string | null;
@@ -16,7 +16,7 @@ export interface StocktakeListItem {
   readonly lineCount: number; readonly notes: string; readonly version: number; readonly createdAt: string; readonly updatedAt: string;
 }
 export interface StocktakeListResponse { readonly page: number; readonly pageSize: number; readonly total: number; readonly items: readonly StocktakeListItem[]; }
-export interface StocktakeDetailLine {
+interface StocktakeDetailLine {
   readonly id: EntityId<"stocktakeLine">; readonly lineNo: number; readonly skuId: EntityId<"sku">; readonly skuCode: string;
   readonly productId: EntityId<"product">; readonly productCode: string; readonly productName: string;
   readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly sizeGroupName: string;
@@ -32,7 +32,7 @@ export interface StocktakeBarcodeScanResult {
     readonly sizeName: string; readonly sizeGroupName: string; readonly bookQuantity: string; readonly bookStocktakeSeq: number;
   };
 }
-export interface StocktakeSaveDraftInput {
+interface StocktakeSaveDraftInput {
   readonly stocktakeId?: string | null; readonly warehouseId: string; readonly businessDate: string;
   readonly responsibleStaffId?: string | null; readonly notes?: string;
   readonly lines: readonly { readonly skuId: string; readonly bookQuantity?: string; readonly bookStocktakeSeq?: number; readonly countedQuantity: string; readonly notes?: string }[];
@@ -44,7 +44,7 @@ export interface StocktakeCommandResult {
   readonly operationId: string; readonly stocktakeId: string; readonly number: string;
   readonly version: number; readonly status: StocktakeStatus; readonly ledgerEntryIds: readonly string[];
 }
-export interface StocktakeProductSkuOption {
+interface StocktakeProductSkuOption {
   readonly skuId: EntityId<"sku">; readonly skuCode: string; readonly colorName: string; readonly fitName: string;
   readonly sizeName: string; readonly bookQuantity: string; readonly bookStocktakeSeq: number;
 }

@@ -2,8 +2,8 @@ import {BARCODE_SCHEMES} from './barcode-generation.ts';
 import {DomainError} from '../../domain/src/errors.ts';
 import type {DictionaryBarcodeScheme} from './dictionary-read-ports.ts';
 import {validateDictionaryScheme} from './dictionary-read-validation.ts';
-export interface BarcodeGenerationSegment {readonly key:'prefix'|'fit'|'product'|'color'|'size';readonly length:number;readonly literal:string|null}
-export interface BarcodeGenerationMetadata {readonly basis:'CURRENT_GENERATION'|'UNKNOWN';readonly segments:readonly BarcodeGenerationSegment[]}
+interface BarcodeGenerationSegment {readonly key:'prefix'|'fit'|'product'|'color'|'size';readonly length:number;readonly literal:string|null}
+interface BarcodeGenerationMetadata {readonly basis:'CURRENT_GENERATION'|'UNKNOWN';readonly segments:readonly BarcodeGenerationSegment[]}
 export interface DictionaryBarcodeSchemeDetail extends DictionaryBarcodeScheme {readonly generationRule?:BarcodeGenerationMetadata}
 const current2026:readonly BarcodeGenerationSegment[]=Object.freeze([
  {key:'prefix',length:1,literal:'5'},{key:'fit',length:1,literal:null},{key:'product',length:7,literal:null},{key:'color',length:3,literal:null},{key:'size',length:3,literal:null}

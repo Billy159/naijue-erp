@@ -18,7 +18,7 @@ export type PgInventoryQueryPool = PgPool;
 export const INVENTORY_READ_MAX_PAGE_SIZES = 50_000;
 export const INVENTORY_READ_MAX_PAGE_SKUS = 50_000;
 export const INVENTORY_READ_MAX_PAGE_BALANCES = 250_000;
-export const INVENTORY_READ_MAX_MATRIX_UNITS = INVENTORY_MATRIX_CHUNK_MAX_UNITS;
+const INVENTORY_READ_MAX_MATRIX_UNITS = INVENTORY_MATRIX_CHUNK_MAX_UNITS;
 type Query = (sql: string, values?: unknown[]) => Promise<PgInventoryQueryResult>;
 type Row = Record<string, unknown>;
 function integrity(condition: unknown, message: string): asserts condition {

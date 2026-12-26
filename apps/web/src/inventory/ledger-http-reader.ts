@@ -151,7 +151,3 @@ export function createInventoryLedgerQuery(scope: ReadScope, reader: InventoryLe
     }
   } });
 }
-export function ledgerSourceLabel(entry: InventoryLedgerEntry): string {
-  if (entry.source.kind === 'HISTORY_REVISION') return entry.source.documentKind === 'SALES' ? '历史销货单修订' : entry.source.endpoint === 'FROM' ? '历史调拨出库修订' : '历史调拨入库修订';
-  return entry.source.kind === 'SALES' ? '销货单' : entry.source.kind === 'TRANSFER' ? (entry.source.endpoint === 'FROM' ? '调拨出库' : '调拨入库') : entry.source.kind === 'PURCHASE' ? '进货单' : entry.source.kind === 'STOCKTAKE' ? '盘点单' : '切换库存基线';
-}

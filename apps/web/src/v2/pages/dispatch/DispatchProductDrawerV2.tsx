@@ -19,7 +19,7 @@ import {
 
 const ALL_SPEC_SENTINEL = '__ALL_SPEC__';
 
-export interface DispatchProductDrawerV2Props {
+interface DispatchProductDrawerV2Props {
   readonly productId: string; readonly productCodeHint?: string; readonly filters: DispatchFilters;
   readonly canViewProfit: boolean; readonly client: DispatchReferenceHttpClient; readonly scope: ReadScope;
   readonly denied: (error: HttpQueryError) => void; readonly onClose: () => void;

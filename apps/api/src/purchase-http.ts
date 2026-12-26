@@ -3,13 +3,14 @@ import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/applicatio
 import type { PurchaseActor, PurchaseCommand, PurchaseDependencies } from "../../../packages/application/src/purchase-ports.ts";
 import { createPurchaseService, parsePurchaseSaveProposal } from "../../../packages/application/src/purchase-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { NegativeStockError } from "../../../packages/domain/src/negative-stock-error.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
 import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
 
-export interface PurchaseHttpOptions {
+interface PurchaseHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<PurchaseActor | null>;
   readonly dependencies: PurchaseDependencies;
 }
@@ -86,7 +87,7 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const actor = getActor(request);
-      requireDomain(actor.role === "ADMIN" || actor.role === "WAREHOUSE", "FORBIDDEN", "进货单仅限管理员与仓库人员审核");
+      requireDomain(hasAnyStaffRole(actor, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "进货单仅限管理员与仓库人员审核");
       const batch = parseBatchApproveRequest(request.body);
       const disconnect = trackClientDisconnect(reply.raw);
       try {

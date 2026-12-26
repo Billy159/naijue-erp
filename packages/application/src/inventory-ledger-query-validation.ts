@@ -8,7 +8,7 @@ import { checkedInventoryLedgerBalanceTransition } from "./inventory-ledger-bala
 
 type Reject = () => never;
 export function invalidInventoryLedgerQuery(): never { throw new DomainError("INVALID_INVENTORY_LEDGER_QUERY", "Invalid inventory ledger read parameters"); }
-export function invalidInventoryLedgerResponse(): never { throw new DomainError("INVALID_INVENTORY_LEDGER_RESPONSE", "Invalid trusted inventory ledger response"); }
+function invalidInventoryLedgerResponse(): never { throw new DomainError("INVALID_INVENTORY_LEDGER_RESPONSE", "Invalid trusted inventory ledger response"); }
 function record(value: unknown, keys: readonly string[], reject: Reject): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) reject();
   const row = value as Record<string, unknown>;

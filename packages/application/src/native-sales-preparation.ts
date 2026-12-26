@@ -44,7 +44,7 @@ export interface NativeSalesSaveProposal extends Omit<NativeSalesCreateProposal,
   readonly lines:readonly (DocumentSkuSelection & Omit<NativeSalesExistingProposal['lines'][number],'skuId'>)[];
   readonly settlements:NativeSalesExistingProposal['settlements'];
 }
-export const NATIVE_DOCUMENT_PREPARE_MAX_LINES = DOCUMENT_PREPARE_MAX_LINES;
+const NATIVE_DOCUMENT_PREPARE_MAX_LINES = DOCUMENT_PREPARE_MAX_LINES;
 function money(value: unknown) {
   requireDomain(typeof value === "string" && value.length <= 19 && /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value), "INVALID_MONEY", "Exact nonnegative yuan text required");
   return decimalToMinor(value, { scale: 2, maxAbsMinor: 999999999999999999n });

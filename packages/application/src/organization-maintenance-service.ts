@@ -7,7 +7,7 @@ import type { OrganizationReadService, OrganizationReadUnitOfWork, HallWriteValu
 import type { MaintenanceEvidenceSession, MaintenanceJsonObject } from "./maintenance-commit-ports.ts";
 import type { ActorContext } from "./ports.ts";
 import { requestHash } from "./request-hash.ts";
-export async function authorizeOrganizationMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: OrganizationWriteKind, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), kind, action); }
+async function authorizeOrganizationMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: OrganizationWriteKind, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), kind, action); }
 
 function organizationFacts(row: OrganizationWriteRecord): MaintenanceJsonObject {
   return { id: row.id, name: row.name, enabled: row.enabled, version: row.version, ...(row.kind === "HALL"

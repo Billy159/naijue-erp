@@ -9,7 +9,10 @@ import type { DocumentSpecificationResolution } from './document-specification.t
 
 export type TransferAction = "SAVE" | "APPROVE" | "UNAPPROVE" | "VOID";
 export type TransferRole = "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
-export interface TransferActor extends ActorContext { readonly role: TransferRole }
+export interface TransferActor extends ActorContext {
+  readonly role: TransferRole;
+  readonly roles?: readonly TransferRole[] | undefined;
+}
 export interface RuntimeTransferHeader extends TransferHeaderRow {
   readonly responsibleStaffId: EntityId<"staff"> | null;
   readonly note: string | null;
@@ -19,7 +22,7 @@ export interface RuntimeTransferHeader extends TransferHeaderRow {
   readonly approvedByAccountId: EntityId<"account"> | null; readonly approvedAt: string | null;
 }
 export interface TransferDocument { readonly header: RuntimeTransferHeader; readonly lines: readonly TransferLineRow[] }
-export type TransferDraftHeader = Pick<RuntimeTransferHeader, "id" | "number" | "businessDate" | "fromWarehouseId" | "toWarehouseId" | "note"> & { readonly responsibleStaffId?: EntityId<"staff"> | null };
+type TransferDraftHeader = Pick<RuntimeTransferHeader, "id" | "number" | "businessDate" | "fromWarehouseId" | "toWarehouseId" | "note"> & { readonly responsibleStaffId?: EntityId<"staff"> | null };
 export interface TransferDraft { readonly header: TransferDraftHeader; readonly lines: readonly TransferLineRow[] }
 export type LegacyTransferCommand = { readonly actor: TransferActor; readonly requestKey: string } & (
   { readonly action: "SAVE"; readonly expectedVersion: Version | null; readonly draft: TransferDraft }

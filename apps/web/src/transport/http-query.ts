@@ -8,7 +8,7 @@ import {
 } from './http-stream.ts';
 export { cancelBody, waitForResponse };
 
-export type QueryFetch = (input: string, init: RequestInit) => Promise<Response>;
+type QueryFetch = (input: string, init: RequestInit) => Promise<Response>;
 export interface HttpQueryOptions {
   readonly fetch: QueryFetch;
   readonly origin: string;
@@ -52,7 +52,7 @@ function statusError(status: number, code?: string): HttpQueryError {
     422: 'UNPROCESSABLE_ENTITY', 500: 'INTERNAL_ERROR', 501: 'NOT_IMPLEMENTED', 503: 'SERVICE_UNAVAILABLE' };
   return new HttpQueryError(kinds[status] ?? 'http', code ?? fallback[status] ?? 'HTTP_ERROR', status);
 }
-export interface HttpJsonQuery {
+interface HttpJsonQuery {
   post<T>(path: string, body: unknown, signal: AbortSignal, validate: (value: unknown) => T, inventoryView?: 'page' | 'total'): Promise<T>;
 }
 /** Construction is inert. One explicit call makes at most one structured JSON POST.

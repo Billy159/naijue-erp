@@ -6,7 +6,7 @@ import { findDueScheduledPeriods } from "../../../../packages/application/src/sa
 import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import { createSalesPerformanceHttpPlugin } from "../sales-performance-http.ts";
 
-export interface SalesPerformanceRoutesOptions {
+interface SalesPerformanceRoutesOptions {
   readonly pool: PgPool; readonly auth: RegisteredAuthRoutes; readonly appOrigin: string; readonly enableScheduler?: boolean | undefined;
   readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }

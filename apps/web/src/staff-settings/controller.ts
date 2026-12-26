@@ -1,3 +1,4 @@
+import { immutableClone } from '../settings/maintenance-editor-core.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
 import { HttpQueryError } from '../transport/http-query.ts';
 import type { SettingsErrors, SettingsReference } from '../settings/stores/maintenance-contracts.ts';
@@ -7,26 +8,21 @@ import { primaryStaffRole, tryNormalizeStaffRoles } from '../../../../packages/d
 import { safeStaffEditorRecord, staffReceiptIdentity, validateStaffCommand, validateStaffReadback, validateStaffReceipt, validateStaffResult, validateStaffSettingsDraft } from './response-validation.ts';
 
 export type StaffEditorIntent = 'edit' | 'LEAVE' | 'REINSTATE';
-export interface StaffWriteState {
+interface StaffWriteState {
   readonly phase: 'idle' | 'submitting' | 'uncertain' | 'recovering' | 'rejected' | 'committed';
   readonly original: StaffReceiptIdentity | null; readonly result: StaffCommandResult | null; readonly error: StaffClientError | null;
 }
-export interface StaffEditorSnapshot {
+interface StaffEditorSnapshot {
   readonly draft: Readonly<StaffSettingsDraft> | null; readonly errors: SettingsErrors; readonly dirty: boolean;
   readonly closePrompt: boolean; readonly disposed: boolean; readonly write: StaffWriteState; readonly needsPasswordReentry: boolean; readonly passwordIntent: boolean;
   readonly readback: { readonly phase: 'idle' | 'loading' | 'ready' | 'error'; readonly record: StaffSettingsRecord | null; readonly error: StaffClientError | null };
 }
-export interface StaffEditorOptions {
+interface StaffEditorOptions {
   readonly client: StaffCommandClient; readonly reader: StaffSettingsReader; readonly newRequestKey: () => string;
   readonly writesEnabled: () => boolean;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   readonly onCommitted?: (result: StaffCommandResult) => void;
   readonly hasOtherUnresolvedWrite?: () => boolean;
-}
-function immutable<T>(value: T): T {
-  const copy: T = structuredClone(value);
-  const freeze = (item: unknown): void => { if (item && typeof item === 'object') { for (const child of Object.values(item)) freeze(child); Object.freeze(item); } };
-  freeze(copy); return copy;
 }
 const emptyWrite = (): StaffWriteState => ({ phase: 'idle', original: null, result: null, error: null });
 const emptyReadback = (): StaffEditorSnapshot['readback'] => ({ phase: 'idle', record: null, error: null });
@@ -40,9 +36,9 @@ export class StaffSettingsController {
   readonly #abort = () => this.dispose(); readonly #controller = new AbortController();
   constructor(scope: ReadScope, record: StaffSettingsRecord | null, roles: readonly StaffRoleOption[], options?: StaffEditorOptions, intent: StaffEditorIntent = 'edit') {
     if (intent !== 'edit' && !record) throw new TypeError('Employment action requires a current staff detail');
-    this.scope = scope; this.intent = intent; this.#record = record ? immutable(safeStaffEditorRecord(record)) : null; this.#roles = immutable(roles); this.#options = options;
+    this.scope = scope; this.intent = intent; this.#record = record ? immutableClone(safeStaffEditorRecord(record)) : null; this.#roles = immutableClone(roles); this.#options = options;
     const initialRoles = record ? (tryNormalizeStaffRoles(record.roles) ?? tryNormalizeStaffRoles([record.role]) ?? (record.role ? [record.role] : [])) : [];
-    this.#baseline = immutable({ name: record?.name ?? '', role: initialRoles[0] ?? record?.role ?? '', roles: [...initialRoles], hall: record?.hall ?? null,
+    this.#baseline = immutableClone({ name: record?.name ?? '', role: initialRoles[0] ?? record?.role ?? '', roles: [...initialRoles], hall: record?.hall ?? null,
       contact: record?.contact ?? '', loginName: record?.account?.loginName ?? '', loginEnabled: record ? record.account?.loginEnabled ?? false : true });
     this.#snapshot = Object.freeze({ draft: this.#baseline, errors: Object.freeze({}), dirty: false, closePrompt: false, disposed: false, needsPasswordReentry: false, passwordIntent: false, write: Object.freeze(emptyWrite()), readback: Object.freeze(emptyReadback()) });
     scope.signal.addEventListener('abort', this.#abort, { once: true }); if (!scope.active) this.dispose();
@@ -68,7 +64,7 @@ export class StaffSettingsController {
       const normalized = tryNormalizeStaffRoles([patch.role]);
       nextRoles = normalized ? [...normalized] : (patch.role ? [patch.role] : []);
     }
-    const draft = immutable({ name: patch.name ?? old.name, role: nextRole, roles: [...nextRoles],
+    const draft = immutableClone({ name: patch.name ?? old.name, role: nextRole, roles: [...nextRoles],
       hall: hall ? { id: hall.id, name: hall.name } : null, contact: patch.contact ?? old.contact,
       loginName: patch.loginName ?? old.loginName, loginEnabled: patch.loginEnabled ?? old.loginEnabled });
     const optOut = !this.record?.account && patch.loginEnabled === false;
@@ -155,7 +151,7 @@ export class StaffSettingsController {
       const record = await options.reader.readDetail({ parameters: { id: result.targetId }, signal: this.#controller.signal,
         identity: this.scope.identity, routeInstanceId: this.scope.routeInstanceId, entityId: result.targetId });
       if (!this.#alive()) return;
-      this.#publish({ ...this.#snapshot, readback: { phase: 'ready', record: immutable(validateStaffReadback(record, result)), error: null } });
+      this.#publish({ ...this.#snapshot, readback: { phase: 'ready', record: immutableClone(validateStaffReadback(record, result)), error: null } });
     } catch (error: unknown) {
       if (!this.#alive()) return;
       const kind = error instanceof HttpQueryError && (error.kind === 'unauthenticated' || error.kind === 'forbidden') ? error.kind : 'malformed-response';
@@ -193,14 +189,14 @@ export class StaffSettingsController {
     for (const listener of [...this.#listeners]) { try { listener(); } catch { /* Cleanup must finish. */ } }
   }
 }
-export interface StaffSettingsViewState {
+interface StaffSettingsViewState {
   draft: StaffSettingsQuery; executed: StaffSettingsQuery; hall: SettingsReference | null;
   readonly tableScroll: { top: number; left: number };
 }
 export function createStaffSettingsViewState(): StaffSettingsViewState {
   return { draft: { ...initialStaffSettingsQuery }, executed: { ...initialStaffSettingsQuery }, hall: null, tableScroll: { top: 0, left: 0 } };
 }
-export interface StaffWorkspaceOptions extends StaffEditorOptions { readonly scope: ReadScope; readonly roles: readonly StaffRoleOption[] }
+interface StaffWorkspaceOptions extends StaffEditorOptions { readonly scope: ReadScope; readonly roles: readonly StaffRoleOption[] }
 export function createStaffSettingsWorkspace(options: StaffWorkspaceOptions) {
   let snapshot: StaffSettingsController | null = null, viewState: StaffSettingsViewState | null = null;
   const listeners = new Set<() => void>();
@@ -225,7 +221,7 @@ export function createStaffSettingsWorkspace(options: StaffWorkspaceOptions) {
     dispose: () => options.scope.dispose(),
   });
 }
-export type StaffSettingsWorkspace = ReturnType<typeof createStaffSettingsWorkspace>;
+
 export function staffRejectionMessage(code: string): string {
   return ({ VERSION_CONFLICT: '资料已被他人修改，请关闭后重新打开填写，不能强制覆盖。',
     ACCOUNT_LOGIN_CONFLICT: '登录账号已被使用，请更换账号名称。', LAST_AVAILABLE_ADMIN: '必须保留至少一名可正常登录的在职管理员。',

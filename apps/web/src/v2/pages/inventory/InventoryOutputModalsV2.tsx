@@ -62,7 +62,7 @@ export async function downloadInventoryWorkbook(p: {
   }
 }
 
-export interface InventoryOutputModalsV2Props {
+interface InventoryOutputModalsV2Props {
   readonly scope: ReadScope;
   readonly reader: InventoryOutputReader;
   readonly filter: InventoryFilter;

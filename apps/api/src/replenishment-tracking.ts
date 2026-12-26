@@ -1,5 +1,5 @@
 import type { ReplenishmentTrackingStep } from "../../../packages/application/src/replenishment-contracts.ts";
-export interface CarrierInfo { readonly code: string; readonly name: string }
+interface CarrierInfo { readonly code: string; readonly name: string }
 export function inferCourierCarrier(trackingNo: string): CarrierInfo {
   const u = trackingNo.trim().toUpperCase();
   if (/^SF\d{10,}/.test(u)) return { code: "shunfeng", name: "顺丰速运" };

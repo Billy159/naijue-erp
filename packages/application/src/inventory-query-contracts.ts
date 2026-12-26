@@ -116,7 +116,7 @@ export interface InventoryCandidateQuery {
 export type InventoryReadIntent =
   | { readonly kind: "inventory"; readonly parameters: InventoryQuery }
   | { readonly kind: "candidates"; readonly parameters: InventoryCandidateQuery };
-export interface InventoryAuthorizedWarehouse {
+interface InventoryAuthorizedWarehouse {
   readonly id: EntityId<"warehouse">; readonly hallId: EntityId<"hall">; readonly label: string;
 }
 export interface InventoryReadScope {

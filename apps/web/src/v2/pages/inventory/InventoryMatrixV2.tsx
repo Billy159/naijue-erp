@@ -33,7 +33,7 @@ import { inventoryMeasurementKey } from '../../../inventory/measurement-key.ts';
 import { UiCellLink, UiCheckbox, UiFilterInput } from '../../ui/index.ts';
 import { INVENTORY_POPUP_ALIGN, normalizeFilterSelectionIds, type ColorOptionSummary } from './preferences.ts';
 
-export interface InventoryMatrixV2Props {
+interface InventoryMatrixV2Props {
   readonly visible: boolean;
   readonly data: InventoryPageRows;
   readonly settings: InventoryDisplaySettings;

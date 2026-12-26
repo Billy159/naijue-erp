@@ -9,7 +9,7 @@ import {
 } from '../../../components/local-print-bridge.ts';
 import { UiButton } from '../../ui/index.ts';
 
-export interface LabelHelperCapsuleV2Props {
+interface LabelHelperCapsuleV2Props {
   readonly bridge: LocalPrintBridgeStatus;
   readonly onBridgeChange: (next: LocalPrintBridgeStatus) => void;
   readonly onNotify: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;

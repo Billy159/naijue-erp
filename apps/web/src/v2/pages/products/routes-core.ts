@@ -171,9 +171,6 @@ export const PRODUCT_BASE_FIELD_ORDER = [
 ] as const;
 
 export const PRODUCT_THICKNESS_OPTIONS = productThicknessOptions;
-export const PRODUCT_COLLAR_OPTIONS = productCollarOptions;
-export const PRODUCT_TROUSER_OPTIONS = productTrouserOptions;
-export const PRODUCT_SHAPE_OPTIONS = productShapeOptions;
 
 const COLLAR_ROOTS = new Set(['T恤', '衬衫', '卫衣', '毛衫', '夹克', '风衣', '派克', '大衣', '西服', '保暖服装', '皮革服装', '毛皮服装']);
 const TROUSER_ROOTS = new Set(['长裤', '短裤', '中裤']);
@@ -268,14 +265,14 @@ export function computeCategorySubtreeCounts(index: CategoryTreeIndex): Readonly
   return memo;
 }
 
-export function cleanPriceToken(text: string): string {
+function cleanPriceToken(text: string): string {
   const trimmed = text.trim();
   if (!trimmed) return '';
   const stripped = trimmed.replace(/^[¥￥]\s*(?=\S)/, '');
   return /^(?:[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(stripped) ? stripped.replace(/,/g, '') : stripped;
 }
 
-export function isValidPriceString(text: string): boolean {
+function isValidPriceString(text: string): boolean {
   return text === '' || /^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(text);
 }
 

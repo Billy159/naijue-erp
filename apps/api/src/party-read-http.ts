@@ -5,9 +5,8 @@ import { checkedPartyActor, parsePartySearch } from "../../../packages/applicati
 import { assertNoQuery } from "./input.ts";
 import { installAuthenticatedPlugin, partyPricingWire, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export { partyPricingWire };
 
-export interface PartyReadHttpOptions {
+interface PartyReadHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<PartyActor | null>;
   readonly dependencies: PartyReadDependencies;
   readonly kinds?: readonly PartyKind[];

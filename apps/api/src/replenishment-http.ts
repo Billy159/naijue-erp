@@ -1,13 +1,12 @@
-import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { ReplenishmentError, type ReplenishmentStorePort, type ReplenishmentTrackingResultDto } from "../../../packages/application/src/replenishment-contracts.ts";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
+import { effectiveOperationalRole, hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { businessDate } from "../../../packages/domain/src/values.ts";
-import type { HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { createFixedWindowRateLimiter, timingSafeEqualText, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { buildDirectTrackingUrl, fetchUpstreamTracking, inferCourierCarrier } from "./replenishment-tracking.ts";
-export interface ReplenishmentHttpOptions { readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>; readonly store: ReplenishmentStorePort; readonly now: () => string; }
-const eqToken = (a: string, b: string) => { const ba = Buffer.from(a, "utf8"), bb = Buffer.from(b, "utf8"); return ba.length === bb.length && timingSafeEqual(ba, bb); };
+interface ReplenishmentHttpOptions { readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>; readonly store: ReplenishmentStorePort; readonly now: () => string; }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function reqUuid(raw: unknown, code: string, message: string): string {
   const s = typeof raw === "string" ? raw.trim() : String(raw ?? "").trim();
@@ -43,27 +42,6 @@ function parsePageSize(raw: unknown): 20 | 50 | 100 | 200 {
   if (n !== 20 && n !== 50 && n !== 100 && n !== 200) throw new ReplenishmentError("INVALID_PAGE_SIZE", "每页条数仅支持 20、50、100、200", 400);
   return n;
 }
-function limiter(max: number, windowMs = 60_000, maxEntries = 4096) {
-  const m = new Map<string, { c: number; r: number }>();
-  return (k: string, t = Date.now()) => {
-    const cur = m.get(k);
-    if (!cur || t >= cur.r) {
-      if (cur) m.delete(k);
-      else if (m.size >= maxEntries) {
-        for (const [ek, ev] of m) if (t >= ev.r) m.delete(ek);
-        if (m.size >= maxEntries) {
-          const oldest = m.keys().next().value;
-          if (oldest !== undefined) m.delete(oldest);
-        }
-      }
-      m.set(k, { c: 1, r: t + windowMs });
-      return true;
-    }
-    if (cur.c >= max) return false;
-    cur.c++;
-    return true;
-  };
-}
 const parseItems = (raw: unknown) => {
   if (!Array.isArray(raw)) return [];
   return raw.map(x => {
@@ -91,7 +69,7 @@ function requireAuthor(value: unknown): string {
   return value.trim();
 }
 export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions): FastifyPluginAsync {
-  const { authenticate, store, now } = options, allowRead = limiter(600), allowWrite = limiter(60), allowProbe = limiter(600), allowBadToken = limiter(30);
+  const { authenticate, store, now } = options, allowRead = createFixedWindowRateLimiter(600), allowWrite = createFixedWindowRateLimiter(60), allowProbe = createFixedWindowRateLimiter(600), allowBadToken = createFixedWindowRateLimiter(30);
   async function resolveTracking(trackingNo: string): Promise<ReplenishmentTrackingResultDto> {
     const cleaned = trackingNo.trim().toUpperCase(), inferred = inferCourierCarrier(cleaned), queryUrl = buildDirectTrackingUrl(cleaned), nowIso = now(), nowMs = new Date(nowIso).getTime();
     const cached = await store.getTrackingCache(cleaned);
@@ -121,8 +99,19 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       }
       return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "补货表请求处理失败，请稍后重试" } });
     });
-    const reqActor = async (req: FastifyRequest, reply: FastifyReply) => { const a = await authenticate({ headers: req.headers, method: req.method, url: req.url, ip: req.ip ?? "" }); if (!a) { await reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "请先登录系统" } }); return null; } if (a.role === "FINANCE") { await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权访问补货表" } }); return null; } return a; };
-    const reqWh = async (req: FastifyRequest, reply: FastifyReply) => { const a = await reqActor(req, reply); if (!a) return null; if (a.role !== "ADMIN" && a.role !== "WAREHOUSE") { await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权执行此操作" } }); return null; } return a; };
+    const reqActor = async (req: FastifyRequest, reply: FastifyReply) => {
+      const a = await authenticate({ headers: req.headers, method: req.method, url: req.url, ip: req.ip ?? "" });
+      if (!a) { await reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "请先登录系统" } }); return null; }
+      if (!hasAnyStaffRole(a, "ADMIN", "WAREHOUSE", "SALESPERSON")) { await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权访问补货表" } }); return null; }
+      return a;
+    };
+    const reqWh = async (req: FastifyRequest, reply: FastifyReply) => {
+      const a = await reqActor(req, reply);
+      if (!a) return null;
+      if (!hasAnyStaffRole(a, "ADMIN", "WAREHOUSE")) { await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权执行此操作" } }); return null; }
+      return a;
+    };
+    const isSalesActor = (a: TransferActor) => effectiveOperationalRole(a) === "SALESPERSON";
     const reqPub = async (req: FastifyRequest, reply: FastifyReply, write = false) => {
       const clientIp = (req.ip || req.raw.socket.remoteAddress || "unknown").trim() || "unknown";
       const parsedNow = Date.parse(now());
@@ -132,7 +121,7 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
         return false;
       }
       const t = String((req.params as { token?: string }).token ?? "").trim(), cfg = await store.getConfig();
-      if (!t || !eqToken(t, cfg.publicToken)) {
+      if (!t || !timingSafeEqualText(t, cfg.publicToken)) {
         if (!allowBadToken(`bad:${clientIp}`, nowMs)) {
           await reply.code(429).send({ error: { code: "RATE_LIMITED", message: "操作过于频繁，请稍后再试" } });
           return false;
@@ -146,8 +135,8 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       }
       return true;
     };
-    app.get("/replenishment/stores", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const stores = await store.listStores(); return { stores: a.role === "SALESPERSON" ? stores.filter(s => s.hallId === a.hallId) : stores }; });
-    app.get("/replenishment/product-stock", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const q = req.query as { q?: string; hallId?: string }; const hallId = a.role === "SALESPERSON" ? a.hallId : optUuid(q.hallId, "INVALID_STORE", "门店标识格式无效"); return { items: await store.searchProductStock(String(q.q ?? ""), 12, hallId) }; });
+    app.get("/replenishment/stores", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const stores = await store.listStores(); return { stores: isSalesActor(a) ? stores.filter(s => s.hallId === a.hallId) : stores }; });
+    app.get("/replenishment/product-stock", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const q = req.query as { q?: string; hallId?: string }; const hallId = isSalesActor(a) ? a.hallId : optUuid(q.hallId, "INVALID_STORE", "门店标识格式无效"); return { items: await store.searchProductStock(String(q.q ?? ""), 12, hallId) }; });
     app.get("/replenishment/reminders", async (req, reply) => {
       if (!(await reqWh(req, reply))) return;
       return store.getReminders();
@@ -155,7 +144,7 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
     app.post("/replenishment/create", async (req, reply) => {
       const actor = await reqActor(req, reply);
       if (!actor) return;
-      if (actor.role !== "SALESPERSON" || !actor.hallId) throw new ReplenishmentError("FORBIDDEN", "仅门店营业员可新建补货单", 403);
+      if (!isSalesActor(actor) || !actor.hallId) throw new ReplenishmentError("FORBIDDEN", "仅门店营业员可新建补货单", 403);
       const b = (req.body ?? {}) as Record<string, unknown>;
       const hallId = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效");
       if (hallId && hallId.toLowerCase() !== actor.hallId.toLowerCase()) {
@@ -178,12 +167,12 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       if (startDate && endDate && startDate > endDate) throw new ReplenishmentError("INVALID_DATE", "开始日期不能晚于结束日期", 400);
       const hallId = optUuid(q.hallId, "INVALID_STORE", "门店标识格式无效");
       const productId = optUuid(q.productId, "INVALID_PRODUCT", "商品标识格式无效");
-      return store.listOrders({ startDate, endDate, unprintedOnly: q.unprintedOnly === "1", status: q.status === "PENDING" || q.status === "COMPLETED" ? q.status : "ALL", hallId, productId, keyword: q.keyword || null, page: parsePage(q.page), pageSize: parsePageSize(q.pageSize) }, a.role === "SALESPERSON" ? a.hallId : null);
+      return store.listOrders({ startDate, endDate, unprintedOnly: q.unprintedOnly === "1", status: q.status === "PENDING" || q.status === "COMPLETED" ? q.status : "ALL", hallId, productId, keyword: q.keyword || null, page: parsePage(q.page), pageSize: parsePageSize(q.pageSize) }, isSalesActor(a) ? a.hallId : null);
     });
-    app.get("/replenishment/detail/:id", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); const d = await store.getOrderDetail(id, a.role === "SALESPERSON" ? a.hallId : null); return d ? { order: d } : reply.code(404).send({ error: { code: "NOT_FOUND", message: "补货单不存在" } }); });
+    app.get("/replenishment/detail/:id", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); const d = await store.getOrderDetail(id, isSalesActor(a) ? a.hallId : null); return d ? { order: d } : reply.code(404).send({ error: { code: "NOT_FOUND", message: "补货单不存在" } }); });
     app.post("/replenishment/:id/update", async (req, reply) => {
       const a = await reqActor(req, reply); if (!a) return;
-      if (a.role !== "SALESPERSON" || !a.hallId) throw new ReplenishmentError("FORBIDDEN", "仅门店营业员可修改补货单", 403);
+      if (!isSalesActor(a) || !a.hallId) throw new ReplenishmentError("FORBIDDEN", "仅门店营业员可修改补货单", 403);
       const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效");
       const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
       const hallId = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效");
@@ -192,7 +181,7 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       if (expectedUpdatedAt && !Number.isFinite(Date.parse(expectedUpdatedAt))) throw new ReplenishmentError("INVALID_INPUT", "更新时间格式无效", 400);
       return { order: await store.updateOrder(id, { hallId: a.hallId, authorName: requireAuthor(b.authorName), note: String(b.note ?? ""), items: parseItems(b.items), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}) }, a.hallId) };
     });
-    app.post("/replenishment/:id/withdraw", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); return { order: await store.withdrawOrder(id, a.role === "SALESPERSON" ? a.hallId : null) }; });
+    app.post("/replenishment/:id/withdraw", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); return { order: await store.withdrawOrder(id, isSalesActor(a) ? a.hallId : null) }; });
     app.post("/replenishment/:id/delete", async (req, reply) => { if (!(await reqWh(req, reply))) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); return { deleted: await store.deleteOrder(id) }; });
     app.post("/replenishment/ship", async (req, reply) => { const a = await reqWh(req, reply); if (!a) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const rawIds = Array.isArray(b.orderIds) ? b.orderIds : []; const orderIds = rawIds.map(x => reqUuid(x, "INVALID_ID", "补货单标识格式无效")); const exp = b.expectedStatus === "PENDING" || b.expectedStatus === "COMPLETED" ? b.expectedStatus : undefined; const expNos = Array.isArray(b.expectedTrackingNos) ? b.expectedTrackingNos.map(v => String(v ?? "").trim().toUpperCase()).filter(Boolean) : undefined; const expUpdById: Record<string, string> = {}; if (b.expectedUpdatedAtById && typeof b.expectedUpdatedAtById === "object") { for (const [k, v] of Object.entries(b.expectedUpdatedAtById as Record<string, unknown>)) { if (typeof v === "string" && v.trim()) expUpdById[reqUuid(k, "INVALID_ID", "补货单标识格式无效")] = v.trim(); } } else if (typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt.trim() && orderIds.length === 1 && orderIds[0]) { expUpdById[orderIds[0]] = b.expectedUpdatedAt.trim(); } return store.shipOrders(orderIds, parseTrackings(b.trackings), a.accountId, exp, expNos, Object.keys(expUpdById).length ? expUpdById : undefined); });
     app.post("/replenishment/:id/revert", async (req, reply) => { if (!(await reqWh(req, reply))) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const expNos = Array.isArray(b.expectedTrackingNos) ? b.expectedTrackingNos.map(v => String(v ?? "").trim().toUpperCase()).filter(Boolean) : undefined; const expUpd = typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt.trim() ? b.expectedUpdatedAt.trim() : undefined; await store.revertToPending(id, expNos, expUpd); return { ok: true }; });

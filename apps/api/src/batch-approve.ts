@@ -4,17 +4,17 @@ import { parseRequestKey } from "./input.ts";
 export const BATCH_APPROVE_MAX_ITEMS = 50;
 const BATCH_REQUEST_KEY_MAX_LEN = 150;
 
-export interface BatchApproveTarget {
+interface BatchApproveTarget {
   readonly id: string;
   readonly expectedVersion: number;
 }
 
-export interface BatchApproveRequest {
+interface BatchApproveRequest {
   readonly requestKey: string;
   readonly items: readonly BatchApproveTarget[];
 }
 
-export interface BatchApproveItemResult {
+interface BatchApproveItemResult {
   readonly id: string;
   readonly status: "APPROVED" | "FAILED";
   readonly version?: number;
@@ -23,7 +23,7 @@ export interface BatchApproveItemResult {
   readonly message?: string;
 }
 
-export interface BatchApproveResponse {
+interface BatchApproveResponse {
   readonly totalCount: number;
   readonly succeededCount: number;
   readonly failedCount: number;
@@ -138,7 +138,7 @@ export function trackClientDisconnect(replyRaw: { readonly writableEnded: boolea
 
 // Default to 1 to guarantee deterministic first-item-wins priority when batch items compete
 // for the same scarce SKU stock or customer credit limit; callers with independent items may opt into concurrency > 1.
-export const BATCH_APPROVE_DEFAULT_CONCURRENCY = 1;
+const BATCH_APPROVE_DEFAULT_CONCURRENCY = 1;
 
 export async function executeBatchApprove(input: {
   readonly requestKey: string;

@@ -1,5 +1,5 @@
 import type { CurrentFormSku } from '../../../../packages/application/src/current-form-ports.ts';
-export type DocumentFitChoice = { readonly id: string; readonly name: string };
+type DocumentFitChoice = { readonly id: string; readonly name: string };
 export type DocumentFitSku = Pick<CurrentFormSku, 'colorId' | 'fitId' | 'fitName'>;
 
 export function standardDocumentFitSkus(skus: readonly CurrentFormSku[]): readonly DocumentFitSku[] {

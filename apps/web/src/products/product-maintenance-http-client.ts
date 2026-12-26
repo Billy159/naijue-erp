@@ -8,10 +8,10 @@ import { parseProductMaintenanceCandidates } from '../../../../packages/applicat
 import { ProductMaintenanceError, type ProductMaintenanceClient, type ProductMaintenanceCommand, type ProductMaintenanceResult, type ProductMaintenanceReceipt, type ProductMediaUploader } from './product-editor-contracts.ts';
 const PRODUCT_COMMAND_MAX_REQUEST_BYTES = 1_048_576;
 const record = (value: unknown, keys: readonly string[]) => exactRecord(value, keys, 'Invalid product response');
-export function validateProductResult(value: unknown, command: ProductMaintenanceCommand): ProductMaintenanceResult {
+function validateProductResult(value: unknown, command: ProductMaintenanceCommand): ProductMaintenanceResult {
   return validateMaintenanceMutationResult(value, 'PRODUCT', command, { message: 'Invalid product result' });
 }
-export function validateProductReceipt(value: unknown, command: ProductMaintenanceCommand): ProductMaintenanceReceipt {
+function validateProductReceipt(value: unknown, command: ProductMaintenanceCommand): ProductMaintenanceReceipt {
   return validateMaintenanceCommandReceipt(value, command, raw => validateProductResult(raw, command), { message: 'Invalid product receipt' });
 }
 import { createCommandHttpTransport, defaultCommandStatusKind } from '../transport/http-command.ts';
@@ -93,7 +93,7 @@ export function validateProductMaintenanceDetailV2(value: unknown, productId: st
     return value as ProductMaintenanceDetail;
   }catch{return detailFailure();}
 }
-export function validateProductMaintenanceCandidates(value:unknown, query:ProductMaintenanceCandidateQuery):ProductMaintenanceCandidatePage {
+function validateProductMaintenanceCandidates(value:unknown, query:ProductMaintenanceCandidateQuery):ProductMaintenanceCandidatePage {
   try{
     const row=record(value,['kind','page','pageSize','total','items']);
     if(row.kind!==query.kind||row.page!==query.page||row.pageSize!==query.pageSize||typeof row.total!=='number'||!Number.isSafeInteger(row.total)||row.total<0||!Array.isArray(row.items)||row.items.length!==Math.min(query.pageSize,Math.max(0,row.total-(query.page-1)*query.pageSize)))return detailFailure();
@@ -125,7 +125,7 @@ function controlledMediaUrl(value: unknown, options: Pick<HttpQueryOptions, 'ori
   if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/.test(parts[0] ?? '') || parts[1] !== variant) return mediaFailure();
   return value;
 }
-export function validateProductEditorImages(value: unknown, productId: string, options: Pick<HttpQueryOptions, 'origin' | 'basePath'>): ProductEditorImages {
+function validateProductEditorImages(value: unknown, productId: string, options: Pick<HttpQueryOptions, 'origin' | 'basePath'>): ProductEditorImages {
   try {
     entityId('product', productId);
     const root = record(value, ['productId', 'version', 'images']);

@@ -4,7 +4,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { popupAlign } from './tokens.ts';
 
 export interface UiFilterChoice { badge?: string; value: string; label: string; display?: string; meta?: string; search?: string; }
-export interface UiFilterInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>,
+interface UiFilterInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>,
   'onChange' | 'size' | 'value' | 'defaultValue' | 'prefix'> {
   value?: string;
   defaultValue?: string;
@@ -19,7 +19,7 @@ export function UiFilterInput(props: UiFilterInputProps) {
   return <div className="nj-theme nj-filter-control"><Input allowClear {...(props as any)} /></div>;
 }
 
-export interface UiFilterSelectProps {
+interface UiFilterSelectProps {
   id?: string;
   label: string;
   value: string[];
@@ -33,7 +33,7 @@ export interface UiFilterSelectProps {
   onRemoteSearch?: (term: string, signal: AbortSignal) => Promise<readonly string[]>;
   className?: string;
 }
-export interface UiDateRangeProps {
+interface UiDateRangeProps {
   id?: string;
   label?: string;
   start: string;
@@ -41,7 +41,7 @@ export interface UiDateRangeProps {
   onChange: (start: string, end: string) => void;
   className?: string;
 }
-export interface UiFilterDisclosureProps {
+interface UiFilterDisclosureProps {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   activeCount?: number;
@@ -50,7 +50,7 @@ export interface UiFilterDisclosureProps {
   expandedLabel?: string;
   className?: string;
 }
-export interface UiFilterFieldProps {
+interface UiFilterFieldProps {
   label: string;
   htmlFor?: string;
   id?: string;
@@ -58,14 +58,14 @@ export interface UiFilterFieldProps {
   className?: string;
   children: ReactNode;
 }
-export interface UiFilterGridProps {
+interface UiFilterGridProps {
   children: ReactNode;
   expanded?: boolean;
   className?: string;
   gridClassName?: string;
   columns?: CSSProperties['gridTemplateColumns'];
 }
-export interface UiFilterActionsProps { children: ReactNode; className?: string; }
+interface UiFilterActionsProps { children: ReactNode; className?: string; }
 
 const popupProps = { className: 'nj-popup', classNames: 'nj-instant', duration: 0, popupAlign, autoAlignPopupWidth: false, autoAlignPopupMinWidth: false };
 

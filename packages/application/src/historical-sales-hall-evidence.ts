@@ -1,4 +1,4 @@
-export interface HistoricalSalesHallEvidenceV1 {
+interface HistoricalSalesHallEvidenceV1 {
  readonly format_version:'HISTORICAL_SALES_HALL_EVIDENCE_V1';
  readonly basis:'ORIGINAL'|'MIGRATION_DERIVED'|'PENDING_REVIEW';
  readonly original_hall_id:string|null; readonly selected_hall_id:string|null;
@@ -34,13 +34,13 @@ export function buildHistoricalSalesHallEvidence(input:{originalHallId:string|nu
  return parseV1({format_version:'HISTORICAL_SALES_HALL_EVIDENCE_V1',basis:original!==null?'ORIGINAL':observed!==null?'MIGRATION_DERIVED':'PENDING_REVIEW',original_hall_id:original,selected_hall_id:original??observed,warehouse_id:input.warehouseId,warehouse_hall_id_at_capture:observed,warehouse_version:input.warehouseVersion,captured_at:input.capturedAt,has_difference:difference,review_required:difference||observed===null});
 }
 
-export interface HistoricalHallSourceCapture {
+interface HistoricalHallSourceCapture {
  readonly capture_evidence_sha256:string;readonly source_namespace:string;readonly warehouse_source_key:string;readonly runtime_warehouse_id:string;
  readonly source_native_version:number|null;readonly effective_version:number;readonly runtime_hall_ids:readonly string[];
  readonly captured_at:string;readonly transaction_snapshot:string;readonly relation_basis:string;
 }
-export interface HistoricalHallEvidenceReference {readonly evidence_sha256:string;readonly record_key:string;}
-export interface HistoricalHallMigrationDecision {
+interface HistoricalHallEvidenceReference {readonly evidence_sha256:string;readonly record_key:string;}
+interface HistoricalHallMigrationDecision {
  readonly basis:'USER_APPROVED_NEW_WAREHOUSE_HALL';readonly decision_ref:string;readonly evidence_sha256:string;
  readonly source_refs:readonly {readonly file_sha256:string;readonly sheet:string|null;readonly row:number}[];
 }
@@ -53,7 +53,7 @@ type HistoricalHallV2Source=
  | {readonly source_capture:HistoricalHallSourceCapture;readonly identity_bridge:HistoricalHallEvidenceReference;readonly resolution:HistoricalHallEvidenceReference|null;readonly migration_decision?:never}
  | {readonly source_capture:null;readonly identity_bridge:null;readonly resolution:null;readonly migration_decision:HistoricalHallMigrationDecision};
 type HistoricalHallTargetSnapshot<T extends string|null>={readonly warehouse_id:string;readonly hall_id:string;readonly version:number;readonly captured_at:T};
-export type HistoricalSalesHallEvidenceV2=HistoricalSalesHallEvidenceV2Base&HistoricalHallV2Source&{readonly target_snapshot:HistoricalHallTargetSnapshot<string>};
+type HistoricalSalesHallEvidenceV2=HistoricalSalesHallEvidenceV2Base&HistoricalHallV2Source&{readonly target_snapshot:HistoricalHallTargetSnapshot<string>};
 export type HistoricalSalesHallEvidence=HistoricalSalesHallEvidenceV1|HistoricalSalesHallEvidenceV2;
 const text=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=4096&&!/[\u0000-\u001f\u007f]/.test(v);
 const digest=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);

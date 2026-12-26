@@ -7,9 +7,7 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { activeProductRead, checkedProductGrant, parseProductImageQuery } from "../../../packages/application/src/product-query-validation.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
-import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type {
-  ControlledProductMedia,
   ControlledProductMediaBytes,
   ControlledProductMediaDelivery,
   ControlledProductMediaLink,
@@ -33,7 +31,7 @@ export interface PrivateProductMediaManifest {
 export interface PrivateProductMediaManifestResolver {
   resolve(read: ProductMediaRead): Promise<ReadonlyMap<string, PrivateProductMediaManifest>>;
 }
-export interface PrivateControlledProductMediaOptions {
+interface PrivateControlledProductMediaOptions {
   readonly deliveryOrigin: string; readonly basePath: string;
   readonly privateRoots: Readonly<Record<string, string>>; readonly publicRoots: readonly string[];
   readonly manifests: PrivateProductMediaManifestResolver;

@@ -24,7 +24,7 @@ export function formatExactMoney(minor: string): string {
   return `${negative ? '-¥' : '¥'}${whole}${fraction}`;
 }
 
-export type DocumentTotalsState<T> =
+type DocumentTotalsState<T> =
   | { readonly phase: 'idle' }
   | { readonly phase: 'loading' }
   | { readonly phase: 'ready'; readonly totals: T }

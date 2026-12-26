@@ -1,21 +1,21 @@
 import type { ReadContext, ReadIdentity } from '../loading/read-scope.ts';
 import { AuthClientError, validLoginInput, validPasswordInput, type AuthClient, type AuthenticationPrincipal, type LoginInput, type PasswordChangeInput } from './contracts.ts';
 
-export type AuthenticationOperation = 'resolve' | 'login' | 'logout' | 'password';
-export type IdentityChangeReason = 'initial' | 'verification' | 'login' | 'identity' | 'logout' | 'expired' | 'password-changed' | 'cancelled' | 'uncertain' | 'disposed';
+type AuthenticationOperation = 'resolve' | 'login' | 'logout' | 'password';
+type IdentityChangeReason = 'initial' | 'verification' | 'login' | 'identity' | 'logout' | 'expired' | 'password-changed' | 'cancelled' | 'uncertain' | 'disposed';
 export interface IdentityChange {
   readonly principal: AuthenticationPrincipal | null;
   readonly sessionRevision: string;
   readonly reason: IdentityChangeReason;
 }
-export interface AuthenticationSnapshot {
+interface AuthenticationSnapshot {
   readonly phase: 'unresolved' | 'resolving' | 'anonymous' | 'authenticated' | 'logging-in' | 'logging-out' | 'changing-password' | 'error' | 'cancelled';
   readonly principal: AuthenticationPrincipal | null;
   readonly operation: AuthenticationOperation | null;
   readonly error: AuthClientError | null;
   readonly notice: 'password-changed' | 'logged-out' | 'expired' | 'cancelled' | 'uncertain' | null;
 }
-export interface AuthenticationControllerOptions {
+interface AuthenticationControllerOptions {
   readonly client: AuthClient;
   readonly onIdentityChange: (change: IdentityChange) => void;
   readonly now?: () => number;

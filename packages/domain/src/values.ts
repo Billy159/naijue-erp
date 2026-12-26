@@ -40,7 +40,6 @@ export function minorAmount(value: string): MinorAmount {
   return BigInt(value) as MinorAmount;
 }
 export function addMoney(a: MinorAmount, b: MinorAmount): MinorAmount { return (a + b) as MinorAmount; }
-export function negateMoney(value: MinorAmount): MinorAmount { return (-value) as MinorAmount; }
 export function multiplyMoney(price: MinorAmount, count: Quantity): MinorAmount { return (price * count) as MinorAmount; }
 
 export function decimalToMinor(value: string, policy: { readonly scale: number; readonly maxAbsMinor?: bigint }): MinorAmount {
@@ -71,4 +70,39 @@ export function businessDate(value: string): BusinessDate {
     && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value,
   "INVALID_BUSINESS_DATE", "Expected an actual ISO calendar date");
   return value as BusinessDate;
+}
+
+export const BEIJING_OFFSET_MS = 8 * 3_600_000;
+
+function beijingWallTime(input: Date | string | number): Date {
+  const ms = input instanceof Date ? input.getTime() : new Date(input).getTime();
+  return new Date(ms + BEIJING_OFFSET_MS);
+}
+
+export function beijingDateIso(input: Date | string | number = new Date()): string {
+  return beijingWallTime(input).toISOString().slice(0, 10);
+}
+
+export function beijingTimeHhmm(input: Date | string | number): string {
+  return beijingWallTime(input).toISOString().slice(11, 16);
+}
+
+export function beijingDateTimeMinute(input: string | Date | null | undefined, fallback = "—"): string {
+  if (!input) return fallback;
+  const local = beijingWallTime(input);
+  if (Number.isNaN(local.getTime())) return fallback;
+  return local.toISOString().slice(0, 16).replace("T", " ");
+}
+
+export function beijingClock(now: Date = new Date()) {
+  const local = beijingWallTime(now);
+  const iso = local.toISOString();
+  const tomorrow = new Date(local.getTime() + 86_400_000);
+  return {
+    dateIso: iso.slice(0, 10),
+    hhmm: iso.slice(11, 16),
+    minutesSinceMidnight: local.getUTCHours() * 60 + local.getUTCMinutes(),
+    dayOfWeek: local.getUTCDay(),
+    isLastDayOfMonth: tomorrow.getUTCDate() === 1,
+  };
 }

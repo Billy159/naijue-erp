@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { formatDecimalMoneyGrouped, formatMinorMoneyGrouped } from "../packages/domain/src/finance.ts";
+import { beijingClock, beijingDateIso, beijingDateTimeMinute, beijingTimeHhmm } from "../packages/domain/src/values.ts";
 import { addMoney, addQuantity, businessDate, decimalToMinor, minorAmount, multiplyMoney, negateQuantity, quantity, QUANTITY_MAX, QUANTITY_MIN, version } from "../packages/domain/src/values.ts";
 import { requestHash } from "../packages/application/src/request-hash.ts";
 
@@ -51,4 +53,44 @@ test("SYNTHETIC: command hash is property-order stable but content/type/line-ord
   assert.throws(() => requestHash({ a: undefined }), { code: "INVALID_REQUEST" });
   const cyclic: { self?: unknown } = {}; cyclic.self = cyclic;
   assert.throws(() => requestHash(cyclic), { code: "INVALID_REQUEST" });
+});
+
+test("Beijing date and clock cross midnight at 16:00 UTC", () => {
+  const instant = "2026-12-24T16:30:00.000Z";
+  const date = new Date(instant);
+  assert.equal(beijingDateIso("2026-12-24T15:59:59.999Z"), "2026-12-24");
+  for (const input of [instant, date, date.getTime()]) {
+    assert.equal(beijingDateIso(input), "2026-12-25");
+    assert.equal(beijingTimeHhmm(input), "00:30");
+  }
+  assert.equal(beijingDateTimeMinute(instant), "2026-12-25 00:30");
+  assert.equal(beijingDateTimeMinute(date), "2026-12-25 00:30");
+  assert.deepEqual(beijingClock(date), {
+    dateIso: "2026-12-25", hhmm: "00:30", minutesSinceMidnight: 30, dayOfWeek: 5, isLastDayOfMonth: false,
+  });
+  assert.equal(date.toISOString(), instant);
+  assert.equal(beijingClock(new Date("2024-02-29T15:59:59Z")).isLastDayOfMonth, true);
+  assert.equal(beijingClock(new Date("2024-02-29T16:00:00Z")).isLastDayOfMonth, false);
+});
+
+test("Invalid Beijing timestamps throw for strict helpers and use the display fallback", () => {
+  for (const input of [NaN, "invalid", new Date(NaN)]) {
+    assert.throws(() => beijingDateIso(input), RangeError);
+    assert.throws(() => beijingTimeHhmm(input), RangeError);
+  }
+  for (const input of [null, undefined, "", "  ", "invalid", new Date(NaN)]) {
+    assert.equal(beijingDateTimeMinute(input), "—");
+    assert.equal(beijingDateTimeMinute(input, ""), "");
+  }
+});
+
+test("Grouped money keeps exact digits, pads cents and normalizes negative zero", () => {
+  assert.equal(formatMinorMoneyGrouped(-123456n), "-1,234.56");
+  assert.equal(formatMinorMoneyGrouped("9007199254740993"), "90,071,992,547,409.93");
+  assert.throws(() => formatMinorMoneyGrouped("001"), { code: "INVALID_MONEY" });
+  assert.equal(formatDecimalMoneyGrouped("1234.5"), "1,234.50");
+  assert.equal(formatDecimalMoneyGrouped(" +001234.567 "), "1,234.56");
+  assert.equal(formatDecimalMoneyGrouped("-9007199254740993.01"), "-9,007,199,254,740,993.01");
+  assert.equal(formatDecimalMoneyGrouped("-0.00"), "0.00");
+  assert.equal(formatDecimalMoneyGrouped(""), "0.00");
 });

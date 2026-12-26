@@ -3,9 +3,9 @@ import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { ProductQueryDependencies } from "../../../packages/application/src/product-query-ports.ts";
 import { createProductQueryService } from "../../../packages/application/src/product-query-service.ts";
 import { invalidProductQuery } from "../../../packages/application/src/product-query-validation.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { installAuthenticatedPlugin, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export type ProductQueryAuthenticationInput = HttpAuthenticationInput;
+type ProductQueryAuthenticationInput = HttpAuthenticationInput;
 export interface ProductQueryHttpOptions {
   readonly authenticate: (input: ProductQueryAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: ProductQueryDependencies;
@@ -18,7 +18,7 @@ export function createProductQueryHttpPlugin(options: ProductQueryHttpOptions): 
   if (typeof options?.authenticate !== "function") throw new TypeError("Product query HTTP requires explicit trusted authentication");
   const authenticate = options.authenticate, service = createProductQueryService(options.dependencies);
   return async function productQueryHttp(app) {
-    const { getContext } = installAuthenticatedPlugin(app, {
+    const { postJson } = installAuthenticatedPlugin(app, {
       authenticate, abortSignal: true, statuses,
       authFailureMessage: "Trusted product query authentication failed",
       missingContextMessage: "Missing trusted product query context",
@@ -27,12 +27,8 @@ export function createProductQueryHttpPlugin(options: ProductQueryHttpOptions): 
     });
     for (const [url, read] of [["/products/basics/query", service.readBasics], ["/products/specifications/query", service.readSpecifications],
       ["/products/images/query", service.readImages], ["/products/image/query", service.readImage]] as const) {
-      app.post(url, { bodyLimit: 8192 }, async (request, reply) => {
-        if (hasUnexpectedQuery(request.query)) invalidProductQuery();
-        if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
-        const { actor, controller } = getContext(request);
-        return reply.type("application/json").send(await read(actor, request.body, controller.signal));
-      });
+      postJson(url, read,
+        { bodyLimit: 8192, onUnexpectedQuery: invalidProductQuery, jsonReply: true });
     }
   };
 }

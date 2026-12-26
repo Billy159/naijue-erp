@@ -11,7 +11,7 @@ export function validatePaymentSettingsDraft(kind: PaymentSettingsKind, draft: R
   return errors;
 }
 
-export function paymentNativeKind(kind: PaymentSettingsKind): 'PAYMENT_METHOD' | 'PAYMENT_ACCOUNT' {
+function paymentNativeKind(kind: PaymentSettingsKind): 'PAYMENT_METHOD' | 'PAYMENT_ACCOUNT' {
   if (kind !== 'methods' && kind !== 'accounts') throw new TypeError('Invalid payment kind');
   return kind === 'methods' ? 'PAYMENT_METHOD' : 'PAYMENT_ACCOUNT';
 }

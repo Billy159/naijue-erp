@@ -2,7 +2,7 @@ import type { ReadScope } from '../loading/read-scope.ts';
 import type { TransferCommandWorkspace } from '../transfers/commands/controller.ts';
 import type { TransferProposalSession } from './transfer-proposal.ts';
 
-export interface TransferCreateSnapshot { readonly preparing: boolean; readonly notice: string | null; readonly disposed: boolean; readonly nativeHandoff: boolean }
+interface TransferCreateSnapshot { readonly preparing: boolean; readonly notice: string | null; readonly disposed: boolean; readonly nativeHandoff: boolean }
 export class TransferNewDocumentSession {
   readonly proposal: TransferProposalSession; readonly workspace: TransferCommandWorkspace;
   readonly #scope: ReadScope;

@@ -5,7 +5,7 @@ import { UiAlertBar, UiButton, UiDatePicker, UiDescriptions, UiDrawer, UiFilterI
 import { computePaymentOffsetPreview, computeQuickFillDebtAmount, drawerTitleFor, formatMinorDecimal, formatYuanExact, nextDraftKey, parseExactMoneyMinor, sumMinorDrafts, transitionBookkeepingCreateKind, type BookkeepingEditorState, type LineDraft } from './finance-v2-core.ts';
 import { FinanceAccountPairFieldsV2, buildFinanceHallPickerOptions, buildPartyChoices } from './finance-v2-shared.tsx';
 
-export interface FinanceBookkeepingDrawerV2Props {
+interface FinanceBookkeepingDrawerV2Props {
   readonly editor: BookkeepingEditorState; readonly originalDetail?: FinanceDocumentDetail | null | undefined;
   readonly refs: FinanceReferencesResult | null; readonly currentHallId?: string | null | undefined;
   readonly dirty: boolean; readonly drawerErr: string | null;

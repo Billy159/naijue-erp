@@ -15,7 +15,7 @@ import { checkedNativeSalesFactInput, PostgresNativeSalesFacts } from "./sales-n
 import type { NativeCatalogueCompletenessVerifier, NativeSalesHistoricalCustomers } from "./sales-native-facts.ts";
 import type { NativeSalesReferenceFacts, NativeSalesReferenceMode } from "../../../packages/application/src/sales-native-facts.ts";
 import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
-import { type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
+import { runDocumentTransaction, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import { decodeSalesHeader as decodeHeader, decodeSalesLine as decodeLine, decodeSalesSettlement as decodeSettlement } from "./sales-document-codec.ts";
 import type { OperationReceiptRow, SalesAuditRow, SalesCurrentIdentity, SalesResult, SalesTransaction, SalesUnitOfWork, StoredSales } from "../../../packages/application/src/ports.ts";
 import { sameSalesLine, sameSalesSettlement } from "../../../packages/application/src/sales-change-evidence.ts";
@@ -78,41 +78,21 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
     this.catalogueCompleteness = verifier === undefined ? undefined : Object.freeze({ assertComplete: verifier.assertComplete.bind(verifier) });
   }
   async transaction<T>(work: (tx: SalesTransaction) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    let tx: PostgresSalesTransaction | undefined;
-    let began = false; let commitAttempted = false; let discard: Error | undefined;
-    try {
-      tx = new PostgresSalesTransaction(client, this.catalogueCompleteness, this.historicalCustomers, this.pool, this.runtime27, this.enforceNegativeStockPolicy);
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      const result = await work(tx);
-      tx.assertPostingComplete();
-      tx.close();
-      commitAttempted = true; await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      tx?.close();
-      if (!began || commitAttempted) discard = error instanceof Error ? error : new Error("PostgreSQL transaction failed");
-      // A failed COMMIT may already have committed. Preserve the original key
-      // and discard the client; ROLLBACK cannot prove that outcome was undone.
-      if (began && !commitAttempted) {
-        try { await client.query("ROLLBACK"); }
-        catch (rollbackError) {
-          discard = rollbackError instanceof Error ? rollbackError : new Error("PostgreSQL rollback failed");
-          throw new AggregateError([error, rollbackError], "PostgreSQL transaction and rollback failed; connection discarded");
+    return runDocumentTransaction<T, PostgresSalesTransaction>(this.pool, this.runtime27,
+      client => new PostgresSalesTransaction(client, this.catalogueCompleteness, this.historicalCustomers, this.pool, this.runtime27, this.enforceNegativeStockPolicy),
+      work, { mapError: error => {
+        const pgError = error as { readonly code?: string; readonly message?: string; readonly detail?: string } | null;
+        if (pgError?.code === "23514" && pgError.message === "SALES_CREDIT_LIMIT_EXCEEDED") {
+          const detailMatch = /^existing=(-?\d+),unpaid=(-?\d+),limit=(-?\d+)$/.exec(pgError.detail ?? "");
+          return new SalesCreditLimitExceededError(
+            parseMinorAmount(detailMatch?.[1] ?? "0"),
+            parseMinorAmount(detailMatch?.[2] ?? "0"),
+            parseMinorAmount(detailMatch?.[3] ?? "0"),
+          );
         }
-      }
-      const pgError = error as { readonly code?: string; readonly message?: string; readonly detail?: string } | null;
-      if (pgError?.code === "23514" && pgError.message === "SALES_CREDIT_LIMIT_EXCEEDED") {
-        const detailMatch = /^existing=(-?\d+),unpaid=(-?\d+),limit=(-?\d+)$/.exec(pgError.detail ?? "");
-        throw new SalesCreditLimitExceededError(
-          parseMinorAmount(detailMatch?.[1] ?? "0"),
-          parseMinorAmount(detailMatch?.[2] ?? "0"),
-          parseMinorAmount(detailMatch?.[3] ?? "0"),
-        );
-      }
-      throw error;
-    } finally { client.release(discard); }
+        return error;
+      } }
+    );
   }
 }
 

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import { beijingDateIso } from "../../../packages/domain/src/values.ts";
 import { runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
 import { ReplenishmentError, type InternalReplenishmentConfig, type ReplenishmentCategoryTag, type ReplenishmentCreateInput, type ReplenishmentUpdateInput, type ReplenishmentLineDto, type ReplenishmentListFilter, type ReplenishmentListPageDto, type ReplenishmentOrderDetailDto, type ReplenishmentOrderSummaryDto, type ReplenishmentProductStockColorDto, type ReplenishmentProductStockDto, type ReplenishmentStoreOption, type ReplenishmentStorePort, type ReplenishmentTrackingItem, type ReplenishmentTrackingStep } from "../../../packages/application/src/replenishment-contracts.ts";
-export { ReplenishmentError, type InternalReplenishmentConfig };
 
 const activeSalesperson = "s.employment_status='在职' AND 'SALESPERSON'=ANY(s.roles) AND btrim(s.name)<>''";
 function hasPrintClaim(row: Readonly<Record<string, unknown>>, nowMs: number): boolean {
@@ -10,7 +10,6 @@ function hasPrintClaim(row: Readonly<Record<string, unknown>>, nowMs: number): b
 }
 const toIso = (v: unknown): string => (v instanceof Date ? v : new Date(String(v))).toISOString();
 const toMs = (v: unknown): number => (v instanceof Date ? v.getTime() : new Date(String(v)).getTime());
-const beijingDate = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 const parseTrackings = (raw: unknown): ReplenishmentTrackingItem[] => !Array.isArray(raw) ? [] : raw.flatMap(x => x && typeof x === "object" && String((x as { no?: unknown }).no ?? "").trim() ? [{ no: String((x as { no?: unknown }).no).trim(), carrier: String((x as { carrier?: unknown }).carrier ?? "快递包裹").trim() }] : []);
 const sumCats = (lines: readonly { readonly categoryName: string | null; readonly quantity: number }[]): ReplenishmentCategoryTag[] => { const m = new Map<string, number>(); for (const l of lines) { const k = (l.categoryName ?? "").trim() || "未分类"; m.set(k, (m.get(k) ?? 0) + l.quantity); } return [...m.entries()].map(([categoryName, quantity]) => ({ categoryName, quantity })); };
 
@@ -208,7 +207,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const existing = await lookupIdempotent();
     if (existing) return existing;
     const cfg = await this.getConfig(), nowIso = this.now();
-    const bizDate = beijingDate(nowIso), readyAt = new Date(new Date(nowIso).getTime() + cfg.bufferMinutes * 60_000).toISOString();
+    const bizDate = beijingDateIso(nowIso), readyAt = new Date(new Date(nowIso).getTime() + cfg.bufferMinutes * 60_000).toISOString();
     const client = await this.pool.connect();
     let created: ReplenishmentOrderDetailDto | null = null, dupKey = false;
     try {

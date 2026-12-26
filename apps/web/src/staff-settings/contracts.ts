@@ -1,6 +1,5 @@
 import type { QueryRead } from '../loading/latest-query.ts';
-import type { ReadScope } from '../loading/read-scope.ts';
-import type { SettingsDirectoryReader, SettingsReference } from '../settings/stores/maintenance-contracts.ts';
+import type { SettingsReference } from '../settings/stores/maintenance-contracts.ts';
 export interface StaffSettingsRecord {
   readonly id: string; readonly name: string; readonly role: string; readonly roles?: readonly string[];
   readonly hall: SettingsReference | null; readonly contact: string | null;
@@ -26,25 +25,7 @@ export interface StaffSettingsDraft {
   readonly name: string; readonly role: string; readonly roles: readonly string[]; readonly hall: SettingsReference | null;
   readonly contact: string; readonly loginName: string; readonly loginEnabled: boolean;
 }
-export interface StaffSettingsProps {
-  readonly audit?: import('../settings/audit/contracts.ts').SettingsAuditCapability;
-  readonly scope: ReadScope; readonly reader?: StaffSettingsReader;
-  readonly directory?: SettingsDirectoryReader; readonly roles: readonly StaffRoleOption[];
-  readonly canPrepare: boolean;
-  readonly workspace?: import('./controller.ts').StaffSettingsWorkspace;
-  readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
-}
 export const initialStaffSettingsQuery: StaffSettingsQuery = Object.freeze({ search: '', role: '', hallId: null, employmentStatus: '在职', loginStatus: '', page: 1, pageSize: 20 });
-
-export interface AccountSettingsRecord {
-  readonly id: string; readonly version: number; readonly loginName: string; readonly loginEnabled: boolean; readonly loginPassword?: string | null;
-  readonly createdAt: string; readonly updatedAt: string;
-  readonly staff: { readonly id: string; readonly name: string; readonly role: string; readonly roles?: readonly string[]; readonly employmentStatus: string; readonly hallId: string | null };
-}
-export interface AccountSettingsReader {
-  readList(read: QueryRead<import('../../../../packages/application/src/organization-maintenance-ports.ts').OrganizationListQuery>): Promise<{ readonly page: number; readonly pageSize: 20 | 50 | 100; readonly total: number; readonly items: readonly AccountSettingsRecord[] }>;
-  readDetail(read: QueryRead<{ readonly id: string }>): Promise<AccountSettingsRecord | null>;
-}
 
 export type StaffCommand = import('../../../../packages/application/src/staff-maintenance-service.ts').StaffMaintenanceCommand;
 export type StaffReceiptIdentity = { readonly requestKey: string; readonly action: 'CREATE' }
@@ -55,7 +36,7 @@ export interface StaffCommandClient {
   execute(command: StaffCommand, signal: AbortSignal): Promise<StaffCommandResult>;
   receipt(original: StaffReceiptIdentity, signal: AbortSignal): Promise<StaffCommandReceipt>;
 }
-export type StaffErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
+type StaffErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
 export class StaffClientError extends Error {
   readonly kind: StaffErrorKind; readonly code: string; readonly outcome: 'not-sent' | 'rejected' | 'uncertain' | 'read'; readonly status: number | null;
   constructor(kind: StaffErrorKind, code: string, outcome: 'not-sent' | 'rejected' | 'uncertain' | 'read', status: number | null = null) {

@@ -7,7 +7,7 @@ export type CatalogueMaintenanceResult = {readonly operationId:string;readonly k
 export type { CategoryOrderResult } from '../../../../packages/application/src/catalogue-maintenance-ports.ts';
 export interface CatalogueMaintenanceReceipt {readonly requestKey:string;readonly action:CatalogueMaintenanceAction;readonly status:'COMMITTED';readonly completedAt:string;readonly result:CatalogueMaintenanceResult}
 export interface CatalogueMaintenanceClient {readonly kind:CatalogueMaintenanceKind;execute(command:CatalogueMaintenanceCommand,signal:AbortSignal):Promise<CatalogueMaintenanceResult>;receipt(command:CatalogueMaintenanceCommand,signal:AbortSignal):Promise<CatalogueMaintenanceReceipt>}
-export type CatalogueErrorKind='invalid-request'|'unauthenticated'|'forbidden'|'not-found'|'conflict'|'network'|'timeout'|'aborted'|'malformed-response'|'server';
+type CatalogueErrorKind='invalid-request'|'unauthenticated'|'forbidden'|'not-found'|'conflict'|'network'|'timeout'|'aborted'|'malformed-response'|'server';
 export class CatalogueMaintenanceError extends Error {
  readonly kind:CatalogueErrorKind;readonly code:string;readonly outcome:'not-sent'|'rejected'|'uncertain'|'read';readonly status:number|null;
  constructor(kind:CatalogueErrorKind,code:string,outcome:'not-sent'|'rejected'|'uncertain'|'read',status:number|null=null){
@@ -31,7 +31,7 @@ export function validateCatalogueResult(value: unknown, command: CatalogueMainte
   }
   return validateMaintenanceMutationResult(value, kind, command, { message: 'Invalid catalogue result' });
 }
-export function validateCatalogueReceipt(value: unknown, command: CatalogueMaintenanceCommand, kind: CatalogueMaintenanceKind): CatalogueMaintenanceReceipt {
+function validateCatalogueReceipt(value: unknown, command: CatalogueMaintenanceCommand, kind: CatalogueMaintenanceKind): CatalogueMaintenanceReceipt {
   return validateMaintenanceCommandReceipt(value, command, raw => validateCatalogueResult(raw, command, kind), { message: 'Invalid catalogue receipt' });
 }
 import { createCommandHttpTransport } from '../transport/http-command.ts';

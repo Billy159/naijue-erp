@@ -1,3 +1,4 @@
+import { runDocumentTransaction } from "./pg-transactions.ts";
 import { parseDocumentSkuSelection } from "../../../packages/application/src/document-specification.ts";
 import type { DocumentSpecificationResolution } from "../../../packages/application/src/document-specification.ts";
 import type {
@@ -78,29 +79,10 @@ export class PostgresPurchaseUnitOfWork implements PurchaseUnitOfWork {
     this.enforceNegativeStockPolicy = options?.enforceNegativeStockPolicy === true;
   }
   async transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    let tx: PostgresPurchaseTransaction | undefined;
-    let began = false; let commitAttempted = false; let discard: Error | undefined;
-    try {
-      tx = new PostgresPurchaseTransaction(client, this.pool, this.runtime27, this.enforceNegativeStockPolicy);
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      const value = await work(tx);
-      tx.assertPostingComplete();
-      tx.close();
-      commitAttempted = true; await client.query("COMMIT"); return value;
-    } catch (error) {
-      tx?.close();
-      if (!began || commitAttempted) discard = error instanceof Error ? error : new Error("PostgreSQL transaction failed");
-      if (began && !commitAttempted) {
-        try { await client.query("ROLLBACK"); }
-        catch (rollbackError) {
-          discard = rollbackError instanceof Error ? rollbackError : new Error("PostgreSQL rollback failed");
-          throw new AggregateError([error, rollbackError], "PostgreSQL transaction and rollback failed; connection discarded");
-        }
-      }
-      throw error;
-    } finally { client.release(discard); }
+    return runDocumentTransaction<T, PostgresPurchaseTransaction>(this.pool, this.runtime27,
+      client => new PostgresPurchaseTransaction(client, this.pool, this.runtime27, this.enforceNegativeStockPolicy),
+      work
+    );
   }
 }
 
@@ -248,6 +230,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     this.identity = Object.freeze({
       accountId: record.accountId, staffId: record.staffId,
       loginEnabled: record.loginEnabled, role: record.operationalRole,
+      ...(record.roles ? { roles: record.roles } : {}),
       employmentStatus: record.employmentStatus, hallId: record.hallId, hallEnabled: record.hallEnabled,
     });
     this.identityLoaded = true;
@@ -297,8 +280,16 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     return row ? { id: id("supplier", row.id), enabled: booleanValue(row.enabled) } : undefined;
   }
   async getResponsibleStaffFact(staffId: EntityId<"staff">): Promise<PurchaseResponsibleStaffFact | undefined> {
-    const row = (await this.query("SELECT id, role, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [staffId])).rows[0];
-    return row ? { id: id("staff", row.id), role: stringValue(row.role), employmentStatus: stringValue(row.employment_status) } : undefined;
+    const row = (await this.query("SELECT id, role, roles, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [staffId])).rows[0];
+    if (!row) return undefined;
+    const rawRole = stringValue(row.role);
+    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([rawRole]);
+    return {
+      id: id("staff", row.id),
+      role: rawRole,
+      ...(roles ? { roles } : {}),
+      employmentStatus: stringValue(row.employment_status),
+    };
   }
   async prefetchSkuFacts(skuIds: readonly EntityId<"sku">[]): Promise<void> {
     const missing = [...new Set(skuIds.map(v => entityId("sku", v)))].filter(sid => !this.skuFacts.has(sid)).sort();

@@ -15,7 +15,7 @@ export { exactJson };
 export type SalesAuthenticationInput = HttpAuthenticationInput;
 export interface SalesHttpOptions {
   readonly authenticate: (input: SalesAuthenticationInput) => Promise<ActorContext | null>;
-  readonly authenticateBatchApprove?: (input: SalesAuthenticationInput) => Promise<{ readonly accountId: string; readonly hallId: string | null; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON"; readonly roles?: readonly string[] } | null>;
+  readonly authenticateBatchApprove?: (input: SalesAuthenticationInput) => Promise<{ readonly accountId: string; readonly hallId: string | null; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON"; readonly roles?: readonly string[] | undefined } | null>;
   readonly dependencies: SalesDependencies;
 }
 const statuses: Readonly<Record<string, number>> = {

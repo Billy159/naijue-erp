@@ -22,7 +22,7 @@ import {
 
 export const PRODUCTION_PUBLIC_ORIGIN = "https://1n5635n614.goho.co";
 
-export interface MaintenanceSelection {
+interface MaintenanceSelection {
   readonly organizationMaintenance?: true;
   readonly catalogueMaintenance?: true;
   readonly paymentMaintenance?: true;
@@ -56,7 +56,7 @@ export interface ProductionRuntimeConfiguration {
   };
 }
 
-export type ProductionServerProfile = "production-v1" | "source-confirmed-native-exact35-v1";
+type ProductionServerProfile = "production-v1" | "source-confirmed-native-exact35-v1";
 
 export interface ProductionServerConfiguration
   extends Omit<ProductionRuntimeConfiguration, "profile" | "documentCommands">, MaintenanceSelection {

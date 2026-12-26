@@ -1,6 +1,6 @@
-import { deflateRawSync, inflateRawSync } from "node:zlib";
+import { deflateRawSync } from "node:zlib";
 
-export interface FinancePayrollXlsxData {
+interface FinancePayrollXlsxData {
   readonly dilan?: readonly Record<string, unknown>[];
   readonly naijue?: readonly Record<string, unknown>[];
 }
@@ -212,21 +212,4 @@ export function buildOriginalStructureXlsx(data: {
       return keys.length > 0 ? [keys, ...s.rows.map(r => keys.map(k => r[k]))] : [];
     }),
   );
-}
-
-export function inspectPayrollXlsx(buffer: Buffer): readonly { name: string; xml: string }[] {
-  const out: { name: string; xml: string }[] = [];
-  let p = 0;
-  while (p + 30 <= buffer.length && buffer.readUInt32LE(p) === 0x04034b50) {
-    const method = buffer.readUInt16LE(p + 8);
-    const size = buffer.readUInt32LE(p + 18);
-    const nl = buffer.readUInt16LE(p + 26);
-    const el = buffer.readUInt16LE(p + 28);
-    const name = buffer.subarray(p + 30, p + 30 + nl).toString("utf8");
-    const start = p + 30 + nl + el;
-    const d = buffer.subarray(start, start + size);
-    if (name.endsWith(".xml")) out.push({ name, xml: (method === 8 ? inflateRawSync(d) : d).toString("utf8") });
-    p = start + size;
-  }
-  return out;
 }

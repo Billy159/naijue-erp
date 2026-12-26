@@ -1,4 +1,3 @@
-import { SalesCreditLimitExceededError } from '../../domain/src/sales-settlement-error.ts';
 import { hasCompleteHistoricalMonetaryFacts, loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot, SALES_RETAINED_APPROVAL_MAX_HISTORY, type SalesRetainedApprovalHistory } from './sales-retained-approval.ts';
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
@@ -59,7 +58,7 @@ function mergeRetainedLines(previous: SalesDocument | undefined, incoming: reado
   return [...(previous?.lines ?? []).filter(line => !currentIds.has(line.id)).map(line => ({ ...line, isCurrent: false })), ...incoming];
 }
 
-export interface SalesReceiptView {
+interface SalesReceiptView {
   readonly requestKey: string;
   readonly action: OperationReceiptRow["action"];
   readonly status: OperationReceiptRow["status"];

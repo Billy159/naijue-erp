@@ -8,7 +8,7 @@ import {
   waitForResponse,
 } from '../transport/http-stream.ts';
 import { AuthClientError, validLoginInput, validPasswordInput, type AuthClient, type AuthenticationPrincipal, type LoginResult } from './contracts.ts';
-export interface AuthHttpOptions {
+interface AuthHttpOptions {
   readonly origin: string;
   readonly basePath: string;
   readonly fetch: (input: string, init: RequestInit) => Promise<Response>;

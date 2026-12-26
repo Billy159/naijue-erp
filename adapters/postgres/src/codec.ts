@@ -73,9 +73,9 @@ export function integerValue(value: unknown): number {
 
 export const COMPLETE_SCOPE_DECISION = "COMPLETE_SCOPE;ABSENT_IS_ZERO;ALL_FILES_VERIFIED;FINAL_DELTA_VERIFIED;NO_UNRESOLVED_EXCEPTIONS";
 
-export type ImportCheckpointTarget = "WAREHOUSE" | "SKU" | "INVENTORY_LEDGER" | "IMPORT_BATCH";
-export type ImportCheckpointCounts = Record<ImportCheckpointTarget, number>;
-export interface ImportCheckpoint {
+type ImportCheckpointTarget = "WAREHOUSE" | "SKU" | "INVENTORY_LEDGER" | "IMPORT_BATCH";
+type ImportCheckpointCounts = Record<ImportCheckpointTarget, number>;
+interface ImportCheckpoint {
   readonly sequence: number;
   readonly cursor: number;
   readonly counts: ImportCheckpointCounts;

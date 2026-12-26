@@ -3,9 +3,9 @@ import type { QueryRead } from '../loading/latest-query.ts';
 import { createHttpJsonQuery, type HttpQueryOptions } from './http-query.ts';
 import { exactRecord, expectedPageRowCount, isIsoTimestamp } from './response-validation.ts';
 
-export type DocumentHistoryAction = 'SAVE' | 'APPROVE' | 'UNAPPROVE' | 'VOID';
+type DocumentHistoryAction = 'SAVE' | 'APPROVE' | 'UNAPPROVE' | 'VOID';
 
-export interface DocumentHistoryEntry {
+interface DocumentHistoryEntry {
   readonly id: EntityId<'audit'>;
   readonly operationId: EntityId<'operation'>;
   readonly actorAccountId: EntityId<'account'>;

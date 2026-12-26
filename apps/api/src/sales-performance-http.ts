@@ -3,9 +3,9 @@ import type { FastifyPluginAsync } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import type { SalesPerformanceStorePort } from "../../../packages/application/src/sales-performance-ports.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { hasUnexpectedQuery, installAuthenticatedPlugin, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface SalesPerformanceHttpOptions {
+interface SalesPerformanceHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly store: SalesPerformanceStorePort;
 }
@@ -17,19 +17,11 @@ export function createSalesPerformanceHttpPlugin(options: SalesPerformanceHttpOp
   return async function salesPerformanceHttp(app) {
     app.get('/sales/performance/wecom/brand-icon.png', async (request, reply) => hasUnexpectedQuery(request.query) ? reply.code(400).send({ error: { code: "INVALID_HTTP_INPUT", message: "Unexpected query string" } }) : reply.type('image/png').header('Cache-Control', 'public, max-age=86400').header('X-Content-Type-Options', 'nosniff').send(await renderWecomBrandIconPng()));
     await app.register(async app => {
-    const { getContext } = installAuthenticatedPlugin(app, {
+    const { postJson } = installAuthenticatedPlugin(app, {
       authenticate: options.authenticate, mapActor: actor => checkedActor(actor, "Invalid trusted performance actor"),
       abortSignal: true, statuses, authFailureMessage: "Sales performance authentication failed", missingContextMessage: "Missing trusted performance context",
       domainErrorMessage: (_code, _status, err) => err.message, internalErrorMessage: "业绩报告请求处理失败，请稍后重试",
     });
-    const postJson = <T>(path: string, handler: (actor: ActorContext, body: unknown, signal: AbortSignal) => Promise<T>) => {
-      app.post(path, async (request, reply) => {
-        if (hasUnexpectedQuery(request.query)) return reply.code(400).send({ error: { code: "INVALID_HTTP_INPUT", message: "Unexpected query string" } });
-        if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
-        const { actor, controller } = getContext(request);
-        return handler(actor, request.body, controller.signal);
-      });
-    };
     postJson("/sales/performance/wecom/preview/query", (actor, body, signal) => store.queryWecomPreview(actor, (body && typeof body === "object" ? body : {}) as { mode?: unknown; date?: unknown }, signal));
     postJson("/sales/performance/query", (actor, body, signal) => store.queryReport(actor, (body && typeof body === "object" ? body : {}) as { mode?: unknown; date?: unknown }, signal));
     postJson("/sales/performance/hall-detail/query", (actor, body, signal) => store.queryHallDetail(actor, (body && typeof body === "object" ? body : {}) as { mode?: unknown; date?: unknown; hallKey?: unknown }, signal));

@@ -144,7 +144,7 @@ export function parseProductMaintenanceMediaCommandV2(input: unknown): ProductMa
     return { ...legacy, imageChanges: Object.freeze(changes) };
   } catch { throw new DomainError("INVALID_PRODUCT_MEDIA_COMMAND", "Invalid explicit product image changes"); }
 }
-export interface ProductImageWritePlan { readonly ordered: readonly ProductMaintenanceImageMetadata[]; readonly reinsertIds: readonly string[] }
+interface ProductImageWritePlan { readonly ordered: readonly ProductMaintenanceImageMetadata[]; readonly reinsertIds: readonly string[] }
 export function planProductImageWrites(before: readonly ProductMaintenanceImageMetadata[], after: readonly ProductMaintenanceImageMetadata[]): ProductImageWritePlan {
   requireDomain(new Set(before.map(i => i.id)).size === before.length && new Set(after.map(i => i.id)).size === after.length
     && new Set(before.filter(i => i.role === "COLOR").map(i => i.colorId)).size === before.filter(i => i.role === "COLOR").length

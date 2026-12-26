@@ -4,7 +4,7 @@ import { quantity } from "../../domain/src/values.ts";
 export type InventoryLedgerBalanceTransition =
   | { readonly state: "UNKNOWN"; readonly before: null; readonly after: null; readonly reason: "NO_RECORDED_BALANCE_TRANSITION" }
   | { readonly state: "KNOWN"; readonly before: string; readonly after: string; readonly reason: "RECORDED_BALANCE_TRANSITION" };
-export interface InventoryLedgerBalanceContext {
+interface InventoryLedgerBalanceContext {
   readonly eventKind: "APPROVE" | "UNAPPROVE" | "CUTOFF_BASELINE" | "HISTORY_REVISION";
   readonly sourceKind: "SALES" | "TRANSFER" | "PURCHASE" | "STOCKTAKE" | "CUTOFF_BASELINE" | "HISTORY_REVISION";
   readonly quantityDelta: string;

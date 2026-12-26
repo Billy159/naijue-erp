@@ -7,11 +7,11 @@ import { organizationKind, parseOrganizationListQuery, projectOrganizationRecord
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
-export interface OrganizationCoreReadScope {
+interface OrganizationCoreReadScope {
   readonly ids: readonly string[]; readonly hallIds: readonly string[]; readonly warehouseIds: readonly string[];
   readonly customerIds: readonly string[]; readonly staffIds: readonly string[]; readonly accountIds: readonly string[];
 }
-export interface OrganizationCoreReadCapability {
+interface OrganizationCoreReadCapability {
   readonly profile: "COMMITTED_CORE_SETTINGS_V14";
   assertReady(context: MaintenancePgContext, actor: ActorContext, kind: OrganizationMaintenanceKind): Promise<OrganizationCoreReadScope>;
 }

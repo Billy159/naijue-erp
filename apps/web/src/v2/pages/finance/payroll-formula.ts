@@ -32,7 +32,7 @@ export function colIndexToLetter(col: number): string {
   return out;
 }
 
-export function letterToColIndex(letters: string): number {
+function letterToColIndex(letters: string): number {
   let res = 0;
   const up = letters.toUpperCase();
   for (let i = 0; i < up.length; i++) {
@@ -134,7 +134,7 @@ function toNumber(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-export function evaluateFormula(
+function evaluateFormula(
   formula: string,
   getCellValue: (row: number, col: number) => unknown,
 ): number | string {
@@ -416,7 +416,7 @@ export const FORMULA_FUNCS: readonly { name: string; sig: string; desc: string }
   { name: 'COUNT', sig: 'COUNT(区域)', desc: '统计包含数字的单元格个数' },
 ];
 
-export type FormulaRefHighlight = { color: number; top: boolean; bottom: boolean; left: boolean; right: boolean };
+type FormulaRefHighlight = { color: number; top: boolean; bottom: boolean; left: boolean; right: boolean };
 
 export function extractFormulaRefColors(formula: string, visibleCols?: readonly number[]): Map<string, FormulaRefHighlight> {
   const map = new Map<string, FormulaRefHighlight>();

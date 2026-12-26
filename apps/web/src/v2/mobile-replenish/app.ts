@@ -1,3 +1,4 @@
+import { formatBeijingTime } from '../../replenishment/print-a4.ts';
 import type {
   ReplenishmentOrderSummaryDto,
   ReplenishmentProductStockDto,
@@ -27,13 +28,6 @@ const COOKIE_HALL = 'nj_replenish_pub_hall', COOKIE_AUTHOR = 'nj_replenish_pub_a
 const LS_RETRY_PREFIX = 'naijue.replenish.public.retry.';
 const SEARCH_CACHE_TTL_MS = 45_000, SEARCH_PAGE_LIMIT = 10;
 
-const formatBeijingTime = (iso: string | null): string => {
-  if (!iso) return '—';
-  const ts = new Date(iso).getTime();
-  if (!Number.isFinite(ts)) return '—';
-  const d = new Date(ts + 8 * 3600_000).toISOString();
-  return `${d.slice(0, 10)} ${d.slice(11, 16)}`;
-};
 const parseStockBigInt = (raw: string | null): bigint | null => { if (raw === null) return null; try { return BigInt(raw); } catch { return null; } };
 const isSafeHttpUrl = (url: string): boolean => /^https?:\/\//i.test(url);
 const colorKeyOf = (c: { readonly colorName: string; readonly fitName: string | null }) => `${c.colorName}|${c.fitName ?? ''}`;
@@ -114,7 +108,7 @@ function makeLink(label: string, onClick: () => void, opts?: { danger?: boolean;
   return btn;
 }
 
-export interface MobileReplenishOptions { readonly token?: string; readonly client?: PublicReplenishmentClient; }
+interface MobileReplenishOptions { readonly token?: string; readonly client?: PublicReplenishmentClient; }
 
 export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplenishOptions): { destroy(): void } {
   const client = options.client ?? createPublicReplenishmentClient(options.token ?? '');

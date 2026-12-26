@@ -10,19 +10,19 @@ export const BRAND_MARK = '杰';
 export const BRAND_NAME = '杰威亚服饰';
 export const BRAND_TITLE = '杰威亚服饰 ERP';
 export const BRAND_SUBTITLE = '业务管理系统';
-export const ROLE_LABELS: Readonly<Record<string, string>> = {
+const ROLE_LABELS: Readonly<Record<string, string>> = {
   ADMIN: '管理员',
   FINANCE: '财务人员',
   WAREHOUSE: '仓库人员',
   SALESPERSON: '营业员',
 };
-export interface NavGroupSpec {
+interface NavGroupSpec {
   readonly key: string;
   readonly title: string;
   readonly icon: ReactNode;
   readonly items: readonly { readonly key: string; readonly label: string }[];
 }
-export const NAV_GROUPS: readonly NavGroupSpec[] = [
+const NAV_GROUPS: readonly NavGroupSpec[] = [
   {
     key: 'inventory',
     title: '库存管理',
@@ -118,7 +118,7 @@ export function filterNavGroupsForSubject(subject: RoleSubject | null): UiNaviga
     }))
     .filter(group => group.items.length > 0);
 }
-export function findNavGroupKeyForItem(itemKey: string): string | null {
+function findNavGroupKeyForItem(itemKey: string): string | null {
   const normalized = itemKey === 'product-categories'
     || itemKey === 'product-settings'
     || itemKey === 'barcode-schemes'

@@ -1,3 +1,4 @@
+import type { DocumentSubRouteState } from '../../app/route-registry-core.ts';
 import './transfer.css';
 import { useEffect, useMemo, useState } from 'react';
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
@@ -17,15 +18,14 @@ const TransferDetailDrawerV2 = createLazyV2Page(
   { fallback: null },
 );
 
-export type TransferRouteState = { mode: 'list' } | { mode: 'create' } | { mode: 'view'; id: string };
 
 export function TransferPageV2(p: {
   session: V2Session;
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
-  initialRoute: TransferRouteState;
+  initialRoute: DocumentSubRouteState;
   registerLeaveGuard?: (fn: () => { readonly canLeave: boolean; readonly blockedTitle?: string; readonly blockedReason?: string; readonly forceDiscard?: () => void }) => void;
-  onRouteChange: (next: TransferRouteState) => void;
+  onRouteChange: (next: DocumentSubRouteState) => void;
 }) {
   useIdlePreload([TransferDetailDrawerV2]);
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);

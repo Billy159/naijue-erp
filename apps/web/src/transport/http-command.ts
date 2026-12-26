@@ -12,7 +12,7 @@ export type CommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidde
   | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
 export type CommandOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
 
-export interface CommandHttpTransportConfig<E extends Error> {
+interface CommandHttpTransportConfig<E extends Error> {
   readonly label: string;
   readonly defaultMaxResponseBytes: number;
   readonly maxMaxResponseBytes: number;
@@ -30,13 +30,13 @@ export interface CommandHttpTransportConfig<E extends Error> {
   readonly allowErrorPayload?: (status: number, error: Record<string, unknown>, write: boolean) => boolean;
 }
 
-export interface CommandRequestExtra {
+interface CommandRequestExtra {
   readonly rawBody?: Blob;
   readonly headers?: Readonly<Record<string, string>>;
   readonly errorCodes?: Readonly<Record<number, readonly string[]>>;
 }
 
-export interface CommandHttpTransport {
+interface CommandHttpTransport {
   readonly base: string;
   checked<T>(read: () => T, write?: boolean): T;
   request<T>(path: string, callerSignal: AbortSignal, validate: (value: unknown) => T, body?: unknown, extra?: CommandRequestExtra): Promise<T>;

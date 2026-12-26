@@ -48,13 +48,13 @@ export function currentProductPricingWire(value: unknown, version: unknown): unk
   };
 }
 
-export type CurrentFormAuthenticationInput = HttpAuthenticationInput;
+type CurrentFormAuthenticationInput = HttpAuthenticationInput;
 export interface CurrentFormHttpOptions {
   readonly routeScope?: "BARCODE_ONLY";
   readonly authenticate: (input: CurrentFormAuthenticationInput) => Promise<ActorContext | null>;
   readonly reader: CurrentFormReader;
 }
-export function encodeCurrentFormSavedEditSkuBatchWireV2(value: CurrentFormSavedEditSkuBatch): CurrentFormSavedEditSkuBatchWireV2 {
+function encodeCurrentFormSavedEditSkuBatchWireV2(value: CurrentFormSavedEditSkuBatch): CurrentFormSavedEditSkuBatchWireV2 {
   const keys = (input: unknown, expected: readonly string[]): void => {
     if (!input || typeof input !== "object" || Array.isArray(input)
       || Object.keys(input).length !== expected.length || expected.some(key => !Object.hasOwn(input, key)))

@@ -1,5 +1,4 @@
 import type { QueryRead } from '../loading/latest-query.ts';
-import type { HttpQueryError } from '../transport/http-query.ts';
 
 export type InventoryPageSize = 100 | 200 | 500;
 export type CandidateKind = 'product' | 'category' | 'warehouse' | 'supplier' | 'fit' | 'season' | 'color' | 'year';
@@ -110,10 +109,6 @@ export interface InventoryOutputReader {
   streamOutput?(read: QueryRead<InventoryFilter>): AsyncIterable<InventoryOutputChunk>;
   readOutput(read: QueryRead<InventoryFilter>): Promise<InventoryOutputData>;
 }
-export interface InventoryOutputCapability {
-  readonly reader: InventoryOutputReader;
-  readonly onAccessFailure: (error: HttpQueryError) => void;
-}
 export interface InventoryCellTarget {
   readonly productId: string;
   readonly productLabel: string;
@@ -123,10 +118,6 @@ export interface InventoryCellTarget {
   readonly warehouse: Selection;
   readonly skuId: string;
   readonly readReference: string;
-}
-export interface InventoryActions {
-  readonly onOpenCell?: (target: InventoryCellTarget) => void;
-  readonly onViewProduct?: (product: Selection) => void;
 }
 export interface InventoryDisplaySettings {
   readonly category: boolean;

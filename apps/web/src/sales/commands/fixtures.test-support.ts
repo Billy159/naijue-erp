@@ -11,7 +11,6 @@ export function detail(status: 'DRAFT' | 'APPROVED' | 'VOID' = 'DRAFT', version 
 }
 export function draft(): SalesDraftDto & { readonly header: SalesDraftDto['header'] & { readonly hallId: string } } { const value = draftFromSalesDetail(detail()); if (value.header.hallId === null) throw new TypeError('Synthetic NEW fixture needs an explicit hall.'); return { ...value, header: { ...value.header, hallId: value.header.hallId } }; }
 export function save(expectedVersion: number | null = null): Extract<SalesCommandDto, { readonly draft: SalesDraftDto }> { return { action: 'SAVE', requestKey: 'TEST.sales:original', expectedVersion, draft: draft() }; }
-export function stateCommand(action: 'APPROVE' | 'UNAPPROVE' | 'VOID' = 'APPROVE', expectedVersion = 2): SalesCommandDto { return { action, requestKey: `TEST.sales:${action}`, expectedVersion, salesId: uuid(1) }; }
 export function result(command: SalesCommandDto): SalesCommandResultDto {
   const target = command.action === 'SAVE' ? 'proposal' in command ? command.proposal.salesId : command.draft.header.id : command.salesId;
   if (target === null) throw new TypeError('New proposal tests must supply an explicit server result, not fabricate a document ID.');

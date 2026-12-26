@@ -333,7 +333,7 @@ export function parseFinanceDocumentListQuery(input: unknown): FinanceDocumentLi
   };
 }
 
-export function parseFinanceCategoryListQuery(input: unknown): FinanceCategoryListQuery {
+function parseFinanceCategoryListQuery(input: unknown): FinanceCategoryListQuery {
   const r = asObj(input ?? {});
   return {
     kind: r.kind === undefined || r.kind === "ALL" ? "ALL" : checkEnum<FinanceCategoryKind>(r.kind, FINANCE_CATEGORY_KINDS, "项目性质"),
@@ -342,7 +342,7 @@ export function parseFinanceCategoryListQuery(input: unknown): FinanceCategoryLi
   };
 }
 
-export function parsePartyReconciliationQuery(input: unknown): PartyReconciliationQuery {
+function parsePartyReconciliationQuery(input: unknown): PartyReconciliationQuery {
   const r = asObj(input ?? {});
   const dateFrom = optDate(r.dateFrom, "开始");
   const dateTo = optDate(r.dateTo, "结束");
@@ -356,7 +356,7 @@ export function parsePartyReconciliationQuery(input: unknown): PartyReconciliati
   };
 }
 
-export function parsePartyStatementQuery(input: unknown): PartyStatementQuery {
+function parsePartyStatementQuery(input: unknown): PartyStatementQuery {
   const r = asObj(input);
   const dateFrom = optDate(r.dateFrom, "开始");
   const dateTo = optDate(r.dateTo, "结束");
@@ -373,7 +373,7 @@ export function parsePartyStatementQuery(input: unknown): PartyStatementQuery {
   };
 }
 
-export function parseFundAccountSummaryQuery(input: unknown): FundAccountSummaryQuery {
+function parseFundAccountSummaryQuery(input: unknown): FundAccountSummaryQuery {
   const r = asObj(input ?? {});
   const dateFrom = optDate(r.dateFrom, "开始");
   const dateTo = optDate(r.dateTo, "结束");
@@ -387,7 +387,7 @@ export function parseFundAccountSummaryQuery(input: unknown): FundAccountSummary
   };
 }
 
-export function parseFundAccountLedgerQuery(input: unknown): FundAccountLedgerQuery {
+function parseFundAccountLedgerQuery(input: unknown): FundAccountLedgerQuery {
   const r = asObj(input);
   const dateFrom = optDate(r.dateFrom, "开始");
   const dateTo = optDate(r.dateTo, "结束");
@@ -403,7 +403,7 @@ export function parseFundAccountLedgerQuery(input: unknown): FundAccountLedgerQu
   };
 }
 
-export function parseFundAccountSalesDayQuery(input: unknown): FundAccountSalesDayQuery {
+function parseFundAccountSalesDayQuery(input: unknown): FundAccountSalesDayQuery {
   const r = asObj(input);
   return {
     accountId: reqUuid(r.accountId, "资金账户"),
@@ -472,5 +472,3 @@ export function createFinanceService(deps: FinanceServiceDependencies) {
       deps.reader.queryProfitReport(actor, parseProfitReportQuery(input), signal),
   });
 }
-
-export type FinanceService = ReturnType<typeof createFinanceService>;

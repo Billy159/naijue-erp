@@ -7,8 +7,6 @@ export interface InventoryBalanceRow {
   readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; readonly quantity: Quantity;
   readonly version: Version; readonly lastOperationId: EntityId<"operation"> | null; readonly updatedAt: string;
 }
-export type InventoryRead = { readonly state: "KNOWN"; readonly balance: InventoryBalanceRow }
-  | { readonly state: "NOT_READY" } | { readonly state: "NO_SUCH_SKU" } | { readonly state: "FAILED"; readonly reason: string };
 export type InventorySource = { readonly kind: "SALES"; readonly salesId: EntityId<"sales">; readonly salesLineId: EntityId<"salesLine">; readonly endpoint: "SALES_WAREHOUSE" }
   | { readonly kind: "TRANSFER"; readonly transferId: EntityId<"transfer">; readonly transferLineId: EntityId<"transferLine">; readonly endpoint: "FROM" | "TO" }
   | { readonly kind: "PURCHASE"; readonly purchaseId: EntityId<"purchase">; readonly purchaseLineId: EntityId<"purchaseLine">; readonly endpoint: "PURCHASE_WAREHOUSE" }
@@ -20,7 +18,7 @@ export interface InventoryLedgerRow {
   readonly baselineAnchorOperationId?: EntityId<"operation"> | null;
   readonly businessDate: BusinessDate; readonly postedAt: string;
 }
-export interface TransferEffect { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; readonly quantityDelta: Quantity; readonly source: Extract<InventorySource, { kind: "TRANSFER" }> }
+interface TransferEffect { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; readonly quantityDelta: Quantity; readonly source: Extract<InventorySource, { kind: "TRANSFER" }> }
 export function planTransferEffects(header: TransferHeaderRow, lines: readonly TransferLineRow[]): readonly TransferEffect[] {
   requireDomain(header.fromWarehouseId !== header.toWarehouseId, "SAME_WAREHOUSE", "Transfer endpoints must be different");
   requireDomain(header.status === "DRAFT", "INVALID_STATE", "Only a draft transfer can be approved");

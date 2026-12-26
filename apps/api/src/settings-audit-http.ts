@@ -5,7 +5,7 @@ import { createSettingsAuditService } from "../../../packages/application/src/se
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface SettingsAuditHttpOptions {
+interface SettingsAuditHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly reader: SettingsAuditReader;
 }

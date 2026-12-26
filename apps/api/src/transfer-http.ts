@@ -4,13 +4,14 @@ import type { TransferActor, TransferDependencies } from "../../../packages/appl
 import type { FastifyPluginAsync } from "fastify";
 import { createTransferService } from "../../../packages/application/src/transfer-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
 import { parseTransferCommand } from "./transfer-input.ts";
 import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export type TransferAuthenticationInput = HttpAuthenticationInput;
+type TransferAuthenticationInput = HttpAuthenticationInput;
 export interface TransferHttpOptions {
   readonly authenticate: (input: TransferAuthenticationInput) => Promise<TransferActor | null>;
   readonly dependencies: TransferDependencies;
@@ -54,7 +55,7 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const actor = getActor(request);
-      requireDomain(actor.role === "ADMIN" || actor.role === "WAREHOUSE", "FORBIDDEN", "调拨单批量审核仅限管理员与仓库人员操作");
+      requireDomain(hasAnyStaffRole(actor, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "调拨单批量审核仅限管理员与仓库人员操作");
       const batch = parseBatchApproveRequest(request.body);
       const disconnect = trackClientDisconnect(reply.raw);
       try {

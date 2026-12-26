@@ -6,7 +6,7 @@ import { booleanValue, integerValue, stringValue } from './codec.ts';
 
 export type PgStoreSettingsResult = PgQueryResult;
 export type PgStoreSettingsClient = PgClient;
-export type PgStoreSettingsPool = PgPool;
+type PgStoreSettingsPool = PgPool;
 type Query = (sql: string, values?: unknown[]) => Promise<PgStoreSettingsResult>;
 function nativeId(value: unknown): string { try { return storeSettingsId(value); } catch { throw new DomainError('INVALID_DATABASE_VALUE', 'Invalid native store identity'); } }
 function total(rows: readonly Record<string, unknown>[]): number {

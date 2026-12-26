@@ -1,7 +1,7 @@
 import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
 import { createOrganizationMaintenanceReadClient } from '../settings/stores/maintenance-http-client.ts';
-import type { StaffSettingsReader, AccountSettingsReader } from './contracts.ts';
-import { projectStaffSettingsRecord, projectAccountSettingsRecord } from './response-validation.ts';
+import type { StaffSettingsReader } from './contracts.ts';
+import { projectStaffSettingsRecord } from './response-validation.ts';
 
 export function createStaffSettingsHttpReader(options: HttpQueryOptions): StaffSettingsReader {
   const client = createOrganizationMaintenanceReadClient(options);
@@ -18,19 +18,6 @@ export function createStaffSettingsHttpReader(options: HttpQueryOptions): StaffS
     async readDetail(read) {
       const result = await client.readDetail('STAFF', read.parameters.id, read.signal);
       return result === null ? null : projectStaffSettingsRecord(result);
-    },
-  });
-}
-export function createAccountSettingsHttpReader(options: HttpQueryOptions): AccountSettingsReader {
-  const client = createOrganizationMaintenanceReadClient(options);
-  return Object.freeze<AccountSettingsReader>({
-    async readList(read) {
-      const result = await client.readList('ACCOUNT', read.parameters, read.signal);
-      return { page: result.page, pageSize: result.pageSize, total: result.total, items: result.items.map(projectAccountSettingsRecord) };
-    },
-    async readDetail(read) {
-      const result = await client.readDetail('ACCOUNT', read.parameters.id, read.signal);
-      return result === null ? null : projectAccountSettingsRecord(result);
     },
   });
 }

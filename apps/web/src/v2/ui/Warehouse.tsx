@@ -6,7 +6,7 @@ import {orderedWarehouses, type WarehouseOptions} from './warehouse-order.ts';
 export {orderedWarehouses, type WarehouseOptions};
 
 
-export interface UiWarehousePickerProps extends WarehouseOptions {
+interface UiWarehousePickerProps extends WarehouseOptions {
   id?:string;
   label:string;
   /** Defaults to stable IDs. Only use name for legacy lists with unique names. */

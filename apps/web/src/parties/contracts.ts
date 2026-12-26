@@ -28,8 +28,8 @@ export interface PartyClient {
   receipt(kind: PartyKind, requestKey: string, signal: AbortSignal): Promise<PartyReceipt>;
 }
 export type PartyHttpOptions = HttpQueryOptions;
-export type PartyErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
-export type PartyErrorOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
+type PartyErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
+type PartyErrorOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
 export class PartyClientError extends Error {
   readonly kind: PartyErrorKind; readonly code: string; readonly outcome: PartyErrorOutcome; readonly status: number | null;
   constructor(kind: PartyErrorKind, code: string, outcome: PartyErrorOutcome, status: number | null = null) {
@@ -39,4 +39,3 @@ export class PartyClientError extends Error {
   }
 }
 export const partyLabels: Readonly<Record<PartyKind, string>> = Object.freeze({ CUSTOMER: '客户', SUPPLIER: '供应商' });
-export const partyPageSizes: readonly PartyPageSize[] = Object.freeze([20, 50, 100]);

@@ -5,12 +5,12 @@ import { createOrganizationMaintenanceReadService, createOrganizationMaintenance
 import { assertNoQuery } from "./input.ts";
 import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface OrganizationMaintenanceReadHttpOptions {
+interface OrganizationMaintenanceReadHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly unitOfWork: OrganizationReadUnitOfWork;
   readonly kinds?: readonly OrganizationMaintenanceKind[];
 }
-export interface OrganizationMaintenanceHttpOptions {
+interface OrganizationMaintenanceHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: OrganizationWriteDependencies;
 }

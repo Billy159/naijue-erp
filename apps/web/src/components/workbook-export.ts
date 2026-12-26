@@ -66,7 +66,7 @@ function zip(files: readonly (readonly [string, string])[]): Uint8Array<ArrayBuf
 export function createDocumentWorkbook(document: DocumentOutput): Uint8Array<ArrayBuffer> {
   return createWorkbookRows(rowsOf(document));
 }
-export function createWorkbookRows(rows: readonly (readonly (string | null)[])[]): Uint8Array<ArrayBuffer> {
+function createWorkbookRows(rows: readonly (readonly (string | null)[])[]): Uint8Array<ArrayBuffer> {
   if (rows.length > 1_048_576 || rows.some(row => row.length > 16_384)) throw new TypeError('Workbook dimensions exceeded.');
   const data = rows.map((row, index) => `<row r="${index + 1}">${row.map((value, col) => workbookCell(value, col, index + 1)).join('')}</row>`).join('');
   return zip(workbookFiles(data));

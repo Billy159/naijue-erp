@@ -1,24 +1,16 @@
 import type { TransferDetailDto } from './contracts.ts';
 import { compareSizeGroupRank } from '../../../../packages/domain/src/size-group-order.ts';
 
-export type TransferLineDto = TransferDetailDto['document']['lines'][number];
-export type TransferCatalogSkuDto = TransferDetailDto['catalog']['skus'][number];
-export interface TransferMatrixRow {
+type TransferLineDto = TransferDetailDto['document']['lines'][number];
+type TransferCatalogSkuDto = TransferDetailDto['catalog']['skus'][number];
+interface TransferMatrixRow {
   readonly key: string; readonly current: TransferCatalogSkuDto;
   readonly skus: ReadonlyMap<string, TransferCatalogSkuDto>;
   readonly lines: readonly TransferLineDto[];
   readonly quantities: ReadonlyMap<string, bigint>; readonly total: bigint;
 }
-export interface TransferMatrixSection {
+interface TransferMatrixSection {
   readonly group: TransferDetailDto['catalog']['sizeGroups'][number]; readonly rows: readonly TransferMatrixRow[];
-}
-export const TRANSFER_MATRIX_MAX_COLUMNS = 40;
-export const TRANSFER_MATRIX_MAX_ROWS = 60;
-export const TRANSFER_MATRIX_MAX_CELLS = 2400;
-export function transferMatrixDisplay(sections: readonly TransferMatrixSection[]) {
-  const columns = Math.max(0, ...sections.map(section => section.group.members.length));
-  const rows = sections.reduce((count, section) => count + section.rows.length, 0);
-  return { columns, rows, mode: columns > TRANSFER_MATRIX_MAX_COLUMNS || rows > TRANSFER_MATRIX_MAX_ROWS || rows * columns > TRANSFER_MATRIX_MAX_CELLS ? 'paged-lines' as const : 'matrix' as const };
 }
 const rowKey = (sku: TransferCatalogSkuDto) => JSON.stringify([sku.productId, sku.colorId, sku.fitId]);
 

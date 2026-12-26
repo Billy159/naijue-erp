@@ -5,7 +5,7 @@ import { PostgresFinanceQueryReader } from "../../../../adapters/postgres/src/fi
 import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import { createFinanceHttpPlugin } from "../finance-http.ts";
 
-export interface FinanceRoutesOptions {
+interface FinanceRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
   readonly now: () => string;

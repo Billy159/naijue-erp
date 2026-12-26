@@ -2,17 +2,18 @@ import type { FastifyPluginAsync } from "fastify";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { LABEL_TEMPLATE_MAX_BYTES, type GarmentScope, type LabelKind, type LabelPrintingStorePort } from "../../../packages/application/src/label-printing-ports.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { assertNoQuery } from "./input.ts";
 import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export interface LabelPrintingHttpOptions {
+interface LabelPrintingHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
   readonly store: LabelPrintingStorePort;
 }
 const statuses: Readonly<Record<string, number>> = { FORBIDDEN: 403, NOT_FOUND: 404, VERSION_CONFLICT: 409, SERVICE_UNAVAILABLE: 503, INVALID_HTTP_INPUT: 400, INVALID_ID: 400, INVALID_QUERY: 400, INVALID_QUANTITY: 400, INVALID_UPLOAD: 400, MEDIA_TOO_LARGE: 413, FST_ERR_CTP_BODY_TOO_LARGE: 413 };
 function checkedLabelActor(v: TransferActor): TransferActor {
   const actor = checkedRoleActor(v);
-  if (actor.role !== "ADMIN" && actor.role !== "WAREHOUSE") throw new DomainError("FORBIDDEN", "当前账号无权执行该标签打印操作");
+  if (!hasAnyStaffRole(actor, "ADMIN", "WAREHOUSE")) throw new DomainError("FORBIDDEN", "当前账号无权执行该标签打印操作");
   return actor;
 }
 const asObject = (v: unknown): Record<string, unknown> => { requireDomain(v !== null && typeof v === "object" && !Array.isArray(v), "INVALID_HTTP_INPUT", "Expected JSON object body"); return v as Record<string, unknown>; };

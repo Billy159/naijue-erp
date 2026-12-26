@@ -2,7 +2,7 @@ import { HISTORICAL_SALES_HALL_PROJECTION_SQL, decodeHistoricalSalesHallProjecti
 import { historicalSaleOriginProjection } from "../../../packages/application/src/sales-retained-approval.ts";
 import { readSalesRetainedApprovalEvidence } from "./sales-retained-approval-reader.ts";
 import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from "./ordinary-document-list-reader.ts";
-import { nullableEffectiveDocumentQuantity as normalNullableQuantity, nullableEffectiveDocumentMoney as normalNullableMoney } from "../../../packages/application/src/authorized-effective-documents.ts";
+import { nullableEffectiveDocumentQuantity as normalNullableQuantity } from "../../../packages/application/src/authorized-effective-documents.ts";
 import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authorization.ts";
 import type { DocumentCategorySummary, DocumentProductSummary, SalesUnifiedListPage } from "../../../packages/application/src/sales-query-ports.ts";
 import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
@@ -23,7 +23,7 @@ export type PgSalesQueryResult = PgQueryResult;
 export type PgSalesQueryClient = PgClient;
 export type PgSalesQueryPool = PgPool;
 export const SALES_DETAIL_MAX_CURRENT_LINES = 2000;
-export const SALES_DETAIL_MAX_SETTLEMENTS = 2000;
+const SALES_DETAIL_MAX_SETTLEMENTS = 2000;
 function count(value: unknown): bigint {
   requireDomain(typeof value === "string" && /^(0|[1-9]\d*)$/.test(value), "INVALID_DATABASE_VALUE", "An exact nonnegative SQL count is required"); return BigInt(value);
 }
@@ -353,19 +353,6 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
   }
 }
 function parametersPage(parameters: { readonly page: number; readonly pageSize: SalesListQuery["pageSize"] }) { return { page: parameters.page, pageSize: parameters.pageSize }; }
-
-export function documentProductSummary(row: Record<string, unknown>): DocumentProductSummary {
-  const productCount = row.product_count === null ? null : count(row.product_count);
-  requireDomain(Array.isArray(row.product_items) && row.product_items.length <= 3 && typeof row.product_has_more === 'boolean', 'INVALID_DATABASE_VALUE', 'Bounded snapshot product preview required');
-  const items = row.product_items.map((item: unknown) => {
-    requireDomain(item !== null && typeof item === 'object' && !Array.isArray(item), 'INVALID_DATABASE_VALUE', 'Product snapshot preview required');
-    const value = item as Record<string, unknown>;
-    return { productId: value.productId === null ? null : id('product', value.productId), productCodeSnapshot: nullableString(value.productCodeSnapshot), productNameSnapshot: nullableString(value.productNameSnapshot) };
-  });
-  requireDomain(productCount === null || (productCount >= BigInt(items.length) && row.product_has_more === (productCount > 3n)), 'INVALID_DATABASE_VALUE', 'Product preview count mismatch');
-  return { productCount, items, hasMore: row.product_has_more };
-}
-export { normalNullableQuantity, normalNullableMoney };
 
 export function documentCategorySummary(row: Record<string, unknown>, metric: DocumentCategorySummary['metric']): DocumentCategorySummary {
   if(row.dataset==='HISTORY'||metric==='QUANTITY'&&row.quantity===null)return {basis:'UNKNOWN',metric,items:[],hasMore:false,categoryCount:null};

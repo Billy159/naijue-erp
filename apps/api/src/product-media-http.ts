@@ -10,7 +10,7 @@ import { CapacityAdmissionRejected } from './capacity-admission.ts';
 import type { CapacityAdmission, CapacityAdmissionLease } from './capacity-admission.ts';
 import { observeRequestStage } from "./request-diagnostics.ts";
 const uploadLimit = PRODUCT_IMAGE_UPLOAD_MAX_BYTES;
-export interface ProductMediaHttpOptions {
+interface ProductMediaHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly provider: Pick<ControlledProductMediaProvider, "deliver"> | null;
   readonly imageStage?: Pick<ProductMediaStage, "stage"> | null;

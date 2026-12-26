@@ -21,20 +21,20 @@ import type { PrivateProductMediaBlob, PrivateProductMediaManifest, PrivateProdu
 import { SharpProductImageCodec, PRODUCT_IMAGE_CODEC_PROFILE, PRODUCT_IMAGE_CODEC_LIMITS } from "./sharp-product-image-codec.ts";
 import type { ValidatedProductImage } from "./sharp-product-image-codec.ts";
 
-export const PRODUCT_MEDIA_STAGE_PROFILE = "PRIVATE_PRODUCT_MEDIA_STAGE_V1" as const;
+const PRODUCT_MEDIA_STAGE_PROFILE = "PRIVATE_PRODUCT_MEDIA_STAGE_V1" as const;
 export const PRODUCT_MEDIA_STAGE_EXPIRY_SECONDS = 86400;
 export interface ProductMediaStageAuthorization {
   (input: { readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly purpose: "UPLOAD" | "CONSUME" }, signal: AbortSignal): Promise<void>;
 }
-export interface ProductMediaStageOptions {
+interface ProductMediaStageOptions {
   readonly root: string; readonly rootKey: string; readonly publicRoots: readonly string[];
   readonly codec: SharpProductImageCodec; readonly authorize: ProductMediaStageAuthorization; readonly now: () => Date;
   readonly isRetainedUpload?: (uploadId: string, signal: AbortSignal) => Promise<boolean>;
 }
-export interface ProductMediaConsumeInput {
+interface ProductMediaConsumeInput {
   readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadId: string; readonly signal: AbortSignal;
 }
-export interface PreparedProductMediaStage {
+interface PreparedProductMediaStage {
   readonly profile: typeof PRODUCT_MEDIA_STAGE_PROFILE; readonly uploadId: string; readonly fileRef: string;
   readonly actorAccountId: string; readonly productId: string | null; readonly commandKey: string; readonly uploadKey: string;
   readonly createdAt: string; readonly expiresAt: string; readonly original: PrivateProductMediaBlob;

@@ -132,9 +132,9 @@ function line({ skuId, colorId, fitId, sizeId }: Spec, quantity: number): RouteL
 }
 
 // 30天新到保护期：调出资格与滞销标记共用同一保护期规则。
-export const NEW_ARRIVAL_PROTECTION_DAYS = 30;
-export const RETURN_WAREHOUSE_DAYS = 90;
-export const OVERSTOCK_TURNOVER_DAYS = 120n;
+const NEW_ARRIVAL_PROTECTION_DAYS = 30;
+const RETURN_WAREHOUSE_DAYS = 90;
+const OVERSTOCK_TURNOVER_DAYS = 120n;
 
 export function newArrival(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival">) {
   return (h.daysInHall ?? RETURN_WAREHOUSE_DAYS) < NEW_ARRIVAL_PROTECTION_DAYS || (h.daysSinceArrival ?? RETURN_WAREHOUSE_DAYS) < NEW_ARRIVAL_PROTECTION_DAYS;
@@ -239,9 +239,9 @@ export function analysisContext(q: AnalysisQuery, halls: readonly Hall[]): Analy
   return { mode: hall ? "STORE" : "ALL", hallName: hall?.hallName ?? null, hallId, period, startDate, endDate, canViewProfit };
 }
 
-export interface CategoryBenchmark { readonly bestSoldThreshold: number; readonly catAvgMarginRate: number | null; readonly profitUnitThreshold: number | null }
+interface CategoryBenchmark { readonly bestSoldThreshold: number; readonly catAvgMarginRate: number | null; readonly profitUnitThreshold: number | null }
 const categoryBestFloor: Record<CategoryGroup, number> = { warm: 5, pants: 5, knit: 5, inner: 4, jacket: 4, suit: 4, other: 4 };
-export function isNewArrivalProduct(year: number | null | undefined, today: string): boolean {
+function isNewArrivalProduct(year: number | null | undefined, today: string): boolean {
   const currYear = Number(today.slice(0, 4));
   return year != null && Number.isFinite(currYear) && year >= currYear;
 }
@@ -358,7 +358,7 @@ function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): 
   }
 }
 
-export interface AnalysisListEntry {
+interface AnalysisListEntry {
   readonly item: AnalysisItem;
   readonly revenueCents: bigint;
   readonly capitalCents: bigint | null;

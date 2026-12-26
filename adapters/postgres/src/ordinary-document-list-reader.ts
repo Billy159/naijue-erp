@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { effectiveOperationalRole, isSalespersonOnly } from '../../../packages/domain/src/roles.ts';
-import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from './pg-transactions.ts';
+import { runRepeatableReadSnapshot, type PgPool, type PgQueryResult } from './pg-transactions.ts';
 import type { ActorContext } from '../../../packages/application/src/ports.ts';
 import type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query.ts';
 import type { DocumentCategorySummary, DocumentProductSummary, SalesListQuery, SalesQueryFilter, SalesReadScope, SalesScopedRead, SalesSummaryQuantities } from '../../../packages/application/src/sales-query-ports.ts';
@@ -12,9 +12,8 @@ import { businessDate, decimalToMinor, entityId } from '../../../packages/domain
 import { entityIdFromSql as id, enumFromSql as choice, moneyFromSql, nullableEntityIdFromSql as nullableId, nullableString, sqlUtcTimestamp, stringValue, versionFromSql } from './codec.ts';
 import { sourceConfirmedReadIdentityOn, type CurrentIdentity } from './source-confirmed-read-authorization.ts';
 
-export type PgOrdinaryDocumentResult = PgQueryResult;
-export type PgOrdinaryDocumentClient = PgClient;
-export type PgOrdinaryDocumentPool = PgPool;
+type PgOrdinaryDocumentResult = PgQueryResult;
+type PgOrdinaryDocumentPool = PgPool;
 export interface OrdinaryDocumentRuntime27Capability {
   readonly profile: 'EXACT27'; readonly contract: 'UNIFIED_ORDINARY_RUNTIME27_V1';
   readonly assertReady: (client: object, purpose: 'ORDINARY_DOCUMENT_READ') => Promise<void>;
@@ -28,24 +27,23 @@ export interface NativeOrdinaryDocumentListOptions {
   readonly profile: 'source-confirmed-unified-native-v1';
   readonly runtime27: OrdinaryDocumentRuntime27Capability;
 }
-export interface OrdinaryDocumentIdentity {
+interface OrdinaryDocumentIdentity {
   readonly dataset: 'LIVE'; readonly batchId: null; readonly documentId: string; readonly effectiveVersion: number;
   readonly productSummary: DocumentProductSummary; readonly categorySummary: DocumentCategorySummary;
 }
-export type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query.ts';
-export type OrdinaryTransferSummary = TransferSummary & OrdinaryDocumentIdentity;
-export interface OrdinaryDocumentPage<T, TTotals = unknown> {
+type OrdinaryTransferSummary = TransferSummary & OrdinaryDocumentIdentity;
+interface OrdinaryDocumentPage<T, TTotals = unknown> {
   readonly profile: 'ORDINARY_DOCUMENT_LIST_V1'; readonly page: number; readonly pageSize: number;
   readonly exactTotal: bigint; readonly readRevision: string; readonly items: readonly T[];
   readonly draftCount?: bigint; readonly totals?: TTotals;
 }
-export interface OrdinarySalesTotalsQuery { readonly filter: SalesQueryFilter; readonly expectedRevision: string }
-export interface OrdinarySalesTotals extends SalesSummaryQuantities {
+interface OrdinarySalesTotalsQuery { readonly filter: SalesQueryFilter; readonly expectedRevision: string }
+interface OrdinarySalesTotals extends SalesSummaryQuantities {
   readonly grossAmount: bigint; readonly orderDiscount: bigint; readonly netDue: bigint;
 }
-export interface OrdinaryTransferTotalsQuery { readonly filter: TransferQueryFilter; readonly expectedRevision: string }
-export interface OrdinaryTransferTotals { readonly totalQuantity: bigint }
-export interface OrdinaryDocumentTotals<T> {
+interface OrdinaryTransferTotalsQuery { readonly filter: TransferQueryFilter; readonly expectedRevision: string }
+interface OrdinaryTransferTotals { readonly totalQuantity: bigint }
+interface OrdinaryDocumentTotals<T> {
   readonly profile: 'ORDINARY_DOCUMENT_TOTALS_V1'; readonly readRevision: string; readonly exactTotal: bigint; readonly totals: T;
 }
 type Kind = 'sales' | 'transfers';
@@ -64,9 +62,9 @@ const cacheSuffixWidth = 14;
 const salesFrom = 'naijue_erp.sales_header h';
 const transferFrom = 'naijue_erp.transfer_header h JOIN naijue_erp.warehouse fw ON fw.id=h.from_warehouse_id JOIN naijue_erp.warehouse tw ON tw.id=h.to_warehouse_id';
 /** A statement-local plan expression; distinct statements still verify their snapshot. */
-export const STATEMENT_PUBLICATION_READY_SQL = '(SELECT naijue_erp.standard_business_ready())';
+const STATEMENT_PUBLICATION_READY_SQL = '(SELECT naijue_erp.standard_business_ready())';
 /** Explicit predicate complements verified runtime-role RLS; it is never an authorization grant. */
-export const ORDINARY_DOCUMENT_PUBLICATION_SQL = `${STATEMENT_PUBLICATION_READY_SQL} AND (h.import_batch_id IS NULL OR EXISTS(SELECT 1 FROM naijue_erp.import_batch b WHERE b.id=h.import_batch_id AND b.status='IMPORTED'))`;
+const ORDINARY_DOCUMENT_PUBLICATION_SQL = `${STATEMENT_PUBLICATION_READY_SQL} AND (h.import_batch_id IS NULL OR EXISTS(SELECT 1 FROM naijue_erp.import_batch b WHERE b.id=h.import_batch_id AND b.status='IMPORTED'))`;
 function fail(message: string): never { throw new DomainError('INVALID_DATABASE_VALUE', message); }
 function one(result: PgOrdinaryDocumentResult): Record<string, unknown> { if (result.rows.length !== 1) fail('One ordinary aggregate row required'); return result.rows[0]!; }
 /** Detail readers authorize the parent on the same snapshot before loading child data. */

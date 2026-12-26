@@ -1,5 +1,5 @@
 import { requireDomain } from "./errors.ts";
-import { decimalToMinor, type MinorAmount } from "./values.ts";
+import { decimalToMinor, minorAmount, type MinorAmount } from "./values.ts";
 
 export const FINANCE_DOC_KINDS = [
   "PAYMENT",
@@ -28,7 +28,7 @@ export type FinanceAdjustDirection = typeof FINANCE_ADJUST_DIRECTIONS[number];
 export const FINANCE_SCOPE_KINDS = ["HALL", "WAREHOUSE", "HQ"] as const;
 export type FinanceScopeKind = typeof FINANCE_SCOPE_KINDS[number];
 
-export const FINANCE_ORIGIN_KINDS = ["NATIVE", "TPLUS_HISTORY"] as const;
+const FINANCE_ORIGIN_KINDS = ["NATIVE", "TPLUS_HISTORY"] as const;
 export type FinanceOriginKind = typeof FINANCE_ORIGIN_KINDS[number];
 
 export const FINANCE_CATEGORY_KINDS = ["EXPENSE", "INCOME"] as const;
@@ -65,7 +65,7 @@ export const FINANCE_DOC_PREFIX: Readonly<Record<FinanceDocKind, string>> = Obje
 
 const MAX_ABS_MINOR = 999_999_999_999_999n;
 
-export function parseSignedMoney(value: unknown, label = "金额"): MinorAmount {
+function parseSignedMoney(value: unknown, label = "金额"): MinorAmount {
   requireDomain(typeof value === "string" && value.trim().length > 0, "INVALID_FINANCE_AMOUNT", `${label}必须是合法的金额数字`);
   return decimalToMinor(value.trim(), { scale: 2, maxAbsMinor: MAX_ABS_MINOR });
 }
@@ -94,6 +94,24 @@ export function formatMinorMoney(minor: bigint): string {
   const whole = abs / 100n;
   const frac = (abs % 100n).toString().padStart(2, "0");
   return `${negative ? "-" : ""}${whole}.${frac}`;
+}
+
+function groupMoneyDigits(whole: string): string {
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+export function formatMinorMoneyGrouped(minor: bigint | string): string {
+  return groupMoneyDigits(formatMinorMoney(typeof minor === "string" ? minorAmount(minor) : minor));
+}
+
+// Display only: retain the report's two-digit truncation without rounding or Number conversion.
+export function formatDecimalMoneyGrouped(value: string): string {
+  const text = value.trim();
+  const [integer = "", fraction = ""] = text.replace(/^[+-]/, "").split(".");
+  const whole = integer.replace(/^0+(?=\d)/, "") || "0";
+  const cents = fraction.padEnd(2, "0").slice(0, 2);
+  const negative = text.startsWith("-") && (whole !== "0" || cents !== "00");
+  return `${negative ? "-" : ""}${groupMoneyDigits(whole)}.${cents}`;
 }
 
 export function sumMinor(values: readonly bigint[]): bigint {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Trigger } from '@arco-design/web-react';
 import { UiButton } from '../../ui/index.ts';
 
-export interface SalesSpecOption {
+interface SalesSpecOption {
   readonly value: string;
   readonly label: string;
 }

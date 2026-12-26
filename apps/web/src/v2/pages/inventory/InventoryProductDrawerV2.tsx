@@ -8,7 +8,7 @@ import type { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiButton, UiDrawer, UiProductPhotos } from '../../ui/index.ts';
 import { useProductArchive } from '../transfer/adapters.ts';
 
-export interface InventoryProductDrawerV2Props {
+interface InventoryProductDrawerV2Props {
   readonly product: Selection | null;
   readonly productReader: ProductReadOnlyReader;
   readonly scope: ReadScope;

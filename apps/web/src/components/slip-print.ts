@@ -3,28 +3,28 @@ import { isCurrentPureReturn } from '../sales/sales-return-display.ts';
 import type { TransferDetailDto } from '../transfers/contracts.ts';
 import { transferMatrix } from '../transfers/matrix.ts';
 import type { PurchaseDetailDto } from '../purchases/contracts.ts';
+import { formatMinorMoneyGrouped } from '../../../../packages/domain/src/finance.ts';
 import { compareSizeGroupRank } from '../../../../packages/domain/src/size-group-order.ts';
 import type { DocumentOutput } from './document-output-contracts.ts';
 
-export type SlipPreviewViewMode = 'print-only' | 'realistic';
+type SlipPreviewViewMode = 'print-only' | 'realistic';
 export interface SlipPrintConfig { readonly printerName: string; readonly viewMode: SlipPreviewViewMode; readonly offsetXMm: number; readonly offsetYMm: number; readonly salesRowsPerPage: number; readonly transferRowsPerPage: number; readonly purchaseRowsPerPage: number; readonly hideSalesPrice: boolean; readonly hidePurchasePrice: boolean; readonly salesTitle: string; readonly transferTitle: string; readonly purchaseTitle: string; readonly showAddress: boolean; readonly addressText: string; }
-export const SLIP_PRINT_STORAGE_KEY = 'naijue.erp.slipPrintConfig.v1';
-export const DEFAULT_SLIP_ADDRESS = '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰威亚服饰）  0571-88951680 18958021881';
+const SLIP_PRINT_STORAGE_KEY = 'naijue.erp.slipPrintConfig.v1';
+const DEFAULT_SLIP_ADDRESS = '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰威亚服饰）  0571-88951680 18958021881';
 export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({ printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, salesRowsPerPage: 12, transferRowsPerPage: 20, purchaseRowsPerPage: 16, hideSalesPrice: false, hidePurchasePrice: false, salesTitle: '杰威亚服饰 · 销货单', transferTitle: '杰威亚服饰 · 调拨单', purchaseTitle: '杰威亚服饰 · 进货单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS });
-export interface SlipMatrixRow { readonly groupKey: string; readonly groupLabel: string; readonly sizes: readonly string[]; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly quantities: readonly string[]; readonly rowQuantity: string; readonly unitPrice: string | null; readonly rowAmount: string | null; readonly rowAmountMinor: bigint | null; }
-export interface SlipSettlementRow { readonly methodName: string; readonly accountName: string; readonly amountText: string; }
+interface SlipMatrixRow { readonly groupKey: string; readonly groupLabel: string; readonly sizes: readonly string[]; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly quantities: readonly string[]; readonly rowQuantity: string; readonly unitPrice: string | null; readonly rowAmount: string | null; readonly rowAmountMinor: bigint | null; }
+interface SlipSettlementRow { readonly methodName: string; readonly accountName: string; readonly amountText: string; }
 export interface SlipPrintDocument {
   readonly kind: 'sales' | 'transfer' | 'purchase'; readonly status: 'DRAFT' | 'APPROVED' | 'VOID'; readonly number: string; readonly businessDate: string; readonly slotCount: number; readonly rows: readonly SlipMatrixRow[]; readonly totalQuantity: string; readonly note: string; readonly responsibleName: string;
   readonly sales?: { readonly warehouseName: string; readonly customerName: string; readonly orderDiscountText: string; readonly grossAmountText: string; readonly netDueText: string; readonly nonGiftQtySummary: string; readonly settlements: readonly SlipSettlementRow[]; };
   readonly transfer?: { readonly fromWarehouseName: string; readonly toWarehouseName: string; readonly summaryText: string | null; };
   readonly purchase?: { readonly supplierName: string; readonly warehouseName: string; readonly businessTypeLabel: string; readonly totalAmountText: string; readonly qtySummaryText: string; };
 }
-export type SlipPageEntry = { readonly kind: 'group'; readonly label: string; readonly sizes: readonly string[] } | { readonly kind: 'row'; readonly seq: string; readonly row: SlipMatrixRow };
-export interface SlipPageSettlementItem { readonly seq: string; readonly methodName: string; readonly accountName: string; readonly amountText: string; }
+type SlipPageEntry = { readonly kind: 'group'; readonly label: string; readonly sizes: readonly string[] } | { readonly kind: 'row'; readonly seq: string; readonly row: SlipMatrixRow };
+interface SlipPageSettlementItem { readonly seq: string; readonly methodName: string; readonly accountName: string; readonly amountText: string; }
 export interface SlipRenderedPage { readonly pageIndex: number; readonly totalPages: number; readonly isLastPage: boolean; readonly isGoodsPage: boolean; readonly isLastGoodsPage: boolean; readonly headerSizes: readonly string[]; readonly entries: readonly SlipPageEntry[]; readonly pageQuantity: string; readonly pageAmountText: string | null; readonly settlements: readonly SlipPageSettlementItem[]; }
 export function formatMinorMoney(minor: string): string {
-  const value = BigInt(minor), neg = value < 0n, abs = neg ? -value : value;
-  return `${neg ? '-' : ''}${(abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100n).padStart(2, '0')}`;
+  return formatMinorMoneyGrouped(BigInt(minor));
 }
 function cleanInline(text: string): string { return text.replace(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/g, '↵'); }
 function normalizeBrandText(text: string): string { return cleanInline(text).replaceAll('奈爵服饰', '杰威亚服饰').replaceAll('杰卫亚服饰', '杰威亚服饰'); }

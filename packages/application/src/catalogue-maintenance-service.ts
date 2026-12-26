@@ -5,7 +5,7 @@ import { canonicalValuesEqual, checkedActionTimestamp, checkedActor, checkedRequ
 import { requestHash } from "./request-hash.ts";
 import type { MaintenanceEvidenceSession, MaintenanceJsonObject } from "./maintenance-commit-ports.ts";
 import type { CatalogueMaintenanceKind } from "./catalogue-maintenance-ports.ts";
-export async function authorizeCatalogueMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: CatalogueMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), kind, action); }
+async function authorizeCatalogueMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: CatalogueMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), kind, action); }
 import { catalogueMaintenanceKind, parseCatalogueMaintenanceCommand, isCategoryOrderCommand, checkedCategoryOrderResult } from "./catalogue-maintenance-validation.ts";
 import type { CatalogueMaintenanceDependencies, CatalogueMaintenanceService, CatalogueMaintenanceTransaction, CatalogueWriteRecord, CategoryWriteRecord, CategoryOrderCommand, CategoryOrderEvidence, CategoryOrderResult, CategoryWriteValues, CatalogueEntryWriteValues } from "./catalogue-maintenance-ports.ts";
 import type { ActorContext } from "./ports.ts";

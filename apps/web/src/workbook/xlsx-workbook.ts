@@ -21,7 +21,7 @@ const colName = (n: number): string => {
 const COLS: readonly string[] = Array.from({ length: 128 }, (_, i) => colName(i));
 const col = (n: number): string => (n < COLS.length ? COLS[n]! : colName(n));
 
-export type WorkbookRows = AsyncIterable<readonly string[]> | readonly (readonly string[])[];
+type WorkbookRows = AsyncIterable<readonly string[]> | readonly (readonly string[])[];
 export type TypedWorkbookCell = string | { readonly num: string; readonly money?: boolean };
 
 const checkpoint = (signal?: AbortSignal): void => {

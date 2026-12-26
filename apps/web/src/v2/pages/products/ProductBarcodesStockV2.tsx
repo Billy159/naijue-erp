@@ -58,13 +58,13 @@ function BarcodeHeading(p: { total: number; filtered: number; scheme: string; ch
 const sameSpec = (a: ProductBarcodeInput, b: ProductSkuInput) =>
   a.colorId === b.colorId && a.fitId === b.fitId && a.sizeId === b.sizeId;
 
-export interface DraftBarcodeAxes {
+interface DraftBarcodeAxes {
   readonly colorIds: readonly string[];
   readonly fitIds: readonly string[];
   readonly sizeIds: readonly string[];
 }
 
-export interface DraftBarcodePreviewConfig {
+interface DraftBarcodePreviewConfig {
   readonly schemeId: string | null;
   readonly systemItemCode: string | null;
   readonly colorCodes: ReadonlyMap<string, string | null>;

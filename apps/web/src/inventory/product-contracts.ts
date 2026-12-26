@@ -15,7 +15,7 @@ export interface ProductBasics {
   readonly collarPantsType?: string | null;
   readonly retailPrice: string | null;
 }
-export interface ProductSku {
+interface ProductSku {
   readonly id: string;
   readonly colorId: string;
   readonly fitId: string;

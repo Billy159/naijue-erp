@@ -1,6 +1,7 @@
 import type { LabelKind } from '../../../../../packages/application/src/label-printing-ports.ts';
 import type { PerformancePeriodMode } from '../../../../../packages/application/src/sales-performance-ports.ts';
 import type { FinanceCategoryKind, FinancePartyKind } from '../../../../../packages/domain/src/finance.ts';
+import { beijingDateIso } from '../../../../../packages/domain/src/values.ts';
 import type { Selection } from '../../inventory/contracts.ts';
 import type { PartyKind } from '../../parties/contracts.ts';
 import type { PaymentSettingsKind } from '../../payment-settings/contracts.ts';
@@ -50,10 +51,6 @@ export const parseDispatchRouteHash = (_rawHash: string): DispatchRouteState => 
 export const formatDispatchRouteHash = (_state: DispatchRouteState): string => '#dispatch-reference';
 
 export interface SalesPerformanceRouteState { readonly mode: PerformancePeriodMode; readonly date: string }
-function beijingTodayIsoLocal(now: Date = new Date()): string {
-  const dt = new Date(now.getTime() + 8 * 3600 * 1000);
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
-}
 function isValidIsoDate(iso: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
   const [y, m, d] = iso.split('-').map(Number) as [number, number, number];
@@ -63,7 +60,7 @@ function isValidIsoDate(iso: string): boolean {
 export function normalizePerformanceDate(mode: PerformancePeriodMode, rawDate: string | null | undefined, now: Date = new Date()): string {
   const t = (rawDate ?? '').trim();
   const c = /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : /^\d{4}-\d{2}$/.test(t) ? `${t}-01` : '';
-  const safe = c && isValidIsoDate(c) ? c : beijingTodayIsoLocal(now);
+  const safe = c && isValidIsoDate(c) ? c : beijingDateIso(now);
   return mode === 'MONTH' ? `${safe.slice(0, 7)}-01` : safe;
 }
 export function parseSalesPerformanceRouteHash(rawHash: string, now: Date = new Date()): SalesPerformanceRouteState {

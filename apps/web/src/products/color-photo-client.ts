@@ -2,10 +2,10 @@ export type ColorPhotoSlot = 'FRONT' | 'BACK' | 'HANG_TAG' | 'DETAIL';
 export type RetouchedImageRole = 'MAIN' | 'WHITE_BACKGROUND' | 'HANG_TAG' | 'DETAIL' | 'COLOR';
 export interface RetouchedProductImageDto { readonly id: string; readonly productId: string; readonly role: RetouchedImageRole | null; readonly colorId: string | null; readonly mime: string; readonly byteSize: number; readonly displayOrder: number; readonly createdAt: string; readonly thumbnailUrl: string; readonly originalUrl: string }
 export interface ColorPhotoDto { readonly id: string; readonly productId: string; readonly colorId: string; readonly slot: ColorPhotoSlot; readonly mime: string; readonly byteSize: number; readonly displayOrder: number; readonly source: 'MOBILE' | 'WEB'; readonly createdAt: string; readonly thumbnailUrl: string; readonly originalUrl: string }
-export interface ColorPhotoGroupDto { readonly colorId: string; readonly colorName: string; readonly isComplete: boolean; readonly front: ColorPhotoDto | null; readonly back: ColorPhotoDto | null; readonly hangTag: ColorPhotoDto | null; readonly details: readonly ColorPhotoDto[] }
+interface ColorPhotoGroupDto { readonly colorId: string; readonly colorName: string; readonly isComplete: boolean; readonly front: ColorPhotoDto | null; readonly back: ColorPhotoDto | null; readonly hangTag: ColorPhotoDto | null; readonly details: readonly ColorPhotoDto[] }
 export interface ProductColorPhotosDto { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colors: readonly ColorPhotoGroupDto[]; readonly retouchedImages?: readonly RetouchedProductImageDto[] }
 export interface ColorPhotoQueueItemDto { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorId: string; readonly colorName: string; readonly lastPurchaseDate: string | null; readonly hasFront: boolean; readonly hasBack: boolean; readonly hasHangTag: boolean; readonly detailCount: number; readonly totalCount: number; readonly isComplete: boolean; readonly retouchedCount?: number; readonly exactBarcodeMatch?: boolean }
-export interface ColorPhotoQueueDto { readonly pendingCount: number; readonly doneCount: number; readonly hasMore: boolean; readonly items: readonly ColorPhotoQueueItemDto[] }
+interface ColorPhotoQueueDto { readonly pendingCount: number; readonly doneCount: number; readonly hasMore: boolean; readonly items: readonly ColorPhotoQueueItemDto[] }
 
 async function compressViaCanvas(source: CanvasImageSource, w: number, h: number): Promise<Blob | null> {
   const scale = Math.min(1, 1600 / Math.max(w, h)), width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
@@ -44,19 +44,6 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => null) as { error?: { message?: string } } | null;
   if (!res.ok) throw new Error(data?.error?.message || `请求失败（${res.status}）`);
   return data as T;
-}
-export function createDesktopColorPhotoClient(baseUrl = '/api') {
-  const base = baseUrl.replace(/\/$/, '');
-  return {
-    async getConfig(): Promise<{ readonly publicPath: string }> { return parseJsonOrThrow(await fetch(`${base}/product-color-photos/config`, { credentials: 'include' })); },
-    async readProduct(productId: string): Promise<ProductColorPhotosDto> { return parseJsonOrThrow(await fetch(`${base}/products/${encodeURIComponent(productId)}/color-photos`, { credentials: 'include' })); },
-    async upload(productId: string, colorId: string, slot: ColorPhotoSlot, file: File): Promise<ColorPhotoDto> {
-      const prepared = await preparePhotoForUpload(file);
-      const res = await fetch(`${base}/products/media/uploads`, { method: 'POST', credentials: 'include', headers: { 'content-type': prepared.mime, 'x-product-id': productId, 'x-color-id': colorId, 'x-color-photo-slot': slot }, body: prepared.blob });
-      return (await parseJsonOrThrow<{ photo: ColorPhotoDto }>(res)).photo;
-    },
-    async remove(productId: string, photoId: string): Promise<void> { await parseJsonOrThrow(await fetch(`${base}/products/${encodeURIComponent(productId)}/color-photos/${encodeURIComponent(photoId)}`, { method: 'DELETE', credentials: 'include' })); },
-  };
 }
 export function createPublicMobileColorPhotoClient(token: string) {
   const prefix = `/api/mobile-photos/public/${encodeURIComponent(token)}`;

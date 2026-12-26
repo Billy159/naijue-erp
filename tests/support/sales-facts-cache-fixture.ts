@@ -26,7 +26,7 @@ function h06Native(): H06Fixture {
   return { root, audits: [h06Audit(1, null, { ...root, skus: [sku], barcodes: [code] })], sources: [], skus: [{ facts: sku, native_creation_valid: true, committed_before: true }], codes: [{ facts: code, committed_before: true }], images: [], importSkus: [], importCodes: [] };
 }
 
-export const labels = { productCode: "SYNTHETIC-H06", productName: "SYNTHETIC COMPLETE", colorName: "SYNTHETIC COLOR", fitName: "SYNTHETIC FIT", sizeName: "SYNTHETIC SIZE", barcode: "001-SYNTHETIC-H06" };
+const labels = { productCode: "SYNTHETIC-H06", productName: "SYNTHETIC COMPLETE", colorName: "SYNTHETIC COLOR", fitName: "SYNTHETIC FIT", sizeName: "SYNTHETIC SIZE", barcode: "001-SYNTHETIC-H06" };
 export function cacheDraft() {
   const d = syntheticDraft();
   return { ...d, lines: d.lines.map(l => ({ ...l, skuId: h06.sku, snapshot: { ...labels } })) };

@@ -3,9 +3,9 @@ import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { CatalogueSettingsReadDependencies } from "../../../packages/application/src/catalogue-settings-read-ports.ts";
 import { createCatalogueSettingsReadService } from "../../../packages/application/src/catalogue-settings-read-service.ts";
 import { invalidCatalogueSettingsQuery } from "../../../packages/application/src/catalogue-settings-read-validation.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { installAuthenticatedPlugin, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export type CatalogueSettingsReadAuthenticationInput = HttpAuthenticationInput;
+type CatalogueSettingsReadAuthenticationInput = HttpAuthenticationInput;
 export interface CatalogueSettingsReadHttpOptions {
   readonly authenticate: (input: CatalogueSettingsReadAuthenticationInput) => Promise<ActorContext | null>;
   readonly exactReadback?: true;
@@ -19,7 +19,7 @@ export function createCatalogueSettingsReadHttpPlugin(options: CatalogueSettings
   if (typeof options?.authenticate !== "function") throw new TypeError("Catalogue settings read HTTP requires explicit trusted authentication");
   const authenticate = options.authenticate, service = createCatalogueSettingsReadService(options.dependencies);
   return async function catalogueSettingsReadHttp(app) {
-    const { getContext } = installAuthenticatedPlugin(app, {
+    const { postJson } = installAuthenticatedPlugin(app, {
       authenticate, abortSignal: true, statuses,
       authFailureMessage: "Trusted catalogue settings query authentication failed",
       missingContextMessage: "Missing trusted catalogue settings read context",
@@ -30,12 +30,8 @@ export function createCatalogueSettingsReadHttpPlugin(options: CatalogueSettings
       ["/catalogue-settings-read/fits/query", service.readFits]] as const;
     const byId = ["/catalogue-settings-read/by-id", service.readById] as const;
     for (const [url, read] of options.exactReadback ? [...routes, byId] : routes) {
-      app.post(url, { bodyLimit: 8192 }, async (request, reply) => {
-        if (hasUnexpectedQuery(request.query)) invalidCatalogueSettingsQuery();
-        if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
-        const { actor, controller } = getContext(request);
-        return reply.type("application/json").send(await read(actor, request.body, controller.signal));
-      });
+      postJson(url, read,
+        { bodyLimit: 8192, onUnexpectedQuery: invalidCatalogueSettingsQuery, jsonReply: true });
     }
   };
 }

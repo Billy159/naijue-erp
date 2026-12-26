@@ -1,3 +1,4 @@
+import { immutableClone } from '../../settings/maintenance-editor-core.ts';
 import { isLegacyExchangeSale } from '../../current-form/sales-business-mode.ts';
 import { effectiveOperationalRole, hasAnyStaffRole } from '../../../../../packages/domain/src/roles.ts';
 import type { createCurrentFormHttpReader } from '../../current-form/http-reader.ts';
@@ -8,16 +9,15 @@ import { SalesCommandError } from './contracts.ts';
 import { SalesCommandWorkspace } from './controller.ts';
 import { compileSalesForm, salesFormInput, type SalesFormInput } from './form-model.ts';
 import type { CurrentSalesReferenceItem } from '../../../../../packages/application/src/current-form-ports.ts';
-import { frozenSnapshot } from './validation.ts';
-import type { DocumentResponsibleStaffCapability } from '../../application/contracts.ts';
+import type { DocumentResponsibleStaffCapability } from '../../documents/responsible-capability.ts';
 
-export interface SalesEditorSnapshot {
+interface SalesEditorSnapshot {
   readonly command: SalesCommandSnapshot; readonly input: SalesFormInput | null;
   readonly errors: Readonly<Record<string, string>>; readonly preparing: boolean; readonly notice: string | null;
   readonly commitRevision: number;
   readonly viewOnly: boolean;
 }
-export interface SalesEditorSessionOptions extends SalesCommandWorkspaceOptions {
+interface SalesEditorSessionOptions extends SalesCommandWorkspaceOptions {
   readonly responsibleStaff?: DocumentResponsibleStaffCapability;
   readonly principal: AuthenticationPrincipal; readonly preparation?: SalesFormPreparationProvider;
   readonly existingReader?: ReturnType<typeof createCurrentFormHttpReader>;
@@ -147,7 +147,7 @@ export class SalesEditorSession {
   }
   updateInput(input: SalesFormInput): boolean {
     if (!this.editable) return false;
-    this.#publish({ ...this.#state, input: frozenSnapshot(input), errors: Object.freeze({}), notice: null }); return true;
+    this.#publish({ ...this.#state, input: immutableClone(input), errors: Object.freeze({}), notice: null }); return true;
   }
   async save(): Promise<boolean> {
     if (!this.editable || !this.#state.input) return false;

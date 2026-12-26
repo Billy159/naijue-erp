@@ -26,7 +26,7 @@ function DescSortHeader({ label, active, onClick }: { readonly label: string; re
   return <button type="button" className={`nj-theme nj-sort-heading${active ? ' is-sorted' : ''}`} aria-label={`按${label}降序`} onClick={onClick}><span>{label}</span><SortArrow dir="desc" active={active} /></button>;
 }
 
-export interface DispatchRankingTableV2Props {
+interface DispatchRankingTableV2Props {
   readonly filters: DispatchFilters; readonly data: AnalysisList | null; readonly loading: boolean;
   readonly canViewProfit: boolean; readonly deltaMetric: DispatchDeltaMetric; readonly onDeltaMetricChange: (metric: DispatchDeltaMetric) => void;
   readonly activeProductId: string | null; readonly scrollRef: React.RefObject<HTMLDivElement | null>;

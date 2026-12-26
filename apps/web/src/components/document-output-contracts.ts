@@ -18,12 +18,11 @@ export interface DocumentOutput {
   readonly totals: readonly (readonly [string, string])[];
   readonly notes: readonly string[];
 }
-export interface DocumentOutputSection {
+interface DocumentOutputSection {
   readonly title: string; readonly columns: readonly string[];
   readonly rows: readonly (readonly (string | null)[])[];
 }
 const statuses = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已删除' } as const;
-const types = { SALE: '销售', RETURN: '退货', EXCHANGE: '换货' } as const;
 function money(value: string): string {
   const n = BigInt(value), absolute = n < 0n ? -n : n;
   return `${n < 0n ? '-' : ''}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;

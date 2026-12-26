@@ -2,7 +2,7 @@ import type { ActorContext } from './ports.ts';
 
 export const catalogueSettingsPageSizes = [20, 50, 100] as const;
 export const CATALOGUE_SETTINGS_MAX_CATEGORIES = 5000;
-export type CatalogueSettingsPageSize = typeof catalogueSettingsPageSizes[number];
+type CatalogueSettingsPageSize = typeof catalogueSettingsPageSizes[number];
 export type CatalogueSettingsKind = 'categories' | 'colors' | 'fits';
 export type CatalogueSettingsStatus = 'normal' | 'disabled' | 'all';
 export interface CatalogueSettingsListQuery { readonly search: string; readonly page: number; readonly pageSize: CatalogueSettingsPageSize; readonly status?: CatalogueSettingsStatus }

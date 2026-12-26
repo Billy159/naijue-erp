@@ -5,9 +5,9 @@ import { colIndexToLetter, extractFormulaRefColors, formatCompactHeader, FORMULA
 
 export interface PayrollEntry { employeeNameSnapshot: string; workDays: number | null; actualSalesMinor: number; netPayMinor: number; [key: string]: unknown; }
 export interface PayrollUniverSheetHandle { getSnapshotAndEntries(): { workbook: Record<string, unknown>; entries: PayrollEntry[] }; focusCell(cellRef: string): void; }
-export interface SheetQuestionItem { id: string; cell_ref: string; question_note: string; status: 'OPEN' | 'RESOLVED'; resolution_note?: string; }
+interface SheetQuestionItem { id: string; cell_ref: string; question_note: string; status: 'OPEN' | 'RESOLVED'; resolution_note?: string; }
 export interface SeniorityHintItem { employeeName: string; currentAmount: number; monthsAtCurrent: number; currentSince: string; stepYuan: number; capYuan: number; suggestedAmount: number | null; segments: Array<{ amount: number; from: string; to: string; months: number }>; }
-export interface PayrollUniverSheetProps {
+interface PayrollUniverSheetProps {
   highlightMonth?: string | undefined; hideAddRow?: boolean; workbookJson?: unknown; readOnly?: boolean; kind?: 'mall' | 'warehouse'; questions?: SheetQuestionItem[] | undefined;
   seniorityHints?: SeniorityHintItem[] | undefined;
   onCellSelected?: ((cellRef: string) => void) | undefined; onSheetChange?: (() => void) | undefined;
@@ -39,7 +39,7 @@ const WH_GROUPS: readonly [string, string, readonly string[]][] = [
   ['实付工资', '#DCEBFF', ['实付工资']],
 ];
 
-export function makePayrollWorkbook(kind: 'mall' | 'warehouse' = 'mall'): Record<string, unknown> {
+function makePayrollWorkbook(kind: 'mall' | 'warehouse' = 'mall'): Record<string, unknown> {
   const groups = kind === 'mall' ? MALL_GROUPS : WH_GROUPS;
   const cellData: CellMatrix = { '0': {}, '1': {} }, mergeData: MergeRange[] = [];
   let col = 0;
@@ -55,8 +55,6 @@ export function makePayrollWorkbook(kind: 'mall' | 'warehouse' = 'mall'): Record
   const sheet: SheetSnapshot = { id: 'payroll', name: kind === 'mall' ? '门店工资表' : '仓库个人工资表', rowCount: 20, columnCount: col, cellData, defaultColumnWidth: 88, defaultRowHeight: 28, freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 }, mergeData };
   return { id: 'payroll-workbook', name: '工资表', sheetOrder: ['payroll'], appVersion: '0.1.0', locale: 'zhCN', sheets: { payroll: sheet } };
 }
-export const defaultMallWorkbook = () => makePayrollWorkbook('mall');
-export const defaultWarehouseWorkbook = () => makePayrollWorkbook('warehouse');
 
 function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehouse'): PayrollEntry[] {
   const headerRow1 = cellData['1'] ?? {}, headerRow0 = cellData['0'] ?? {};

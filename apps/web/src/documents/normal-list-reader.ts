@@ -98,14 +98,14 @@ export function ordinarySalesResponse(value:unknown,p:Readonly<SalesListQuery>):
  const seen=new Set<string>();for(const value of row.items as unknown[]){const item=record(value,[...salesFields,...historicalHallFields(value),...identityFields,...categoryFields(value,'QUANTITY',true),...returnDisplayFields(value),...currentCategoryFields(value)]);const key=identity(item);if(seen.has(key))invalid();seen.add(key);salesListResponse({page:1,pageSize:p.pageSize,exactTotal:'1',items:[nativeFields(item,[...salesFields,...historicalHallFields(item)])]},{...p,page:1});}
  return value as OrdinarySalesPage;
 }
-export function ordinaryTransferResponse(value:unknown,p:Readonly<TransferListQuery>):OrdinaryTransferPage {
+function ordinaryTransferResponse(value:unknown,p:Readonly<TransferListQuery>):OrdinaryTransferPage {
  const row=ordinaryPage(value,p),seen=new Set<string>();
  if(Object.hasOwn(row,'totals')){const tot=record(row.totals,transferTotals);exact(tot.totalQuantity,true);}
  for(const value of row.items as unknown[]){const item=record(value,[...transferFields,...identityFields,...categoryFields(value,'PRODUCT_COUNT',true)]);const key=identity(item);if(seen.has(key))invalid();seen.add(key);transferListResponse({page:1,pageSize:p.pageSize,exactTotal:'1',items:[nativeFields(item,transferFields)]},{...p,page:1});}
  return value as OrdinaryTransferPage;
 }
 function ordinaryTotals(value:unknown,expectedRevision:string,fields:readonly string[]){readRevision(expectedRevision);const row=record(value,['profile','readRevision','exactTotal','totals']);if(row.profile!=='ORDINARY_DOCUMENT_TOTALS_V1'||row.readRevision!==expectedRevision)invalid();exact(row.exactTotal,true);const totals=record(row.totals,fields);return totals;}
-export function ordinarySalesTotalsResponse(value:unknown,expectedRevision:string):OrdinarySalesTotalsPage {const totals=ordinaryTotals(value,expectedRevision,salesTotals);salesQuantities(totals);for(const field of ['grossAmount','orderDiscount','netDue'])exact(totals[field]);return value as OrdinarySalesTotalsPage;}
+function ordinarySalesTotalsResponse(value:unknown,expectedRevision:string):OrdinarySalesTotalsPage {const totals=ordinaryTotals(value,expectedRevision,salesTotals);salesQuantities(totals);for(const field of ['grossAmount','orderDiscount','netDue'])exact(totals[field]);return value as OrdinarySalesTotalsPage;}
 export function ordinaryTransferTotalsResponse(value:unknown,expectedRevision:string):OrdinaryTransferTotalsPage {const totals=ordinaryTotals(value,expectedRevision,transferTotals);exact(totals.totalQuantity,true);return value as OrdinaryTransferTotalsPage;}
 export function createOrdinaryListReader(options:HttpQueryOptions){
  const headersFor=(init:RequestInit)=>{const h=new Headers(init.headers);h.set('x-naijue-document-list','ordinary-v1');h.set('x-naijue-document-summary','category-v2');h.set('x-naijue-sales-return-display','pure-return-v1');h.set('x-naijue-sales-list-categories','current-v1');h.set('x-naijue-document-first-screen','bundle-v1');return h;};

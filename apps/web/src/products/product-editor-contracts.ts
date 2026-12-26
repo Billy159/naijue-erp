@@ -1,13 +1,7 @@
 import type { ProductMaintenanceCommandV2, ProductMaintenanceMediaCommandV2, ProductMaintenanceResult, ProductWriteValuesV2, ProductMaintenanceDetailV2 } from '../../../../packages/application/src/product-maintenance-ports.ts';
-import type { Selection } from '../inventory/contracts.ts';
 import type { ReadIdentity, ReadScope } from '../loading/read-scope.ts';
 import type { QueryRead } from '../loading/latest-query.ts';
 import type { ProductMaintenanceCandidateQuery, ProductMaintenanceCandidatePage } from '../../../../packages/application/src/product-maintenance-ports.ts';
-import type { ProductReadOnlyReader } from '../inventory/product-contracts.ts';
-import type { DictionaryBrowserReader } from '../product-settings/size-groups/contracts.ts';
-import type { HttpQueryError } from '../transport/http-query.ts';
-import type { ProductFullPageReadOnlyReader } from './product-page-contracts.ts';
-import type { CatalogueSettingsBrowserReader, CatalogueMaintenanceCapability } from '../product-settings/colors/contracts.ts';
 export type { ProductMaintenanceResult, ProductAggregate, ProductSkuInput, ProductBarcodeInput, ProductMaintenanceCommandV2, ProductMaintenanceDetailV2, ProductWriteValuesV2 } from '../../../../packages/application/src/product-maintenance-ports.ts';
 export type { ProductMaintenanceCandidateQuery, ProductMaintenanceCandidateKind, ProductMaintenanceCandidatePage } from '../../../../packages/application/src/product-maintenance-ports.ts';
 export type ProductMaintenanceCommand = ProductMaintenanceCommandV2 | ProductMaintenanceMediaCommandV2;
@@ -18,33 +12,6 @@ export interface ProductMaintenanceReader {
   readDetail(read: QueryRead<{ readonly productId: string }>): Promise<ProductMaintenanceDetail>;
   readCandidates(read: QueryRead<ProductMaintenanceCandidateQuery>): Promise<ProductMaintenanceCandidatePage>;
 }
-export interface ProductEditorCapability {
-  readonly loadStyles: () => Promise<unknown>;
-  readonly reader: ProductMaintenanceReader; readonly client: ProductMaintenanceClient;
-  readonly newRequestKey: () => string;
-  readonly allowedActions: readonly ProductMaintenanceCommand['action'][];
-  readonly onRecoveryRequired: (command: ProductMaintenanceCommand, identity: ReadIdentity) => void;
-  readonly recovery?: {
-    readonly read: (identity: ReadIdentity, productId: string | null) => ProductMaintenanceCommand | null;
-    readonly resolved: (identity: ReadIdentity, requestKey: string) => void;
-  };
-  readonly productReader: ProductReadOnlyReader;
-  readonly dictionaryReader: Pick<DictionaryBrowserReader, 'readSizeGroups'>;
-  readonly barcodeSchemeReader?: Pick<DictionaryBrowserReader, 'readBarcodeScheme'>;
-  readonly categoryReader?: Pick<CatalogueSettingsBrowserReader, 'readCategories'>;
-  readonly stock?: ProductFullPageReadOnlyReader['stock'];
-  readonly media?: ProductEditorMediaReader;
-  readonly mediaUpload?:ProductMediaUploader;
-  readonly catalogueMaintenance?: {readonly colors?:CatalogueMaintenanceCapability;readonly fits?:CatalogueMaintenanceCapability};
-}
-export interface ProductEditorProps {
-  readonly initialTab?: 'stock';
-  readonly onOpenInventory?: (product: Selection) => Promise<boolean>;
-  readonly parent: ReadScope; readonly productId: string | null; readonly capability: ProductEditorCapability;
-  readonly onAccessFailure: (error: HttpQueryError) => void;
-  readonly onCanLeaveChange: (guard: (() => boolean) | null) => void;
-  readonly onClose: () => void; readonly onSaved: (productId: string) => void;
-}
 type WithoutKey<T> = T extends unknown ? Omit<T, 'requestKey'> : never;
 type WithEditorValues<T> = T extends { readonly values: unknown } ? Omit<T, 'values'> & { readonly values: ProductWriteValues } : T;
 export type ProductEditorDraft = WithEditorValues<WithoutKey<ProductMaintenanceCommand>>;
@@ -52,7 +19,7 @@ export interface ProductMaintenanceReceipt {
   readonly requestKey: string; readonly action: ProductMaintenanceCommand['action']; readonly status: 'COMMITTED';
   readonly completedAt: string; readonly result: ProductMaintenanceResult;
 }
-export type ProductMaintenanceErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
+type ProductMaintenanceErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
 export class ProductMaintenanceError extends Error {
   readonly kind: ProductMaintenanceErrorKind; readonly code: string; readonly outcome: 'not-sent' | 'rejected' | 'uncertain' | 'read'; readonly status: number | null;
   constructor(kind: ProductMaintenanceErrorKind, code: string, outcome: 'not-sent' | 'rejected' | 'uncertain' | 'read', status: number | null = null) {

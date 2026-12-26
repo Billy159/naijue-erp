@@ -1,20 +1,17 @@
 import { isCustomerPriceTier } from '../../../../packages/application/src/customer-pricing.ts';
 import type { PartyCandidate, PartyCandidateSearch, PartyCommand, PartyKind, PartyPage, PartyRecord, PartyReceipt, PartyResult, PartySearch } from './contracts.ts';
 
-function reject(): never { throw new TypeError('Invalid independent party contract.'); }
-function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value) as object | null)) reject();
-  const row = value as Record<string, unknown>;
-  if (Object.keys(row).length !== keys.length || !keys.every(key => Object.hasOwn(row, key))) reject();
-  return row;
-}
-export function validId(value: unknown): value is string { return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value); }
-export function validKey(value: unknown): value is string { return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,200}$/.test(value); }
+import {
+  exactRecord, isLowercaseUuid as validId, isRequestKey as validKey, isSafeVersion as version,
+  isOffsetTimestamp as timestamp, isNullableOffsetTimestamp as nullableTimestamp,
+} from '../transport/response-validation.ts';
+
+export { validId, validKey };
+const message = 'Invalid independent party contract.';
+function reject(): never { throw new TypeError(message); }
+function object(value: unknown, keys: readonly string[]) { return exactRecord(value, keys, message, true); }
 export function validName(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0 && value.length <= 2048 && !value.includes('\0'); }
-function version(value: unknown): value is number { return Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 2147483647; }
 function code(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && !value.includes('\0'); }
-function timestamp(value: unknown): value is string { return typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value)); }
-function nullableTimestamp(value: unknown): value is string | null { return value === null || timestamp(value); }
 export function validateKind(kind: unknown): asserts kind is PartyKind { if (kind !== 'CUSTOMER' && kind !== 'SUPPLIER') reject(); }
 export function validCreditLimitInput(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && (value === '' || (value.length <= 19 && /^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(value))));

@@ -1,6 +1,6 @@
 import type { DocumentCategorySummary, DocumentProductSummary, SalesQueryFilter, SalesSummary, SalesSummaryQuantities } from './sales-query-ports.ts';
 import type { TransferQueryFilter, TransferSummary } from './transfer-query-ports.ts';
-export interface OrdinaryDocumentIdentity {
+interface OrdinaryDocumentIdentity {
   readonly dataset: 'LIVE'; readonly batchId: null; readonly documentId: string; readonly effectiveVersion: number;
   readonly productSummary: DocumentProductSummary; readonly categorySummary: DocumentCategorySummary;
 }

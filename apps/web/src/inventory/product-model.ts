@@ -40,7 +40,7 @@ export function assertProductSpecifications(value: ProductSpecifications | null,
     ids.add(sku.id); coordinates.add(coordinate);
   }
 }
-export function assertProductImageUrl(url: string): void {
+function assertProductImageUrl(url: string): void {
   text(url);
   if (!/^https:\/\/[^\s]+$/i.test(url) && !/^blob:https?:\/\/[^\s]+$/i.test(url) && !/^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(url)) throw new TypeError('商品图片地址无效。');
 }

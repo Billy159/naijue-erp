@@ -8,7 +8,7 @@ import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capab
 
 export type PgCatalogueSettingsResult = PgQueryResult;
 export type PgCatalogueSettingsClient = PgClient;
-export type PgCatalogueSettingsPool = PgPool;
+type PgCatalogueSettingsPool = PgPool;
 type Query = (sql: string, values?: unknown[]) => Promise<PgCatalogueSettingsResult>;
 function nativeId(value: unknown): string { try { return catalogueSettingsId(value); } catch { throw new DomainError('INVALID_DATABASE_VALUE', 'Invalid persisted catalogue identity'); } }
 function count(value: unknown): number {

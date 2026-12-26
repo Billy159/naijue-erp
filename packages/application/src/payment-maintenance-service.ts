@@ -2,7 +2,7 @@ import { requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import { assertMaintenanceResultMatches, diffMaintenanceFacts, readAuthorizedMaintenanceReceipt } from "./maintenance-helpers.ts";
 import { checkedActionTimestamp, checkedActor, checkedRequestKey } from "./validation-primitives.ts";
-import { parsePaymentCommand, paymentKind, type PaymentAccountValues, type PaymentMaintenanceAction, type PaymentMaintenanceCommand, type PaymentMaintenanceKind, type PaymentValues } from "./payment-maintenance-validation.ts";
+import { parsePaymentCommand, paymentKind, type PaymentAccountValues, type PaymentMaintenanceKind, type PaymentValues } from "./payment-maintenance-validation.ts";
 import { requestHash } from "./request-hash.ts";
 export { parsePaymentCommand, paymentKind, paymentVersion } from "./payment-maintenance-validation.ts";
 export type { PaymentAccountValues, PaymentMaintenanceAction, PaymentMaintenanceCommand, PaymentMaintenanceKind, PaymentValues } from "./payment-maintenance-validation.ts";
@@ -79,9 +79,9 @@ export interface PaymentMaintenanceDependencies {
   readonly unitOfWork: PaymentMaintenanceUnitOfWork; readonly now: () => string;
   readonly newId: (kind: "paymentMethod" | "paymentAccount" | "operation") => string;
 }
-export interface PaymentMaintenanceService {
+interface PaymentMaintenanceService {
   execute(actor: ActorContext, kind: PaymentMaintenanceKind, input: unknown): Promise<MaintenanceResult>;
   receipt(actor: ActorContext, kind: PaymentMaintenanceKind, requestKey: string): Promise<{ readonly requestKey: string; readonly action: string; readonly status: "COMMITTED"; readonly completedAt: string; readonly result: MaintenanceResult }>;
 }
 
-export async function authorizePaymentMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: PaymentMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), kind, action); }
+async function authorizePaymentMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: PaymentMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), kind, action); }

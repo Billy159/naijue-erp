@@ -1,10 +1,11 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
+import { hasAnyStaffRole, tryNormalizeStaffRoles } from "../../domain/src/roles.ts";
 import { planDocumentInventoryTransition } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentInventoryPriorEvidence } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentStatus, PurchaseBusinessType, PurchaseLineRow } from "../../domain/src/documents.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
 import { businessDate, decimalToMinor, entityId, minorAmount, multiplyMoney, nextVersion, quantity, version } from "../../domain/src/values.ts";
-import type { BusinessDate, EntityId, MinorAmount } from "../../domain/src/values.ts";
+import type { BusinessDate, EntityId } from "../../domain/src/values.ts";
 import { parseDocumentSkuSelection } from "./document-specification.ts";
 import { DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from "./document-payload-budget.ts";
 import { advanceTimestampAfter, applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
@@ -67,14 +68,17 @@ async function orderSafeLedgerIntents<T extends { readonly warehouseId: EntityId
   return ordered;
 }
 
-export function assertPurchaseRole(actor: PurchaseActor): void {
-  requireDomain(actor.role === "ADMIN" || actor.role === "WAREHOUSE", "FORBIDDEN", "进货单仅限管理员与仓库人员访问");
+function assertPurchaseRole(actor: PurchaseActor): void {
+  requireDomain(hasAnyStaffRole(actor, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "进货单仅限管理员与仓库人员访问");
 }
 
 function assertLivePurchaseIdentity(actor: PurchaseActor, identity: PurchaseCurrentIdentity | undefined): PurchaseCurrentIdentity {
   requireDomain(identity !== undefined && identity.accountId === actor.accountId && identity.loginEnabled
-    && identity.employmentStatus === "在职" && (identity.role === "ADMIN" || identity.role === "WAREHOUSE")
-    && identity.role === actor.role && (identity.hallId === null || identity.hallEnabled === true),
+    && identity.employmentStatus === "在职"
+    && (identity.roles === undefined || tryNormalizeStaffRoles(identity.roles) !== null)
+    && hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE")
+    && (identity.role === actor.role || hasAnyStaffRole(identity, actor.role))
+    && (identity.hallId === null || identity.hallEnabled === true),
   "FORBIDDEN", "当前账号无权操作进货单");
   return identity;
 }
@@ -238,7 +242,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           if (responsibleStaffId !== null) {
             const responsible = await tx.getResponsibleStaffFact(responsibleStaffId);
             requireDomain(responsible !== undefined, "RESPONSIBLE_STAFF_UNAVAILABLE", "所选负责人不存在");
-            requireDomain(responsible.role === "ADMIN" || responsible.role === "WAREHOUSE", "INVALID_RESPONSIBLE_STAFF", "进货单负责人只能是管理员或仓库人员");
+            requireDomain(hasAnyStaffRole(responsible, "ADMIN", "WAREHOUSE"), "INVALID_RESPONSIBLE_STAFF", "进货单负责人只能是管理员或仓库人员");
             const preserveResponsible = previous !== undefined && previous.header.responsibleStaffId === responsibleStaffId;
             requireDomain(responsible.employmentStatus === "在职" || preserveResponsible, "INVALID_RESPONSIBLE_STAFF", "所选负责人已离职，请重新选择在职管理员或仓库人员");
           }
@@ -423,23 +427,23 @@ export function parsePurchaseTotalsQuery(input: unknown): PurchaseTotalsQuery {
   const row = plainObject(input, "INVALID_PURCHASE_QUERY", "汇总参数无效");
   return { filter: parseFilter(row.filter ?? {}) };
 }
-export function parsePurchaseDetailQuery(input: unknown): PurchaseDetailQuery {
+function parsePurchaseDetailQuery(input: unknown): PurchaseDetailQuery {
   const row = plainObject(input, "INVALID_PURCHASE_QUERY", "详情参数无效");
   return { purchaseId: entityId("purchase", String(row.purchaseId)) };
 }
-export function parsePurchaseHistoryQuery(input: unknown): PurchaseHistoryQuery {
+function parsePurchaseHistoryQuery(input: unknown): PurchaseHistoryQuery {
   const row = plainObject(input, "INVALID_PURCHASE_QUERY", "操作记录参数无效");
   const page = Number(row.page ?? 1), pageSize = Number(row.pageSize ?? 20);
   requireDomain(Number.isSafeInteger(page) && page >= 1 && Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= PURCHASE_QUERY_MAX_PAGE_SIZE,
     "INVALID_PURCHASE_QUERY", "操作记录分页无效");
   return { purchaseId: entityId("purchase", String(row.purchaseId)), page, pageSize };
 }
-export function parsePurchaseProductDefaultsQuery(input: unknown): PurchaseProductDefaultsQuery {
+function parsePurchaseProductDefaultsQuery(input: unknown): PurchaseProductDefaultsQuery {
   const row = plainObject(input, "INVALID_PURCHASE_QUERY", "商品默认进货参数无效");
   requireDomain(Array.isArray(row.productIds) && row.productIds.length > 0 && row.productIds.length <= 200, "INVALID_PURCHASE_QUERY", "商品数量超限");
   return { productIds: [...new Set(row.productIds.map(id => entityId("product", String(id))))] };
 }
-export function parsePurchaseResponsibleStaffQuery(input: unknown): PurchaseResponsibleStaffQuery {
+function parsePurchaseResponsibleStaffQuery(input: unknown): PurchaseResponsibleStaffQuery {
   const row = plainObject(input, "INVALID_PURCHASE_QUERY", "负责人查询参数无效");
   const search = row.search === undefined || row.search === null ? ""
     : (requireDomain(typeof row.search === "string" && row.search.length <= 120 && !row.search.includes("\u0000"), "INVALID_PURCHASE_QUERY", "负责人搜索词无效"), row.search.trim());

@@ -1,5 +1,10 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
-import { formatMinorMoney } from "../../domain/src/finance.ts";
+import { formatDecimalMoneyGrouped, formatMinorMoneyGrouped } from "../../domain/src/finance.ts";
+import { BEIJING_OFFSET_MS, beijingDateIso } from "../../domain/src/values.ts";
+
+export { beijingClock } from "../../domain/src/values.ts";
+export { formatDecimalMoneyGrouped as formatExactMoney };
+export { formatMinorMoney as formatMinorToMoney } from "../../domain/src/finance.ts";
 
 export type PerformancePeriodMode = "DAY" | "WEEK" | "MONTH";
 export interface PerformancePeriodResolved { readonly mode: PerformancePeriodMode; readonly anchorDate: string; readonly dateFrom: string; readonly dateTo: string; readonly periodKey: string; readonly displayLabel: string; }
@@ -25,11 +30,7 @@ export interface SalesPerformanceStorePort {
 }
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/, PUSH_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/, WECOM_WEBHOOK_PREFIX = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=";
 const formatUtcDate = (dt: Date) => `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-export const beijingTodayIso = (now: Date = new Date()) => formatUtcDate(new Date(now.getTime() + 8 * 3600 * 1000));
-export function beijingClock(now: Date = new Date()) {
-  const bj = new Date(now.getTime() + 8 * 3600 * 1000), y = bj.getUTCFullYear(), m = bj.getUTCMonth(), d = bj.getUTCDate(), hh = bj.getUTCHours(), mm = bj.getUTCMinutes();
-  return { dateIso: `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`, hhmm: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`, minutesSinceMidnight: hh * 60 + mm, dayOfWeek: bj.getUTCDay(), isLastDayOfMonth: d === new Date(Date.UTC(y, m + 1, 0)).getUTCDate() };
-}
+export const beijingTodayIso = (now?: Date): string => beijingDateIso(now);
 function parseIsoUtcDate(iso: string): Date {
   requireDomain(ISO_DATE_RE.test(iso), "INVALID_PERFORMANCE_INPUT", "日期格式应为 YYYY-MM-DD");
   const [y, m, d] = iso.split("-").map(Number) as [number, number, number], dt = new Date(Date.UTC(y, m - 1, d));
@@ -69,13 +70,12 @@ export function validatePushDayMode(raw: unknown): WecomPushDayMode {
   if (raw === "SAME_DAY" || raw === "PREVIOUS_DAY") return raw;
   throw new DomainError("INVALID_PERFORMANCE_INPUT", "推送数据口径必须为当天数据或昨天数据");
 }
-export const parsePushTimeMinutes = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number) as [number, number]; return h * 60 + m; };
 export function findDueScheduledPeriods(now: Date, pushTime: string, flags: { readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushDayMode?: WecomPushDayMode | undefined }, windowMinutes = 120): readonly PerformancePeriodResolved[] {
-  const [hh, mm] = pushTime.split(":").map(Number) as [number, number], due: PerformancePeriodResolved[] = [], nowMs = now.getTime(), windowMs = windowMinutes * 60_000, bjNow = new Date(nowMs + 8 * 3600 * 1000);
+  const [hh, mm] = pushTime.split(":").map(Number) as [number, number], due: PerformancePeriodResolved[] = [], nowMs = now.getTime(), windowMs = windowMinutes * 60_000, bjNow = new Date(nowMs + BEIJING_OFFSET_MS);
   const previousDay = flags.pushDayMode === "PREVIOUS_DAY";
   for (const dayOffset of [-1, 0]) {
     const c = new Date(Date.UTC(bjNow.getUTCFullYear(), bjNow.getUTCMonth(), bjNow.getUTCDate() + dayOffset)), y = c.getUTCFullYear(), m = c.getUTCMonth(), d = c.getUTCDate();
-    const elapsedMs = nowMs - (Date.UTC(y, m, d, hh, mm, 0, 0) - 8 * 3600 * 1000);
+    const elapsedMs = nowMs - (Date.UTC(y, m, d, hh, mm, 0, 0) - BEIJING_OFFSET_MS);
     if (elapsedMs < 0 || elapsedMs > windowMs) continue;
     const anchorIso = formatUtcDate(previousDay ? new Date(Date.UTC(y, m, d - 1)) : c);
     const monthlyDue = previousDay ? d === 1 : d === new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
@@ -85,12 +85,7 @@ export function findDueScheduledPeriods(now: Date, pushTime: string, flags: { re
   }
   return due;
 }
-export function formatExactMoney(value: string): string {
-  const s = value.trim(); if (!s) return "0.00";
-  const neg = s.startsWith("-"), [intPart = "0", fracPart = ""] = (neg || s.startsWith("+") ? s.slice(1) : s).split(".");
-  return `${neg ? "-" : ""}${(intPart.replace(/^0+(?=\d)/, "") || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${(fracPart + "00").slice(0, 2)}`;
-}
-const formatMoneyText = (v: string) => { const f = formatExactMoney(v); return f.startsWith("-") ? `-¥${f.slice(1)}` : `¥${f}`; };
+const formatMoneyText = (v: string) => { const f = formatDecimalMoneyGrouped(v); return f.startsWith("-") ? `-¥${f.slice(1)}` : `¥${f}`; };
 export function buildWecomMarkdownMessage(report: SalesPerformanceReport, options?: { readonly appOrigin?: string | null | undefined; readonly cutoffNote?: string | null | undefined }): string {
   const titleMap: Record<PerformancePeriodMode, string> = { DAY: "每日业绩报告", WEEK: "每周业绩报告", MONTH: "每月业绩报告" };
   const header = `**【${titleMap[report.period.mode]}】${report.period.displayLabel}**`;
@@ -105,7 +100,6 @@ export function buildWecomMarkdownMessage(report: SalesPerformanceReport, option
   if (omitted > 0) hallLines.push(`> 其余 ${omitted} 个营业厅因长度限制省略，请点下方链接查看完整报表。`);
   return `${header}\n${totalBlock}\n\n${hallLines.join("\n")}${footer}`;
 }
-export const formatMinorToMoney = (minor: bigint): string => formatMinorMoney(minor);
 
 export interface WecomHighReturnAlert { readonly hallKey?: string; readonly hallName: string; readonly isHq: boolean; readonly returnAmount: string; readonly returnQty: string; readonly returnRatePct: string | null; readonly shareOfTotalReturnPct: string | null; }
 export interface WecomZeroStreakAlert { readonly hallKey?: string; readonly hallName: string; readonly lastSaleDate: string; readonly zeroDays: number; }
@@ -114,17 +108,17 @@ export interface WecomPosterStoreRow { readonly hallKey?: string; readonly hallN
 export interface WecomPosterZeroHall { readonly hallKey?: string; readonly hallName: string; readonly zeroDays: number | null; }
 export interface WecomPushInsights { readonly mainSalesQty: string; readonly mainReturnQty: string; readonly mainNetQty: string; readonly socksSalesQty: string; readonly socksReturnQty: string; readonly socksNetQty: string; readonly socksNetAmount: string; readonly mainUnitAvgPrice: string | null; readonly socksOnlyHalls: readonly string[]; readonly previousNetSalesAmount: string | null; readonly periodDeltaPct: string | null; readonly mtdNetSalesAmount: string | null; readonly mtdMomPct: string | null; readonly mtdYoyPct: string | null; readonly retailNetSalesAmount: string; readonly retailActiveCount: number; readonly retailTotalCount: number; readonly hqSummary: WecomHqSummary | null; readonly highReturnAlerts: readonly WecomHighReturnAlert[]; readonly zeroStreakAlerts: readonly WecomZeroStreakAlert[]; readonly retailActiveRows: readonly WecomPosterStoreRow[]; readonly retailZeroHalls: readonly WecomPosterZeroHall[]; }
 export interface WecomPosterData { readonly mode: PerformancePeriodMode; readonly displayLabel: string; readonly dateBadge: string; readonly cutoffLabel: string; readonly netSalesAmount: string; readonly salesAmount: string; readonly salesQty: string; readonly returnAmount: string; readonly returnQty: string; readonly returnRatePct: string | null; readonly periodDeltaLabel: string; readonly periodDeltaPct: string | null; readonly retailNetSalesAmount: string; readonly hqSummary: WecomHqSummary | null; readonly mainNetQty: string; readonly mainUnitAvgPrice: string | null; readonly socksNetQty: string; readonly retailActiveCount: number; readonly retailTotalCount: number; readonly mtdCompact: string | null; readonly mtdMomPct: string | null; readonly mtdYoyPct: string | null; readonly highReturnAlerts: readonly WecomHighReturnAlert[]; readonly zeroStreakAlerts: readonly WecomZeroStreakAlert[]; readonly stores: readonly WecomPosterStoreRow[]; readonly zeroHalls: readonly WecomPosterZeroHall[]; }
-export interface WecomTemplateCardMessage { readonly msgtype: 'template_card'; readonly template_card: { readonly card_type: 'news_notice' | 'text_notice'; readonly source: { readonly icon_url?: string; readonly desc: string; readonly desc_color: 2 | 3 }; readonly main_title: { readonly title: string; readonly desc: string }; readonly card_image?: { readonly url: string; readonly aspect_ratio: number }; readonly emphasis_content?: { readonly title: string; readonly desc: string }; readonly sub_title_text?: string; readonly vertical_content_list?: readonly { readonly title: string; readonly desc: string }[]; readonly horizontal_content_list: readonly { readonly keyname: string; readonly value: string }[]; readonly jump_list: readonly { readonly type: 1; readonly title: string; readonly url: string }[]; readonly card_action: { readonly type: 1; readonly url: string }; }; }
-export interface WecomImageMessage { readonly msgtype: 'image'; readonly image: { readonly base64: string; readonly md5: string }; }
+interface WecomTemplateCardMessage { readonly msgtype: 'template_card'; readonly template_card: { readonly card_type: 'news_notice' | 'text_notice'; readonly source: { readonly icon_url?: string; readonly desc: string; readonly desc_color: 2 | 3 }; readonly main_title: { readonly title: string; readonly desc: string }; readonly card_image?: { readonly url: string; readonly aspect_ratio: number }; readonly emphasis_content?: { readonly title: string; readonly desc: string }; readonly sub_title_text?: string; readonly vertical_content_list?: readonly { readonly title: string; readonly desc: string }[]; readonly horizontal_content_list: readonly { readonly keyname: string; readonly value: string }[]; readonly jump_list: readonly { readonly type: 1; readonly title: string; readonly url: string }[]; readonly card_action: { readonly type: 1; readonly url: string }; }; }
+interface WecomImageMessage { readonly msgtype: 'image'; readonly image: { readonly base64: string; readonly md5: string }; }
 export type WecomWebhookMessage = WecomTemplateCardMessage | WecomImageMessage | { readonly msgtype: 'markdown'; readonly markdown: { readonly content: string } };
 export interface WecomPushPreviewView { readonly period: PerformancePeriodResolved; readonly cutoffNote: string; readonly insights: WecomPushInsights; readonly poster: WecomPosterData; readonly card: WecomTemplateCardMessage; }
-export function wecomMoneyMinor(value: string): bigint { const neg = value.startsWith('-'), [w = '0', f = ''] = value.replace(/^[+-]/, '').split('.'), m = BigInt(w) * 100n + BigInt((f + '00').slice(0, 2)); return neg ? -m : m; }
+function wecomMoneyMinor(value: string): bigint { const neg = value.startsWith('-'), [w = '0', f = ''] = value.replace(/^[+-]/, '').split('.'), m = BigInt(w) * 100n + BigInt((f + '00').slice(0, 2)); return neg ? -m : m; }
 export function wecomPercent(numerator: bigint, denominator: bigint, signed = false, decimals = 1): string | null { if (denominator <= 0n) return null; const abs = numerator < 0n ? -numerator : numerator; if (decimals === 0) { const whole = (abs * 100n + denominator / 2n) / denominator; return `${numerator < 0n ? '-' : signed ? '+' : ''}${whole}%`; } const t = (abs * 1000n + denominator / 2n) / denominator; return `${numerator < 0n ? '-' : signed ? '+' : ''}${t / 10n}.${t % 10n}%`; }
 export function shiftMonthClamped(iso: string, monthOffset: number): string { const [y, m, d] = iso.split('-').map(Number) as [number, number, number], srcLast = new Date(Date.UTC(y, m, 0)).getUTCDate(), tFirst = new Date(Date.UTC(y, m - 1 + monthOffset, 1)), ty = tFirst.getUTCFullYear(), tm = tFirst.getUTCMonth(), dstLast = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate(); return `${ty}-${String(tm + 1).padStart(2, '0')}-${String(d === srcLast ? dstLast : Math.min(d, dstLast)).padStart(2, '0')}`; }
 export const isWecomActiveHall = (r: SalesPerformanceHallRow): boolean => [r.salesQty, r.returnQty, r.salesAmount, r.returnAmount].some(v => wecomMoneyMinor(v) !== 0n);
 export function publicWecomOrigin(raw?: string | null): string | null { try { const u = new URL(raw ?? ''), h = u.hostname.toLowerCase(); return u.protocol === 'https:' && !u.username && !u.password && !u.port && h.includes('.') && !/[:\[\]]/.test(h) && !/^\d+(\.\d+){3}$/.test(h) && !/(^|\.)(localhost|local|internal|test|invalid|example)$/.test(h) ? u.origin : null; } catch { return null; } }
 const clipCard = (value: string, limit: number): string => Array.from(value).length <= limit ? value : Array.from(value).slice(0, limit - 1).join('') + '…';
-const compactYuan = (v: bigint): string => { const a = v < 0n ? -v : v; return a >= 1_000_000n ? `${v < 0n ? '-' : ''}${(a + 50_000n) / 100_000n / 10n}.${(a + 50_000n) / 100_000n % 10n}万` : formatExactMoney(formatMinorToMoney(v)).replace(/\.00$/, ''); };
+const compactYuan = (v: bigint): string => { const a = v < 0n ? -v : v; return a >= 1_000_000n ? `${v < 0n ? '-' : ''}${(a + 50_000n) / 100_000n / 10n}.${(a + 50_000n) / 100_000n % 10n}万` : formatMinorMoneyGrouped(v).replace(/\.00$/, ''); };
 const shortMoney = (v: string): string => formatMoneyText(v).replace(/\.00$/, '');
 const formatDateBadge = (p: PerformancePeriodResolved): string => { if (p.mode !== 'DAY') return p.displayLabel; const [y, m, d] = p.dateFrom.split('-').map(Number) as [number, number, number], wd = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(Date.UTC(y, m - 1, d)).getUTCDay()]; return `${m}月${d}日 ${wd}`; };
 export function buildWecomPosterData(report: SalesPerformanceReport, insights: WecomPushInsights, cutoffLabel: string): WecomPosterData {
@@ -132,7 +126,7 @@ export function buildWecomPosterData(report: SalesPerformanceReport, insights: W
   const deltaLabel = report.period.mode === 'DAY' ? '比前日' : report.period.mode === 'WEEK' ? '比上周' : '比上月';
   return { mode: report.period.mode, displayLabel: report.period.displayLabel, dateBadge: formatDateBadge(report.period), cutoffLabel, netSalesAmount: report.summary.netSalesAmount, salesAmount: report.summary.salesAmount, salesQty: report.summary.salesQty, returnAmount: report.summary.returnAmount, returnQty: report.summary.returnQty, returnRatePct: wecomPercent(wecomMoneyMinor(report.summary.returnAmount), wecomMoneyMinor(report.summary.salesAmount)), periodDeltaLabel: deltaLabel, periodDeltaPct: insights.periodDeltaPct, retailNetSalesAmount: insights.retailNetSalesAmount, hqSummary: insights.hqSummary, mainNetQty: insights.mainNetQty, mainUnitAvgPrice: insights.mainUnitAvgPrice, socksNetQty: insights.socksNetQty, retailActiveCount: insights.retailActiveCount, retailTotalCount: insights.retailTotalCount, mtdCompact: mtd === null ? null : compactYuan(mtd), mtdMomPct: insights.mtdMomPct, mtdYoyPct: insights.mtdYoyPct, highReturnAlerts: insights.highReturnAlerts, zeroStreakAlerts: insights.zeroStreakAlerts, stores: insights.retailActiveRows, zeroHalls: insights.retailZeroHalls };
 }
-export interface WecomCardOptions { readonly appOrigin?: string | null; readonly cutoffNote: string; readonly brandIconUrl?: string; }
+interface WecomCardOptions { readonly appOrigin?: string | null; readonly cutoffNote: string; readonly brandIconUrl?: string; }
 export function buildWecomSummaryCard(report: SalesPerformanceReport, i: WecomPushInsights, o: WecomCardOptions): WecomTemplateCardMessage {
   const origin = (o.appOrigin ?? '').replace(/\/+$/, ''), url = `${origin}/v2/#sales-performance?mode=${report.period.mode.toLowerCase()}&date=${encodeURIComponent(report.period.anchorDate)}`, hasAlerts = i.highReturnAlerts.length > 0 || i.zeroStreakAlerts.length > 0, shortLabel = { DAY: '日报', WEEK: '周报', MONTH: '月报' }[report.period.mode], deltaLabel = report.period.mode === 'DAY' ? '比前日' : report.period.mode === 'WEEK' ? '比上周' : '比上月', retRate = wecomPercent(wecomMoneyMinor(report.summary.returnAmount), wecomMoneyMinor(report.summary.salesAmount)), mtd = i.mtdNetSalesAmount === null ? null : compactYuan(wecomMoneyMinor(i.mtdNetSalesAmount)), socks = BigInt(i.socksSalesQty) !== 0n || BigInt(i.socksReturnQty) !== 0n ? ` · 袜子 ${i.socksNetQty} 双` : '', hqPart = i.hqSummary ? ` + 总仓 ${shortMoney(i.hqSummary.netSalesAmount)}` : '';
   const kv: { keyname: string; value: string }[] = [{ keyname: '净销对比', value: clipCard(`销 ${shortMoney(report.summary.salesAmount)}｜退 ${shortMoney(report.summary.returnAmount)}${retRate ? ` (${retRate})` : ''}`, 128) }, { keyname: '门店开单', value: `${i.retailActiveCount} / ${i.retailTotalCount} 厅开单 · ${Math.max(0, i.retailTotalCount - i.retailActiveCount)} 厅挂零` }];

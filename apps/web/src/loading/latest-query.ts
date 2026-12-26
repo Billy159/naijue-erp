@@ -1,11 +1,11 @@
 import { InactiveReadScopeError, type ReadIdentity, type ReadScope } from './read-scope.ts';
 import { snapshotQueryParameters } from './query-parameters.ts';
 
-export interface QueryExecution<P> {
+interface QueryExecution<P> {
   readonly sequence: number;
   readonly parameters: Readonly<P>;
 }
-export interface QuerySuccess<P, D> extends QueryExecution<P> {
+interface QuerySuccess<P, D> extends QueryExecution<P> {
   readonly data: D;
 }
 export interface QuerySnapshot<P, D> {
@@ -14,7 +14,7 @@ export interface QuerySnapshot<P, D> {
   readonly success: QuerySuccess<P, D> | null;
   readonly error: unknown | null;
 }
-export type QueryOutcome<D> =
+type QueryOutcome<D> =
   | { readonly status: 'success'; readonly data: D }
   | { readonly status: 'error'; readonly error: unknown }
   | { readonly status: 'discarded'; readonly reason: 'superseded' | 'disposed' | 'older-version' };
@@ -25,7 +25,7 @@ export interface QueryRead<P> {
   readonly routeInstanceId: string;
   readonly entityId: string | null;
 }
-export interface LatestQueryOptions<P, D> {
+interface LatestQueryOptions<P, D> {
   readonly scope: ReadScope;
   readonly execute: (read: QueryRead<P>) => Promise<D>;
   readonly versionOf?: (data: D) => bigint;

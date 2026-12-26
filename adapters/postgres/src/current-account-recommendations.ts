@@ -4,8 +4,8 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import type { PgSalesResult } from "./sales-unit-of-work.ts";
 import { booleanValue, stringValue } from "./codec.ts";
 
-export const CURRENT_ACCOUNT_RECENT_MAX_DOCUMENTS = 50;
-export const CURRENT_ACCOUNT_RECENT_MAX_LINES_PER_DOCUMENT = 2000;
+const CURRENT_ACCOUNT_RECENT_MAX_DOCUMENTS = 50;
+const CURRENT_ACCOUNT_RECENT_MAX_LINES_PER_DOCUMENT = 2000;
 const MAX_PROOF_ROWS = CURRENT_ACCOUNT_RECENT_MAX_DOCUMENTS * CURRENT_ACCOUNT_RECENT_MAX_LINES_PER_DOCUMENT;
 type Query = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
 

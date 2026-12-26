@@ -11,7 +11,7 @@ import { formatAuditTimestamp, inferLocationInitials, inferLocationRegion, readS
 
 const POPUP_ALIGN = { bottom: 4, top: 4 } as const;
 
-export interface SettingsTabItem {
+interface SettingsTabItem {
   readonly key: string;
   readonly label: string;
   readonly active: boolean;
@@ -295,7 +295,7 @@ export function useUncertainAutoRecover(phase: string, requestKey: string | null
   }, [phase, requestKey, recover]);
 }
 
-export interface SettingsDirectoryState {
+interface SettingsDirectoryState {
   readonly items: readonly SettingsReference[];
   readonly loading: boolean;
   readonly loaded: boolean;

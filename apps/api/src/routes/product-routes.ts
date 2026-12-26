@@ -29,7 +29,7 @@ import { createProductDetailsQueryHttpPlugin } from "../product-details-query-ht
 import { createProductMaintenanceHttpPlugin } from "../product-maintenance-http.ts";
 import { createProductMediaHttpPlugin } from "../product-media-http.ts";
 
-export interface ProductRoutesOptions {
+interface ProductRoutesOptions {
   readonly pool: PgPool;
   readonly options: PostgresApplicationApiOptions;
   readonly auth: RegisteredAuthRoutes;

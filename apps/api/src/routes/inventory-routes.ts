@@ -8,7 +8,7 @@ import { observeInventoryPageCheck, observeInventoryQueryProgress } from "../req
 import { createInventoryHttpPlugin, type InventoryHttpOptions, type InventoryOutputSpoolOptions } from "../inventory-http.ts";
 import { createInventoryLedgerQueryHttpPlugin } from "../inventory-ledger-query-http.ts";
 
-export interface InventoryRoutesOptions {
+interface InventoryRoutesOptions {
   readonly pool: PgPool;
   readonly authenticate: InventoryHttpOptions["authenticate"];
   readonly authorization: InventoryQueryAuthorization;

@@ -1,3 +1,4 @@
+import { immutableClone } from '../../settings/maintenance-editor-core.ts';
 import { allocateSalesDiscount, discountUnitPrice } from '../../../../../packages/domain/src/sales-money.ts';
 import { parseNativeSalesSaveProposal } from '../../../../../packages/application/src/native-sales-preparation.ts';
 import { businessDate, minorAmount, quantity } from '../../../../../packages/domain/src/values.ts';
@@ -5,11 +6,6 @@ import type { SalesDetailDto } from '../contracts.ts';
 import type { SalesCommandDto, SalesCommandReceiptDto, SalesCommandResultDto, SalesDraftDto } from './contracts.ts';
 
 function invalid(): never { throw new TypeError('Invalid native sales command contract.'); }
-export function frozenSnapshot<T>(value: T): T {
-  const copy = structuredClone(value);
-  function freeze(item: unknown): void { if (item && typeof item === 'object' && !Object.isFrozen(item)) { for (const child of Object.values(item)) freeze(child); Object.freeze(item); } }
-  freeze(copy); return copy;
-}
 function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalid();
   const row = value as Record<string, unknown>;
@@ -27,7 +23,7 @@ function positive(value: unknown): asserts value is number { if (!version(value)
 function array(value: unknown, maximum: number): readonly unknown[] { if (!Array.isArray(value) || value.length > maximum) invalid(); return value; }
 function choice(value: unknown, choices: readonly unknown[]): void { if (!choices.includes(value)) invalid(); }
 
-export interface SalesDraftValidationContext {
+interface SalesDraftValidationContext {
   readonly previous?: SalesDraftDto;
   readonly existingWire?: true;
   readonly requireCompletePricing?: true;
@@ -111,7 +107,7 @@ export function validateSalesDraft(value: unknown, context: SalesDraftValidation
     if (row.paymentMethodId === null && context.requireCompletePricing) invalid();
     if (row.salesId !== h.id || settlementIds.has(row.id) || positions.has(row.lineNo)) invalid(); settlementIds.add(row.id); positions.add(row.lineNo);
   }
-  return frozenSnapshot(copy as SalesDraftDto);
+  return immutableClone(copy as SalesDraftDto);
 }
 export function validateSalesCommand(value: unknown): SalesCommandDto {
   const copy: unknown = structuredClone(value);
@@ -137,7 +133,7 @@ export function validateSalesCommand(value: unknown): SalesCommandDto {
     id(row.salesId);
     if (hasConfirmNeg && row.confirmNegativeStock !== true) invalid();
   }
-  return frozenSnapshot(copy as SalesCommandDto);
+  return immutableClone(copy as SalesCommandDto);
 }
 export function validateSalesResult(value: unknown, command: SalesCommandDto): SalesCommandResultDto {
   const row = object(value, ['operationId', 'salesId', 'version', 'status', 'ledgerEntryIds']);
@@ -148,14 +144,14 @@ export function validateSalesResult(value: unknown, command: SalesCommandDto): S
     || row.status !== ({ SAVE: 'DRAFT', APPROVE: 'APPROVED', UNAPPROVE: 'DRAFT', VOID: 'VOID' } as const)[command.action]) invalid();
   const entries = array(row.ledgerEntryIds, 2000); entries.forEach(id);
   if (new Set(entries).size !== entries.length || (command.action === 'SAVE' || command.action === 'VOID' ? entries.length !== 0 : entries.length === 0)) invalid();
-  return frozenSnapshot(value as SalesCommandResultDto);
+  return immutableClone(value as SalesCommandResultDto);
 }
 export function validateSalesReceipt(value: unknown, command: SalesCommandDto): SalesCommandReceiptDto {
   const row = object(value, ['requestKey', 'action', 'status', 'completedAt', 'result']);
   if (row.requestKey !== command.requestKey || row.action !== command.action || row.status !== 'COMMITTED'
     || typeof row.completedAt !== 'string' || !/(?:Z|[+-]\d{2}:\d{2})$/.test(row.completedAt) || !Number.isFinite(Date.parse(row.completedAt))) invalid();
   const result = validateSalesResult(row.result, command);
-  return frozenSnapshot({ requestKey: command.requestKey, action: command.action, status: 'COMMITTED', completedAt: row.completedAt, result });
+  return immutableClone({ requestKey: command.requestKey, action: command.action, status: 'COMMITTED', completedAt: row.completedAt, result });
 }
 export function draftFromSalesDetail(detail: SalesDetailDto, requireCompletePricing = false): SalesDraftDto {
   const h = detail.document.header;
@@ -165,7 +161,4 @@ export function draftFromSalesDetail(detail: SalesDetailDto, requireCompletePric
   return validateSalesDraft({ header: { id: h.id, number: h.number, businessType: h.businessType, businessDate: h.businessDate, hallId: h.hallId, customerId: h.customerId,
     salespersonId: h.salespersonId, warehouseId: h.warehouseId, grossAmount: h.grossAmount, orderDiscount: h.orderDiscount, netDue: h.netDue, note: h.note },
   lines: detail.document.lines, settlements: detail.document.settlements }, { existingWire: true, ...(detail.historicalSaleOrigin ? { historicalSaleOrigin: detail.historicalSaleOrigin } : {}), ...(requireCompletePricing ? { requireCompletePricing: true } : {}) });
-}
-export function settlementBalanced(draft: SalesDraftDto): boolean {
-  return draft.settlements.reduce((sum, row) => sum + (row.direction === 'RECEIVE' ? BigInt(row.amount) : -BigInt(row.amount)), 0n) === BigInt(draft.header.netDue);
 }

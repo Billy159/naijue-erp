@@ -11,7 +11,7 @@ type Query = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
 type PostingProof = Pick<InventoryLedgerRow, "warehouseId" | "skuId" | "quantityDelta" | "operationId" | "postedAt" | "reversesEntryId" | "baselineAnchorOperationId">
   & { readonly eventKind: InventoryLedgerRow["eventKind"] };
 interface Key { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }
-export interface PreparedLiveLedgerAppend {
+interface PreparedLiveLedgerAppend {
   readonly quantityBefore: InventoryBalanceRow["quantity"];
   readonly quantityAfter: InventoryBalanceRow["quantity"];
 }

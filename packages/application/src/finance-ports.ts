@@ -11,7 +11,7 @@ import type {
   FundAccountGroup,
 } from "../../domain/src/finance.ts";
 
-export type FinanceRole = "ADMIN" | "FINANCE";
+type FinanceRole = "ADMIN" | "FINANCE";
 
 export interface FinanceActorIdentity {
   readonly accountId: string;

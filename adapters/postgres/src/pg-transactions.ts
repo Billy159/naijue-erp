@@ -1,3 +1,4 @@
+import type { DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { Pool } from "pg";
 
 export interface PgQueryResult {
@@ -20,7 +21,16 @@ type PgPoolCompatibility = Pool extends PgPool ? true : never;
 const pgPoolCompatibility: PgPoolCompatibility = true;
 void pgPoolCompatibility;
 
-export interface RepeatableReadSnapshotOptions {
+interface TransactionMessages {
+  readonly outcome?: string;
+  readonly rollback?: string;
+  readonly aggregate?: string;
+}
+
+interface RepeatableReadSnapshotOptions {
+  readonly messages?: TransactionMessages;
+  readonly checkControlQueries?: boolean;
+  readonly beforeCommit?: (client: PgClient, query: PgQuery) => Promise<void>;
   readonly assertActive: () => void;
   readonly label?: string;
   readonly checkAfterQuery?: boolean;
@@ -46,7 +56,7 @@ export async function runRepeatableReadSnapshot<T>(
     checkAfterQuery = false,
     checkAfterBegin = false,
     checkAfterCommit = true,
-    beforeWork,
+    beforeWork, beforeCommit, messages,
     onError,
   } = options;
 
@@ -69,9 +79,11 @@ export async function runRepeatableReadSnapshot<T>(
         return client.query(sql, values);
       };
 
+  // A cancelled control query can leave the outcome unknown even after SQL returns.
+  const control = options.checkControlQueries ? query : (sql: string) => client.query(sql);
   try {
-    assertActive();
-    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    if (!options.checkControlQueries) assertActive();
+    await control("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     began = true;
     if (checkAfterBegin) assertActive();
     if (beforeWork) {
@@ -80,8 +92,9 @@ export async function runRepeatableReadSnapshot<T>(
     }
     const result = await work(query, client);
     assertActive();
+    if (beforeCommit) await beforeCommit(client, query);
     committing = true;
-    await client.query("COMMIT");
+    await control("COMMIT");
     committed = true;
     if (checkAfterCommit) assertActive();
     return result;
@@ -90,14 +103,14 @@ export async function runRepeatableReadSnapshot<T>(
       try { onError(error); } catch { /* Diagnostics must not alter rollback or response behavior. */ }
     }
     if (!committed && (!began || committing)) {
-      discard = error instanceof Error ? error : new Error(`${label} snapshot failed`);
+      discard = error instanceof Error ? error : new Error(messages?.outcome ?? `${label} snapshot failed`);
     }
     if (began && !committing) {
       try {
         await client.query("ROLLBACK");
       } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : new Error(`${label} rollback failed`);
-        throw new AggregateError([error, rollbackError], `${label} read and rollback failed; connection discarded`);
+        discard = rollbackError instanceof Error ? rollbackError : new Error(messages?.rollback ?? `${label} rollback failed`);
+        throw new AggregateError([error, rollbackError], messages?.aggregate ?? `${label} read and rollback failed; connection discarded`);
       }
     }
     throw error;
@@ -106,7 +119,12 @@ export async function runRepeatableReadSnapshot<T>(
   }
 }
 
-export interface ReadCommittedTransactionOptions {
+interface ReadCommittedTransactionOptions {
+  readonly messages?: TransactionMessages;
+  readonly beforeBegin?: (client: PgClient) => void;
+  readonly onError?: () => void;
+  readonly mapError?: ((error: unknown) => unknown) | undefined;
+  readonly beforeRelease?: () => void;
   readonly label?: string;
 }
 
@@ -120,7 +138,7 @@ export async function runReadCommittedTransaction<T>(
   work: (query: PgQuery, client: PgClient) => Promise<T>,
   options?: ReadCommittedTransactionOptions,
 ): Promise<T> {
-  const label = options?.label ?? "Write";
+  const { label = "Write", messages } = options ?? {};
   const client = await pool.connect();
   let began = false;
   let committing = false;
@@ -128,6 +146,7 @@ export async function runReadCommittedTransaction<T>(
   let discard: Error | undefined;
 
   try {
+    options?.beforeBegin?.(client);
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     began = true;
     const result = await work((sql, values) => client.query(sql, values), client);
@@ -136,19 +155,46 @@ export async function runReadCommittedTransaction<T>(
     committed = true;
     return result;
   } catch (error) {
+    options?.onError?.();
     if (!committed && (!began || committing)) {
-      discard = error instanceof Error ? error : new Error(`${label} transaction failed`);
+      discard = error instanceof Error ? error : new Error(messages?.outcome ?? `${label} transaction failed`);
     }
     if (began && !committing) {
       try {
         await client.query("ROLLBACK");
       } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : new Error(`${label} rollback failed`);
-        throw new AggregateError([error, rollbackError], `${label} transaction and rollback failed; connection discarded`);
+        discard = rollbackError instanceof Error ? rollbackError : new Error(messages?.rollback ?? `${label} rollback failed`);
+        throw new AggregateError([error, rollbackError], messages?.aggregate ?? `${label} transaction and rollback failed; connection discarded`);
       }
     }
-    throw error;
+    throw options?.mapError ? options.mapError(error) : error;
   } finally {
-    client.release(discard);
+    try { options?.beforeRelease?.(); } finally { client.release(discard); }
   }
+}
+
+export function runDocumentTransaction<T, Tx extends { assertPostingComplete(): void; close(): void }>(
+  pool: PgPool,
+  runtime: DbRuntimeCapability | undefined,
+  create: (client: PgClient) => Tx,
+  work: (tx: Tx) => Promise<T>,
+  { beforeWork, mapError }: {
+    readonly beforeWork?: ((client: PgClient) => Promise<void>) | undefined;
+    readonly mapError?: (error: unknown) => unknown;
+  } = {},
+): Promise<T> {
+  let tx: Tx;
+  return runReadCommittedTransaction(pool, async (_query, client) => {
+    if (runtime) await runtime.assertReady(client, "DOCUMENT_COMMAND");
+    if (beforeWork) await beforeWork(client);
+    const result = await work(tx);
+    tx.assertPostingComplete();
+    tx.close();
+    return result;
+  }, {
+    label: "PostgreSQL",
+    beforeBegin: client => { tx = create(client); },
+    onError: () => tx?.close(),
+    mapError,
+  });
 }

@@ -17,7 +17,7 @@ export interface InventoryLedgerQuery {
   readonly pageSize: number; readonly after: InventoryLedgerCursor | null;
   readonly page?: number; readonly filter?: InventoryLedgerFilter;
 }
-export interface InventoryLedgerSku {
+interface InventoryLedgerSku {
   readonly id: EntityId<"sku">; readonly code: string;
   readonly product: { readonly id: EntityId<"product">; readonly code: string; readonly name: string };
   readonly color: InventorySelection; readonly fit: InventorySelection & { readonly code: string };

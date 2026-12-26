@@ -1,3 +1,4 @@
+import { immutableClone } from '../settings/maintenance-editor-core.ts';
 import { defaultDocumentFit, standardDocumentFitSkus, type DocumentFitSku } from './document-fit-default.ts';
 import { BoundedReadPool,readCompleteSkuPages } from '../loading/bounded-read-pool.ts';
 import type { DictionaryListQuery, DictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-ports.ts';
@@ -14,7 +15,7 @@ import { parseNativeTransferSaveProposal, type NativeTransferSaveProposal } from
 
 export type TransferProposalReader = Pick<ReturnType<typeof createCurrentFormHttpReader>, 'readTransferWarehouses' | 'readProducts' | 'readProductSkus'>
   & Partial<Pick<ReturnType<typeof createCurrentFormHttpReader>, 'readBarcode' | 'readSizeGroups' | 'readFits'>>;
-export type TransferProposalPicker = 'FROM' | 'TO' | 'PRODUCT' | 'SKU';
+type TransferProposalPicker = 'FROM' | 'TO' | 'PRODUCT' | 'SKU';
 type Candidate = CurrentTransferWarehouse | CurrentFormProduct | CurrentFormSku;
 interface TransferProposalLineFields { readonly quantity: string; readonly product?: CurrentFormProduct; readonly existingLineId?: string }
 export type TransferProposalLine = TransferProposalLineFields & (
@@ -27,9 +28,9 @@ export function transferProposalLineIdentity(line: TransferProposalLine): { read
   return { productId: product.id, productCode: product.code, productName: product.name, colorId: spec.color.id, colorName: spec.color.name, fitId: spec.fit.id, fitName: spec.fit.name, sizeId: spec.size.id, sizeName: spec.size.name, sizeGroupId: spec.sizeGroup.id };
 }
 const lineCoordinate = (line: TransferProposalLine) => { const item = transferProposalLineIdentity(line); return JSON.stringify([item.productId, item.colorId, item.fitId, item.sizeId]); };
-export type TransferWarehouseSelection = Pick<CurrentTransferWarehouse, 'id' | 'name'>;
+type TransferWarehouseSelection = Pick<CurrentTransferWarehouse, 'id' | 'name'>;
 export function transferProposalRowKey(sku: { readonly productId: string; readonly colorId: string; readonly fitId: string; readonly sizeGroupId: string }): string { return JSON.stringify([sku.productId, sku.colorId, sku.fitId, sku.sizeGroupId]); }
-export interface TransferPendingEntry {
+interface TransferPendingEntry {
   readonly query: string; readonly product: CurrentFormProduct | null;
   readonly color: { readonly id: string; readonly name: string } | null; readonly fit: { readonly id: string; readonly name: string } | null;
   readonly defaultFit?: NonNullable<TransferPendingEntry['fit']> | null;
@@ -97,7 +98,7 @@ export class TransferProposalSession {
     if (!this.#reader.readSizeGroups) throw new TypeError('Current product group read is unavailable.');
     const page = await this.#reader.readSizeGroups(parameters, signal);
     if (!signal.aborted && !this.#state.disposed && this.#scope.active) {
-      for (const group of page.items) this.#sizeGroups.set(group.id, freeze(structuredClone(group)));
+      for (const group of page.items) this.#sizeGroups.set(group.id, immutableClone(group));
       if (this.#state.replacement && !this.#state.pending.userEdited) this.#publish({ pending: this.#mapReplacement(this.#state.pending) });
     }
     return page;
@@ -183,7 +184,7 @@ export class TransferProposalSession {
     if (this.#state.disposed) return false;
     const reject = () => { this.#publish({ notice: '当前商品或规格资料不匹配，数量未修改；请重新核对规格。' }); return false; };
     if (!anchor || transferProposalLineIdentity(anchor).sizeGroupId !== group.id || !size) return reject();
-    this.#sizeGroups.set(group.id, freeze(structuredClone(group)));
+    this.#sizeGroups.set(group.id, immutableClone(group));
     const known = [...this.#state.draft.lines.flatMap(row => row.sku ? [row.sku] : []), ...(this.#state.entry?.skus ?? [])].find(sku => transferProposalRowKey(sku) === rowKey && sku.sizeId === sizeId);
     if (known) return this.setMatrixQuantity(known.id, raw);
     const local = this.#state.draft.lines.find(row => row.sku === null && transferProposalRowKey(transferProposalLineIdentity(row)) === rowKey && transferProposalLineIdentity(row).sizeId === sizeId);
@@ -200,7 +201,7 @@ export class TransferProposalSession {
   setPendingSizeQuantity(group: DictionarySizeGroup, sizeId: string, raw: string): boolean {
     const pending = this.#state.pending;
     if (this.#state.disposed || !pending.product?.sizeGroupId || pending.product.sizeGroupId !== group.id || !pending.color || !pending.fit || !group.sizes.some(size => size.id === sizeId)) return false;
-    this.#sizeGroups.set(group.id, freeze(structuredClone(group)));
+    this.#sizeGroups.set(group.id, immutableClone(group));
     const sku = pending.skus.find(sku => sku.colorId === pending.color!.id && sku.fitId === pending.fit!.id && sku.sizeId === sizeId);
     if (sku) return this.setPendingQuantity(sku.id, raw);
     const mapped = this.#mapReplacement(pending);
@@ -369,7 +370,7 @@ export class TransferProposalSession {
     });
     if (targetRowKey === rowKey) return { status: 'noop' };
     if (group && group.id === anchor.sizeGroupId) {
-      this.#sizeGroups.set(group.id, freeze(structuredClone(group)));
+      this.#sizeGroups.set(group.id, immutableClone(group));
     }
     const typedGroupId = entityId('sizeGroup', anchor.sizeGroupId);
     const typedProductId = entityId('product', anchor.productId);
@@ -784,7 +785,7 @@ export class TransferProposalSession {
   setPendingRowSizeQuantity(rowId: string, group: DictionarySizeGroup, sizeId: string, raw: string): boolean {
     const row = this.#state.pendingRows.find(item => item.id === rowId);
     if (this.#state.disposed || !row || !group.sizes.some(size => size.id === sizeId) || (row.product.sizeGroupId && row.product.sizeGroupId !== group.id)) return false;
-    this.#sizeGroups.set(group.id, freeze(structuredClone(group))); this.#revision++; this.#appendBasis = null;
+    this.#sizeGroups.set(group.id, immutableClone(group)); this.#revision++; this.#appendBasis = null;
     this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, sizeQuantities: { ...item.sizeQuantities, [sizeId]: raw } } : item), dirty: true, errors: [], notice: null, appendRequest: null });
     return true;
   }

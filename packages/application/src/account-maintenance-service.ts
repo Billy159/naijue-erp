@@ -12,12 +12,6 @@ export interface AccountMaintenanceRecord {
   readonly createdAt: string;
   readonly updatedAt: string;
 }
-export type AccountMaintenanceCommand = { readonly requestKey: string } & (
-  { readonly action: "CREATE"; readonly values: { readonly staffId: string; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string } }
-  | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: number; readonly values: { readonly loginName: string; readonly loginEnabled: boolean } }
-  | { readonly action: "DISABLE" | "RESTORE"; readonly id: string; readonly expectedVersion: number }
-  | { readonly action: "RESET_PASSWORD"; readonly id: string; readonly expectedVersion: number; readonly password: string }
-);
 export interface AccountMaintenanceCredentials {
   readonly passwords: PasswordCodec;
   readonly credentialRequestTag: CredentialRequestTag;

@@ -98,7 +98,7 @@ export interface DispatchReferenceListDto {
   readonly items: readonly DispatchReferenceItemDto[];
 }
 
-export interface DispatchProductHallRowDto {
+interface DispatchProductHallRowDto {
   readonly hallId: string;
   readonly hallName: string;
   readonly defaultWarehouseId: string | null;
@@ -139,7 +139,7 @@ export interface DispatchProductHallsDto {
   readonly stores: readonly DispatchProductHallRowDto[];
 }
 
-export interface DispatchSkuSizeCellDto {
+interface DispatchSkuSizeCellDto {
   readonly skuId: string;
   readonly sizeId: string;
   readonly sizeName: string;

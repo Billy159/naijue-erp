@@ -1,11 +1,11 @@
+import { immutableClone } from '../../settings/maintenance-editor-core.ts';
 import { HttpQueryError } from '../../transport/http-query.ts';
 import { entityId } from '../../../../../packages/domain/src/values.ts';
 import { parseNativeSalesSaveProposal, type NativeSalesSaveProposal } from '../../../../../packages/application/src/native-sales-preparation.ts';
 import { salesDetailResponse } from '../response-validation.ts';
 import type { SalesDetailDto } from '../contracts.ts';
-import { SalesCommandError, type SalesCommandDto, type SalesCommandEditor, type SalesCommandReceiptDto, type SalesCommandResultDto,
-  type SalesCommandSnapshot, type SalesCommandWorkspaceOptions, type SalesCommandWriteState, type SalesDraftDto } from './contracts.ts';
-import { draftFromSalesDetail, frozenSnapshot, settlementBalanced, validRequestKey, validSalesId, validateSalesCommand, validateSalesDraft, validateSalesReceipt, validateSalesResult } from './validation.ts';
+import { SalesCommandError, type SalesCommandDto, type SalesCommandReceiptDto, type SalesCommandResultDto, type SalesCommandSnapshot, type SalesCommandWorkspaceOptions, type SalesCommandWriteState, type SalesDraftDto } from './contracts.ts';
+import { draftFromSalesDetail, validRequestKey, validSalesId, validateSalesCommand, validateSalesDraft, validateSalesReceipt, validateSalesResult } from './validation.ts';
 
 const idle = (): SalesCommandWriteState => Object.freeze({ phase: 'idle', command: null, result: null, receipt: null, recovery: 'unqueried', error: null });
 const unresolved = (write: SalesCommandWriteState) => ['submitting', 'checking', 'replaying', 'uncertain'].includes(write.phase);
@@ -180,7 +180,7 @@ export class SalesCommandWorkspace {
       const value = await this.#options.reader.readDetail({ parameters, signal: AbortSignal.any([this.#options.scope.signal, request.signal]), identity: this.#options.scope.identity,
         routeInstanceId: this.#options.scope.routeInstanceId, entityId: editor.salesId });
       if (!this.#current(generation, request, 'read')) return false;
-      const detail = frozenSnapshot(salesDetailResponse(value, parameters));
+      const detail = immutableClone(salesDetailResponse(value, parameters));
       if (this.#stockBasis !== null && detail.stockBasis !== this.#stockBasis) throw new SalesCommandError('malformed-response', 'CHANGED_STOCK_BASIS', 'read');
       const minimum = Math.max(editor.detail?.document.header.version ?? 0, editor.current?.document.header.version ?? 0, this.#state.write.result?.version ?? 0, this.#knownDocument?.version ?? 0);
       if (detail.document.header.version < minimum) throw new SalesCommandError('malformed-response', 'REGRESSING_VERSION', 'read');

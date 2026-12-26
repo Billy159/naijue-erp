@@ -11,7 +11,7 @@ import {
   type CategoryTreeNode,
 } from './preferences.ts';
 
-export interface InventoryCategorySelectV2Props {
+interface InventoryCategorySelectV2Props {
   readonly id?: string;
   readonly tree: readonly CategoryTreeNode[];
   readonly value: readonly string[];

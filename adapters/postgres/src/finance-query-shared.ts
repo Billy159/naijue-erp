@@ -1,5 +1,5 @@
 import { DomainError } from "../../../packages/domain/src/errors.ts";
-import { decimalToMinor } from "../../../packages/domain/src/values.ts";
+import { beijingTimeHhmm, decimalToMinor } from "../../../packages/domain/src/values.ts";
 import { formatMinorMoney, type FinanceCategoryKind, type FinanceStatGroup } from "../../../packages/domain/src/finance.ts";
 import type { FinanceCategoryRecord, ProfitReportDrillItem } from "../../../packages/application/src/finance-ports.ts";
 
@@ -16,16 +16,14 @@ export function isoTimestamp(value: unknown): string { return value instanceof D
 export function hhmm(value: unknown): string {
   if (!value) return "";
   const d = value instanceof Date ? value : new Date(String(value));
-  if (Number.isNaN(d.getTime())) return "";
-  const bj = new Date(d.getTime() + 8 * 3600 * 1000);
-  return `${String(bj.getUTCHours()).padStart(2, "0")}:${String(bj.getUTCMinutes()).padStart(2, "0")}`;
+  return Number.isNaN(d.getTime()) ? "" : beijingTimeHhmm(d);
 }
 export function assertFinanceReadActive(signal: AbortSignal): void {
   if (signal.aborted) throw new DomainError("FINANCE_READ_ABORTED", "财务查询已取消");
 }
 
-export const DOC_LINE_CATS_SQL = `(SELECT string_agg(fc.name, '、' ORDER BY fl.line_no) FROM naijue_erp.finance_document_line fl JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id WHERE fl.document_id = d.id)`;
-export const DOC_SETTLE_ACCS_SQL = `(SELECT string_agg(DISTINCT pa.name, '、' ORDER BY pa.name) FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa ON pa.id = fs.payment_account_id WHERE fs.document_id = d.id)`;
+const DOC_LINE_CATS_SQL = `(SELECT string_agg(fc.name, '、' ORDER BY fl.line_no) FROM naijue_erp.finance_document_line fl JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id WHERE fl.document_id = d.id)`;
+const DOC_SETTLE_ACCS_SQL = `(SELECT string_agg(DISTINCT pa.name, '、' ORDER BY pa.name) FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa ON pa.id = fs.payment_account_id WHERE fs.document_id = d.id)`;
 
 export function openingBucketSql(a: string, ft: string, pFrom: string, pTo: string): string {
   const initialOpening = `(${a}.source_kind = 'OPENING' AND (${ft}.first_tx_date IS NULL OR ${a}.business_date <= ${ft}.first_tx_date))`;

@@ -6,7 +6,7 @@ import { createDictionaryReadService } from "../../../packages/application/src/d
 import { invalidDictionaryQuery } from "../../../packages/application/src/dictionary-read-validation.ts";
 import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
-export type DictionaryReadAuthenticationInput = HttpAuthenticationInput;
+type DictionaryReadAuthenticationInput = HttpAuthenticationInput;
 export interface DictionaryReadHttpOptions {
   readonly authenticate: (input: DictionaryReadAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: DictionaryReadDependencies;

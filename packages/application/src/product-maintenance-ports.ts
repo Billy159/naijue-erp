@@ -1,7 +1,7 @@
 import type { ActorContext } from "./ports.ts";
 import type { CompleteCataloguePrices } from "./catalogue-price-input.ts";
 import type { ControlledProductMedia, ProductImageMetadata } from "./product-query-ports.ts";
-export type ProductMaintenanceImageRole = "MAIN" | "WHITE_BACKGROUND" | "HANG_TAG" | "DETAIL" | "COLOR";
+type ProductMaintenanceImageRole = "MAIN" | "WHITE_BACKGROUND" | "HANG_TAG" | "DETAIL" | "COLOR";
 export interface ProductMaintenanceImageMetadata extends ProductImageMetadata {
   readonly version: number; readonly role: ProductMaintenanceImageRole | null; readonly colorId: string | null;
   readonly createdAt: string; readonly createdByAccountId: string | null;
@@ -19,7 +19,7 @@ export type ProductImageChange =
   | { readonly action: "EDIT_METADATA"; readonly id: string; readonly expectedVersion: number; readonly role: ProductMaintenanceImageRole | null; readonly colorId: string | null; readonly displayOrder: number }
   | { readonly action: "REMOVE"; readonly id: string; readonly expectedVersion: number };
 export type ProductMaintenanceMediaCommandV2 = Extract<ProductMaintenanceCommandV2, { readonly values: ProductWriteValuesV2 }> & { readonly imageChanges: readonly ProductImageChange[] };
-export interface ProductImageStageConsumer {
+interface ProductImageStageConsumer {
   readonly profile: "PRIVATE_PRODUCT_MEDIA_STAGE_V1";
   consume(input: { readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadId: string; readonly signal: AbortSignal }): Promise<{
     readonly profile: "PRIVATE_PRODUCT_MEDIA_STAGE_V1"; readonly uploadId: string; readonly actorAccountId: string; readonly productId: string | null; readonly commandKey: string;
@@ -29,7 +29,7 @@ export interface ProductImageStageConsumer {
   }>;
 }
 export type ProductMaintenanceAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE" | "DELETE";
-export type ProductAuditValue = string | number | boolean | null | readonly ProductAuditValue[] | { readonly [key: string]: ProductAuditValue };
+type ProductAuditValue = string | number | boolean | null | readonly ProductAuditValue[] | { readonly [key: string]: ProductAuditValue };
 export interface ProductAuditObject { readonly [key: string]: ProductAuditValue }
 export interface ProductWriteValues {
   readonly productCode: string; readonly name: string; readonly categoryId: string; readonly supplierId: string | null;
@@ -56,7 +56,7 @@ export interface ProductBarcodeRecord {
   readonly schemeId: string | null; readonly enabled: boolean;
 }
 export interface ProductAggregate { readonly product: ProductStoredRecord; readonly skus: readonly ProductSkuRecord[]; readonly barcodes: readonly ProductBarcodeRecord[] }
-export interface ProductDetailReference { readonly id: string; readonly name: string }
+interface ProductDetailReference { readonly id: string; readonly name: string }
 export interface ProductDetailReferences {
   readonly categoryPath: readonly ProductDetailReference[];
   readonly supplier: (ProductDetailReference & { readonly enabled: boolean }) | null;
@@ -73,7 +73,7 @@ export interface ProductMaintenanceDetailV2 {
   readonly references: Omit<ProductDetailReferences, "season" | "seasons"> & { readonly seasons: readonly ProductDetailReference[] };
 }
 export interface ProductSkuSelection { readonly colorIds: readonly string[]; readonly fitIds: readonly string[] }
-export interface ProductMainBarcodeAddition {
+interface ProductMainBarcodeAddition {
   readonly skuId: string;
   readonly barcode: string;
   readonly schemeId: string;
@@ -105,7 +105,7 @@ export interface ProductMaintenanceEvidence {
     readonly afterValues: ProductAuditObject; readonly completedAt: string;
   }): Promise<{ readonly operationId: string; readonly kind: string; readonly targetId: string; readonly version: number }>;
 }
-export interface ProductBarcodeGenerationReferences {
+interface ProductBarcodeGenerationReferences {
   readonly scheme: { readonly id: string; readonly status: string; readonly codeLength: number | null };
   readonly colors: readonly { readonly id: string; readonly code: string | null }[];
   readonly fits: readonly { readonly id: string; readonly code: string | null }[];

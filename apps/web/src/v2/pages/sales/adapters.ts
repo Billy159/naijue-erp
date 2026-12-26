@@ -363,7 +363,7 @@ export function useSalesRemoteProductSearch(p: {
   return { products, cache, searchPage, readDetail };
 }
 
-export interface SalesProductArchiveData {
+interface SalesProductArchiveData {
   basics: ProductBasics | null;
   specs: ProductSpecifications | null;
   groups: ProductPhotoGroup[];

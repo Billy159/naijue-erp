@@ -13,8 +13,8 @@ export interface ProductManagementCandidateQuery {
   readonly kind: ProductManagementCandidateKind; readonly search: string; readonly selectedIds: readonly string[];
   readonly page: number; readonly pageSize: 20;
 }
-export interface ProductManagementSelection { readonly id: string; readonly label: string }
-export interface ProductManagementListItem {
+interface ProductManagementSelection { readonly id: string; readonly label: string }
+interface ProductManagementListItem {
   readonly id: string; readonly code: string; readonly name: string; readonly categoryLabel: string | null;
   readonly year: number | null; readonly seasonLabel: string | null; readonly supplierLabel: string | null;
   readonly fits: readonly ProductManagementSelection[]; readonly thickness: string | null;

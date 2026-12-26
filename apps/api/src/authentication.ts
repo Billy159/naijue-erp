@@ -170,7 +170,7 @@ export function createAuthenticationHttpPlugin(options: AuthenticationHttpOption
     });
   };
 }
-export interface SessionRequestInput {
+interface SessionRequestInput {
   readonly headers: Readonly<IncomingHttpHeaders>;
   readonly method: string;
   readonly url: string;

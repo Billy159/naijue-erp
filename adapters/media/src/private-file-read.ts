@@ -8,7 +8,7 @@ export function isContainedPath(root: string, target: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-export interface VerifiedPrivateFileReadOptions {
+interface VerifiedPrivateFileReadOptions {
   readonly file: string;
   readonly root: string;
   readonly expected: Stats;

@@ -3,7 +3,7 @@ import { checkedAllocatedDocumentNumber, checkedRuntimeDocumentNumberInput } fro
 import type { RuntimeDocumentNumberInput } from "../../../packages/application/src/runtime-document-number.ts";
 import type { PgSalesResult } from "./sales-unit-of-work.ts";
 
-export type RuntimeDocumentNumberQuery = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
+type RuntimeDocumentNumberQuery = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
 function assertMonthlyBusinessDateMatch(number: string, businessDate: string | undefined): void {
   if (businessDate === undefined) return;
   const monthlyMatch = /^(?:SA|AL|PS)-(\d{4}-(?:0[1-9]|1[0-2]))-/.exec(number);

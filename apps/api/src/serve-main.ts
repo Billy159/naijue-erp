@@ -24,7 +24,7 @@ async function readStaffCredentialTag(
   }
 }
 
-export async function runServeCli(args: readonly string[]): Promise<void> {
+async function runServeCli(args: readonly string[]): Promise<void> {
   if (args.length !== 2 || args[0] !== '--config' || !args[1]) {
     throw new TypeError('Usage: serve-main --config /abs/path/to/runtime.json');
   }

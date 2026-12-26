@@ -1,9 +1,9 @@
 import type { DispatchReferenceMetaDto } from '../../../../packages/application/src/dispatch-reference-contracts.ts';
 import type { AnalysisList, AnalysisListFilter, AnalysisMeta, AnalysisProduct } from '../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
-import { resolveSameOriginBase } from '../transport/http-stream.ts';
+import { createJsonRequest } from '../transport/json-client.ts';
 
-export class DispatchReferenceHttpError extends Error {
+class DispatchReferenceHttpError extends Error {
   readonly status: number;
   readonly code: string;
   constructor(message: string, status: number, code = 'HTTP_ERROR') {
@@ -29,29 +29,9 @@ async function parseJson<T>(res: Response): Promise<T> {
 }
 
 export function createDispatchReferenceHttpClient(options: HttpQueryOptions) {
-  const base = resolveSameOriginBase(options.origin, options.basePath, {
-    originMessage: 'Explicit origin required.',
-    clientMessage: 'Explicit same-origin required.',
-  });
+  const send = createJsonRequest(options);
   const get = async <T>(path: string, signal?: AbortSignal) =>
-    parseJson<T>(await options.fetch(`${base}${path}`, {
-      method: 'GET',
-      mode: 'same-origin',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: { Accept: 'application/json' },
-      ...(signal ? { signal } : {}),
-    }));
-  const post = async <T>(path: string, body: unknown, signal?: AbortSignal) =>
-    parseJson<T>(await options.fetch(`${base}${path}`, {
-      method: 'POST',
-      mode: 'same-origin',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      ...(signal ? { signal } : {}),
-    }));
+    parseJson<T>(await send(path, { method: 'GET' }, signal));
 
   return Object.freeze({
     getMeta: (signal?: AbortSignal) => get<DispatchReferenceMetaDto>('/dispatch-reference/meta', signal),
