@@ -12,7 +12,7 @@ import type { DocumentSpecificationSaveScope } from "../../../packages/applicati
 import { loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import { sqlUtcTimestamp } from "./codec.ts";
 import { checkedDbRuntimeCapability, type DbRuntimeCapability } from "./db-runtime-capability.ts";
-import type { PgClient, PgPool, PgQueryResult } from "./pg-transactions.ts";
+import { runReadCommittedTransaction, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 
 export interface MaintenancePgContext {
   readonly client: { query(sql: string, values?: unknown[]): Promise<PgQueryResult> };
@@ -348,14 +348,11 @@ export class PostgresMaintenanceCommandUnitOfWork implements MaintenancePgUnitOf
     ownedDrivers.set(this, pool);
   }
   async transaction<T>(work: (context: MaintenancePgContext) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect(); let active = true, began = false, commitAttempted = false, discard: Error | undefined;
-    const query: Query = (sql, values = []) => { requireDomain(active, "TRANSACTION_CLOSED", "Maintenance context cannot escape its callback"); return client.query(sql, values); };
+    let active = true;
+    let context: MaintenancePgContext;
+    let evidence: Evidence;
     const assertActive = () => requireDomain(active, "TRANSACTION_CLOSED", "Maintenance context cannot escape its callback");
-    const evidence = new Evidence(query, assertActive);
-    const context = Object.freeze({ client: Object.freeze({ query }), evidence });
-    ownedContexts.set(context, { pool: this.pool, client, evidence, assertActive, managedProductPrecommit: true });
-    try {
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
+    return runReadCommittedTransaction(this.pool, async (_query, client) => {
       if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       const result = await work(context);
       if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
@@ -366,14 +363,22 @@ export class PostgresMaintenanceCommandUnitOfWork implements MaintenancePgUnitOf
       }
       const productGuard = ownedContexts.get(context)?.productGuard;
       if (productGuard) { await productGuard(); assertActive(); }
-      active = false; commitAttempted = true; await client.query("COMMIT"); return result;
-    } catch (error) {
-      active = false; if (!began || commitAttempted) discard = error instanceof Error ? error : Error("Maintenance transaction outcome unknown");
-      if (began && !commitAttempted) try { await client.query("ROLLBACK"); } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : Error("Maintenance rollback failed");
-        throw new AggregateError([error, rollbackError], "Maintenance work and rollback failed; connection discarded");
-      }
-      throw error;
-    } finally { active = false; ownedContexts.delete(context); client.release(discard); }
+      active = false;
+      return result;
+    }, {
+      label: "Maintenance",
+      messages: {
+        outcome: "Maintenance transaction outcome unknown",
+        aggregate: "Maintenance work and rollback failed; connection discarded",
+      },
+      beforeBegin: client => {
+        const query: Query = (sql, values = []) => { assertActive(); return client.query(sql, values); };
+        evidence = new Evidence(query, assertActive);
+        context = Object.freeze({ client: Object.freeze({ query }), evidence });
+        ownedContexts.set(context, { pool: this.pool, client, evidence, assertActive, managedProductPrecommit: true });
+      },
+      onError: () => { active = false; },
+      beforeRelease: () => { active = false; ownedContexts.delete(context); },
+    });
   }
 }

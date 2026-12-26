@@ -1,3 +1,4 @@
+import { runDocumentTransaction } from "./pg-transactions.ts";
 import { parseDocumentSkuSelection } from "../../../packages/application/src/document-specification.ts";
 import type { DocumentSpecificationResolution } from "../../../packages/application/src/document-specification.ts";
 import type {
@@ -78,30 +79,10 @@ export class PostgresPurchaseUnitOfWork implements PurchaseUnitOfWork {
     this.enforceNegativeStockPolicy = options?.enforceNegativeStockPolicy === true;
   }
   async transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    let tx: PostgresPurchaseTransaction | undefined;
-    let began = false; let commitAttempted = false; let discard: Error | undefined;
-    try {
-      tx = new PostgresPurchaseTransaction(client, this.pool, this.runtime27, this.enforceNegativeStockPolicy);
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      const value = await work(tx);
-      tx.assertPostingComplete();
-      tx.close();
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      commitAttempted = true; await client.query("COMMIT"); return value;
-    } catch (error) {
-      tx?.close();
-      if (!began || commitAttempted) discard = error instanceof Error ? error : new Error("PostgreSQL transaction failed");
-      if (began && !commitAttempted) {
-        try { await client.query("ROLLBACK"); }
-        catch (rollbackError) {
-          discard = rollbackError instanceof Error ? rollbackError : new Error("PostgreSQL rollback failed");
-          throw new AggregateError([error, rollbackError], "PostgreSQL transaction and rollback failed; connection discarded");
-        }
-      }
-      throw error;
-    } finally { client.release(discard); }
+    return runDocumentTransaction<T, PostgresPurchaseTransaction>(this.pool, this.runtime27,
+      client => new PostgresPurchaseTransaction(client, this.pool, this.runtime27, this.enforceNegativeStockPolicy),
+      work
+    );
   }
 }
 

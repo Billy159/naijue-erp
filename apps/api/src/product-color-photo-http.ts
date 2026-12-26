@@ -24,9 +24,8 @@ const reqSlot = (raw: string) => { const s = (raw ?? "").trim().toUpperCase() as
 const fmtPhoto = (r: ProductColorPhotoRow, prefix: string) => ({ id: r.id, productId: r.productId, colorId: r.colorId, slot: r.slot, mime: r.mime, byteSize: r.byteSize, displayOrder: r.displayOrder, source: r.source, createdAt: r.createdAt, thumbnailUrl: `${prefix}/${r.id}/thumbnail`, originalUrl: `${prefix}/${r.id}/original` });
 const fmtRetouched = (r: RetouchedProductImageRow, prefix: string) => ({ id: r.id, productId: r.productId, role: r.role, colorId: r.colorId, mime: r.mime, byteSize: r.byteSize, displayOrder: r.displayOrder, createdAt: r.createdAt, thumbnailUrl: `${prefix}/${r.id}/thumbnail`, originalUrl: `${prefix}/${r.id}/original` });
 const fmtGroup = (g: ProductColorGroup, prefix: string) => ({ colorId: g.colorId, colorName: g.colorName, isComplete: g.isComplete, front: g.front ? fmtPhoto(g.front, prefix) : null, back: g.back ? fmtPhoto(g.back, prefix) : null, hangTag: g.hangTag ? fmtPhoto(g.hangTag, prefix) : null, details: g.details.map(d => fmtPhoto(d, prefix)) });
-export function createProductColorPhotoMediaUploadHandler(options: ProductColorPhotoHttpOptions) {
-  const { authenticate, store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
-  const allowPubWrite = createFixedWindowRateLimiter(600), allowBadToken = createFixedWindowRateLimiter(60);
+function createColorPhotoStorageHelper(options: ProductColorPhotoHttpOptions) {
+  const { store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
   const safeUnlink = async (rel: string) => { const abs = path.resolve(mediaRoot, rel); if (!isInside(mediaRoot, abs)) return; try { await unlink(abs); } catch { /* ignore */ } };
   const writeAtomic = async (rel: string, bytes: Buffer) => {
     const abs = path.resolve(mediaRoot, rel);
@@ -34,6 +33,33 @@ export function createProductColorPhotoMediaUploadHandler(options: ProductColorP
     await mkdir(path.dirname(abs), { recursive: true });
     const tmp = `${abs}.${randomUUID()}.tmp`; await writeFile(tmp, bytes); await rename(tmp, abs);
   };
+  async function uploadAndSavePhoto(input: { productId: string; colorId: string; slot: ColorPhotoSlot; declaredMime: string; body: unknown; source: "MOBILE" | "WEB"; uploadedByAccountId: string | null; signal: () => AbortSignal; urlPrefix: string }) {
+    if (!Buffer.isBuffer(input.body) || input.body.length === 0) throw new ProductColorPhotoError("INVALID_UPLOAD", "请上传有效的图片文件", 400);
+    if (!["image/png", "image/jpeg", "image/webp"].includes(input.declaredMime)) throw new ProductColorPhotoError("INVALID_MEDIA_TYPE", "仅支持 PNG、JPEG、WebP 图片格式", 415);
+    await store.assertProductColorExists(input.productId, input.colorId);
+    const decoded = await codec.decode(input.body, input.declaredMime, input.signal()), photoId = randomUUID(), ext = MIME_EXT[decoded.original.mime] ?? "jpg";
+    const filePath = path.posix.join("color-photos", input.productId, input.colorId, `${photoId}.${ext}`);
+    const thumbPath = path.posix.join("color-photos", input.productId, input.colorId, `${photoId}.thumb.webp`);
+    await writeAtomic(filePath, decoded.original.bytes);
+    try {
+      await writeAtomic(thumbPath, decoded.thumbnail.bytes);
+      const saved = await store.savePhoto({ id: photoId, productId: input.productId, colorId: input.colorId, slot: input.slot, filePath, thumbPath, mime: decoded.original.mime, byteSize: Number(decoded.original.byteSize), source: input.source, uploadedByAccountId: input.uploadedByAccountId });
+      for (const oldPath of saved.replacedFiles) void safeUnlink(oldPath);
+      return fmtPhoto(saved.photo, input.urlPrefix);
+    } catch (err) {
+      let persisted = false;
+      try { persisted = (await store.getPhotoById(photoId)) !== null; } catch { persisted = true; }
+      if (!persisted) { await safeUnlink(filePath); await safeUnlink(thumbPath); }
+      throw err;
+    }
+  }
+  return { mediaRoot, safeUnlink, uploadAndSavePhoto };
+}
+
+export function createProductColorPhotoMediaUploadHandler(options: ProductColorPhotoHttpOptions) {
+  const { authenticate, store } = options;
+  const { uploadAndSavePhoto } = createColorPhotoStorageHelper(options);
+  const allowPubWrite = createFixedWindowRateLimiter(600), allowBadToken = createFixedWindowRateLimiter(60);
   return async (req: FastifyRequest, reply: FastifyReply) => {
     reply.header("Cache-Control", "no-store").header("Pragma", "no-cache");
     try {
@@ -58,26 +84,14 @@ export function createProductColorPhotoMediaUploadHandler(options: ProductColorP
         uploadedByAccountId = actor.accountId;
       }
       const declaredMime = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() ?? "";
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new ProductColorPhotoError("INVALID_UPLOAD", "请上传有效的图片文件", 400);
-      if (!["image/png", "image/jpeg", "image/webp"].includes(declaredMime)) throw new ProductColorPhotoError("INVALID_MEDIA_TYPE", "仅支持 PNG、JPEG、WebP 图片格式", 415);
-      await store.assertProductColorExists(productId, colorId);
-      const c = new AbortController(), abort = () => c.abort(); req.raw.once("aborted", abort);
+      const c = new AbortController(), abort = () => c.abort();
       try {
-        const decoded = await codec.decode(req.body, declaredMime, c.signal), photoId = randomUUID(), ext = MIME_EXT[decoded.original.mime] ?? "jpg";
-        const filePath = path.posix.join("color-photos", productId, colorId, `${photoId}.${ext}`);
-        const thumbPath = path.posix.join("color-photos", productId, colorId, `${photoId}.thumb.webp`);
-        await writeAtomic(filePath, decoded.original.bytes);
-        try {
-          await writeAtomic(thumbPath, decoded.thumbnail.bytes);
-          const saved = await store.savePhoto({ id: photoId, productId, colorId, slot, filePath, thumbPath, mime: decoded.original.mime, byteSize: Number(decoded.original.byteSize), source, uploadedByAccountId });
-          for (const oldPath of saved.replacedFiles) void safeUnlink(oldPath);
-          return { photo: fmtPhoto(saved.photo, urlPrefix) };
-        } catch (err) {
-          let persisted = false;
-          try { persisted = (await store.getPhotoById(photoId)) !== null; } catch { persisted = true; }
-          if (!persisted) { await safeUnlink(filePath); await safeUnlink(thumbPath); }
-          throw err;
-        }
+        const photo = await uploadAndSavePhoto({
+          productId, colorId, slot, declaredMime, body: req.body, source, uploadedByAccountId, urlPrefix,
+          // This endpoint starts listening only after the product/color check.
+          signal: () => { req.raw.once("aborted", abort); return c.signal; },
+        });
+        return { photo };
       } finally { req.raw.off("aborted", abort); }
     } catch (err) {
       if (err instanceof ProductColorPhotoError) return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
@@ -91,35 +105,9 @@ export function createProductColorPhotoMediaUploadHandler(options: ProductColorP
   };
 }
 export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttpOptions): FastifyPluginAsync {
-  const { authenticate, store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
+  const { authenticate, store } = options;
+  const { mediaRoot, safeUnlink, uploadAndSavePhoto } = createColorPhotoStorageHelper(options);
   const allowPubRead = createFixedWindowRateLimiter(6000), allowPubWrite = createFixedWindowRateLimiter(600), allowBadToken = createFixedWindowRateLimiter(60);
-  const safeUnlink = async (rel: string) => { const abs = path.resolve(mediaRoot, rel); if (!isInside(mediaRoot, abs)) return; try { await unlink(abs); } catch { /* ignore */ } };
-  const writeAtomic = async (rel: string, bytes: Buffer) => {
-    const abs = path.resolve(mediaRoot, rel);
-    if (!isInside(mediaRoot, abs)) throw new ProductColorPhotoError("INVALID_PATH", "存储路径无效", 500);
-    await mkdir(path.dirname(abs), { recursive: true });
-    const tmp = `${abs}.${randomUUID()}.tmp`; await writeFile(tmp, bytes); await rename(tmp, abs);
-  };
-  async function handleUpload(input: { productId: string; colorId: string; slot: ColorPhotoSlot; declaredMime: string; body: unknown; source: "MOBILE" | "WEB"; uploadedByAccountId: string | null; signal: AbortSignal; urlPrefix: string }) {
-    if (!Buffer.isBuffer(input.body) || input.body.length === 0) throw new ProductColorPhotoError("INVALID_UPLOAD", "请上传有效的图片文件", 400);
-    if (!["image/png", "image/jpeg", "image/webp"].includes(input.declaredMime)) throw new ProductColorPhotoError("INVALID_MEDIA_TYPE", "仅支持 PNG、JPEG、WebP 图片格式", 415);
-    await store.assertProductColorExists(input.productId, input.colorId);
-    const decoded = await codec.decode(input.body, input.declaredMime, input.signal), photoId = randomUUID(), ext = MIME_EXT[decoded.original.mime] ?? "jpg";
-    const filePath = path.posix.join("color-photos", input.productId, input.colorId, `${photoId}.${ext}`);
-    const thumbPath = path.posix.join("color-photos", input.productId, input.colorId, `${photoId}.thumb.webp`);
-    await writeAtomic(filePath, decoded.original.bytes);
-    try {
-      await writeAtomic(thumbPath, decoded.thumbnail.bytes);
-      const saved = await store.savePhoto({ id: photoId, productId: input.productId, colorId: input.colorId, slot: input.slot, filePath, thumbPath, mime: decoded.original.mime, byteSize: Number(decoded.original.byteSize), source: input.source, uploadedByAccountId: input.uploadedByAccountId });
-      for (const oldPath of saved.replacedFiles) void safeUnlink(oldPath);
-      return fmtPhoto(saved.photo, input.urlPrefix);
-    } catch (err) {
-      let persisted = false;
-      try { persisted = (await store.getPhotoById(photoId)) !== null; } catch { persisted = true; }
-      if (!persisted) { await safeUnlink(filePath); await safeUnlink(thumbPath); }
-      throw err;
-    }
-  }
   async function deliverFile(photoId: string, variant: string, reply: FastifyReply) {
     if (variant !== "thumbnail" && variant !== "original") throw new ProductColorPhotoError("PRODUCT_IMAGE_NOT_FOUND", "图片不存在", 404);
     const row = await store.getPhotoById(photoId); if (!row) throw new ProductColorPhotoError("PRODUCT_IMAGE_NOT_FOUND", "图片不存在", 404);
@@ -204,7 +192,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     app.post<{ Params: { productId: string; colorId: string; slot: string }; Body: Buffer }>("/products/:productId/color-photos/:colorId/:slot", { bodyLimit: PRODUCT_IMAGE_UPLOAD_MAX_BYTES }, async (req, reply) => {
       reply.header("Cache-Control", "no-store"); const actor = await reqActor(req, reply, true); if (!actor) return;
       const c = new AbortController(), abort = () => c.abort(); req.raw.once("aborted", abort);
-      try { return { photo: await handleUpload({ productId: reqUuid(req.params.productId, "商品标识"), colorId: reqUuid(req.params.colorId, "颜色标识"), slot: reqSlot(req.params.slot), declaredMime: req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() ?? "", body: req.body, source: "WEB", uploadedByAccountId: actor.accountId, signal: c.signal, urlPrefix: "/api/product-color-photos/files" }) }; }
+      try { return { photo: await uploadAndSavePhoto({ productId: reqUuid(req.params.productId, "商品标识"), colorId: reqUuid(req.params.colorId, "颜色标识"), slot: reqSlot(req.params.slot), declaredMime: req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() ?? "", body: req.body, source: "WEB", uploadedByAccountId: actor.accountId, signal: () => c.signal, urlPrefix: "/api/product-color-photos/files" }) }; }
       finally { req.raw.off("aborted", abort); }
     });
     app.delete<{ Params: { productId: string; photoId: string } }>("/products/:productId/color-photos/:photoId", async (req, reply) => {
@@ -252,7 +240,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     app.post<{ Params: { token: string; productId: string; colorId: string; slot: string }; Body: Buffer }>("/mobile-photos/public/:token/products/:productId/colors/:colorId/:slot", { bodyLimit: PRODUCT_IMAGE_UPLOAD_MAX_BYTES }, async (req, reply) => {
       reply.header("Cache-Control", "no-store"); const token = await reqPublic(req, reply, true); if (!token) return;
       const c = new AbortController(), abort = () => c.abort(); req.raw.once("aborted", abort);
-      try { return { photo: await handleUpload({ productId: reqUuid(req.params.productId, "商品标识"), colorId: reqUuid(req.params.colorId, "颜色标识"), slot: reqSlot(req.params.slot), declaredMime: req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() ?? "", body: req.body, source: "MOBILE", uploadedByAccountId: null, signal: c.signal, urlPrefix: `/api/mobile-photos/public/${encodeURIComponent(token)}/files` }) }; }
+      try { return { photo: await uploadAndSavePhoto({ productId: reqUuid(req.params.productId, "商品标识"), colorId: reqUuid(req.params.colorId, "颜色标识"), slot: reqSlot(req.params.slot), declaredMime: req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() ?? "", body: req.body, source: "MOBILE", uploadedByAccountId: null, signal: () => c.signal, urlPrefix: `/api/mobile-photos/public/${encodeURIComponent(token)}/files` }) }; }
       finally { req.raw.off("aborted", abort); }
     });
     app.delete<{ Params: { token: string; photoId: string } }>("/mobile-photos/public/:token/photos/:photoId", async (req, reply) => {

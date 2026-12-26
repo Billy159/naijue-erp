@@ -1,3 +1,4 @@
+import { runRepeatableReadSnapshot } from './pg-transactions.ts';
 import { randomUUID } from 'node:crypto';
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
 import { entityId, quantity } from '../../../packages/domain/src/values.ts';
@@ -21,19 +22,27 @@ export class PostgresProductWarehouseStockReader implements ProductWarehouseStoc
  private async read<T>(actorInput:Parameters<InventoryQueryAuthorization['authorize']>[0], productId:string, signal:AbortSignal, work:(query:PgSalesClient['query'],warehouses:readonly {id:string;hallId:string;label:string}[],hallIds:readonly string[],skuCount:bigint)=>Promise<T>):Promise<T|null>{
   const active=()=>must(!signal.aborted,'INVENTORY_READ_ABORTED'),actor=checkedInventoryActor(actorInput);entityId('product',productId);
   const request:InventoryQuery={page:1,pageSize:100,filter:{productIds:[entityId('product',productId)],categoryIds:[],warehouseIds:[],supplierIds:[],fitIds:[],seasonIds:[]}};
-  const scope=checkedInventoryScope(await this.authorization.authorize(actor,{kind:'inventory',parameters:request},signal));active();
-  const client=await this.pool.connect();let began=false,committing=false,committed=false,discard:Error|undefined;
-  const query:PgSalesClient['query']=async(sql,values)=>{active();const r=await client.query(sql,values);active();return r;};
-  try{
-   await query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');began=true;await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');active();
+  const scope=checkedInventoryScope(await this.authorization.authorize(actor,{kind:'inventory',parameters:request},signal));
+  let missingProduct = false;
+  return runRepeatableReadSnapshot(this.pool, {
+   assertActive: active, checkAfterQuery: true, checkControlQueries: true, checkAfterCommit: false,
+   messages: { outcome: 'Stock outcome unknown', rollback: 'Rollback failed', aggregate: 'Stock read and rollback failed' },
+   beforeWork: client => this.runtime.assertReady(client, 'ORDINARY_DOCUMENT_READ'),
+   beforeCommit: async client => {
+    await this.runtime.assertReady(client, 'ORDINARY_DOCUMENT_READ');
+    // On a miss the original read checks cancellation only inside COMMIT.
+    if (!missingProduct) active();
+   },
+  }, async query => {
    const products=(await query('/* ordinary-stock:product */ SELECT id FROM naijue_erp.product WHERE id=$1::uuid LIMIT 2',[productId])).rows;must(products.length<=1);
-   if(products.length===0){await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');committing=true;await query('COMMIT');committed=true;return null;}must(products[0]!.id===productId);
+   if(products.length===0){missingProduct=true;return null;}
+   must(products[0]!.id===productId);
    const warehouses=(await query('/* ordinary-stock:warehouses */ SELECT w.id,w.hall_id,w.name,w.enabled FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id=w.hall_id WHERE w.id=ANY($1::uuid[]) AND w.hall_id=ANY($2::uuid[]) ORDER BY array_position($1::uuid[],w.id)',[scope.warehouses.map(w=>w.id),scope.hallIds])).rows;
    must(warehouses.length===scope.warehouses.length);warehouses.forEach((w,i)=>{const e=scope.warehouses[i]!;must(w.id===e.id&&w.hall_id===e.hallId&&w.name===e.label&&typeof w.enabled==='boolean')});const activeWarehouses=scope.warehouses.filter((_,i)=>warehouses[i]!.enabled===true),activeHalls=[...new Set(activeWarehouses.map(w=>w.hallId))];
    const counts=(await query(`/* ordinary-stock:count */ SELECT count(*)::text total,coalesce(bool_and(EXISTS(SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id=p.size_group_id AND m.size_id=s.size_id)),true) valid_sizes FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id WHERE s.product_id=$1::uuid`,[productId])).rows;
    must(counts.length===1&&counts[0]!.valid_sizes===true);const count=uint(counts[0]!.total);must(count*BigInt(activeWarehouses.length)<=1000000n,'INVENTORY_READ_TOO_LARGE');
-   const result=await work(query,activeWarehouses,activeHalls,count);active();await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');active();committing=true;await query('COMMIT');committed=true;return result;
-  }catch(error){if(!committed&&(!began||committing))discard=error instanceof Error?error:Error('Stock outcome unknown');if(began&&!committing)try{await client.query('ROLLBACK')}catch(e){discard=e instanceof Error?e:Error('Rollback failed');throw new AggregateError([error,e],'Stock read and rollback failed')}throw error;}finally{client.release(discard)}
+   return work(query,activeWarehouses,activeHalls,count);
+  });
  }
  async readStock(read:ProductDetailsScopedRead<ProductDetailsPageQuery>){
   checkedProductDetailsScope(read);must(read.intent.kind==='stock','FORBIDDEN');const p=parseProductDetailsPageQuery(read.parameters),id=entityId('product',p.productId);

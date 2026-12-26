@@ -1,3 +1,4 @@
+import { runDocumentTransaction } from "./pg-transactions.ts";
 import { readPublishedDocumentInventoryAnchor, type PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
 import { checkedDbRuntimeCapability, type DbRuntimeCapability } from './db-runtime-capability.ts';
 import { createCatalogueTransactionGuard } from './catalogue-transaction-guard.ts';
@@ -66,29 +67,10 @@ export class PostgresTransferUnitOfWork implements TransferUnitOfWork {
     };
   }
   async transaction<T>(work: (tx: TransferTransaction) => Promise<T>, beforeWork?: (client: PgSalesClient) => Promise<void>): Promise<T> {
-    const client = await this.pool.connect(); let tx: PostgresTransferTransaction | undefined;
-    let began = false; let commitAttempted = false; let discard: Error | undefined;
-    try {
-      tx = new PostgresTransferTransaction(client, this.pool, this.runtime27, this.anchorProfile, this.enforceNegativeStockPolicy);
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      if (beforeWork) await beforeWork(client);
-      const value = await work(tx);
-      tx.assertPostingComplete();
-      tx.close();
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      commitAttempted = true; await client.query("COMMIT"); return value;
-    } catch (error) {
-      tx?.close();
-      if (!began || commitAttempted) discard = error instanceof Error ? error : new Error("PostgreSQL transaction failed");
-      // Never issue a misleading rollback after an uncertain COMMIT response.
-      if (began && !commitAttempted) try { await client.query("ROLLBACK"); }
-      catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : new Error("PostgreSQL rollback failed");
-        throw new AggregateError([error, rollbackError], "PostgreSQL transaction and rollback failed; connection discarded");
-      }
-      throw error;
-    } finally { client.release(discard); }
+    return runDocumentTransaction<T, PostgresTransferTransaction>(this.pool, this.runtime27,
+      client => new PostgresTransferTransaction(client, this.pool, this.runtime27, this.anchorProfile, this.enforceNegativeStockPolicy),
+      work, beforeWork
+    );
   }
 }
 class PostgresTransferTransaction implements TransferTransaction {
