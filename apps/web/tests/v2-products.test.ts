@@ -39,6 +39,12 @@ import {
   shapeOptionsForCategoryPath,
 } from '../src/v2/pages/products/routes-core.ts';
 
+function productWorkbenchSource() {
+  return ['ProductWorkbenchDrawerV2.tsx', 'ProductWorkbenchSharedV2.tsx', 'ReadOnlyProductWorkbenchV2.tsx']
+    .map(file => fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/products', file), 'utf8'))
+    .join('\n');
+}
+
 test('product create helpers normalize defaults and barcode previews', () => {
   assert.equal(extractDefaultSystemItemCode(' ABC-1234567 '), '1234567');
   assert.equal(extractDefaultSystemItemCode('123456'), null);
@@ -87,7 +93,7 @@ test('product create helpers normalize defaults and barcode previews', () => {
 test('unified redesign guard: no custom grey inputs, no summary strip, 4-tab drawer, UiMoneyInput & UiSwitch adopted', () => {
   const prodDir = path.join(process.cwd(), 'apps/web/src/v2/pages/products');
   const cssSrc = fs.readFileSync(path.join(prodDir, 'products.css'), 'utf8');
-  const drawerSrc = fs.readFileSync(path.join(prodDir, 'ProductWorkbenchDrawerV2.tsx'), 'utf8');
+  const drawerSrc = productWorkbenchSource();
   const panelsSrc = fs.readFileSync(path.join(prodDir, 'CataloguePanelsV2.tsx'), 'utf8');
   const sidebarSrc = fs.readFileSync(path.join(prodDir, 'ProductCategorySidebarV2.tsx'), 'utf8');
   const barcodeSrc = fs.readFileSync(path.join(prodDir, 'ProductBarcodesStockV2.tsx'), 'utf8');
@@ -265,7 +271,7 @@ test('DictionaryManagerPanelV2 isolates LatestQuery disposal from pageSize chang
 });
 
 test('ProductWorkbenchDrawerV2 binds entityId scope, guards read-only create, and does not reset baseline on writeState.phase', () => {
-  const src = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx'), 'utf8');
+  const src = productWorkbenchSource();
   assert.ok(
     src.includes('p.reads.createScope(`v2-products-drawer:${p.principal.accountId}:${p.mode}`, targetEntityId)'),
     'drawer must create an entityId-bound ReadScope so originalCommand recovery matches scope.entityId',
@@ -290,7 +296,7 @@ test('Products prelaunch audit sweep: price formatting, container query, sticky 
   const prodDir = path.join(process.cwd(), 'apps/web/src/v2/pages/products');
   const cssSrc = fs.readFileSync(path.join(prodDir, 'products.css'), 'utf8');
   const listSrc = fs.readFileSync(path.join(prodDir, 'ProductsPageV2.tsx'), 'utf8');
-  const drawerSrc = fs.readFileSync(path.join(prodDir, 'ProductWorkbenchDrawerV2.tsx'), 'utf8');
+  const drawerSrc = productWorkbenchSource();
   const mediaSrc = fs.readFileSync(path.join(prodDir, 'ProductMediaPanelsV2.tsx'), 'utf8');
   const catSrc = fs.readFileSync(path.join(prodDir, 'CataloguePagesV2.tsx'), 'utf8');
   const panelsSrc = fs.readFileSync(path.join(prodDir, 'CataloguePanelsV2.tsx'), 'utf8');
@@ -338,7 +344,7 @@ test('edit requires shared basics but permits historical empty system item code'
 });
 
 test('v4 four title-only tabs, ordered specs, inline field feedback and baseline-compatible validation', () => {
-  const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
+  const src = productWorkbenchSource();
   const tabs = src.split('\n').filter(line => line.includes('<Tabs.TabPane'));
   assert.equal(tabs.length, 8);
   for (const title of ['基础资料', '规格与条码', '商品价格', '商品图片']) assert.equal(tabs.filter(line => line.includes(`title="${title}"`)).length, 2);
@@ -355,7 +361,7 @@ test('v4 four title-only tabs, ordered specs, inline field feedback and baseline
 });
 
 test('v4 neutral wrapping color tags, token-only compatible CSS, independent table scrolling and compact price cards', () => {
-  const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
+  const src = productWorkbenchSource();
   const css = fs.readFileSync('apps/web/src/v2/pages/products/products.css', 'utf8');
   assert.ok(src.includes('renderTag:') && src.includes('closable={tag.closable} onClose={tag.onClose}'));
   assert.ok(src.includes('showColorSwatch showCode ariaLabel="颜色"'));
@@ -405,7 +411,7 @@ test('v4 four barcode filters combine across all SKU pages and match every retai
 });
 
 test('v4 header removes unrelated navigation, restores delete confirmation and online icon copy feedback; mobile uploads block leaving', () => {
-  const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
+  const src = productWorkbenchSource();
   const media = fs.readFileSync('apps/web/src/v2/pages/products/ProductMediaPanelsV2.tsx', 'utf8');
   const css = fs.readFileSync('apps/web/src/v2/pages/products/products.css', 'utf8');
   assert.doesNotMatch(src, /查库存|去打吊牌|更多 ▾/);
@@ -422,7 +428,7 @@ test('v4 header removes unrelated navigation, restores delete confirmation and o
 });
 
 test('v4 all controls align strictly to local v2/ui spec: filter placeholders, no double-indent, locked input padding, UiSelect supplier, clean season popup', () => {
-  const drawer = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
+  const drawer = productWorkbenchSource();
   const barcodes = fs.readFileSync('apps/web/src/v2/pages/products/ProductBarcodesStockV2.tsx', 'utf8');
   const panels = fs.readFileSync('apps/web/src/v2/pages/products/CataloguePanelsV2.tsx', 'utf8');
   const sidebar = fs.readFileSync('apps/web/src/v2/pages/products/ProductCategorySidebarV2.tsx', 'utf8');

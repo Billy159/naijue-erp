@@ -1,3 +1,4 @@
+import { immutableClone } from '../settings/maintenance-editor-core.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
 import { HttpQueryError } from '../transport/http-query.ts';
 import type { SettingsErrors, SettingsReference } from '../settings/stores/maintenance-contracts.ts';
@@ -23,11 +24,6 @@ interface StaffEditorOptions {
   readonly onCommitted?: (result: StaffCommandResult) => void;
   readonly hasOtherUnresolvedWrite?: () => boolean;
 }
-function immutable<T>(value: T): T {
-  const copy: T = structuredClone(value);
-  const freeze = (item: unknown): void => { if (item && typeof item === 'object') { for (const child of Object.values(item)) freeze(child); Object.freeze(item); } };
-  freeze(copy); return copy;
-}
 const emptyWrite = (): StaffWriteState => ({ phase: 'idle', original: null, result: null, error: null });
 const emptyReadback = (): StaffEditorSnapshot['readback'] => ({ phase: 'idle', record: null, error: null });
 const unresolved = (write: StaffWriteState) => ['submitting', 'uncertain', 'recovering'].includes(write.phase);
@@ -40,9 +36,9 @@ export class StaffSettingsController {
   readonly #abort = () => this.dispose(); readonly #controller = new AbortController();
   constructor(scope: ReadScope, record: StaffSettingsRecord | null, roles: readonly StaffRoleOption[], options?: StaffEditorOptions, intent: StaffEditorIntent = 'edit') {
     if (intent !== 'edit' && !record) throw new TypeError('Employment action requires a current staff detail');
-    this.scope = scope; this.intent = intent; this.#record = record ? immutable(safeStaffEditorRecord(record)) : null; this.#roles = immutable(roles); this.#options = options;
+    this.scope = scope; this.intent = intent; this.#record = record ? immutableClone(safeStaffEditorRecord(record)) : null; this.#roles = immutableClone(roles); this.#options = options;
     const initialRoles = record ? (tryNormalizeStaffRoles(record.roles) ?? tryNormalizeStaffRoles([record.role]) ?? (record.role ? [record.role] : [])) : [];
-    this.#baseline = immutable({ name: record?.name ?? '', role: initialRoles[0] ?? record?.role ?? '', roles: [...initialRoles], hall: record?.hall ?? null,
+    this.#baseline = immutableClone({ name: record?.name ?? '', role: initialRoles[0] ?? record?.role ?? '', roles: [...initialRoles], hall: record?.hall ?? null,
       contact: record?.contact ?? '', loginName: record?.account?.loginName ?? '', loginEnabled: record ? record.account?.loginEnabled ?? false : true });
     this.#snapshot = Object.freeze({ draft: this.#baseline, errors: Object.freeze({}), dirty: false, closePrompt: false, disposed: false, needsPasswordReentry: false, passwordIntent: false, write: Object.freeze(emptyWrite()), readback: Object.freeze(emptyReadback()) });
     scope.signal.addEventListener('abort', this.#abort, { once: true }); if (!scope.active) this.dispose();
@@ -68,7 +64,7 @@ export class StaffSettingsController {
       const normalized = tryNormalizeStaffRoles([patch.role]);
       nextRoles = normalized ? [...normalized] : (patch.role ? [patch.role] : []);
     }
-    const draft = immutable({ name: patch.name ?? old.name, role: nextRole, roles: [...nextRoles],
+    const draft = immutableClone({ name: patch.name ?? old.name, role: nextRole, roles: [...nextRoles],
       hall: hall ? { id: hall.id, name: hall.name } : null, contact: patch.contact ?? old.contact,
       loginName: patch.loginName ?? old.loginName, loginEnabled: patch.loginEnabled ?? old.loginEnabled });
     const optOut = !this.record?.account && patch.loginEnabled === false;
@@ -155,7 +151,7 @@ export class StaffSettingsController {
       const record = await options.reader.readDetail({ parameters: { id: result.targetId }, signal: this.#controller.signal,
         identity: this.scope.identity, routeInstanceId: this.scope.routeInstanceId, entityId: result.targetId });
       if (!this.#alive()) return;
-      this.#publish({ ...this.#snapshot, readback: { phase: 'ready', record: immutable(validateStaffReadback(record, result)), error: null } });
+      this.#publish({ ...this.#snapshot, readback: { phase: 'ready', record: immutableClone(validateStaffReadback(record, result)), error: null } });
     } catch (error: unknown) {
       if (!this.#alive()) return;
       const kind = error instanceof HttpQueryError && (error.kind === 'unauthenticated' || error.kind === 'forbidden') ? error.kind : 'malformed-response';

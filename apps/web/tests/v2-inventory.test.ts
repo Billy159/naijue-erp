@@ -563,7 +563,8 @@ test('multi-select controls keep selected tags visible while typing and clear se
   assert.ok(!catSrc.includes('{!search && !isFull && shownLabels.length > 0'), 'InventoryCategorySelectV2 must keep selected tags visible while typing');
   assert.ok(catSrc.includes('{!isFull && shownLabels.length > 0'), 'InventoryCategorySelectV2 must render .inv-cat-tags whenever categories are selected');
 
-  const prodDrawerSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx'), 'utf8');
+  const prodDrawerSrc = ['ProductWorkbenchDrawerV2.tsx', 'ProductWorkbenchSharedV2.tsx'].map(file =>
+    fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/products', file), 'utf8')).join('\n');
   assert.ok(!prodDrawerSrc.includes('retainInputValueWhileSelect: true'), 'ProductWorkbenchDrawerV2 multi-select must clear search input on select');
   assert.ok(prodDrawerSrc.includes("onInputValueChange={(_val, reason) => {"), 'ProductWorkbenchDrawerV2 must reset remote options in onInputValueChange on optionChecked');
 });
