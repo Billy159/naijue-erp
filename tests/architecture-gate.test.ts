@@ -835,9 +835,15 @@ test("architecture gate: npm run check and CI workflow cover dependencies, all t
   }
 
   const runnerSrc = fs.readFileSync(path.join(REPO_ROOT, "scripts/run-check-parallel.mjs"), "utf8");
-  for (const requiredStep of ["scripts/verify-dependencies.mjs", "tsconfig.build.json", "scripts/smoke-build.mjs", "'npm', ['test']"]) {
+  for (const requiredStep of ["scripts/verify-dependencies.mjs", "scripts/smoke-build.mjs", "'npm', ['test']"]) {
     assert.ok(runnerSrc.includes(requiredStep), `scripts/run-check-parallel.mjs must execute ${requiredStep}`);
   }
+
+  const rootTsconfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "tsconfig.json"), "utf8")) as { exclude?: string[] };
+  assert.ok(
+    (rootTsconfig.exclude ?? []).includes("apps/web/**"),
+    "root tsconfig.json must exclude apps/web/** so frontend files are not double-typechecked against apps/web/tsconfig.json",
+  );
 
   const ciYml = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
   assert.match(ciYml, /\bnpm run check\b/, "ci.yml must run npm run check");

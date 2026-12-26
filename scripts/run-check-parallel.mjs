@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureWorktreeNodeModules, worktreeTscCacheDir } from './worktree-deps.ts';
@@ -62,33 +62,15 @@ function tscNoEmitJob(tsconfigRel) {
   ]);
 }
 
-function tscBuildJob() {
-  mkdirSync(CACHE_DIR, { recursive: true });
-  const buildInfo = path.join(CACHE_DIR, 'tsconfig_build_json.tsbuildinfo');
-  const requiredOutputs = [
-    'dist/packages/domain/src/values.js',
-    'dist/packages/application/src/sales-service.js',
-    'dist/apps/web/src/loading/latest-query.js',
-  ];
-  if (requiredOutputs.some(rel => !existsSync(path.join(ROOT, rel)))) {
-    rmSync(buildInfo, { force: true });
-  }
-  return run('build', TSC, ['--incremental', '--tsBuildInfoFile', buildInfo, '-p', 'tsconfig.build.json']);
-}
-
 if (typecheckOnly) {
   await Promise.all(projects.map(tscNoEmitJob));
 } else {
   // Stage 0: fast lock/dependency integrity check
   await run('check:dependencies', process.execPath, ['scripts/verify-dependencies.mjs']);
-  // Stage 1: run typechecks and dist build concurrently (bounded CPU load, no test contention)
+  // Stage 1: run disjoint root+web incremental typechecks, native smoke check, and sharded unit tests concurrently
   await Promise.all([
     ...projects.map(tscNoEmitJob),
-    (async () => {
-      await tscBuildJob();
-      await run('smoke:build', process.execPath, ['scripts/smoke-build.mjs']);
-    })(),
+    run('smoke:build', process.execPath, ['scripts/smoke-build.mjs']),
+    run('test', 'npm', ['test'], { inheritStdio: true }),
   ]);
-  // Stage 2: give node --test full CPU cores without competing with tsc processes
-  await run('test', 'npm', ['test'], { inheritStdio: true });
 }
