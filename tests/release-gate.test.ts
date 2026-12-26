@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 
 const REPO_ROOT = process.cwd();
 const CTL_SCRIPT = path.join(REPO_ROOT, "scripts/ops/naijue-ctl.sh");
@@ -430,5 +431,52 @@ test("release gate: deploy-test remains allowed on unmerged feature branches", (
     assert.match(log, /CMD=sudo -n \/usr\/local\/bin\/naijue-ctl switch test rel-feat-test/);
   } finally {
     fx.cleanup();
+  }
+});
+
+test("release gate: pruneOldReleases retains newest N build groups, protects active buildId, and never touches unrelated files/dirs", async () => {
+  const { pruneOldReleases } = (await import(
+    pathToFileURL(path.join(REPO_ROOT, "scripts/release/build-release.mjs")).href
+  )) as {
+    pruneOldReleases: (outDir: string, keepBuildIds?: number, protectedBuildId?: string) => Promise<string[]>;
+  };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "naijue-prune-rel-"));
+  try {
+    // Unrelated user files and non-release directories in a shared --out-dir must never be touched
+    const unrelatedDir = path.join(tmp, "unrelated-folder");
+    const unrelatedFile = path.join(tmp, "notes.txt");
+    fs.mkdirSync(unrelatedDir, { recursive: true });
+    fs.writeFileSync(path.join(unrelatedDir, "keep.txt"), "safe");
+    fs.writeFileSync(unrelatedFile, "safe-note");
+    fs.utimesSync(unrelatedDir, 1600000000, 1600000000);
+    fs.utimesSync(unrelatedFile, 1600000000, 1600000000);
+
+    for (let i = 0; i < 5; i++) {
+      const bid = `rel-2026122${i}`;
+      const dir = path.join(tmp, bid);
+      const tar = path.join(tmp, `${bid}.tar.gz`);
+      const sha = path.join(tmp, `${bid}.sha256`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "release.json"), "{}\n");
+      fs.writeFileSync(tar, `tar-${i}`);
+      fs.writeFileSync(sha, `00  ${bid}.tar.gz\n`);
+      const ts = 1700000000 + i * 1000;
+      fs.utimesSync(dir, ts, ts);
+      fs.utimesSync(tar, ts, ts);
+      fs.utimesSync(sha, ts, ts);
+    }
+    const pruned = await pruneOldReleases(tmp, 3, "rel-20261220");
+    assert.deepEqual(pruned, ["rel-20261221"]);
+    assert.ok(fs.existsSync(path.join(unrelatedDir, "keep.txt")), "unrelated directory must never be deleted");
+    assert.ok(fs.existsSync(unrelatedFile), "unrelated file must never be deleted");
+    assert.ok(fs.existsSync(path.join(tmp, "rel-20261220.tar.gz")), "protected buildId must survive");
+    assert.ok(!fs.existsSync(path.join(tmp, "rel-20261221.tar.gz")), "unprotected old buildId must be pruned");
+    for (const kept of ["rel-20261222", "rel-20261223", "rel-20261224"]) {
+      assert.ok(fs.existsSync(path.join(tmp, kept)), `${kept} stage dir kept`);
+      assert.ok(fs.existsSync(path.join(tmp, `${kept}.tar.gz`)), `${kept} tarball kept`);
+      assert.ok(fs.existsSync(path.join(tmp, `${kept}.sha256`)), `${kept} sha256 kept`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

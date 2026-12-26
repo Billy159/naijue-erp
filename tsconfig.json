@@ -37,13 +37,11 @@
   },
   "include": [
     "packages/**/*.ts",
-    "apps/**/*.ts",
+    "apps/api/**/*.ts",
     "adapters/**/*.ts",
-    "tests/**/*.ts",
-    "apps/**/*.tsx"
+    "tests/**/*.ts"
   ],
   "exclude": [
-    "apps/web/src/v2/**",
-    "apps/web/src/mobile-photo/**"
+    "apps/web/**"
   ]
 }

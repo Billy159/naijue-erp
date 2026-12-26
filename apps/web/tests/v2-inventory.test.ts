@@ -147,11 +147,11 @@ test('supplier visibility hides supplier settings and strips supplier filter for
 });
 
 test('display preferences and last-query snapshot persist cleanly per account', () => {
-  const prevLocal = globalThis.localStorage;
-  const prevSession = globalThis.sessionStorage;
-  globalThis.localStorage = makeMemoryStorage();
-  globalThis.sessionStorage = makeMemoryStorage();
+  const prevLocalDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prevSessionDesc = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   try {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: makeMemoryStorage() });
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, writable: true, value: makeMemoryStorage() });
     assert.deepEqual(readInventoryDisplayPreferences('acc-1'), defaultDisplaySettings);
 
     saveInventoryDisplayPreferences('acc-1', { ...defaultDisplaySettings, fit: true, subtotal: true, supplier: true });
@@ -177,8 +177,16 @@ test('display preferences and last-query snapshot persist cleanly per account', 
     saveLastInventoryQuerySnapshot('acc-1', null);
     assert.equal(readLastInventoryQuerySnapshot('acc-1'), null);
   } finally {
-    globalThis.localStorage = prevLocal;
-    globalThis.sessionStorage = prevSession;
+    if (prevLocalDesc) {
+      Object.defineProperty(globalThis, 'localStorage', prevLocalDesc);
+    } else {
+      Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+    if (prevSessionDesc) {
+      Object.defineProperty(globalThis, 'sessionStorage', prevSessionDesc);
+    } else {
+      Reflect.deleteProperty(globalThis, 'sessionStorage');
+    }
   }
 });
 

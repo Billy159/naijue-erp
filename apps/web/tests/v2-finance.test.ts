@@ -415,16 +415,17 @@ test('Finance prelaunch audit sweep: plain table money, clean view sheet, create
 
   // pendingDebtKeys are isolated per accountScope (principal.accountId)
   const store = new Map<string, string>();
-  const prevStorage = globalThis.sessionStorage;
-  Object.defineProperty(globalThis, 'sessionStorage', {
-    configurable: true,
-    value: {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => { store.set(k, v); },
-      removeItem: (k: string) => { store.delete(k); },
-    },
-  });
+  const prevSessionDesc = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   try {
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      writable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); },
+      },
+    });
     let seq = 0;
     const mk = () => `rk-${++seq}`;
     const k1 = getOrCreatePendingDebtKey('acc-A', 'slot-1', mk);
@@ -434,7 +435,11 @@ test('Finance prelaunch audit sweep: plain table money, clean view sheet, create
     clearPendingDebtKey('acc-A', 'slot-1');
     assert.equal(getOrCreatePendingDebtKey('acc-B', 'slot-1', mk), k2, 'Clearing acc-A must preserve acc-B key');
   } finally {
-    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: prevStorage });
+    if (prevSessionDesc) {
+      Object.defineProperty(globalThis, 'sessionStorage', prevSessionDesc);
+    } else {
+      Reflect.deleteProperty(globalThis, 'sessionStorage');
+    }
   }
 
   const dir = path.join(ROOT, 'apps/web/src/v2/pages/finance');
