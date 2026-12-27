@@ -147,9 +147,12 @@ export function UiDocumentHistoryModal(p: {
               title: '版本变更',
               dataIndex: 'newVersion',
               width: p.showActorColumn ? 102 : 112,
-              render: (_: unknown, r: UiDocumentHistoryItem) => formatDocumentHistoryVersionChange(r.oldVersion, r.newVersion),
+              render: (_: unknown, r: UiDocumentHistoryItem) => (
+                <span title={r.operationId ? `操作记录号：${r.operationId}` : undefined}>
+                  {formatDocumentHistoryVersionChange(r.oldVersion, r.newVersion)}
+                </span>
+              ),
             },
-            { title: '操作单号', dataIndex: 'operationId', ellipsis: true },
           ]}
         />
       </div>

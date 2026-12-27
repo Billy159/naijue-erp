@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFinanceHttpClient, FinanceHttpError, isDefiniteFinanceWriteFailure, todayIso } from '../src/finance/client.ts';
 import { createSalesPerformanceHttpClient, SalesPerformanceHttpError } from '../src/sales-performance/client.ts';
+import { createPayrollHttpClient } from '../src/payroll/client.ts';
+import { createPurchaseHttpClient } from '../src/purchases/http-client.ts';
+import { createDispatchReferenceHttpClient } from '../src/dispatch/api.ts';
 import { createJsonClient } from '../src/transport/json-client.ts';
 import type { HttpQueryOptions } from '../src/transport/http-query.ts';
 
@@ -86,4 +89,18 @@ for (const [read, ErrorType, message] of [
 test('finance business date rolls over at Shanghai midnight', t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T16:00:00Z') });
   assert.equal(todayIso(), '2026-12-25');
+});
+
+test('web clients keep raw English failures out of user messages', async () => {
+  const offline = async () => { throw new TypeError('Failed to fetch'); };
+  const failed = async () => Response.json({ error: { message: 'Internal Server Error' } }, { status: 500 });
+  const chinese = (error: unknown) => error instanceof Error && /[一-鿿]/.test(error.message)
+    && !/Failed to fetch|Internal Server Error/.test(error.message);
+  for (const send of [offline, failed]) {
+    await assert.rejects(createPayrollHttpClient(send).post('sheet'), chinese);
+    await assert.rejects(createPayrollHttpClient(send).download('full'), chinese);
+    await assert.rejects(createDispatchReferenceHttpClient(http(send)).getMeta(), chinese);
+    await assert.rejects(createPurchaseHttpClient({ ...http(send), origin: 'https://example.test' }).readReceipt('key', new AbortController().signal), chinese);
+    await assert.rejects(performance(send)(), chinese);
+  }
 });

@@ -1,3 +1,4 @@
+import { httpErrorMessage, readTransport } from '../transport/http-error-message.ts';
 import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from '../../../../packages/application/src/document-payload-budget.ts';
 import { createCommandHttpTransport, type CommandErrorKind, type CommandOutcome } from '../transport/http-command.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryErrorKind, type HttpQueryOptions } from '../transport/http-query.ts';
@@ -60,9 +61,7 @@ export class PurchaseCommandError extends HttpQueryError {
     const mappedKind = mapCommandKind(kind, status);
     super(mappedKind, code, status);
     this.outcome = outcome;
-    this.message = serverMessage && /[\u4e00-\u9fff]/.test(serverMessage)
-      ? serverMessage
-      : purchaseCommandMessages[mappedKind];
+    this.message = httpErrorMessage(status ?? 0, { message: serverMessage }, purchaseCommandMessages[mappedKind]);
     this.negativeStock = (code === 'INSUFFICIENT_STOCK' || code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED')
       ? validatedNegativeStockDiagnostic(negativeStock)
       : null;
@@ -168,15 +167,15 @@ export function createPurchaseHttpClient(options: HttpQueryOptions) {
       });
     },
     async readReceipt(requestKey: string, signal: AbortSignal): Promise<PurchaseCommandResultDto | null> {
-      const response = await options.fetch(`${base}/purchases/receipts/${encodeURIComponent(requestKey)}`, {
+      const response = await readTransport(() => options.fetch(`${base}/purchases/receipts/${encodeURIComponent(requestKey)}`, {
         method: 'GET', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
         redirect: 'error', headers: { Accept: 'application/json' }, signal,
-      });
+      }));
       if (response.status === 404) { await cancelBody(response); return null; }
       if (response.status === 401) { await cancelBody(response); throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401); }
       if (response.status === 403) { await cancelBody(response); throw new HttpQueryError('forbidden', 'FORBIDDEN', 403); }
       if (response.status !== 200) { await cancelBody(response); throw new HttpQueryError('unavailable', 'RECEIPT_UNAVAILABLE', response.status); }
-      const payload = await response.json() as { readonly result?: PurchaseCommandResultDto };
+      const payload = await readTransport(() => response.json()) as { readonly result?: PurchaseCommandResultDto };
       if (!payload?.result?.purchaseId) throw new HttpQueryError('malformed-response', 'INVALID_RECEIPT', 200);
       return payload.result;
     },

@@ -1,3 +1,4 @@
+import { createFinanceHttpClient, FinanceHttpError, formatSignedBalance } from '../src/finance/client.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,6 +46,26 @@ import {
 } from '../src/v2/pages/finance/finance-v2-core.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+test('finance keeps error classification while translating server and transport failures', async () => {
+  const client = (fetch: () => Promise<Response>) => createFinanceHttpClient({ origin: 'https://example.test', basePath: '/api', fetch });
+  for (const [status, message, expected] of [
+    [403, 'Access denied', '当前账号无权访问此财务功能'],
+    [503, 'Authentication capacity is temporarily unavailable', '当前系统繁忙，请稍后再试。'],
+    [409, '  单据已作废  ', '单据已作废'],
+  ] as const) {
+    const api = client(async () => Response.json({ error: { code: 'TEST', message } }, { status }));
+    await assert.rejects(api.readReferences(), e => e instanceof FinanceHttpError && e.status === status && e.code === 'TEST' && e.message === expected);
+  }
+  const offline = client(async () => { throw new TypeError('Failed to fetch'); });
+  await assert.rejects(offline.readReferences(), e => e instanceof FinanceHttpError && e.kind === 'network' && e.message === '网络连接中断，请检查网络后重试');
+});
+
+test('reconciliation labels net receivables from the company perspective', () => {
+  assert.equal(formatSignedBalance('-12500.00').text, '应付 ¥12,500.00');
+  assert.equal(formatSignedBalance('12500.00').text, '应收 ¥12,500.00');
+  assert.equal(formatSignedBalance('0').text, '已结清');
+});
 
 test('V2 finance routes: parses all bookkeeping sub-routes and enforces ADMIN/FINANCE-only access', () => {
   assert.deepEqual(parseBookkeepingHash('#finance'), { tab: 'expenses', docId: null, createKind: null });
@@ -342,6 +363,14 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
   const uiControlsCss = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/ui/controls.css'), 'utf8');
   const registrySrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/app/registry.ts'), 'utf8');
 
+  for (const page of [bkSrc, rcSrc, accSrc, profitSrc]) {
+    assert.equal(page.split('筛选条件已修改，点击「查询」更新列表').length, page.split('>查询</UiButton>').length);
+    assert.doesNotMatch(page, /onPressEnter=/);
+  }
+  assert.ok(rcSrc.includes('renderBalance(r.openingNetReceivable)') && rcSrc.includes('renderBalance(r.closingNetReceivable)'));
+  for (const label of ['导出明细 Excel', '导出汇总 Excel', '导出记录 Excel']) assert.ok(rcSrc.includes(label));
+  assert.ok(accSrc.includes('导出流水 Excel') && accSrc.includes('导出余额表 Excel'));
+  assert.ok(profitSrc.includes('导出明细 Excel'));
   assert.ok(!sharedSrc.includes('${count}个'), 'Payment method choices must not render noisy count suffixes like 19个');
   assert.ok(!sharedSrc.includes('ACCOUNT_GROUP_SHORT_LABELS'), 'Fund account dropdown choices must not render guessed group badges like 对公银行/微信/现金');
   assert.ok(sharedSrc.includes('UiFilterSelect') && sharedSrc.includes('FinanceSingleFilterSelect') && sharedSrc.includes('FinanceAccountPairFieldsV2'), 'Shared finance module must provide UiFilterSelect wrapper and separated payment-method/account fields');
@@ -653,4 +682,70 @@ test("timesheet long note rows span full width and redundant Excel day-fraction 
 
   const roSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/pages/finance/PayrollReadOnlyGrid.tsx'), 'utf8');
   assert.ok(roSrc.includes('c === 0 && !timesheet && !(span?.colSpan && span.colSpan > 1)'), 'Read-only timesheet grid must not freeze column 0 over subsequent columns');
+});
+
+test('finance exports use the accepted response filters and are disabled during each list or detail request', () => {
+  const page = (name: string) => fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/pages/finance', 'Finance' + name + 'PageV2.tsx'), 'utf8');
+  for (const name of ['Bookkeeping', 'Accounts', 'Reconciliation', 'Profit']) {
+    const src = page(name);
+    assert.match(src, /setResult\(\{ (?:data|report: re[sp]), applied: requested/);
+    assert.doesNotMatch(src, /setApplied\(/);
+    assert.match(src, /disabled=\{[^}]*loading \|\| exporting/);
+  }
+  assert.match(page('Bookkeeping'), /docKinds: result.queryKinds, status: 'ALL', dateFrom: applied.dateFrom/);
+  assert.match(page('Profit'), /经营利润表_\$\{applied.dateFrom/);
+  assert.match(page('Accounts'), /!ledger \|\| ledgerLoading \|\| exporting/);
+  assert.match(page('Reconciliation'), /!statement \|\| stmtLoading \|\| exporting/);
+  assert.match(page('Reconciliation'), /!debtPageData \|\| debtListLoading \|\| exporting/);
+  assert.match(page('Reconciliation'), /setDebtResult\(\{ debtPageData: res, debtApplied: debtRequested/);
+});
+
+test('profit keeps A export and dirty hint while B loads or fails, then accepts B on retry', async () => {
+  const { createRequire } = await import('node:module');
+  const { JSDOM } = createRequire(import.meta.url)('jsdom');
+  const { build } = await import('esbuild');
+  const bundle = await build({
+    stdin: { resolveDir: import.meta.dirname, loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import { FinanceProfitPageV2 } from '../src/v2/pages/finance/FinanceProfitPageV2.tsx';
+      export const root = createRoot(document.getElementById('root'));
+      const http = { origin: 'https://erp.invalid', basePath: '/api', fetch: window.fetch };
+      root.render(<FinanceProfitPageV2 principal={{role:'ADMIN',roles:['ADMIN']}} session={{ http }} />);
+    ` },
+    bundle: true, write: false, format: 'iife', globalName: 'profitTest', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.css': 'empty' },
+  });
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://erp.invalid/', pretendToBeVisual: true, runScripts: 'outside-only' });
+  const w = dom.window;
+  w.eval('const RealDate = Date; window.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [2026, 5, 15])); } }');
+  w.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} };
+  const pending: Array<(r: Response) => void> = [];
+  w.fetch = (url: string) => url.includes('/profit/query')
+    ? new Promise<Response>(resolve => pending.push(resolve)) : Promise.resolve(Response.json({ halls: [] }));
+  const app = w.eval(bundle.outputFiles[0]!.text + '\nprofitTest');
+  const button = (text: string) => [...w.document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
+  const dirty = () => w.document.body.textContent.includes('筛选条件已修改');
+  const wait = async (ready: () => boolean) => {
+    for (let i = 0; i < 200 && !ready(); i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(ready(), w.document.body.textContent);
+  };
+  const ok = () => Response.json({ rows: [], summary: { netProfit: '123.00' } });
+  try {
+    await wait(() => pending.length === 1);
+    pending.shift()!(ok());
+    await wait(() => button('导出 Excel')?.disabled === false);
+    button('按月').click();
+    await wait(dirty);
+    button('查询').click();
+    await wait(() => pending.length === 1 && button('导出 Excel').disabled);
+    assert.ok(dirty());
+    pending.shift()!(Response.json({}, { status: 500 }));
+    await wait(() => !!button('重试') && !button('导出 Excel').disabled);
+    assert.ok(dirty());
+    assert.match(w.document.body.textContent, /123/);
+    button('重试').click();
+    await wait(() => pending.length === 1);
+    pending.shift()!(ok());
+    await wait(() => !dirty() && !button('导出 Excel').disabled);
+  } finally { app.root.unmount(); w.close(); }
 });

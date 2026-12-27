@@ -316,9 +316,11 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
     assert.ok(!content.includes('type="radio"'), `${file} must use Arco Radio instead of native input[type=radio]`);
   }
   const ledgerSrc = fs.readFileSync(path.join(invDir, 'InventoryLedgerDrawerV2.tsx'), 'utf8');
+  assert.ok(ledgerSrc.includes('unrecordedLedgerBalance(entry.eventKind, entry.source.kind)') && ledgerSrc.includes('所选时段暂无库存变动，可拉宽业务日期再查'));
   assert.ok(ledgerSrc.includes('UiDateRange'), 'InventoryLedgerDrawerV2 must use shared UiDateRange');
 
   const pageSrc = fs.readFileSync(path.join(invDir, 'InventoryPageV2.tsx'), 'utf8');
+  assert.ok(pageSrc.includes('label="导出 Excel"') && pageSrc.includes('暂未算出合计'));
   assert.ok(!pageSrc.includes('查询全部库存'), 'Initial empty state must not show redundant 查询全部库存 button');
   assert.ok(pageSrc.includes('Radio.Group'), 'InventoryPageV2 must use Arco Radio.Group for view level toggle');
   assert.ok(!pageSrc.includes('inv-v2-toolbar'), 'InventoryPageV2 must use 4-layer layout without extra middle toolbar');
@@ -571,4 +573,12 @@ test('multi-select controls keep selected tags visible while typing and clear se
     fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/products', file), 'utf8')).join('\n');
   assert.ok(!prodDrawerSrc.includes('retainInputValueWhileSelect: true'), 'ProductWorkbenchDrawerV2 multi-select must clear search input on select');
   assert.ok(prodDrawerSrc.includes("onInputValueChange={(_val, reason) => {"), 'ProductWorkbenchDrawerV2 must reset remote options in onInputValueChange on optionChecked');
+});
+
+test('only cutoff baseline entries are labeled as imported opening balances', async () => {
+  const { unrecordedLedgerBalance: view } = await import('../src/inventory/ledger-balance-transition-view.ts');
+  assert.equal(view('CUTOFF_BASELINE', 'CUTOFF_BASELINE').text, '历史期初导入');
+  for (const kind of ['APPROVE', 'UNAPPROVE', 'HISTORY_REVISION']) {
+    assert.deepEqual(view(kind, 'TRANSFER'), { text: '未记前后结存', title: '切账前或历史导入单据未逐笔记录前后结存' });
+  }
 });

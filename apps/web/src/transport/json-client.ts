@@ -1,3 +1,4 @@
+import { httpErrorMessage, readTransport } from './http-error-message.ts';
 import type { HttpQueryOptions } from './http-query.ts';
 import { resolveSameOriginBase } from './http-stream.ts';
 
@@ -6,8 +7,8 @@ type JsonRequest = { method: 'GET' } | { method: 'POST'; body: unknown };
 export function createJsonRequest(http: HttpQueryOptions) {
   const base = resolveSameOriginBase(http.origin.replace(/\/$/, ''), http.basePath);
   return async (path: string, request: JsonRequest, signal?: AbortSignal) => {
-    if (!path.startsWith('/')) throw new TypeError('Expected an absolute API path.');
-    return http.fetch(base + path, {
+    if (!path.startsWith('/')) throw new TypeError('请求地址无效，请检查配置。');
+    return readTransport(() => http.fetch(base + path, {
       method: request.method,
       mode: 'same-origin',
       credentials: 'same-origin',
@@ -15,7 +16,7 @@ export function createJsonRequest(http: HttpQueryOptions) {
       headers: { accept: 'application/json', ...(request.method === 'POST' ? { 'content-type': 'application/json' } : {}) },
       ...(request.method === 'POST' ? { body: JSON.stringify(request.body ?? {}) } : {}),
       ...(signal ? { signal } : {}),
-    });
+    }));
   };
 }
 
@@ -39,7 +40,7 @@ export function createJsonClient<K extends string = never>(http: HttpQueryOption
       response = await send(path, init, signal);
       payload = await response.json();
     } catch (err) {
-      if (signal?.aborted || (err as { name?: unknown } | null)?.name === 'AbortError') {
+      if ((!response || response.ok) && (signal?.aborted || (err as { name?: unknown } | null)?.name === 'AbortError')) {
         throw new ErrorType('aborted', 'ABORTED', '请求已取消');
       }
       // A non-JSON error response still carries a meaningful HTTP status.
@@ -49,9 +50,8 @@ export function createJsonClient<K extends string = never>(http: HttpQueryOption
     if (!response.ok) {
       const error = (payload as { error?: { code?: unknown; message?: unknown } } | null)?.error;
       const code = typeof error?.code === 'string' ? error.code : `HTTP_${status}`;
-      const message = typeof error?.message === 'string' && error.message.trim()
-        ? error.message
-        : options.messages[status] ?? (status === 401 ? '登录已失效，请重新登录' : '操作失败，请稍后重试');
+      const message = httpErrorMessage(status, payload, options.messages[status] ??
+        (status === 401 ? '登录已失效，请重新登录' : status === 503 || status === 429 ? undefined : '操作失败，请稍后重试'));
       throw new ErrorType(options.kinds?.[status] ?? statusKinds[status] ?? 'server', code, message, status);
     }
     if (payload == null) throw new ErrorType('network', 'MALFORMED_RESPONSE', options.malformedMessage, status);

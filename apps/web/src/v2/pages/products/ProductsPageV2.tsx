@@ -685,7 +685,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
             <UiFilterBar
               fields={primaryFields}
               advancedFields={advancedFields}
-              {...(filterChanged ? { actionHint: '筛选条件已修改，点击查询生效' } : {})}
+              {...(filterChanged ? { actionHint: '筛选条件已修改，点击「查询」更新列表' } : {})}
               onQuery={() => runListQuery()}
               onReset={handleReset}
             />

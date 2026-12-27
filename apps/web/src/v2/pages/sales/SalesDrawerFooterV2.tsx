@@ -117,7 +117,7 @@ export function SalesDrawerFooterV2(p: {
               </span>
               {m.discountInvalid ? (
                 <span className="sales-footer-metric is-refund">
-                  <strong>抹零无效</strong>
+                  <strong>{m.orderDiscountMinor > m.grossMinor ? '抹零不能超过商品金额' : '抹零请填有效金额'}</strong>
                 </span>
               ) : (
                 <>

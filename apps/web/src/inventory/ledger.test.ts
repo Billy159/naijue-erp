@@ -37,7 +37,7 @@ test('wrong warehouse/SKU, unordered pages, invalid source and invented cursors 
   const wrongSku = page(); wrongSku.sku.id = id(99);
   const wrongCursor = page(); wrongCursor.nextCursor.entryId = id(99);
   const zero = page(); zero.entries[0]!.quantityDelta = '0';
-  for (const bad of [wrongWarehouse, wrongSku, wrongCursor, zero]) assert.throws(() => checkedLedgerPage(bad, parameters()), /INVALID|valid|response/i);
+  for (const bad of [wrongWarehouse, wrongSku, wrongCursor, zero]) assert.throws(() => checkedLedgerPage(bad, parameters()), { name: 'HttpQueryError', kind: 'malformed-response', message: '服务器返回的数据无效，请重试。' });
   assert.throws(() => checkedLedgerPage(page(), { ...parameters(), after: { postedAt: '2026-10-22T01:02:03.123456Z', entryId: parameters().skuId as never } }));
   assert.throws(() => checkedLedgerPage({ ...page(), entries: [{ ...page().entries[0], source: { kind: 'SALES', salesId: id(12), salesLineId: id(13), endpoint: 'FROM' } }] }, parameters()));
 });

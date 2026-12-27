@@ -11,6 +11,8 @@ import { salesDraftCategories } from '../../../documents/sales-detail-summary.ts
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
+  playScanErrorBeep,
+  playScanSuccessBeep,
   UiButton,
   UiCellLink,
   UiProductPicker,
@@ -974,9 +976,8 @@ export function SalesEditableBodyV2(p: {
                       if (hasOpenMatch && !/^[A-Za-z0-9_-]{8,}$/.test(raw)) return;
                       e.preventDefault(); e.stopPropagation();
                       inlineScanBusyRef.current = true; setInlineScanError('');
-                      const playBeep = () => { try { const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext; if (!AudioCtx) return; const ctx = new AudioCtx(); const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.type = 'sine'; osc.frequency.value = 320; gain.gain.value = 0.06; osc.connect(gain); gain.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.14); osc.onended = () => { void ctx.close().catch(() => {}); }; } catch { /* audio optional */ } };
                       const ctrl = m.createScanner(isReturn ? 'IN' : 'OUT');
-                      void ctrl.scan(raw).then(ok => { if (!ok) { setInlineScanError(`条码「${raw}」扫码失败：${ctrl.getSnapshot().message || '未找到对应商品条码，请核对后重试。'}`); playBeep(); } }).catch(() => { setInlineScanError(`条码「${raw}」扫码未完成，请重试。`); playBeep(); }).finally(() => { ctrl.dispose(); inlineScanBusyRef.current = false; setEntryPickerResetKey(n => n + 1); requestAnimationFrame(() => entryInputRef.current?.focus({ preventScroll: true })); });
+                      void ctrl.scan(raw).then(ok => { if (ok) playScanSuccessBeep(); else { setInlineScanError(`条码「${raw}」扫码失败：${ctrl.getSnapshot().message || '未找到对应商品条码，请核对后重试。'}`); playScanErrorBeep(); } }).catch(() => { setInlineScanError(`条码「${raw}」扫码未完成，请重试。`); playScanErrorBeep(); }).finally(() => { ctrl.dispose(); inlineScanBusyRef.current = false; setEntryPickerResetKey(n => n + 1); requestAnimationFrame(() => entryInputRef.current?.focus({ preventScroll: true })); });
                     }}>
                       <div className="sales-entry-anchor">
                         <svg className="sales-entry-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>

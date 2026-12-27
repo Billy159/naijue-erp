@@ -16,6 +16,12 @@ import {
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
+test('history keeps the support ID on the version tooltip only', () => {
+  const src = fs.readFileSync(path.join(repoRoot, 'apps/web/src/v2/ui/document-modals.tsx'), 'utf8');
+  assert.doesNotMatch(src, /操作单号|dataIndex: 'operationId'/);
+  assert.ok(src.includes('title={r.operationId ? `操作记录号：${r.operationId}` : undefined}'));
+});
+
 test('mergeDocumentLabelLines aggregates by skuId, strips return minus sign, and flags >1,000,000 or non-integer quantities', () => {
   const merged = mergeDocumentLabelLines([
     { skuId: 'sku-1', productCode: 'A01', productName: '夹克', colorName: '藏青', fitName: 'A版', sizeName: '175/L', quantity: '3' },

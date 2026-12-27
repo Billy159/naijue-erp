@@ -497,7 +497,7 @@ test("architecture gate: canonical UI role, hall, and supplier terminology in ap
 
 test("architecture gate: no internal technical jargon in apps/web/src UI copy", () => {
   const violations: string[] = [];
-  const forbiddenJargon = /(?:九价完整性凭据|原生新单准备|原生草稿编辑合同|实际规格坐标|基线感知写入|原始双端库存流水|64KiB|请求预算|导出预算|1024\s*字节|256\s*字节|未发送保存请求|尚未发送保存命令|历史方案仅在可核实|当前商品详情未提供具体未生成原因)/;
+  const forbiddenJargon = /(?:请输入有效原条码|未找到这个原条码|尚未取得流水|合计未取得|兴业银行收款码|九价完整性凭据|原生新单准备|原生草稿编辑合同|实际规格坐标|基线感知写入|原始双端库存流水|64KiB|请求预算|导出预算|1024\s*字节|256\s*字节|未发送保存请求|尚未发送保存命令|历史方案仅在可核实|当前商品详情未提供具体未生成原因)/;
   const webTsFiles = collectFiles(
     path.join(REPO_ROOT, "apps/web/src"),
     (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),

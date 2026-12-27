@@ -422,7 +422,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     total ? (total.completeness === 'complete' ? `合计：${totalLabel(total)} 件` : `合计：${totalLabel(total)}`)
     : summary.phase === 'error' ? (
       <>合计读取失败，<UiButton type="text" className="inv-v2-total-retry" disabled={busy} onClick={() => success && void independentTotal.start(success.parameters)}>重试</UiButton></>
-    ) : summary.phase === 'loading' || busy ? '合计计算中…' : '合计未取得'
+    ) : summary.phase === 'loading' || busy ? '合计计算中…' : '暂未算出合计'
   ) : undefined;
 
 
@@ -691,7 +691,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
             ) : (
               <span>
                 <UiActionMenu
-                  label="导出"
+                  label="导出 Excel"
                   buttonType="secondary"
                   position="br"
                   disabled={!data || busy}
@@ -722,7 +722,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         <UiFilterBar
           className="inv-v2-filter-bar" expanded={more} onExpandedChange={setMore}
           onQuery={() => run(undefined, true)} onReset={handleReset}
-          {...(dirty ? { actionHint: '条件已修改，点击「查询」更新结果。' } : {})}
+          {...(dirty ? { actionHint: '筛选条件已修改，点击「查询」更新列表' } : {})}
           fields={primaryFields} advancedFields={advancedFields}
         />
         {candidates.error ? (

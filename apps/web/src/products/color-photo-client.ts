@@ -1,3 +1,4 @@
+import { httpErrorMessage, readTransport } from '../transport/http-error-message.ts';
 export type ColorPhotoSlot = 'FRONT' | 'BACK' | 'HANG_TAG' | 'DETAIL';
 export type RetouchedImageRole = 'MAIN' | 'WHITE_BACKGROUND' | 'HANG_TAG' | 'DETAIL' | 'COLOR';
 export interface RetouchedProductImageDto { readonly id: string; readonly productId: string; readonly role: RetouchedImageRole | null; readonly colorId: string | null; readonly mime: string; readonly byteSize: number; readonly displayOrder: number; readonly createdAt: string; readonly thumbnailUrl: string; readonly originalUrl: string }
@@ -42,22 +43,24 @@ export async function preparePhotoForUpload(file: File): Promise<{ readonly blob
 }
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => null) as { error?: { message?: string } } | null;
-  if (!res.ok) throw new Error(data?.error?.message || `请求失败（${res.status}）`);
+  if (!res.ok) throw new Error(httpErrorMessage(res.status, data));
+  if (!data && res.status !== 204) throw new Error('服务器返回的数据无效，请重试。');
   return data as T;
 }
 export function createPublicMobileColorPhotoClient(token: string) {
+  const request = (url: string, init?: RequestInit) => readTransport(() => fetch(url, init));
   const prefix = `/api/mobile-photos/public/${encodeURIComponent(token)}`;
   return {
     async readQueue(tab: 'pending' | 'done', query: string, offset = 0, limit = 100): Promise<ColorPhotoQueueDto> {
       const params = new URLSearchParams({ tab, limit: String(limit), offset: String(offset), ...(query.trim() ? { q: query.trim() } : {}) });
-      return parseJsonOrThrow(await fetch(`${prefix}/queue?${params.toString()}`));
+      return parseJsonOrThrow(await request(`${prefix}/queue?${params.toString()}`));
     },
-    async readProduct(productId: string): Promise<ProductColorPhotosDto> { return parseJsonOrThrow(await fetch(`${prefix}/products/${encodeURIComponent(productId)}`)); },
+    async readProduct(productId: string): Promise<ProductColorPhotosDto> { return parseJsonOrThrow(await request(`${prefix}/products/${encodeURIComponent(productId)}`)); },
     async upload(productId: string, colorId: string, slot: ColorPhotoSlot, file: File): Promise<ColorPhotoDto> {
       const prepared = await preparePhotoForUpload(file);
-      const res = await fetch('/api/products/media/uploads', { method: 'POST', headers: { 'content-type': prepared.mime, 'x-mobile-photo-token': token, 'x-product-id': productId, 'x-color-id': colorId, 'x-color-photo-slot': slot }, body: prepared.blob });
+      const res = await request('/api/products/media/uploads', { method: 'POST', headers: { 'content-type': prepared.mime, 'x-mobile-photo-token': token, 'x-product-id': productId, 'x-color-id': colorId, 'x-color-photo-slot': slot }, body: prepared.blob });
       return (await parseJsonOrThrow<{ photo: ColorPhotoDto }>(res)).photo;
     },
-    async remove(photoId: string): Promise<void> { await parseJsonOrThrow(await fetch(`${prefix}/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' })); },
+    async remove(photoId: string): Promise<void> { await parseJsonOrThrow(await request(`${prefix}/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' })); },
   };
 }

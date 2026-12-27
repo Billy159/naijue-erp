@@ -36,7 +36,7 @@ export function HallDetailDrawerV2(p: HallDetailDrawerV2Props) {
   return (
     <UiDrawer visible={p.visible} width="min(calc(100vw - 48px), 1440px)" className="sp-detail-drawer" bodyClassName="sp-detail-drawer-body" closeLabel="关闭商品销售明细" maskClosable onClose={p.onClose} {...(p.onAfterClose ? { afterClose: p.onAfterClose } : {})}
       title={<div className="td-head-left"><span className="td-doc-no">{hallTitle} · 商品销售明细</span>{isClosedHall ? <UiStatusTag tone="neutral" label="已撤柜" /> : null}{periodLabel ? <span className="sp-drawer-period">{periodLabel}</span> : null}</div>}
-      extra={<div className="td-head-actions"><UiButton disabled={p.loading || !p.detail || p.exporting} loading={p.exporting} onClick={() => void p.onExport(view, filteredStyles, filteredLines)}>导出明细</UiButton></div>}
+      extra={<div className="td-head-actions"><UiButton disabled={p.loading || !p.detail || p.exporting} loading={p.exporting} onClick={() => void p.onExport(view, filteredStyles, filteredLines)}>导出明细 Excel</UiButton></div>}
       footer={<div className="sp-drawer-foot"><span className="nj-muted">{p.detail ? (view === 'style' ? `款式汇总：共 ${filteredStyles.length} 项${search.trim() ? `（总 ${p.detail.byStyle.length} 项）` : ''}` : `单据明细：共 ${filteredLines.length} 条${p.detail.truncated ? `（全期 ${p.detail.totalLines} 条，仅展示最近 1000 条）` : ''}`) : ' '}</span>{view === 'doc' ? <span className="nj-muted">点击销货单号可查看原单详情</span> : null}</div>}>
       {p.detail ? (
         <>

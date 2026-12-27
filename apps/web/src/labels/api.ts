@@ -1,3 +1,4 @@
+import { httpErrorMessage, readTransport } from '../transport/http-error-message.ts';
 import type {
   GarmentScope,
   LabelKind,
@@ -43,15 +44,6 @@ function normalizeBaseUrl(apiBase: string): string {
   return apiBase.replace(/\/+$/, '');
 }
 
-async function parseErrorMessage(response: Response): Promise<string> {
-  try {
-    const data = await response.json() as { error?: { message?: string }; message?: string };
-    const msg = data?.error?.message ?? data?.message;
-    if (typeof msg === 'string' && msg.trim().length > 0) return msg.trim();
-  } catch { /* ignore */ }
-  return `请求失败（HTTP ${response.status}）`;
-}
-
 let defaultLabelApiBase = '/api';
 export function setDefaultLabelApiBase(basePath: string): void {
   if (typeof basePath === 'string') defaultLabelApiBase = normalizeBaseUrl(basePath.trim());
@@ -60,26 +52,28 @@ export function createLabelApiClient(apiBase?: string, onAccessFailure?: (error:
   const base = normalizeBaseUrl(apiBase ?? defaultLabelApiBase);
 
   async function throwResponseError(res: Response): Promise<never> {
+    const message = httpErrorMessage(res.status, await res.json().catch(() => null));
     if (res.status === 401 || res.status === 403) {
       const err = res.status === 401
         ? new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401)
         : new HttpQueryError('forbidden', 'FORBIDDEN', 403);
+      err.message = message;
       onAccessFailure?.(err);
       throw err;
     }
-    throw new Error(await parseErrorMessage(res));
+    throw new Error(message);
   }
 
   async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-    const res = await fetch(`${base}${path}`, {
+    const res = await readTransport(() => fetch(`${base}${path}`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: signal ?? null,
-    });
+    }));
     if (!res.ok) await throwResponseError(res);
-    return res.json() as Promise<T>;
+    return readTransport<T>(() => res.json());
   }
 
   return {
@@ -109,25 +103,25 @@ export function createLabelApiClient(apiBase?: string, onAccessFailure?: (error:
       if (input.expectedVersion != null) {
         headers['X-Label-Expected-Version'] = String(input.expectedVersion);
       }
-      const res = await fetch(`${base}/labels/templates/${encodeURIComponent(input.productId)}/${encodeURIComponent(input.labelKind)}/upload`, {
+      const res = await readTransport(() => fetch(`${base}/labels/templates/${encodeURIComponent(input.productId)}/${encodeURIComponent(input.labelKind)}/upload`, {
         method: 'POST',
         credentials: 'include',
         headers,
         body: input.bytes instanceof Uint8Array ? input.bytes.slice() : input.bytes,
         signal: signal ?? null,
-      });
+      }));
       if (!res.ok) await throwResponseError(res);
-      const data = await res.json() as { template: LabelTemplateMeta };
+      const data = await readTransport(() => res.json()) as { template: LabelTemplateMeta };
       return data.template;
     },
     async downloadTemplateBytes(productId, labelKind, signal) {
-      const res = await fetch(`${base}/labels/templates/${encodeURIComponent(productId)}/${encodeURIComponent(labelKind)}/file`, {
+      const res = await readTransport(() => fetch(`${base}/labels/templates/${encodeURIComponent(productId)}/${encodeURIComponent(labelKind)}/file`, {
         method: 'GET',
         credentials: 'include',
         signal: signal ?? null,
-      });
+      }));
       if (!res.ok) await throwResponseError(res);
-      return { bytes: new Uint8Array(await res.arrayBuffer()), sha256: res.headers.get('X-Label-Sha256') };
+      return { bytes: new Uint8Array(await readTransport(() => res.arrayBuffer())), sha256: res.headers.get('X-Label-Sha256') };
     },
     async deleteTemplate(productId, labelKind, signal) {
       await postJson('/labels/templates/delete', { productId, labelKind }, signal);

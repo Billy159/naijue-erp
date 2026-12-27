@@ -47,13 +47,14 @@ const skuPants_30: CurrentFormSku = { id: entityId('sku', uid(45)), skuCode: 'K0
 const wh = (n: number): CurrentTransferWarehouse => ({ id: entityId('warehouse', uid(n)), name: `WH-${n}`, hallId: entityId('hall', uid(50)), hallName: 'H', enabled: true, hallEnabled: true, hasNonzeroInventory: false });
 const page = <T>(items: readonly T[]): CurrentFormPage<T> => ({ page: 1, pageSize: 20, exactTotal: BigInt(items.length), items });
 
-function makeSession(skuMap: Record<string, readonly CurrentFormSku[]>) {
+function makeSession(skuMap: Record<string, readonly CurrentFormSku[]>, overrides: Partial<TransferProposalReader> = {}) {
   const ctx = new ReadContext({ accountId: uid(99), sessionRevision: 'r1', permissionRevision: 'p1' });
   const scope = ctx.createScope('inline-replace-test');
   const reader: TransferProposalReader = {
     readProducts: async () => page([prod1, prod2, prodPants]),
     readProductSkus: async ({ productId }) => page(skuMap[productId] ?? []),
     readTransferWarehouses: async () => page([wh(60), wh(61)]),
+    ...overrides,
   };
   return { session: new TransferProposalSession(scope, reader), ctx };
 }
@@ -217,4 +218,129 @@ test('zero-SKU products remove new pending rows and roll back committed/pending 
   assert.equal(session.getSnapshot().pendingRows[0]!.sizeQuantities[groupA.sizes[0]!.id], '3');
   assert.match(session.getSnapshot().notice ?? '', /暂无可用规格/);
   session.dispose();
+});
+
+for (const source of ['pending', 'saved']) for (const reentry of ['scan', 'manual']) {
+  test(`transfer undo merges deleted ${source} M4 with ${reentry} M1 into one save line`, async () => {
+    const { session } = makeSession({ [prod1.id]: [skuW_A_M] }, {
+      readBarcode: async ({ barcode }) => ({ state: 'FOUND', barcode, sku: skuW_A_M, binding: { id: uid(85), kind: 'MAIN' } }),
+    });
+    const add = async (qty: string) => {
+      const { rowId } = await session.addPendingRowDirect(prod1);
+      assert.ok(rowId);
+      assert.ok(session.setPendingRowSizeQuantity(rowId, groupA, sizeMId, qty));
+      return rowId;
+    };
+    if (source === 'saved') {
+      assert.ok(session.initializeFromSaved({ businessDate: '2026-12-14', from: wh(60), to: wh(61), note: '',
+        lines: [{ sku: skuW_A_M, product: prod1, quantity: '4', existingLineId: uid(80) }] }));
+    } else {
+      session.selectWarehouseDirect('FROM', wh(60));
+      session.selectWarehouseDirect('TO', wh(61));
+    }
+    const undo = session.deleteRowWithUndo(source === 'saved' ? { group: transferProposalRowKey(skuW_A_M) } : { pendingId: await add('4') });
+    assert.ok(undo);
+    if (reentry === 'scan') assert.ok(await session.createScanner().scan('12345'));
+    else await add('1');
+    assert.ok(undo());
+    assert.equal(undo(), false);
+    const proposal = session.saveProposal(source === 'saved' ? uid(90) : null);
+    assert.ok(proposal, session.getSnapshot().errors.join());
+    assert.equal(proposal.lines.length, 1);
+    assert.equal(proposal.lines[0]!.quantity, '5');
+    assert.equal(proposal.lines[0]!.existingLineId, source === 'saved' ? uid(80) : null);
+    session.dispose();
+  });
+}
+
+test('transfer retry after deleting and restoring an in-flight same-group replacement retains quantities in place', async () => {
+  const map = { [prod1.id]: [skuW_A_S], [prod2.id]: [] as CurrentFormSku[] };
+  const { session } = makeSession(map);
+  const { rowId } = await session.addPendingRowDirect(prod1);
+  assert.ok(rowId);
+  session.setPendingRowSizeQuantity(rowId, groupA, sizeSId, '4');
+  const loading = session.replacePendingRowProduct(rowId, prod2);
+  assert.equal(session.getSnapshot().pendingRows[0]!.phase, 'loading');
+  const undo = session.deleteRowWithUndo({ pendingId: rowId });
+  assert.ok(undo?.());
+  await loading;
+  await session.retryPendingRow(rowId);
+  assert.equal(session.getSnapshot().pendingRows[0]!.sizeQuantities[sizeSId], '4');
+  map[prod2.id] = [skuP2_S];
+  await session.retryPendingRow(rowId);
+  const [row] = session.getSnapshot().pendingRows;
+  assert.equal(row!.id, rowId);
+  assert.equal(row!.phase, 'ready');
+  assert.equal(row!.product.id, prod2.id);
+  assert.equal(row!.sizeQuantities[sizeSId], '4');
+  session.selectWarehouseDirect('FROM', wh(60));
+  session.selectWarehouseDirect('TO', wh(61));
+  assert.equal(session.saveProposal(null)?.lines[0]?.quantity, '4');
+  session.dispose();
+});
+
+test('transfer undo + retry merges in-flight replacement with rescanned same SKU, and cross-size non-SKU undo attaches anchor product', async () => {
+  // 1) In-flight replacement S=4 -> delete -> rescan target SKU S=1 -> undo -> retry => merges into 5
+  const map = { [prod1.id]: [skuW_A_S], [prod2.id]: [] as CurrentFormSku[] };
+  const { session } = makeSession(map, {
+    readBarcode: async ({ barcode }) => ({ state: 'FOUND', barcode, sku: skuP2_S, binding: { id: uid(86), kind: 'MAIN' } }),
+  });
+  session.selectWarehouseDirect('FROM', wh(60));
+  session.selectWarehouseDirect('TO', wh(61));
+  const { rowId } = await session.addPendingRowDirect(prod1);
+  assert.ok(rowId);
+  session.setPendingRowSizeQuantity(rowId, groupA, sizeSId, '4');
+  const loading = session.replacePendingRowProduct(rowId, prod2);
+  const undo = session.deleteRowWithUndo({ pendingId: rowId });
+  assert.ok(await session.createScanner().scan('12345'));
+  assert.ok(undo?.());
+  await loading;
+  map[prod2.id] = [skuP2_S];
+  await session.retryPendingRow(rowId);
+  const saved1 = session.saveProposal(null);
+  assert.ok(saved1, session.getSnapshot().errors.join());
+  assert.equal(saved1.lines.length, 1);
+  assert.equal(saved1.lines[0]!.quantity, '5');
+  session.dispose();
+
+  // 2) Pending row with uncreated SKU size S=4 -> delete -> scan M=1 -> undo => attaches product anchor so both M=1 and S=4 save cleanly
+  const { session: s2 } = makeSession({ [prod1.id]: [skuW_A_M] }, {
+    readBarcode: async ({ barcode }) => ({ state: 'FOUND', barcode, sku: skuW_A_M, binding: { id: uid(87), kind: 'MAIN' } }),
+  });
+  s2.selectWarehouseDirect('FROM', wh(60));
+  s2.selectWarehouseDirect('TO', wh(61));
+  const added = await s2.addPendingRowDirect(prod1);
+  assert.ok(added.rowId);
+  assert.ok(s2.setPendingRowSizeQuantity(added.rowId, groupA, sizeSId, '4'));
+  const undo2 = s2.deleteRowWithUndo({ pendingId: added.rowId });
+  assert.ok(await s2.createScanner().scan('12345'));
+  assert.ok(undo2?.());
+  const saved2 = s2.saveProposal(null);
+  assert.ok(saved2, s2.getSnapshot().errors.join());
+  assert.equal(saved2.lines.length, 2);
+  s2.dispose();
+
+  // 3) Multi-color in-flight replacement S=4 -> delete -> rescan blue S=1 -> undo -> retry -> manual select blue => merges into 5
+  const multiMap = { [prod2.id]: [skuP2_S], [prod1.id]: [] as CurrentFormSku[] };
+  const { session: s3 } = makeSession(multiMap, {
+    readBarcode: async ({ barcode }) => ({ state: 'FOUND', barcode, sku: skuB_A_S, binding: { id: uid(88), kind: 'MAIN' } }),
+  });
+  s3.selectWarehouseDirect('FROM', wh(60));
+  s3.selectWarehouseDirect('TO', wh(61));
+  const r3 = await s3.addPendingRowDirect(prod2);
+  assert.ok(r3.rowId);
+  s3.setPendingRowSizeQuantity(r3.rowId, groupA, sizeSId, '4');
+  const load3 = s3.replacePendingRowProduct(r3.rowId, prod1);
+  const undo3 = s3.deleteRowWithUndo({ pendingId: r3.rowId });
+  assert.ok(await s3.createScanner().scan('12345'));
+  assert.ok(undo3?.());
+  await load3;
+  multiMap[prod1.id] = [skuW_A_S, skuB_A_S];
+  await s3.retryPendingRow(r3.rowId);
+  assert.ok(s3.selectPendingRowSpec(r3.rowId, 'color', blueId));
+  const saved3 = s3.saveProposal(null);
+  assert.ok(saved3, s3.getSnapshot().errors.join());
+  assert.equal(saved3.lines.length, 1);
+  assert.equal(saved3.lines[0]!.quantity, '5');
+  s3.dispose();
 });

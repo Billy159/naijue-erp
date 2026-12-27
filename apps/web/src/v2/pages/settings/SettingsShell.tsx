@@ -604,7 +604,7 @@ function AuditBody({ controller }: { readonly controller: SettingsAuditControlle
         <UiFilterBar
           onQuery={() => controller.apply()}
           onReset={() => controller.reset()}
-          {...(changed ? { actionHint: '筛选条件已修改，点击查询生效' } : {})}
+          {...(changed ? { actionHint: '筛选条件已修改，点击「查询」更新列表' } : {})}
           fields={controller.targetLocked ? [
             { key: 'actor', label: '操作人', render: id => <UiFilterInput id={id} aria-label="操作人" placeholder="搜索操作人" value={d.actorSearch} onChange={actorSearch => controller.update({ actorSearch })} onPressEnter={() => controller.apply()} /> },
             { key: 'action', label: '操作类型', render: id => <UiSelect id={id} ariaLabel="操作类型" placeholder="全部操作" allowClear showSearch={false} value={d.action === 'ALL' ? '' : d.action} choices={actChoices} onChange={v => controller.update({ action: (v || 'ALL') as typeof d.action })} /> },

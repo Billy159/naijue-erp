@@ -441,6 +441,9 @@ export function TransferDetailDrawerV2(p: {
     onOpenDocumentRef.current(transferId, initialNotice ? { initialNotice } : undefined);
   }, [stopScan, workspace, session.proposal, session.create]);
 
+  const showingCommit = !isCreate && docId && writeState.write.phase === 'committed' && writeState.write.result?.transferId === docId;
+  const attemptedRefresh = useRef<typeof writeState.write | null>(null);
+  const [failedRefresh, setFailedRefresh] = useState<typeof writeState.write | null>(null);
   const refreshCommitted = useCallback(async (suppressAutoEdit = false): Promise<boolean> => {
     if (!docId) return false;
     const write = workspace.getSnapshot().write;
@@ -448,6 +451,8 @@ export function TransferDetailDrawerV2(p: {
     if (!isActive() || write.phase !== 'committed' || write.result?.transferId !== docId || workspace.getSnapshot().editor?.phase === 'loading') {
       return false;
     }
+    attemptedRefresh.current = write;
+    setFailedRefresh(null);
     const ok = await workspace.readCommittedDetail(scope, docId, session.readViewedDetail);
     if (ok && isActive() && workspace.getSnapshot().write === write) {
       const current = workspace.getSnapshot().editor?.current;
@@ -461,10 +466,20 @@ export function TransferDetailDrawerV2(p: {
       }
     }
     if (isActive() && workspace.getSnapshot().write === write) {
-      setNotice('已保存成功，请点「刷新单据」查看最新内容。');
+      setFailedRefresh(write);
     }
     return false;
   }, [docId, workspace, scope, session.readViewedDetail, detailQuery]);
+
+  useEffect(() => {
+    const write = writeState.write;
+    if (!showingCommit || writeState.editor?.phase === 'loading' || attemptedRefresh.current === write) return;
+    // Let save / save-and-approve claim the read first, preserving the approval continuation.
+    const timer = window.setTimeout(() => {
+      if (workspace.getSnapshot().write === write && attemptedRefresh.current !== write) void refreshCommitted();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [showingCommit, writeState.write, writeState.editor?.phase, workspace, refreshCommitted]);
 
   const submitDisplayedAction = useCallback(async (
     shown: TransferDetailDto,
@@ -1215,7 +1230,7 @@ export function TransferDetailDrawerV2(p: {
         <div className="td-alerts">
           {(() => {
             const prepNotice = isCreate ? createState.notice : (workspace.existingDocument?.getSnapshot().notice ?? null);
-            const displayNotice = negativeStockModal ? null : (notice || prepNotice || writeState.notice);
+            const displayNotice = negativeStockModal || showingCommit ? null : (notice || prepNotice || writeState.notice);
             return displayNotice ? (
               <UiAlertBar tone="info" label="提示" onClose={() => { preserveInitialNoticeRef.current = false; setNotice(''); }}>
                 {displayNotice}
@@ -1235,7 +1250,9 @@ export function TransferDetailDrawerV2(p: {
             </UiAlertBar>
           ) : null}
 
-          {!isCreate && docId && writeState.write.phase === 'committed' && writeState.write.result?.transferId === docId && writeState.editor?.phase !== 'loading' ? (
+          {showingCommit && failedRefresh !== writeState.write ? (
+            <UiAlertBar tone="info">已存好，正在加载最新单据…</UiAlertBar>
+          ) : showingCommit ? (
             <UiAlertBar
               tone="warning"
               label="待同步"
@@ -1252,11 +1269,11 @@ export function TransferDetailDrawerV2(p: {
                     }
                   }}
                 >
-                  刷新单据
+                  重新加载
                 </UiButton>
               }
             >
-              {notice || '已保存成功，请点「刷新单据」查看最新内容。'}
+              单据已保存，最新内容加载失败，请点「重新加载」。
             </UiAlertBar>
           ) : null}
 

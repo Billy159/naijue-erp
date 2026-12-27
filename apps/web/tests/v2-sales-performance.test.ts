@@ -341,6 +341,7 @@ test('sales-performance V2 uses standard UiDataTable, UiFilterField, UiSwitch, a
   assert.ok(!drawerSrc.includes('sp-kind-tag') && !drawerSrc.includes('sp-export-btn'), 'Detail drawer must not use hand-written tags or green export overrides');
   assert.ok(pageSrc.includes('}, [p.initialRoute]);'), 'Route sync effect must depend on [p.initialRoute] object identity so browser Back restores period');
   assert.ok(!pageSrc.includes('key={selectedHallKey'), 'HallDetailDrawerV2 must stay mounted across close so afterClose restores focus and scroll');
+  assert.ok(drawerSrc.includes('导出明细 Excel'));
   assert.ok(drawerSrc.includes('min(calc(100vw - 48px), 1440px)'), 'HallDetailDrawerV2 must use standard 1440px wide drawer');
   assert.ok(drawerSrc.includes("view === 'doc'") && drawerSrc.includes('点击销货单号可查看原单详情') && !drawerSrc.includes('新版工作台'), 'HallDetailDrawerV2 footer hint must appear only on doc tab without 新版工作台');
   assert.ok(drawerSrc.includes('formatPlainMoney') && drawerSrc.includes('formatMoneyDisplay'), 'HallDetailDrawerV2 must strip ¥ in tables while keeping ¥ in KPI cards');
