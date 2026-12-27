@@ -1,3 +1,9 @@
+import { runRepeatableReadSnapshot, type PgQuery, type PgPool } from "./pg-transactions.ts";
+import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
+import type { MvccDomainCache } from "./mvcc-domain-cache.ts";
+import type { ActorContext } from "../../../packages/application/src/ports.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
+import { readActiveAccountIdentity } from "./source-confirmed-read-authorization.ts";
 import { assertProductWriteDriver, assertProductWriteContext } from './product-write-capacity.ts';
 import type { MaintenanceCompletion } from "../../../packages/application/src/maintenance-commit-ports.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
@@ -234,27 +240,7 @@ class ProductTransaction implements ProductMaintenanceTransaction {
   }
   async readReferences(p: ProductStoredRecord): Promise<ProductDetailReferences> {
     requireDomain(p.id === this.loadedId, "TRANSACTION_SCOPE", "Read references for the locked product only");
-    const rows = (await this.query(`SELECT su.id AS supplier_id,su.name AS supplier_name,su.enabled AS supplier_enabled,
-      se.id AS season_id,se.name AS season_name,g.id AS size_group_id,g.name AS size_group_name,
-      b.id AS scheme_id,b.name AS scheme_name,b.rule_version,b.status AS scheme_status
-      FROM naijue_erp.product p LEFT JOIN naijue_erp.supplier su ON su.id=p.supplier_id LEFT JOIN naijue_erp.season se ON se.id=p.season_id
-      JOIN naijue_erp.size_group g ON g.id=p.size_group_id LEFT JOIN naijue_erp.barcode_scheme b ON b.id=p.default_barcode_scheme_id WHERE p.id=$1::uuid`, [p.id])).rows;
-    requireDomain(rows.length === 1, "INVALID_DATABASE_VALUE", "Product references are unavailable"); const r = rows[0]!;
-    const path = (await this.query(`WITH RECURSIVE category_path AS (
-      SELECT c.id,c.parent_id,c.name,ARRAY[c.id] AS trail,false AS cyclic,0 AS depth FROM naijue_erp.product_category c WHERE c.id=$1::uuid
-      UNION ALL SELECT c.id,c.parent_id,c.name,p.trail||c.id,c.id=ANY(p.trail),p.depth+1 FROM category_path p
-      JOIN naijue_erp.product_category c ON c.id=p.parent_id WHERE NOT p.cyclic AND p.depth<4999)
-      SELECT id,parent_id,name,cyclic FROM category_path ORDER BY depth DESC`, [p.categoryId])).rows;
-    requireDomain(path.length > 0 && path.length <= 5000 && path[0]!.parent_id === null && path.every(c => c.cyclic === false), "PRODUCT_REFERENCE_UNAVAILABLE", "Category path is cyclic/incomplete or exceeds technical bound");
-    const categoryPath = path.map(c => ({ id: uuid(c.id), name: stringValue(c.name) }));
-    const schemeId = nullableString(r.scheme_id);
-    requireDomain(schemeId === null || r.scheme_status === "CURRENT" || r.scheme_status === "HISTORICAL", "INVALID_DATABASE_VALUE", "Invalid descriptive scheme status");
-    const seasons = (await this.query("SELECT id,name FROM naijue_erp.season WHERE id=ANY($1::uuid[]) ORDER BY display_order,id", [p.seasonIds])).rows.map(s => ({ id: uuid(s.id), name: stringValue(s.name) }));
-    requireDomain(seasons.length === (p.seasonIds?.length ?? 0), "INVALID_DATABASE_VALUE", "Incomplete actual season references");
-    return { seasons, categoryPath, sizeGroup: { id: uuid(r.size_group_id), name: stringValue(r.size_group_name) },
-      supplier: r.supplier_id === null ? null : { id: uuid(r.supplier_id), name: stringValue(r.supplier_name), enabled: booleanValue(r.supplier_enabled) },
-      season: r.season_id === null ? null : { id: uuid(r.season_id), name: stringValue(r.season_name) },
-      defaultBarcodeScheme: schemeId === null ? null : { id: uuid(schemeId), name: stringValue(r.scheme_name), ruleVersion: stringValue(r.rule_version), status: r.scheme_status as "CURRENT" | "HISTORICAL" } };
+    return productReferences(this.query.bind(this), p);
   }
   async readCandidates(input: ProductMaintenanceCandidateQuery): Promise<ProductMaintenanceCandidatePage> {
     const q = parseProductMaintenanceCandidates(input);
@@ -314,20 +300,9 @@ class ProductTransaction implements ProductMaintenanceTransaction {
   async load(id: string): Promise<ProductAggregate | undefined> {
     entityId("product", id); requireDomain(this.loadedId === undefined, "TRANSACTION_SCOPE", "Load one product aggregate per command"); this.loadedId = id;
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`naijue:product:${id}`]);
-    const rows = (await this.query(`SELECT ${[...ROOT_COLUMNS, "season_ids"].map(k => CATALOGUE_PRICE_KEYS.includes(k as CataloguePriceKey) ? `${k}::text AS ${k}` : k === "deleted_at" ? `${sqlUtcTimestamp("deleted_at")} AS deleted_at` : k).join(", ")}
-      FROM naijue_erp.product WHERE id=$1::uuid FOR UPDATE`, [id])).rows;
-    requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Product identity is not unique"); if (!rows[0]) return undefined;
-    const p = productRow(rows[0]); requireDomain(p.id === id, "INVALID_DATABASE_VALUE", "Mismatched product");
-    const s = (await this.query(`SELECT id, product_id, sku_code, color_id, fit_id, size_id, enabled, version, created_operation_id
-      FROM naijue_erp.sku WHERE product_id=$1::uuid /* ordinary-business-skus */ ORDER BY id LIMIT $2 FOR UPDATE`, [id, PRODUCT_MAINTENANCE_MAX_SKUS + 1])).rows;
-    requireDomain(s.length <= PRODUCT_MAINTENANCE_MAX_SKUS, "PRODUCT_MAINTENANCE_TOO_LARGE", "SKU edit bound exceeded");
-    const b = (await this.query(`SELECT bc.id,bc.barcode,bc.sku_id,bc.barcode_kind,bc.scheme_id,bc.enabled FROM naijue_erp.sku_barcode bc
-      WHERE bc.sku_id=ANY($1::uuid[]) /* ordinary-business-barcodes */ ORDER BY bc.id LIMIT $2 FOR UPDATE OF bc`,
-    [s.map(row => uuid(row.id)), PRODUCT_MAINTENANCE_MAX_BARCODES + 1])).rows;
-    requireDomain(b.length <= PRODUCT_MAINTENANCE_MAX_BARCODES, "PRODUCT_MAINTENANCE_TOO_LARGE", "Barcode edit bound exceeded");
-    const skus = s.map(skuRow), barcodes = b.map(barcodeRow), ids = new Set(skus.map(row => row.id));
-    requireDomain(ids.size === skus.length && skus.every(row => row.productId === id) && barcodes.every(row => ids.has(row.skuId)), "INVALID_DATABASE_VALUE", "Invalid aggregate child identity");
-    const aggregate = { product: p, skus, barcodes }; this.loadedAggregateHash = requestHash(aggregate); return aggregate;
+    const aggregate = await productAggregate(this.query.bind(this), id, true);
+    if (aggregate) this.loadedAggregateHash = requestHash(aggregate);
+    return aggregate;
   }
   async readBarcodeGenerationReferences(productId: string, schemeId: string, skus: readonly ProductSkuRecord[]) {
     requireDomain(productId === this.loadedId && skus.length > 0 && skus.length <= PRODUCT_MAINTENANCE_MAX_SKUS
@@ -510,4 +485,74 @@ class ProductTransaction implements ProductMaintenanceTransaction {
       requireDomain(written.rowCount === 1, "VERSION_CONFLICT", "Barcode write did not match retained binding");
     } catch (error) { if ((error as { code?: string }).code === "23505") requireDomain(false, "BARCODE_CONFLICT", "Raw barcode/main binding already exists"); throw error; }
   }
+}
+
+async function productReferences(query: PgQuery, p: ProductStoredRecord): Promise<ProductDetailReferences> {
+  const rows = (await query(`SELECT su.id AS supplier_id,su.name AS supplier_name,su.enabled AS supplier_enabled,
+    se.id AS season_id,se.name AS season_name,g.id AS size_group_id,g.name AS size_group_name,
+    b.id AS scheme_id,b.name AS scheme_name,b.rule_version,b.status AS scheme_status
+    FROM naijue_erp.product p LEFT JOIN naijue_erp.supplier su ON su.id=p.supplier_id LEFT JOIN naijue_erp.season se ON se.id=p.season_id
+    JOIN naijue_erp.size_group g ON g.id=p.size_group_id LEFT JOIN naijue_erp.barcode_scheme b ON b.id=p.default_barcode_scheme_id WHERE p.id=$1::uuid`, [p.id])).rows;
+  requireDomain(rows.length === 1, "INVALID_DATABASE_VALUE", "Product references are unavailable"); const r = rows[0]!;
+  const path = (await query(`WITH RECURSIVE category_path AS (
+    SELECT c.id,c.parent_id,c.name,ARRAY[c.id] AS trail,false AS cyclic,0 AS depth FROM naijue_erp.product_category c WHERE c.id=$1::uuid
+    UNION ALL SELECT c.id,c.parent_id,c.name,p.trail||c.id,c.id=ANY(p.trail),p.depth+1 FROM category_path p
+    JOIN naijue_erp.product_category c ON c.id=p.parent_id WHERE NOT p.cyclic AND p.depth<4999)
+    SELECT id,parent_id,name,cyclic FROM category_path ORDER BY depth DESC`, [p.categoryId])).rows;
+  requireDomain(path.length > 0 && path.length <= 5000 && path[0]!.parent_id === null && path.every(c => c.cyclic === false), "PRODUCT_REFERENCE_UNAVAILABLE", "Category path is cyclic/incomplete or exceeds technical bound");
+  const categoryPath = path.map(c => ({ id: uuid(c.id), name: stringValue(c.name) }));
+  const schemeId = nullableString(r.scheme_id);
+  requireDomain(schemeId === null || r.scheme_status === "CURRENT" || r.scheme_status === "HISTORICAL", "INVALID_DATABASE_VALUE", "Invalid descriptive scheme status");
+  const seasons = (await query("SELECT id,name FROM naijue_erp.season WHERE id=ANY($1::uuid[]) ORDER BY display_order,id", [p.seasonIds])).rows.map(s => ({ id: uuid(s.id), name: stringValue(s.name) }));
+  requireDomain(seasons.length === (p.seasonIds?.length ?? 0), "INVALID_DATABASE_VALUE", "Incomplete actual season references");
+  return { seasons, categoryPath, sizeGroup: { id: uuid(r.size_group_id), name: stringValue(r.size_group_name) },
+    supplier: r.supplier_id === null ? null : { id: uuid(r.supplier_id), name: stringValue(r.supplier_name), enabled: booleanValue(r.supplier_enabled) },
+    season: r.season_id === null ? null : { id: uuid(r.season_id), name: stringValue(r.season_name) },
+    defaultBarcodeScheme: schemeId === null ? null : { id: uuid(schemeId), name: stringValue(r.scheme_name), ruleVersion: stringValue(r.rule_version), status: r.scheme_status as "CURRENT" | "HISTORICAL" } };
+}
+
+async function productAggregate(query: PgQuery, id: string, lock: boolean): Promise<ProductAggregate | undefined> {
+  const rows = (await query(`SELECT ${[...ROOT_COLUMNS, "season_ids"].map(k => CATALOGUE_PRICE_KEYS.includes(k as CataloguePriceKey) ? `${k}::text AS ${k}` : k === "deleted_at" ? `${sqlUtcTimestamp("deleted_at")} AS deleted_at` : k).join(", ")}
+    FROM naijue_erp.product WHERE id=$1::uuid${lock ? " FOR UPDATE" : ""}`, [id])).rows;
+  requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Product identity is not unique"); if (!rows[0]) return undefined;
+  const p = productRow(rows[0]); requireDomain(p.id === id, "INVALID_DATABASE_VALUE", "Mismatched product");
+  const s = (await query(`SELECT id, product_id, sku_code, color_id, fit_id, size_id, enabled, version, created_operation_id
+      FROM naijue_erp.sku WHERE product_id=$1::uuid /* ordinary-business-skus */ ORDER BY id LIMIT $2${lock ? " FOR UPDATE" : ""}`, [id, PRODUCT_MAINTENANCE_MAX_SKUS + 1])).rows;
+  requireDomain(s.length <= PRODUCT_MAINTENANCE_MAX_SKUS, "PRODUCT_MAINTENANCE_TOO_LARGE", "SKU edit bound exceeded");
+  const b = (await query(`SELECT bc.id,bc.barcode,bc.sku_id,bc.barcode_kind,bc.scheme_id,bc.enabled FROM naijue_erp.sku_barcode bc
+      WHERE bc.sku_id=ANY($1::uuid[]) /* ordinary-business-barcodes */ ORDER BY bc.id LIMIT $2${lock ? " FOR UPDATE OF bc" : ""}`,
+  [s.map(row => uuid(row.id)), PRODUCT_MAINTENANCE_MAX_BARCODES + 1])).rows;
+  requireDomain(b.length <= PRODUCT_MAINTENANCE_MAX_BARCODES, "PRODUCT_MAINTENANCE_TOO_LARGE", "Barcode edit bound exceeded");
+  const skus = s.map(skuRow), barcodes = b.map(barcodeRow), ids = new Set(skus.map(row => row.id));
+  requireDomain(ids.size === skus.length && skus.every(row => row.productId === id) && barcodes.every(row => ids.has(row.skuId)), "INVALID_DATABASE_VALUE", "Invalid aggregate child identity");
+  return { product: p, skus, barcodes };
+}
+
+export function productMaintenanceReads(pool: PgPool, runtime: OrdinaryDocumentRuntime27Capability, cache?: MvccDomainCache) {
+  function authorized<T>(actor: ActorContext, work: (q: PgQuery) => Promise<T>) {
+    return runRepeatableReadSnapshot(pool, {
+      label: "Product maintenance read", assertActive: () => {},
+      beforeWork: client => runtime.assertReady(client, "ORDINARY_DOCUMENT_READ"),
+    }, async query => {
+      const identity = await readActiveAccountIdentity(query, actor, "product-maintenance:identity");
+      requireDomain(hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "Product maintenance authority required");
+      return work(query);
+    });
+  }
+  return {
+    readDetail: (actor: ActorContext, id: string) => authorized(actor, async query => {
+      const load = async () => {
+        const aggregate = await productAggregate(query, id, false);
+        requireDomain(aggregate, "PRODUCT_NOT_FOUND", "Product is unavailable");
+        return { aggregate, references: await productReferences(query, aggregate.product) };
+      };
+      return cache ? cache.getOrCompute(query, ["CATALOG"], "maintenance:detail", id, load, 64) : load();
+    }),
+    authorizeUpload: (actor: ActorContext, id: string | null) => authorized(actor, async query => {
+      if (id === null) return;
+      const root = (await query("SELECT deleted_at IS NULL AS active FROM naijue_erp.product WHERE id=$1::uuid", [id])).rows[0];
+      requireDomain(root, "PRODUCT_NOT_FOUND", "Product unavailable");
+      requireDomain(root.active === true, "PRODUCT_DELETED", "Deleted product is read-only");
+    }),
+  };
 }

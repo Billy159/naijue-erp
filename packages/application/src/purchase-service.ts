@@ -8,7 +8,7 @@ import { businessDate, decimalToMinor, entityId, minorAmount, multiplyMoney, nex
 import type { BusinessDate, EntityId } from "../../domain/src/values.ts";
 import { parseDocumentSkuSelection } from "./document-specification.ts";
 import { DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from "./document-payload-budget.ts";
-import { advanceTimestampAfter, applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
+import { advanceTimestampAfter, applyInventoryEntries, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type {
   PurchaseActor, PurchaseAuditValues, PurchaseCommand, PurchaseCurrentIdentity, PurchaseDependencies,
   PurchaseDetailQuery, PurchaseDocument, PurchaseHistoryQuery, PurchaseListQuery, PurchaseProductDefaultsQuery,
@@ -333,7 +333,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
             await assertApprovalNegativeStockPolicy(tx, effects, submitted.confirmNegativeStock === true);
           }
           requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
-          for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
+          await applyInventoryEntries(tx, effects); for (const effect of effects) ledgerEntryIds.push(effect.id);
         } else if (isPostingAction) {
           const rawTime = now();
           requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "系统时间无效");

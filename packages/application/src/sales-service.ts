@@ -2,7 +2,7 @@ import { hasCompleteHistoricalMonetaryFacts, loadHistoricalSaleOrigin, isHistori
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate } from '../../domain/src/values.ts';
-import { applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
+import { applyInventoryEntries, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { hasAnyStaffRole, isSalespersonOnly } from "../../domain/src/roles.ts";
@@ -236,7 +236,7 @@ export function createSalesService(dependencies: SalesDependencies): {
             );
           }
           requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
-          for (const entry of effects) { await applyInventoryEntry(tx, entry); entryIds.push(entry.id); }
+          await applyInventoryEntries(tx, effects); for (const effect of effects) entryIds.push(effect.id);
         } else if (isPostingAction) {
           const rawTime = now();
           requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "A real time with timezone is required");

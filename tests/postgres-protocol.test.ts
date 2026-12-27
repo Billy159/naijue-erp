@@ -93,7 +93,7 @@ function salesRead(document?: SalesDocument, basis = "RUNTIME_LEDGER"): Step[] {
 }
 function balanceLocks(document:SalesDocument, balances:Record<string,unknown>[]=[balanceRow()]):Step[]{
   const steps:Step[]=[],skus=[...new Set(document.lines.filter(line=>line.isCurrent).map(line=>line.skuId))].sort();
-  steps.push(...skus.map<Step>(sku=>({sql:/^SELECT naijue_erp.inventory_key_lock/,inspect(values){assert.deepEqual(values,[ids.warehouse,sku]);}})));
+  if (skus.length) steps.push({sql:/^SELECT naijue_erp.inventory_key_lock_batch/,inspect(values){assert.deepEqual(values,[skus.map(()=>ids.warehouse),skus]);}});
   if(skus.length>0)steps.push({sql:/ORDER BY b.warehouse_id, b.sku_id FOR UPDATE OF b/,rows:balances,inspect(values,sql){assert.deepEqual(values,[skus.map(()=>ids.warehouse),skus]);assert.match(sql,/JOIN unnest/);}});
   return steps;
 }
@@ -120,10 +120,12 @@ function documentWrites(document: SalesDocument, isNew = false, previous: SalesD
   ...(freedIds.length ? [{ sql: /^UPDATE naijue_erp.sales_line SET is_current = false/, inspect(values: unknown[], sql: string) {
     assert.match(sql, /AND id = ANY\(\$2::uuid\[\]\) AND is_current/); assert.deepEqual(values, [ids.sales, freedIds]);
   } }] : []),
-  ...changedLines.map<Step>(line => ({ sql: /^INSERT INTO naijue_erp.sales_line/, inspect(values, sql) {
-    assert.deepEqual(values.slice(17), [line.pricingRule, line.discountTenths, line.zeroConfirmed]);
-    assert.equal(values[0], line.id); assert.equal(values[16], line.isCurrent);
-    assert.match(sql, /pricing_rule, discount_tenths, zero_confirmed/); assert.equal(typeof values[4], "string"); assert.match(sql, /WHERE sales_line.sales_id = EXCLUDED.sales_id/); } })),
+  ...(changedLines.length ? [{ sql: /^INSERT INTO naijue_erp.sales_line/, count: changedLines.length, inspect(values: unknown[], sql: string) {
+    assert.match(sql, /SELECT \* FROM unnest/);
+    assert.deepEqual(values.slice(17), [changedLines.map(l => l.pricingRule),changedLines.map(l => l.discountTenths),changedLines.map(l => l.zeroConfirmed)]);
+    assert.deepEqual(values[0], changedLines.map(l => l.id)); assert.deepEqual(values[16], changedLines.map(l => l.isCurrent));
+    assert.deepEqual(values[4], changedLines.map(l => l.quantity.toString()));
+    assert.match(sql, /pricing_rule, discount_tenths, zero_confirmed/); assert.match(sql, /WHERE sales_line.sales_id = EXCLUDED.sales_id/); } }] : []),
   ...(removedIds.length ? [{ sql: /^DELETE FROM naijue_erp.sales_settlement WHERE sales_id = \$1 AND id = ANY\(\$2::uuid\[\]\)/,
     inspect(values: unknown[]) { assert.deepEqual(values, [ids.sales, removedIds]); } }] : []),
   ...document.settlements.filter(row => !oldSettlements.has(row.id) || requestHash(oldSettlements.get(row.id)) !== requestHash(row)).map<Step>(row => ({ sql: /^INSERT INTO naijue_erp.sales_settlement/, inspect(values, sql) {
@@ -398,7 +400,7 @@ test("pg protocol: replaced line frees only its owned current position and leave
   const client = new ProtocolClient([begin(), ...receiptRead(command), ...salesRead(source), ...documentWrites(next, false, source), ...finalWrites("SAVE"), commit()]);
   await service(client).execute(command);
   const lineWrites = client.calls.filter(call => /^INSERT INTO naijue_erp.sales_line/.test(call.sql));
-  assert.deepEqual(lineWrites.map(call => call.values[0]), [ids.line, replacement.id]);
+  assert.deepEqual(lineWrites.map(call => call.values[0]), [[ids.line, replacement.id]]);
   const free = client.calls.find(call => /^UPDATE naijue_erp.sales_line/.test(call.sql))!;
   assert.deepEqual(free.values, [ids.sales, [ids.line]]);
   assert.ok(client.calls.every(call => !/^DELETE FROM naijue_erp.sales_line/.test(call.sql)));

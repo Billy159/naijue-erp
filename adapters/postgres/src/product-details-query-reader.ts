@@ -48,7 +48,9 @@ export async function isProductImageFileRefRetained(
 export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshotReader {
   private readonly pool: PgProductQueryPool;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgProductQueryPool, runtime27?: OrdinaryDocumentRuntime27Capability) {
+  private readonly cache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgProductQueryPool, runtime27?: OrdinaryDocumentRuntime27Capability, cache?: import("./mvcc-domain-cache.ts").MvccDomainCache) {
+    this.cache = cache;
     if (typeof pool?.connect !== "function") throw new TypeError("Product details require an explicit PostgreSQL pool");
     this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
   }
@@ -60,9 +62,16 @@ export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshot
       ...(this.runtime27 ? { beforeWork: client => this.runtime27!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
     }, work);
   }
+  private async cached<T>(signal: AbortSignal, key: string, load: (q: Query) => Promise<T>): Promise<T> {
+    activeProductRead(signal);
+    const hit = this.cache?.tryGetFast<T>(["CATALOG"], "product:details", key);
+    if (hit) return hit.value;
+    return this.snapshot(signal, q => this.cache
+      ? this.cache.getOrCompute(q, ["CATALOG"], "product:details", key, () => load(q), 256) : load(q));
+  }
   async readPrices(read: ProductDetailsScopedRead<ProductQuery>): Promise<ProductPriceDetails | null> {
     checkedProductDetailsScope(read); requireDomain(read.intent.kind === "prices", "FORBIDDEN", "Price-tab grant required");
-    return this.snapshot(read.signal, async query => {
+    return this.cached(read.signal, JSON.stringify([read.intent.kind, read.parameters, read.grant.hideConfidentialPrices === true]), async query => {
       const rows = (await query(`SELECT p.id, p.version, ${CATALOGUE_PRICE_KEYS.map(key => `p.${key}::text AS ${key}`).join(", ")}
         FROM naijue_erp.product p WHERE p.id = $1::uuid AND p.deleted_at IS NULL`, [read.parameters.productId])).rows;
       const target = product(rows, read.parameters.productId); if (target === null) return null;
@@ -128,7 +137,7 @@ export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshot
   async readBarcodes(read: ProductDetailsScopedRead<ProductBarcodeQuery>): Promise<ProductBarcodeQueryResult | null> {
     checkedProductDetailsScope(read); requireDomain(read.intent.kind === "barcodes", "FORBIDDEN", "Barcode-tab grant required");
     const p = read.parameters;
-    return this.snapshot(read.signal, async query => {
+    return this.cached(read.signal, JSON.stringify([read.intent.kind, p]), async query => {
       const targets = (await query(`SELECT p.id, p.version, p.default_barcode_scheme_id FROM naijue_erp.product p WHERE p.id = $1::uuid AND p.deleted_at IS NULL`, [p.productId])).rows;
       const target = product(targets, p.productId);
       if (target === null) return null;

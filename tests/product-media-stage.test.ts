@@ -220,3 +220,23 @@ test("W19 stage-backed controlled delivery requires fresh native membership and 
   assert.equal((await provider.deliver(current)).bytes.length, Number(replacementFacts.original.byteSize));
   allowed = false; await assert.rejects(provider.deliver(current), { code: "FORBIDDEN" }); allowed = true; saved = false; await assert.rejects(provider.deliver(current), { code: "PRODUCT_IMAGE_NOT_FOUND" });
 });
+
+test("media batch authenticates once, deduplicates decode, durably replays each key and rejects false hashes", async t => {
+  const { store, input, consume, authorizations, options } = await fixture(t);
+  const decode = t.mock.method(options.codec, "decode");
+  const contentSha256 = createHash("sha256").update(input.bytes).digest("hex");
+  const file = { contentSha256, mimeType: input.declaredMime, bytes: input.bytes };
+  const batch = { ...input, files: [file, file], items: ["batch-key-a", "batch-key-b"].map(uploadKey => ({ uploadKey, contentSha256 })) };
+  const results = await store.stageBatch(batch);
+  assert.equal(authorizations.length, 1);
+  assert.equal(decode.mock.callCount(), 1);
+  assert.equal(results.length, 2);
+  assert.notEqual(results[0]!.uploadId, results[1]!.uploadId);
+  assert.deepEqual(await store.stageBatch(batch), results);
+  assert.equal(decode.mock.callCount(), 1);
+  for (const result of results) {
+    assert.equal(result.originalSha256, contentSha256);
+    assert.equal((await consume(result.uploadId)).thumbnail.sha256, result.thumbnailSha256);
+  }
+  await assert.rejects(store.stageBatch({ ...batch, files: [{ ...file, contentSha256: "0".repeat(64) }] }), { code: "INVALID_UPLOAD" });
+});

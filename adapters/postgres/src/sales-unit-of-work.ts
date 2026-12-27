@@ -1,3 +1,4 @@
+import { sqlColumns } from "./sql-columns.ts";
 import { SalesCreditLimitExceededError } from '../../../packages/domain/src/sales-settlement-error.ts';
 import { minorAmount as parseMinorAmount } from '../../../packages/domain/src/values.ts';
 import { readPublishedDocumentInventoryAnchor } from './published-document-inventory-anchor-reader.ts';
@@ -332,15 +333,18 @@ class PostgresSalesTransaction implements SalesTransaction {
     });
     const freedIds = changedLines.filter(line => this.previousLines.get(line.id)?.isCurrent).map(line => line.id);
     if (freedIds.length > 0) await this.query("UPDATE naijue_erp.sales_line SET is_current = false WHERE sales_id = $1 AND id = ANY($2::uuid[]) AND is_current", [h.id, freedIds]);
-    for (const line of changedLines) {
-      requireDomain(line.salesId === h.id, "FOREIGN_LINE_ID", "Line must belong to this sales document");
-      const s = line.snapshot;
-      const lineValues = [line.id, line.salesId, line.lineNo, line.skuId, line.quantity.toString(), line.referencePrice === null ? null : moneyToSql(line.referencePrice), moneyToSql(line.dealPrice),
-        moneyToSql(line.lineAmount), line.allocatedDiscount === null ? null : moneyToSql(line.allocatedDiscount), line.isGift, s.productCode, s.productName, s.colorName, s.fitName, s.sizeName, s.barcode, line.isCurrent, line.pricingRule, line.discountTenths, line.zeroConfirmed];
-      const lineColumns = ["id", "sales_id", "line_no", "sku_id", "quantity", "reference_price", "deal_price", "line_amount", "allocated_discount", "is_gift", "product_code_snapshot", "product_name_snapshot", "color_name_snapshot", "fit_name_snapshot", "size_name_snapshot", "barcode_snapshot", "is_current", "pricing_rule", "discount_tenths", "zero_confirmed"];
-      const written = await this.query(`INSERT INTO naijue_erp.sales_line (${lineColumns.join(", ")}) VALUES (${lineValues.map((_value, index) => `$${index + 1}`).join(", ")})
-        ON CONFLICT (id) DO UPDATE SET ${lineColumns.slice(2).map(column => `${column} = EXCLUDED.${column}`).join(", ")} WHERE sales_line.sales_id = EXCLUDED.sales_id`, lineValues);
-      requireDomain(written.rowCount === 1, "FOREIGN_LINE_ID", "A retained line identity cannot move between documents");
+    const linesToWrite = changedLines.map(l => {
+      const s = l.snapshot;
+      return [l.id, l.salesId, l.lineNo, l.skuId, l.quantity.toString(), l.referencePrice === null ? null : moneyToSql(l.referencePrice), moneyToSql(l.dealPrice),
+        moneyToSql(l.lineAmount), l.allocatedDiscount === null ? null : moneyToSql(l.allocatedDiscount), l.isGift, s.productCode, s.productName, s.colorName, s.fitName, s.sizeName, s.barcode, l.isCurrent, l.pricingRule, l.discountTenths, l.zeroConfirmed];
+    });
+    if (linesToWrite.length) {
+      const columns = "id sales_id line_no sku_id quantity reference_price deal_price line_amount allocated_discount is_gift product_code_snapshot product_name_snapshot color_name_snapshot fit_name_snapshot size_name_snapshot barcode_snapshot is_current pricing_rule discount_tenths zero_confirmed".split(" ");
+      const written = await this.query(`INSERT INTO naijue_erp.sales_line (${columns.join(", ")})
+        SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::integer[], $4::uuid[], $5::bigint[], $6::numeric[], $7::numeric[], $8::numeric[], $9::numeric[], $10::boolean[], $11::text[], $12::text[], $13::text[], $14::text[], $15::text[], $16::text[], $17::boolean[], $18::text[], $19::integer[], $20::boolean[])
+        ON CONFLICT (id) DO UPDATE SET ${columns.slice(2).map(c => `${c} = EXCLUDED.${c}`).join(", ")}
+        WHERE sales_line.sales_id = EXCLUDED.sales_id`, sqlColumns(linesToWrite));
+      requireDomain(written.rowCount === linesToWrite.length, "FOREIGN_LINE_ID", "Line identity belongs to another document");
     }
     const amountOnly = h.status === "DRAFT" && loaded.firstHistoricalDraft !== undefined
       && this.anchor?.snapshot.header.status === "APPROVED" && this.anchor.snapshot.header.version === 1
@@ -431,6 +435,16 @@ class PostgresSalesTransaction implements SalesTransaction {
         skuId: id("sku", row.sku_id), quantityDelta: quantityFromSql(row.quantity_delta), source: { kind: "SALES", salesId: id("sales", row.sales_id), salesLineId: id("salesLine", row.sales_line_id), endpoint: "SALES_WAREHOUSE" },
         sourceDocumentVersion: versionFromSql(row.source_document_version), reversesEntryId: nullableId("ledger", row.reverses_entry_id),
         ...(row.baseline_anchor_operation_id === undefined ? {} : { baselineAnchorOperationId: nullableId("operation", row.baseline_anchor_operation_id) }), businessDate: businessDate(stringValue(row.business_date)), postedAt: stringValue(row.posted_at) }));
+  }
+  async applyInventoryBatch(input: readonly InventoryLedgerRow[]): Promise<void> {
+    const entries = structuredClone(input);
+    await this.assertOrdinaryOrigin();
+    for (const row of entries) {
+      requireDomain(row.source.kind === "SALES" && row.source.salesId === this.sales?.id, "TRANSACTION_SCOPE", "This adapter persists only runtime sales effects, not transfer commands");
+      if (row.baselineAnchorOperationId != null) requireDomain(this.anchor?.receipt.id === row.baselineAnchorOperationId,
+        'INVALID_BASELINE_ANCHOR', 'First reversal must reference this ordinary document migration anchor');
+    }
+    await this.balances.postBatch(entries);
   }
   async appendLedger(input: InventoryLedgerRow): Promise<void> {
     const row: InventoryLedgerRow = structuredClone(input);

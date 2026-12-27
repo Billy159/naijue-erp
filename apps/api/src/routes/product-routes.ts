@@ -7,7 +7,7 @@ import { PostgresProductManagementQueryReader } from "../../../../adapters/postg
 import { PostgresProductDetailsQueryReader, isProductImageFileRefRetained } from "../../../../adapters/postgres/src/product-details-query-reader.ts";
 import { PostgresProductWarehouseStockReader } from "../../../../adapters/postgres/src/product-warehouse-stock-reader.ts";
 import { PostgresMaintenanceCommandUnitOfWork } from "../../../../adapters/postgres/src/maintenance-command-unit-of-work.ts";
-import { PostgresProductMaintenanceUnitOfWork } from "../../../../adapters/postgres/src/product-maintenance-store.ts";
+import { productMaintenanceReads, PostgresProductMaintenanceUnitOfWork } from "../../../../adapters/postgres/src/product-maintenance-store.ts";
 import { createProductWriteCapacityFactory } from "../../../../adapters/postgres/src/product-write-capacity.ts";
 import type { DbRuntimeSession, DbMaintenanceCapabilities } from "../../../../adapters/postgres/src/db-runtime-session.ts";
 import { PrivateProductMediaStage } from "../../../../adapters/media/src/product-media-stage.ts";
@@ -65,6 +65,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
       mediaWriteCapability: maintenanceProof.productMediaWrite,
       imageColorSwapCapability: maintenanceProof.imageColorSwap,
     });
+    const reads = productMaintenanceReads(pool, issuer.ordinaryRead, mvccCache);
     const currentWork = new AsyncLocalStorage<{ tx: ProductMaintenanceTransaction; active: boolean }>();
     const unitOfWork: ProductMaintenanceUnitOfWork = {
       seasonContract: "product-season-array-v1",
@@ -88,14 +89,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
           requireDomain(scope?.active, "PRODUCT_MEDIA_NOT_READY", "Original active product transaction required");
           await authorizeProductMaintenance(scope.tx.evidence, request.actor, action);
         } else {
-          await originalWork.transaction(async tx => {
-            await authorizeProductMaintenance(tx.evidence, request.actor, action);
-            if (request.productId !== null) {
-              const product = await tx.load(request.productId);
-              requireDomain(product !== undefined, "PRODUCT_NOT_FOUND", "Product unavailable");
-              requireDomain(product.product.deletedAt === null, "PRODUCT_DELETED", "Deleted product is read-only");
-            }
-          });
+          await reads.authorizeUpload(request.actor, request.productId);
         }
         activeProductRead(signal);
       },
@@ -112,7 +106,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
     productMedia = controlledMedia;
     app.register(createProductMaintenanceHttpPlugin({
       authenticate,
-      dependencies: { unitOfWork, now, newId: () => randomUUID(), newImageId: () => randomUUID(), imageStage: stage, media: controlledMedia },
+      dependencies: { unitOfWork, readDetail: reads.readDetail, now, newId: () => randomUUID(), newImageId: () => randomUUID(), imageStage: stage, media: controlledMedia },
     }));
     app.register(createProductMediaHttpPlugin({ authenticate, provider: controlledMedia, imageStage: stage, capacityAdmission: capacity, colorPhotoUpload: input.colorPhotoUpload ?? null }));
   }
@@ -135,7 +129,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
         authenticate,
         dependencies: {
           authorization: extensions.productDetails,
-          reader: new PostgresProductDetailsQueryReader(pool, issuer.ordinaryRead),
+          reader: new PostgresProductDetailsQueryReader(pool, issuer.ordinaryRead, mvccCache),
           stockReader: new PostgresProductWarehouseStockReader(pool, policies.inventory, issuer.ordinaryRead),
         },
       }));

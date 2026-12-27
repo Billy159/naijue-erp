@@ -207,7 +207,9 @@ export class PrivateControlledProductMedia implements ControlledProductMediaProv
     try {
       const bytes = await this.batchedBytes(key, blob, input.signal);
       activeProductRead(input.signal);
-      return { mime: blob.mime, bytes };
+      const internalPath = input.internalAccel && /^stages\/[a-f0-9-]{36}\/(original\.bin|thumbnail\.webp)$/.test(blob.relativePath)
+        ? `/_internal_media/${blob.relativePath}` : undefined;
+      return { mime: blob.mime, bytes, ...(internalPath ? { internalPath } : {}) };
     }
     catch (error) { if ((error as { code?: string }).code === "PRODUCT_READ_ABORTED") throw error; available(false); }
   }

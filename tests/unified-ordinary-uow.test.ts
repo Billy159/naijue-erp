@@ -46,7 +46,7 @@ class Client implements PgSalesClient {
     else if(sql.includes('sales-authorization:identity'))rows=[{account_id:actor.accountId,staff_id:sid('staff',810),login_enabled:true,role:'ADMIN',employment_status:'在职',hall_id:null}];
     else if(sql.includes('FROM naijue_erp.sales_settlement WHERE sales_id'))rows=this.settlements;
     else if(!/^(BEGIN |COMMIT$|ROLLBACK$|SELECT pg_advisory|SELECT naijue_erp.inventory_key_lock|UPDATE naijue_erp.(sales_header|transfer_header|inventory_balance)|INSERT INTO naijue_erp.inventory_ledger|INSERT INTO naijue_erp.audit_change|INSERT INTO naijue_erp.operation_receipt)/.test(sql))throw new Error(`Unexpected protocol SQL ${sql}`);
-    return {rows,rowCount:1};
+    return {rows,rowCount:sql.includes("unnest") && /^(INSERT|UPDATE)/.test(sql) && Array.isArray(values[0]) ? values[0].length : 1};
   }
   release():void{}
 }
@@ -180,8 +180,10 @@ test('unified transfer UOW protocol: null original account/time/role and known h
   const result=await service.execute({actor:transferActor,action:'UNAPPROVE',transferId:transferIds.transfer,expectedVersion:version(7),requestKey:'synthetic-transfer-first'});
   assert.equal(result.version,8);assert.equal(result.ledgerEntryIds.length,2);
   const ledger=c.calls.filter(x=>/^INSERT INTO naijue_erp.inventory_ledger/.test(x.sql));
-  assert.deepEqual(ledger.map(x=>x.values.slice(12)),[['20','22',sid('operation',810)],['8','6',sid('operation',810)]]);
-  assert.ok(ledger.every(x=>x.values[2]==='UNAPPROVE'&&x.values[9]===null));
+  assert.equal(ledger.length,1);
+  assert.deepEqual(ledger[0]!.values.slice(12),[['20','8'],['22','6'],[sid('operation',810),sid('operation',810)]]);
+  assert.deepEqual(ledger[0]!.values[2],['UNAPPROVE','UNAPPROVE']);
+  assert.deepEqual(ledger[0]!.values[9],[null,null]);
   const update=c.calls.find(x=>/^UPDATE naijue_erp.transfer_header/.test(x.sql))!;
   assert.deepEqual(update.values.slice(8,12),[null,null,null,null]);
   assert.match(update.sql,/stock_basis = 'CUTOFF_HISTORY'/);
@@ -305,7 +307,7 @@ for(const suspendedAt of ['KEY_LOCK','RUNTIME_PROOF'] as const)test(`unified pos
   const locking=manager.lock(keys);await started;
   keys[0]!.skuId=replacement;keys[1]!.warehouseId=otherWarehouse;keys[2]!.skuId=replacement;keys.splice(2,1);keys.push({warehouseId:otherWarehouse,skuId:replacement});
   resume();await locking;
-  assert.deepEqual(calls.filter(call=>call.sql.startsWith('SELECT naijue_erp.inventory_key_lock')).map(call=>call.values),[[ids.warehouse,ids.sku],[ids.warehouse,ids.sku2]]);
+  assert.deepEqual(calls.filter(call=>call.sql.startsWith('SELECT naijue_erp.inventory_key_lock')).map(call=>call.values),[[[ids.warehouse,ids.warehouse],[ids.sku,ids.sku2]]]);
   assert.deepEqual(calls.at(-1)!.values,[[ids.warehouse,ids.warehouse],[ids.sku,ids.sku2]]);
   assert.equal(manager.get(ids.warehouse,ids.sku2),undefined);
   assert.throws(()=>manager.get(ids.warehouse,replacement),{code:'TRANSACTION_SCOPE'});

@@ -194,6 +194,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   queryAnalysisList(filter: AnalysisListFilter) {
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisList" }, async q => {
+      await q("SET LOCAL work_mem = '64MB'");
       const src = await this.resolveSourceWarehouse(q);
       const fast = await this.readModel.tryReadList(q, src, filter);
       return fast ?? readAnalysisList(q, src, filter, analysisSql);
@@ -202,6 +203,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   getAnalysisProduct(productId: string, query: AnalysisQuery) {
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisProduct" }, async q => {
+      await q("SET LOCAL work_mem = '64MB'");
       const src = await this.resolveSourceWarehouse(q);
       const fast = await this.readModel.tryReadProduct(q, src, productId, query);
       return fast ? fast.value : readAnalysisProduct(q, src, productId, query, analysisSql, capacitySql);

@@ -31,21 +31,6 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
     if (fast) return fast.value;
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "ColorPhotos" }, query => this.mvccCache!.getOrCompute(query, domains, bucket, key, () => fn(query), max));
   }
-  private readSkuLatestPurchases(query: PgQuery): Promise<ReadonlyMap<string, string>> {
-    const load = async (): Promise<ReadonlyMap<string, string>> => {
-      const rows = (await query(`SELECT pl.sku_id, to_char(MAX(ph.business_date), 'YYYY-MM-DD') AS last_date
-        FROM naijue_erp.purchase_header ph
-        JOIN naijue_erp.purchase_line pl ON pl.purchase_id = ph.id AND pl.is_current = true
-        WHERE ph.status = 'APPROVED' AND ph.business_type = 'PURCHASE'
-        GROUP BY pl.sku_id`)).rows;
-      const map = new Map<string, string>();
-      for (const r of rows) {
-        if (r.sku_id && typeof r.last_date === "string" && r.last_date.length >= 10) map.set(String(r.sku_id), r.last_date.slice(0, 10));
-      }
-      return map;
-    };
-    return this.mvccCache ? this.mvccCache.getOrCompute(query, ["PURCHASES"], "pcp:sku-last-pur", "all", load, 2) : load();
-  }
   async getPublicToken(): Promise<string> {
     return this.cachedRead(["PHOTOS"], "pcp:token", "1", async q => {
       const token = (await q("SELECT public_token FROM naijue_erp.product_color_photo_config WHERE id = 1")).rows[0]?.public_token;
@@ -56,7 +41,6 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
   async listQueue(input: { readonly tab: "pending" | "done"; readonly query: string; readonly limit: number; readonly offset?: number }): Promise<ProductColorPhotoQueueResult> {
     const q = input.query.trim(), hasQuery = q.length > 0, qLike = `%${q.replace(/[%_\\]/g, "\\$&")}%`, offset = Math.max(0, Math.floor(input.offset ?? 0));
     return this.cachedRead(["CATALOG", "PURCHASES", "PHOTOS"], "pcp:queue", JSON.stringify([input.tab, q, input.limit, offset]), async runQ => {
-      const skuLatest = await this.readSkuLatestPurchases(runQ);
       const baseRes = await runQ(`
         WITH eligible_products AS MATERIALIZED (
           SELECT p.id AS product_id, p.product_code, p.name AS product_name
@@ -67,19 +51,16 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
             AND COALESCE(pc1.name, '') !~ '辅料及其他|配饰|饰品|鞋帽|箱包|内衣' AND COALESCE(pc0.name, '') !~ '辅料及其他|配饰|饰品|鞋帽|箱包|内衣'
             AND p.name !~ '样衣|样品|虚拟|围巾|丝巾|披肩|袜|领带|领结|皮带|腰带|帽子|手套|内裤|平角裤|三角裤|鞋|靴|背包|手包|钱包|公文包|礼盒|礼袋|手提袋|衣架|配饰|袖扣|胸针|眼镜|雨伞|毛巾|赠品' AND p.product_code !~ '虚拟'
         ), active_sku_pairs AS MATERIALIZED (
-          SELECT s.product_id, s.color_id, ARRAY_AGG(s.id::text) AS sku_ids
+          SELECT s.product_id, s.color_id, to_char(max(latest.last_date),'YYYY-MM-DD') AS last_date
           FROM eligible_products ep JOIN naijue_erp.sku s ON s.product_id = ep.product_id AND s.enabled = true
+          LEFT JOIN naijue_erp.sku_latest_approved_purchase latest ON latest.sku_id=s.id
           GROUP BY s.product_id, s.color_id
         ), active_pc AS MATERIALIZED (
-          SELECT ep.product_id, ep.product_code, ep.product_name, c.id AS color_id, c.name AS color_name, sp.sku_ids
+          SELECT ep.product_id, ep.product_code, ep.product_name, c.id AS color_id, c.name AS color_name, sp.last_date
           FROM active_sku_pairs sp JOIN eligible_products ep ON ep.product_id = sp.product_id
           JOIN naijue_erp.color c ON c.id = sp.color_id AND c.deleted_at IS NULL AND c.enabled = true
-        ), photo_stats AS MATERIALIZED (
-          SELECT product_id, color_id, BOOL_OR(slot = 'FRONT') AS has_front, BOOL_OR(slot = 'BACK') AS has_back, BOOL_OR(slot = 'HANG_TAG') AS has_hang_tag,
-            COUNT(*) FILTER (WHERE slot = 'DETAIL')::int AS detail_count, COUNT(*)::int AS total_count
-          FROM naijue_erp.product_color_photo GROUP BY product_id, color_id
         ), base AS MATERIALIZED (
-          SELECT a.product_id, a.product_code, a.product_name, a.color_id, a.color_name, a.sku_ids,
+          SELECT a.product_id, a.product_code, a.product_name, a.color_id, a.color_name, a.last_date,
             COALESCE(ps.has_front, false) AS has_front, COALESCE(ps.has_back, false) AS has_back, COALESCE(ps.has_hang_tag, false) AS has_hang_tag,
             COALESCE(ps.detail_count, 0) AS detail_count, COALESCE(ps.total_count, 0) AS total_count,
             (COALESCE(ps.has_front, false) AND COALESCE(ps.has_back, false) AND COALESCE(ps.has_hang_tag, false) AND COALESCE(ps.detail_count, 0) >= 3) AS is_complete,
@@ -87,36 +68,22 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
               SELECT 1 FROM naijue_erp.sku_barcode sb JOIN naijue_erp.sku s2 ON s2.id = sb.sku_id
               WHERE sb.barcode = $1 AND sb.enabled = true AND s2.product_id = a.product_id AND s2.color_id = a.color_id AND s2.enabled = true
             ) ELSE false END AS exact_barcode_match
-          FROM active_pc a LEFT JOIN photo_stats ps ON ps.product_id = a.product_id AND ps.color_id = a.color_id
+          FROM active_pc a LEFT JOIN naijue_erp.product_color_photo_slot_summary ps ON ps.product_id = a.product_id AND ps.color_id = a.color_id
         ), totals AS (
           SELECT COUNT(*) FILTER (WHERE NOT is_complete)::int AS pending_count, COUNT(*) FILTER (WHERE is_complete)::int AS done_count FROM base
         ), filtered_pc AS (
           SELECT b.* FROM base b
           WHERE (($1::text <> '' AND (b.exact_barcode_match OR b.product_code ILIKE $2 ESCAPE '\\' OR b.product_name ILIKE $2 ESCAPE '\\' OR b.color_name ILIKE $2 ESCAPE '\\'))
             OR ($1::text = '' AND (($3::text = 'pending' AND NOT b.is_complete) OR ($3::text = 'done' AND b.is_complete))))
-          ORDER BY b.product_code ASC, b.color_name ASC, b.product_id ASC, b.color_id ASC
+          ORDER BY b.exact_barcode_match DESC,b.last_date DESC NULLS LAST,b.product_code,b.color_name,b.product_id,b.color_id
+          LIMIT $4 OFFSET $5
         )
-        SELECT t.pending_count, t.done_count, f.* FROM totals t LEFT JOIN filtered_pc f ON true`, [q, qLike, input.tab]);
+        SELECT t.pending_count, t.done_count, f.* FROM totals t LEFT JOIN filtered_pc f ON true
+        ORDER BY f.exact_barcode_match DESC,f.last_date DESC NULLS LAST,f.product_code,f.color_name,f.product_id,f.color_id`, [q, qLike, input.tab,input.limit+1,offset]);
       const pendingCount = Number(baseRes.rows[0]?.pending_count ?? 0), doneCount = Number(baseRes.rows[0]?.done_count ?? 0);
-      const candidates = baseRes.rows.filter(r => r.product_id != null).map((r, rank) => {
-        let lastDate: string | null = null;
-        const skuIds = Array.isArray(r.sku_ids) ? r.sku_ids : [];
-        for (const sid of skuIds) {
-          const d = skuLatest.get(String(sid));
-          if (d && (!lastDate || d > lastDate)) lastDate = d;
-        }
-        return { r, rank, lastDate, exactMatch: Boolean(r.exact_barcode_match) };
-      });
-      candidates.sort((a, b) => {
-        if (a.exactMatch !== b.exactMatch) return a.exactMatch ? -1 : 1;
-        if (a.lastDate !== b.lastDate) {
-          if (a.lastDate === null) return 1;
-          if (b.lastDate === null) return -1;
-          return b.lastDate.localeCompare(a.lastDate);
-        }
-        return a.rank - b.rank;
-      });
-      const sliced = candidates.slice(offset, offset + input.limit + 1);
+      const sliced = baseRes.rows.filter(r => r.product_id != null).map(r => ({
+        r, lastDate: typeof r.last_date === "string" ? r.last_date : null, exactMatch: Boolean(r.exact_barcode_match),
+      }));
       const hasMore = sliced.length > input.limit, pageSlice = hasMore ? sliced.slice(0, input.limit) : sliced;
       const pagedProductIds = [...new Set(pageSlice.map(x => String(x.r.product_id)))];
       const retouchedByProduct = new Map<string, string[]>();
@@ -127,9 +94,9 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
           WHERE i.product_id = ANY($1::uuid[])
             AND i.file_ref LIKE 'staged-product-media:%' AND i.image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL')
             AND EXISTS (
-              SELECT 1 FROM naijue_erp.product_color_photo pcp JOIN naijue_erp.color c ON c.id = pcp.color_id AND c.deleted_at IS NULL AND c.enabled = true
+              SELECT 1 FROM naijue_erp.product_color_photo_slot_summary pcp JOIN naijue_erp.color c ON c.id = pcp.color_id AND c.deleted_at IS NULL AND c.enabled = true
               WHERE pcp.product_id = i.product_id AND EXISTS (SELECT 1 FROM naijue_erp.sku s WHERE s.product_id = pcp.product_id AND s.color_id = pcp.color_id AND s.enabled = true)
-              GROUP BY pcp.color_id HAVING BOOL_OR(pcp.slot = 'FRONT') AND BOOL_OR(pcp.slot = 'BACK') AND BOOL_OR(pcp.slot = 'HANG_TAG') AND COUNT(*) FILTER (WHERE pcp.slot = 'DETAIL') >= 3
+              AND pcp.has_front AND pcp.has_back AND pcp.has_hang_tag AND pcp.detail_count>=3
             )
           GROUP BY i.product_id`, [pagedProductIds]);
         for (const row of rs.rows) {
