@@ -1,8 +1,8 @@
-import { recheckCatalog } from '../../catalog/bootstrap-client.ts';
+import { recheckCatalog, setCatalogRoute } from '../../catalog/bootstrap-client.ts';
 import type { UiNavigationGroup } from '../ui/shell.tsx';
 import type { UnifiedPasswordFields } from './shell-components.tsx';
 type Shell = typeof import('./shell-components.tsx');
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { isLabelPrintActive } from '../../labels/api.ts';
 import { effectiveOperationalRole } from '../../../../../packages/domain/src/roles.ts';
@@ -187,6 +187,11 @@ function UnrestrictedV2App(p: { shell: Shell; session: V2Session; configuration:
       leaveGuardsRef.current.delete(activeLoc.entry.key);
     }
   }, [accessForbidden, principal, activeLoc.entry]);
+  useLayoutEffect(() => {
+    const http = p.session.http;
+    setCatalogRoute(http, principal && !accessForbidden && activeLoc.entry.canAccess(principal) ? activeLoc.entry.key : '');
+    return () => setCatalogRoute(http, '');
+  }, [principal, accessForbidden, activeLoc.entry, p.session.http]);
   useEffect(() => {
     if (!principalAccountId || accessForbidden) return;
     const check = () => { if (!document.hidden) recheckCatalog(p.session.http); };

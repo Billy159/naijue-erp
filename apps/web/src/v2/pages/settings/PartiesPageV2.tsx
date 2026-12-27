@@ -1,3 +1,4 @@
+import { useSettingsList } from '../../app/list-swr.ts';
 import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { CUSTOMER_PRICE_TIER_OPTIONS, customerPriceTierLabel, DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier } from '../../../../../../packages/application/src/customer-pricing.ts';
@@ -67,8 +68,9 @@ function PartyTab(p: { readonly active: boolean | undefined; readonly controller
       if (state.editor) controller.discardEditor();
     }
   }, [state.write, state.editor, controller, label, showNotice]);
-  const cur = redacted || denied ? null : query.success, data = cur?.data, applied = query.request?.parameters ?? cur?.parameters ?? controller.executedQuery;
-  const loading = query.phase === 'loading', writeBlocked = readOnly || controller.hasUnresolvedWrite, rows = data?.items ?? [];
+  const cur = redacted || denied ? null : query.success, applied = query.request?.parameters ?? cur?.parameters ?? controller.executedQuery;
+  const data = useSettingsList('parties', controller.scope, kind, query, applied, redacted || denied), rows = data?.items ?? [];
+  const loading = query.phase === 'loading', writeBlocked = readOnly || controller.hasUnresolvedWrite;
   const searchDebounce = useDebouncedCallback((nextSearch: string) => {
     if (tableRef.current) tableRef.current.scrollTop = 0;
     void controller.queryList({ ...controller.getSnapshot().filterDraft, search: nextSearch.trim(), page: 1, pageSize: controller.executedQuery.pageSize });
@@ -153,7 +155,7 @@ function PartyTab(p: { readonly active: boolean | undefined; readonly controller
         ) : null}
       </UiFilterRegion>
       <UiDataTable<PartyRecord>
-        scrollRef={tableRef} ariaLabel={`${label}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading}
+        scrollRef={tableRef} ariaLabel={`${label}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
         onRowClick={r => { if (!controller.hasUnresolvedWrite && !loading && !shouldIgnoreRowClick()) void controller.openExisting(r.id, 'EDIT'); }}
         empty={<UiEmpty message={query.phase === 'error' ? '资料尚未读取' : `暂无符合条件的${label}`} actions={applied.search || applied.enabled !== 'ENABLED' ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />}
       />

@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createV2Session, watchSession } from '../src/v2/app/runtime.ts';
 import { BoundedReadPool, readCompleteSkuPages } from '../src/loading/bounded-read-pool.ts';
 import { entityId } from '../../../packages/domain/src/values.ts';
-import { bindCatalog, catalogAccess, clearCatalogBootstrapMemory, ensureCatalogBootstrap, getCatalogBootstrapSnapshot, searchCatalogProductsInMemory } from '../src/catalog/bootstrap-client.ts';
+import { setCatalogRoute, bindCatalog, catalogAccess, clearCatalogBootstrapMemory, ensureCatalogBootstrap, getCatalogBootstrapSnapshot, searchCatalogProductsInMemory } from '../src/catalog/bootstrap-client.ts';
 import { buildHotIndex, type BarcodeIndex } from '../src/catalog/hot-index.ts';
 import { createCurrentFormHttpReader } from '../src/current-form/http-reader.ts';
 import type { HttpQueryOptions } from '../src/transport/http-query.ts';
@@ -47,6 +47,7 @@ test('hot index: exact enabled binding, complete SKU group, indexed search, fall
     return Response.json(body.includeBarcodeIndex ? { ...payload, stamp: 'v1:barcodes', barcodeIndex: data } : payload);
   } };
   bindCatalog(http, principal);
+  setCatalogRoute(http, 'transfer');
   t.after(() => clearCatalogBootstrapMemory(principal.accountId));
   const reader = createCurrentFormHttpReader(http);
   const scan = (barcode: string) => reader.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode }, signal);
@@ -131,6 +132,7 @@ test('shared cookie account mismatch rejects normal, unchanged and indexed respo
       return Response.json({ ...payload, accountId: id(99), unchanged: mode === 'unchanged', barcodeIndex: data });
     } };
     bindCatalog(http, principal);
+    setCatalogRoute(http, 'products');
     await ensureCatalogBootstrap(http, principal.accountId);
     for (let n=0; n<100 && catalogAccess(http); n++) await delay(5);
     assert.equal(catalogAccess(http), null);
@@ -184,6 +186,7 @@ test('visible resumes verify both stamps and reuse the same index and products, 
   t.after(() => session.dispose());
   t.after(watchSession(session, target as Window & typeof globalThis, page as Document));
   await session.auth.resolveSession();
+  setCatalogRoute(session.http, 'sales');
   const initial = await ensureCatalogBootstrap(session.http, principal.accountId);
   for (let n = 0; n < 100 && !catalogAccess(session.http)?.hot; n++) await delay(5);
   const snapshot = getCatalogBootstrapSnapshot(principal.accountId);
@@ -226,6 +229,7 @@ test('21 SKUs stay on HTTP across warm-up and match the next fully local read', 
     return Response.json(body.includeBarcodeIndex ? { ...payload, stamp: 'sku', barcodeIndex: { skus: rows, barcodes: [] } } : payload);
   } };
   bindCatalog(http, principal);
+  setCatalogRoute(http, 'transfer');
   t.after(() => clearCatalogBootstrapMemory(principal.accountId));
   const reader = createCurrentFormHttpReader(http);
   const context = { kind: 'TRANSFER' } as const;
@@ -262,6 +266,7 @@ test('a capped catalog falls back even for a local match, and a cancelled slice 
     return Response.json(indexed ? { ...payload, products, stamp: 'sku', barcodeIndex: data } : { ...payload, products });
   } };
   bindCatalog(http, principal);
+  setCatalogRoute(http, 'transfer');
   t.after(() => clearCatalogBootstrapMemory(principal.accountId));
   const snapshot = await ensureCatalogBootstrap(http, principal.accountId);
   assert.ok(snapshot?.truncated);
@@ -274,4 +279,36 @@ test('a capped catalog falls back even for a local match, and a cancelled slice 
   const building = buildHotIndexAsync(controller.signal, snapshot, { ...data, barcodes: Array(1001).fill(data.barcodes[0]) }, groups);
   controller.abort();
   await assert.rejects(building, { name: 'AbortError' });
+});
+
+test('only active barcode routes warm a verified base, including after delayed navigation', async t => {
+  let indexed = 0;
+  const http: HttpQueryOptions = { ...base, async fetch(url, init) {
+    if (url.endsWith('/size-groups/query')) return Response.json({ items: groups, total: 1, page: 1, pageSize: 100 });
+    if (!JSON.parse(String(init.body)).includeBarcodeIndex) return Response.json(payload);
+    indexed++;
+    return Response.json({ ...payload, stamp: 'sku', barcodeIndex: data });
+  } };
+  t.after(() => clearCatalogBootstrapMemory(principal.accountId));
+  for (const route of ['sales', 'purchase', 'transfer', 'products']) {
+    bindCatalog(http, principal);
+    const before = indexed;
+    for (const other of ['finance/bookkeeping', 'settings/stores', 'dispatch-reference', 'replenish', 'label-printing', 'inventory', 'sales-performance']) {
+      setCatalogRoute(http, other);
+      await ensureCatalogBootstrap(http, principal.accountId);
+      await delay(5);
+      assert.equal(indexed, before);
+    }
+    setCatalogRoute(http, route);
+    setCatalogRoute(http, 'finance/profit');
+    await delay(5);
+    assert.equal(indexed, before);
+    setCatalogRoute(http, route);
+    for (let n = 0; n < 100 && !catalogAccess(http)?.hot; n++) await delay(5);
+    assert.ok(catalogAccess(http)?.hot);
+    setCatalogRoute(http, 'settings/staff');
+    setCatalogRoute(http, route);
+    await delay(5);
+    assert.equal(indexed, before + 1);
+  }
 });

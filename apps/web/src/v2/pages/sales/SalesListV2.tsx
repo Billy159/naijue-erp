@@ -9,7 +9,7 @@ import { salesHallLabel } from '../../../sales/historical-hall.ts';
 import { pageFacts, salesCount, salesMoney, salesParameters } from '../../../sales/model.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { documentDateOrderMessage } from '../../../documents/date-order-message.ts';
-import { readDocumentListSwrSnapshot, writeDocumentListSwrSnapshot } from '../../../documents/list-swr-cache.ts';
+import { beginListRefresh, useListSeed } from '../../app/list-swr.ts';
 import { documentRowKey, type OrdinarySalesPage } from '../../../documents/normal-list-reader.ts';
 import { renderSalesTotalsSummary, useDocumentListTotals } from '../../../documents/document-list-totals.tsx';
 import {
@@ -64,24 +64,17 @@ export function SalesListV2(p: {
 }) {
   const query = p.session.list;
   const state = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot);
-  const sessionRev = p.session.scope.identity.sessionRevision ?? '';
-  const swrSeed = useMemo(
-    () => readDocumentListSwrSnapshot<OrdinarySalesPage>('sales', p.accountId, sessionRev),
-    [p.accountId, sessionRev],
-  );
+  const scope = p.session.scope;
+  const swrSeed = useListSeed<OrdinarySalesPage>('sales', scope, state.request?.parameters ?? salesParameters(emptySalesFilter(), 20),
+    !state.success && (state.phase === 'idle' || state.phase === 'loading'));
+  const saveSeed = useMemo(() => state.request && beginListRefresh('sales', scope, state.request.parameters), [scope, state.request]);
 
   const [draft, setDraft] = useState<SalesFilterDraft>(() => emptySalesFilter());
   const [applied, setApplied] = useState<SalesFilterDraft>(() => emptySalesFilter());
   const [pageSize, setPageSize] = useState<SalesQueryPageSize>(20);
   const [more, setMore] = useState(false);
   const [error, setError] = useState('');
-  const [draftCount, setDraftCount] = useState<number | undefined>(() => {
-    if (swrSeed?.draftCount !== undefined) {
-      const n = Number(swrSeed.draftCount);
-      if (Number.isSafeInteger(n) && n >= 0) return n;
-    }
-    return undefined;
-  });
+  const [draftCount, setDraftCount] = useState<number | undefined>(undefined);
   const isDefaultFirstPage = pageSize === 20 && JSON.stringify(applied) === JSON.stringify(emptySalesFilter());
   const data = state.success?.data ?? (isDefaultFirstPage ? swrSeed ?? undefined : undefined);
   const busy = state.phase === 'loading' && !data;
@@ -189,7 +182,7 @@ export function SalesListV2(p: {
         && success.parameters.pageSize === 20
         && JSON.stringify(nextApplied) === JSON.stringify(emptySalesFilter())
       ) {
-        writeDocumentListSwrSnapshot('sales', p.accountId, sessionRev, success.data);
+        if (state.phase === 'success') saveSeed?.(success.data);
       }
       const total = success.data.exactTotal !== null ? Number(success.data.exactTotal) : 0;
       const currentPage = success.data.page ?? success.parameters.page;
@@ -213,6 +206,7 @@ export function SalesListV2(p: {
   // Global pending-review count (DRAFT) for 状态 dropdown badge 全库 N 张
   useEffect(() => {
     if (!p.session.scope.active) return;
+    if (swrSeed) return;
     if (data && 'draftCount' in data && typeof data.draftCount === 'string') {
       const bundled = Number(data.draftCount);
       if (Number.isSafeInteger(bundled) && bundled >= 0) setDraftCount(bundled);

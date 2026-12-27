@@ -1,3 +1,4 @@
+import { usePagedList } from '../../app/list-swr.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Message } from '@arco-design/web-react';
 import type { ReplenishmentConfigDto, ReplenishmentListFilter, ReplenishmentListPageDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
@@ -51,7 +52,7 @@ export function ReplenishListV2(p: {
   const [more, setMore] = useState(initMem.more);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [pageData, setPageData] = useState<ReplenishmentListPageDto | null>(null);
+  const [pageData, beginPage, seeded] = usePagedList<ReplenishmentListPageDto>('replenish', p.scope, [applied, page, pageSize]);
   const reminders = useReplenishmentReminders();
   const pendingTotal = reminders?.pending;
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]);
@@ -119,6 +120,7 @@ export function ReplenishListV2(p: {
     const ctrl = new AbortController();
     reqCtrl.current = ctrl;
     const signal = AbortSignal.any([ctrl.signal, p.scope.signal]);
+    const finishPage = beginPage([f, nextPage, nextSize]);
     setBusy(true); setError(''); setActionErr(''); failedQueryRef.current = null;
     if (f.hallId) commitRecentStores({ store: [f.hallId] });
     void p.client.listOrders({ ...f, page: nextPage, pageSize: nextSize }, signal).then(res => {
@@ -135,20 +137,21 @@ export function ReplenishListV2(p: {
         }
       }
       setApplied({ ...f }); setPage(currentPage); setPageSize(sizeNow);
-      setPageData(res);
+      finishPage(res);
       if (JSON.stringify(f) !== JSON.stringify(appliedRef.current)) {
         printCtrl.current?.abort();
         setSelected(new Map()); setBatchNotice('');
       }
     }, err => {
       if (signal.aborted) return;
+      finishPage(null);
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else {
         failedQueryRef.current = { filter: { ...f }, page: nextPage, pageSize: nextSize };
         setError(err instanceof Error ? err.message : '补货表列表读取失败');
       }
     }).finally(() => { if (reqCtrl.current === ctrl && !signal.aborted) setBusy(false); });
-  }, [p.client, p.scope, p.denied, commitRecentStores]);
+  }, [beginPage, p.client, p.scope, p.denied, commitRecentStores]);
 
   useEffect(() => {
     const s = p.scope.signal;
@@ -284,15 +287,15 @@ export function ReplenishListV2(p: {
       key: 'tracking', header: '物流单号',
       render: row => (!row.trackings.length
         ? <span className="nj-muted">—</span>
-        : <UiCellLink variant="number" onClick={e => { e.stopPropagation(); setLogisticsOrder(row); }}>{row.trackings[0]!.no}{row.trackings.length > 1 ? ` 等${row.trackings.length}箱` : ''}</UiCellLink>),
+        : <UiCellLink disabled={seeded} variant="number" onClick={e => { e.stopPropagation(); setLogisticsOrder(row); }}>{row.trackings[0]!.no}{row.trackings.length > 1 ? ` 等${row.trackings.length}箱` : ''}</UiCellLink>),
     },
     {
       key: 'actions', header: '操作', headerClassName: `nj-sticky-action-th ${isSales ? 'rp-action-col--sales' : 'rp-action-col'}`, className: `nj-sticky-action-td ${isSales ? 'rp-action-col--sales' : 'rp-action-col'}`,
       render: row => (
         <span className="rp-row-actions">
           <UiCellLink onClick={e => { e.stopPropagation(); p.onOpenDetail(row.id); }}>查看</UiCellLink>
-          {isSales ? (row.canEdit ? <><UiCellLink onClick={e => { e.stopPropagation(); p.onEdit(row.id); }}>修改</UiCellLink><UiCellLink status="danger" onClick={e => { e.stopPropagation(); setWithdrawTarget({ id: row.id, number: row.number, storeName: row.storeName }); }}>撤回</UiCellLink></> : null)
-            : (<><UiCellLink onClick={e => { e.stopPropagation(); setShipTargets([row]); }}>{row.status === 'COMPLETED' ? '改单号' : '填单号'}</UiCellLink><UiCellLink onClick={e => { e.stopPropagation(); void preparePrint([row]); }}>打印</UiCellLink></>)}
+          {isSales ? (row.canEdit ? <><UiCellLink disabled={seeded} onClick={e => { e.stopPropagation(); p.onEdit(row.id); }}>修改</UiCellLink><UiCellLink disabled={seeded} status="danger" onClick={e => { e.stopPropagation(); setWithdrawTarget({ id: row.id, number: row.number, storeName: row.storeName }); }}>撤回</UiCellLink></> : null)
+            : (<><UiCellLink disabled={seeded} onClick={e => { e.stopPropagation(); setShipTargets([row]); }}>{row.status === 'COMPLETED' ? '改单号' : '填单号'}</UiCellLink><UiCellLink disabled={seeded} onClick={e => { e.stopPropagation(); void preparePrint([row]); }}>打印</UiCellLink></>)}
         </span>
       ),
     },
@@ -436,7 +439,7 @@ export function ReplenishListV2(p: {
         ) : null}
       </UiFilterRegion>
       <UiDataTable
-        scrollRef={scrollRef} loading={busy} rows={items} columns={columns} rowKey={row => row.id} ariaLabel={busy ? '正在读取补货单' : '补货表数据列表'}
+        scrollRef={scrollRef} loading={busy && !seeded} rows={items} columns={columns} rowKey={row => row.id} ariaLabel={busy ? '正在读取补货单' : '补货表数据列表'}
         isRowSelected={row => showCheckCol && selected.has(row.id)}
         isRowInteractive={() => !showCheckCol || (!preparing && !busy)}
         onRowClick={row => (showCheckCol ? toggleRow(row) : p.onOpenDetail(row.id))}

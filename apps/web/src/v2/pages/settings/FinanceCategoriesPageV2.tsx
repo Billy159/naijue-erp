@@ -1,3 +1,4 @@
+import { beginListRefresh, useListSeed } from '../../app/list-swr.ts';
 import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FinanceCategoryRecord } from '../../../../../../packages/application/src/finance-ports.ts';
@@ -26,9 +27,16 @@ export function FinanceCategoriesPageV2({ active, session, principal, initialRou
       setTab(initialRoute.tab);
     }
   }, [initialRoute]);
-  const [items, setItems] = useState<readonly FinanceCategoryRecord[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
+  const scope = useMemo(() => session.reads.createScope('v2-finance-categories'), [session]);
+  useEffect(() => () => scope.dispose(), [scope]);
+  const [liveItems, setItems] = useState<readonly FinanceCategoryRecord[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
   const { notice, showNotice, clearNotice } = useSettingsNotice();
   const [showDisabled, setShowDisabled] = useState(false), [groupFilter, setGroupFilter] = useState(''), [search, setSearch] = useState('');
+  const signature = JSON.stringify([tab, showDisabled, groupFilter, search]);
+  const localFilters = useRef(signature);
+  localFilters.current = signature;
+  const seed = useListSeed<readonly FinanceCategoryRecord[]>('finance-categories', scope, signature, loading);
+  const items = seed ?? liveItems;
   const [drawerOpen, setDrawerOpen] = useState(false), [editing, setEditing] = useState<FinanceCategoryRecord | null>(null), [baseline, setBaseline] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft>({ code: '', name: '', statGroup: 'TRAVEL_OFFICE_TAX', includeInProfit: true, description: '' });
   const [fieldErrs, setFieldErrs] = useState<{ code?: string | undefined; name?: string | undefined }>({}), [formErr, setFormErr] = useState<string | null>(null), [busy, setBusy] = useState(false);
@@ -56,9 +64,10 @@ export function FinanceCategoriesPageV2({ active, session, principal, initialRou
   useReactivation(active, () => void load());
   const load = useCallback(async () => {
     abortRef.current?.abort(); const ac = new AbortController(); abortRef.current = ac; setLoading(true); setError(null);
-    try { const d = await client.listCategories({ kind: 'ALL', enabled: 'ALL', search: '' }, ac.signal); if (!ac.signal.aborted) setItems(d); }
+    const save = beginListRefresh('finance-categories', scope, localFilters.current);
+    try { const d = await client.listCategories({ kind: 'ALL', enabled: 'ALL', search: '' }, ac.signal); if (!ac.signal.aborted) { save(d); setItems(d); } }
     catch (err) { if (!ac.signal.aborted) handleErr(err, 'page'); } finally { if (!ac.signal.aborted) setLoading(false); }
-  }, [client, handleErr]);
+  }, [client, handleErr, scope, tab]);
   useEffect(() => { void load(); return () => abortRef.current?.abort(); }, [load]);
 
   const expOn = useMemo(() => items.filter(i => i.kind === 'EXPENSE' && i.enabled), [items]), expOff = useMemo(() => items.filter(i => i.kind === 'EXPENSE' && !i.enabled), [items]);
@@ -100,7 +109,7 @@ export function FinanceCategoriesPageV2({ active, session, principal, initialRou
     { key: 'statGroup', header: tab === 'EXPENSE' ? '利润表大类' : '利润表口径', render: r => !r.enabled ? <span className="nj-settings-muted">{STAT_GROUP_LABELS[r.statGroup]}</span> : tab === 'EXPENSE' ? <span className="nj-settings-inline-tags"><span>{STAT_GROUP_LABELS[r.statGroup]}</span>{!r.includeInProfit ? <UiStatusTag tone="neutral" label="不计利润" /> : null}</span> : <UiStatusTag tone={r.includeInProfit ? 'success' : 'neutral'} label={r.includeInProfit ? '计入经营利润' : '不计经营利润'} /> },
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '历史停用'} /> },
     { key: 'description', header: '说明', className: 'nj-settings-wrap-cell nj-muted-cell', render: r => r.description ?? '—' },
-    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: r => <div className="nj-settings-row-actions">{r.enabled ? <><UiCellLink disabled={busy} onClick={() => openEditor(r)}>{canWrite ? '编辑' : '查看'}</UiCellLink>{canWrite ? <UiButton type="text" status="danger" className="nj-cell-link nj-cell-action" disabled={busy} onClick={() => setPendingToggle(r)}>停用</UiButton> : null}</> : <><UiCellLink disabled={busy} onClick={() => openEditor(r)}>查看</UiCellLink>{canWrite ? <UiCellLink disabled={busy} onClick={() => setPendingToggle(r)}>恢复</UiCellLink> : null}</>}</div> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: r => <div className="nj-settings-row-actions">{r.enabled ? <><UiCellLink disabled={busy || loading} onClick={() => openEditor(r)}>{canWrite ? '编辑' : '查看'}</UiCellLink>{canWrite ? <UiButton type="text" status="danger" className="nj-cell-link nj-cell-action" disabled={busy || loading} onClick={() => setPendingToggle(r)}>停用</UiButton> : null}</> : <><UiCellLink disabled={busy || loading} onClick={() => openEditor(r)}>查看</UiCellLink>{canWrite ? <UiCellLink disabled={busy || loading} onClick={() => setPendingToggle(r)}>恢复</UiCellLink> : null}</>}</div> },
   ];
   const editKind: FinanceCategoryKind = editing ? editing.kind : tab, hasFilter = Boolean(groupFilter || search || showDisabled);
   const handleReset = () => { setGroupFilter(''); setSearch(''); setShowDisabled(false); if (tableRef.current) tableRef.current.scrollTop = 0; };
@@ -148,8 +157,8 @@ export function FinanceCategoriesPageV2({ active, session, principal, initialRou
             ) : null}
           </UiFilterRegion>
           <UiDataTable<FinanceCategoryRecord>
-            scrollRef={tableRef} ariaLabel="费用与收入项目列表" rows={visibleRows} columns={columns} rowKey={r => r.id} loading={loading}
-            onRowClick={r => { if (!busy && !shouldIgnoreRowClick()) openEditor(r); }}
+            scrollRef={tableRef} ariaLabel="费用与收入项目列表" rows={visibleRows} columns={columns} rowKey={r => r.id} loading={loading && !seed}
+            onRowClick={r => { if (!busy && !loading && !shouldIgnoreRowClick()) openEditor(r); }}
             empty={<UiEmpty message={error ? '收支项目尚未读取' : '暂无符合条件的项目'} actions={hasFilter ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />}
           />
           <footer className="nj-theme nj-pagination-footer">

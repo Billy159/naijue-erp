@@ -1,3 +1,4 @@
+import { useSettingsList } from '../../app/list-swr.ts';
 import { useReactivation } from '../../app/use-reactivation.ts';
 import { copyStaffText } from './staff-copy.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
@@ -74,7 +75,8 @@ export function StaffPageV2({ active, session, principal, registerLeaveGuard }: 
     </button></span>;
   };
   const hallChoices = useMemo(() => toDirectoryChoices(halls, view.hall, true, principal.hallId), [halls, view.hall, principal.hallId]);
-  const cur = redacted || denied ? null : list.success, data = cur?.data, applied = list.request?.parameters ?? cur?.parameters ?? view.executed, loading = list.phase === 'loading', draft = view.draft, rows = data?.items ?? [];
+  const cur = redacted || denied ? null : list.success, applied = list.request?.parameters ?? cur?.parameters ?? view.executed, loading = list.phase === 'loading', draft = view.draft;
+  const data = useSettingsList('staff', scope, '', list, applied, redacted || denied), rows = data?.items ?? [];
   const searchDebounce = useDebouncedCallback((nextSearch: string) => {
     if (tableRef.current) tableRef.current.scrollTop = 0;
     run({ ...view.draft, search: nextSearch, page: 1, pageSize: view.executed.pageSize });
@@ -145,7 +147,7 @@ export function StaffPageV2({ active, session, principal, registerLeaveGuard }: 
         ) : null}
       </UiFilterRegion>
       <UiDataTable<StaffSettingsRecord>
-        scrollRef={tableRef} ariaLabel="员工与账号列表" rows={rows} columns={columns} rowKey={r => r.id} loading={loading}
+        scrollRef={tableRef} ariaLabel="员工与账号列表" rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
         onRowClick={r => { if (!loading && !shouldIgnoreRowClick()) openTarget(r.id, 'edit'); }}
         empty={<UiEmpty message={list.phase === 'error' ? '资料尚未读取' : '暂无符合条件的员工'} actions={applied.search || applied.role || applied.hallId || applied.employmentStatus !== '在职' || applied.loginStatus ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />}
       />

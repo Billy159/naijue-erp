@@ -1,3 +1,4 @@
+import { useSettingsList } from '../../app/list-swr.ts';
 import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { createPartyHttpClient } from '../../../parties/http-client.ts';
@@ -68,7 +69,8 @@ function StoresTab(p: { readonly active: boolean | undefined; readonly kind: Sto
     if (id) setDetail(controller.openDetail(id));
     else openEditor(null);
   }, [canWrite, controller, openEditor]);
-  const cur = redacted || denied ? null : state.success, data = cur?.data, activeQuery = state.request?.parameters ?? cur?.parameters ?? ui.applied, applied = activeQuery, loading = state.phase === 'loading', rows = data?.items ?? [];
+  const cur = redacted || denied ? null : state.success, activeQuery = state.request?.parameters ?? cur?.parameters ?? ui.applied, applied = activeQuery, loading = state.phase === 'loading';
+  const data = useSettingsList('stores', scope, kind, state, applied, redacted || denied), rows = data?.items ?? [];
   const searchDebounce = useDebouncedCallback((nextSearch: string) => {
     if (tableRef.current) tableRef.current.scrollTop = 0;
     run({ ...ui.draft, search: nextSearch, page: 1, pageSize: ui.applied.pageSize });
@@ -176,7 +178,7 @@ function StoresTab(p: { readonly active: boolean | undefined; readonly kind: Sto
         ) : null}
       </UiFilterRegion>
       <UiDataTable<StoreSettingsEntry>
-        scrollRef={tableRef} ariaLabel={`${LABELS[kind]}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading}
+        scrollRef={tableRef} ariaLabel={`${LABELS[kind]}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
         onRowClick={r => { if (!loading && !shouldIgnoreRowClick()) openTarget(r.id, 'edit'); }}
         empty={<UiEmpty message={state.phase === 'error' ? '资料尚未读取' : `暂无符合条件的${LABELS[kind]}`} actions={ui.applied.search || ui.applied.status !== 'normal' || ui.applied.hallId ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />}
       />

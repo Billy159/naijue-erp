@@ -47,6 +47,8 @@ interface CatalogAccess {
   barcodeStamp?: string;
   hot?: HotIndex;
   warming?: string;
+  barcodeDemand?: boolean;
+  verifiedBase?: string;
   checkedAt: number; verifiedAt: number;
   version: number;
 }
@@ -110,7 +112,7 @@ async function warm(current: CatalogAccess, snapshot: HydratedCatalogSnapshot) {
   const valid = () => current === access && activeSnapshot === snapshot && !signal.aborted;
   try {
     const previous = await current.restored;
-    if (!valid()) return;
+    if (!valid() || !current.barcodeDemand) return;
     const client = createHttpJsonQuery({ ...http, maxResponseBytes: 32 * 1024 * 1024, timeoutMs: 120_000 });
     // Barcode and basic projections have different content stamps. Check the
     // exact projection even if no product fields changed.
@@ -170,10 +172,26 @@ function verified(http: HttpQueryOptions, snapshot: HydratedCatalogSnapshot) {
   const current = catalogAccess(http);
   if (!current || current.accountId !== snapshot.accountId) return;
   current.checkedAt = Date.now();
-  if (!snapshot.products.length || current.warming === snapshot.stamp) return;
+  current.verifiedBase = snapshot.stamp;
+  scheduleWarm(current, snapshot);
+}
+
+export function setCatalogRoute(http: HttpQueryOptions, route: string) {
+  if (!access || access.http !== http) return;
+  access.barcodeDemand = ['sales', 'transfer', 'purchase', 'products'].includes(route);
+  if (!suspended && activeSnapshot && access.verifiedBase === activeSnapshot.stamp
+    && (!access.hot || Date.now() - access.verifiedAt >= 60_000)) scheduleWarm(access, activeSnapshot);
+}
+
+function scheduleWarm(current: CatalogAccess, snapshot: HydratedCatalogSnapshot) {
+  if (!current.barcodeDemand || !snapshot.products.length || current.warming === snapshot.stamp) return;
   current.warming = snapshot.stamp;
   const controller = current.controller;
-  const start = () => { if (access === current && controller === current.controller && !controller.signal.aborted && snapshot === activeSnapshot) void warm(current, snapshot); };
+  const start = () => {
+    if (access !== current || controller !== current.controller || controller.signal.aborted) return;
+    if (snapshot === activeSnapshot && current.barcodeDemand) void warm(current, snapshot);
+    else if (current.warming === snapshot.stamp) delete current.warming;
+  };
   if (typeof requestIdleCallback === 'function') requestIdleCallback(start, { timeout: 1500 });
   else setTimeout(start, 0);
 }
@@ -330,6 +348,7 @@ export function ensureCatalogBootstrap(
     delete access.hot;
     delete access.barcodeStamp;
     delete access.warming;
+    delete access.verifiedBase;
     access.verifiedAt = 0;
     if (activeSnapshot) {
       const { hot: _discard, ...base } = activeSnapshot;

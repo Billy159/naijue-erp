@@ -3,10 +3,10 @@ import { createLazyV2Page } from '../../app/lazy-page.tsx';
 import type { V2RegisteredPageProps, V2RegisteredRoute } from '../../app/registry.ts';
 import { PRODUCTS_V2_ROUTE_SPECS, type ProductsRouteKey } from '../../app/route-specs.ts';
 
-const ProductsPageV2 = createLazyV2Page(() => import('../../app/products-labels.ts').then(m => m.ProductsPageV2));
-const ProductCategoriesPageV2 = createLazyV2Page(() => import('../../app/products-labels.ts').then(m => m.ProductCategoriesPageV2));
-const ProductSettingsPageV2 = createLazyV2Page(() => import('../../app/products-labels.ts').then(m => m.ProductSettingsPageV2));
-const BarcodeSchemesPageV2 = createLazyV2Page(() => import('../../app/products-labels.ts').then(m => m.BarcodeSchemesPageV2));
+const ProductsPageV2 = createLazyV2Page(() => import('./ProductsPageV2.tsx').then(m => m.ProductsPageV2));
+const ProductCategoriesPageV2 = createLazyV2Page(() => import('./CataloguePagesV2.tsx').then(m => m.ProductCategoriesPageV2));
+const ProductSettingsPageV2 = createLazyV2Page(() => import('./CataloguePagesV2.tsx').then(m => m.ProductSettingsPageV2));
+const BarcodeSchemesPageV2 = createLazyV2Page(() => import('./CataloguePagesV2.tsx').then(m => m.BarcodeSchemesPageV2));
 
 const COMPONENTS: Readonly<Record<ProductsRouteKey, ComponentType<V2RegisteredPageProps<any>>>> = {
   products: ProductsPageV2,

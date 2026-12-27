@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createCatalogBootstrapHttpPlugin } from "../apps/api/src/catalog-bootstrap-http.ts";
 import { createDictionaryReadHttpPlugin } from "../apps/api/src/dictionary-read-http.ts";
 import { PostgresDictionaryReadReader } from "../adapters/postgres/src/dictionary-read-reader.ts";
-import { bindCatalog, catalogAccess, clearCatalogBootstrapMemory, ensureCatalogBootstrap } from "../apps/web/src/catalog/bootstrap-client.ts";
+import { setCatalogRoute, bindCatalog, catalogAccess, clearCatalogBootstrapMemory, ensureCatalogBootstrap } from "../apps/web/src/catalog/bootstrap-client.ts";
 import { createCurrentFormHttpReader } from "../apps/web/src/current-form/http-reader.ts";
 import { createDispatchReferenceHttpClient } from "../apps/web/src/dispatch/api.ts";
 import type { HttpQueryOptions } from "../apps/web/src/transport/http-query.ts";
@@ -1106,7 +1106,7 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
           authentication: { trustedOrigin: origin, service: { async resolve() { return { ...principal, roles: ["ADMIN"] }; } } as never },
           store: dispatchStore, now: () => "2026-12-15T12:00:00.000Z",
         }));
-        bindCatalog(http, principal);
+        bindCatalog(http, principal); setCatalogRoute(http, "transfer");
         const reader = createCurrentFormHttpReader(http);
         await ensureCatalogBootstrap(http, actor.accountId);
         for (let i = 0; i < 200 && !catalogAccess(http)?.hot; i++) await delay(10);
