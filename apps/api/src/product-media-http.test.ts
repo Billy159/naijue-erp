@@ -198,7 +198,13 @@ test("batch JSON uses the upload lease and internal acceleration is opt-in", asy
   const result = await app.inject({ method: "POST", url: "/products/media/upload-batches", payload });
   assert.deepEqual(result.json(), { uploads });
   assert.equal((await app.inject(url)).body, "abc");
-  const redirected = await app.inject({ url, headers: { "x-naijue-internal-accel": "1" } });
+  const forged = await app.inject({ url, headers: { "x-naijue-internal-accel": "1", "x-naijue-internal-accel-secret": "fake" } });
+  assert.equal(forged.body, "abc"); assert.equal(forged.headers["x-accel-redirect"], undefined);
+  const proxy = Fastify(); t.after(() => proxy.close());
+  proxy.register(createProductMediaHttpPlugin({ authenticate: async () => actor, internalAccelSecret: "test",
+    provider: { async deliver(input) { return { mime: "image/webp", bytes: Buffer.from(input.internalAccel ? "proxy" : "abc"), internalPath }; } } }));
+  assert.equal((await proxy.inject({ url, headers: { "x-naijue-internal-accel-secret": "fake" } })).body, "abc");
+  const redirected = await proxy.inject({ url, headers: { "x-naijue-internal-accel-secret": "test" } });
   assert.equal(redirected.headers["x-accel-redirect"], internalPath);
   assert.equal(redirected.body, "");
 });

@@ -822,6 +822,7 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
            ($3::uuid, $5::uuid, 0, 1, now())`,
         [hqWhId, storeClearanceWhId, storeMainWhId, skuId, skuId2],
       );
+      await seedClient.query("UPDATE naijue_erp.product SET minimum_price=77.00 WHERE id=$1", [prodId]);
       await seedClient.query(`INSERT INTO naijue_erp.sku_barcode(id,barcode,sku_id,barcode_kind,enabled)
         VALUES(gen_random_uuid(),'00123',$1,'MAIN',true),(gen_random_uuid(),'00987',$1,'CONFIRMED_OLD',true)`, [skuId]);
       await seedClient.query("COMMIT");
@@ -864,6 +865,8 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     const indexed = await cb.readBootstrap(actor, { includeBarcodeIndex: true, ifNoneMatchStamp: plain.stamp }, signal);
     assert.ok(!plain.unchanged && !plain.barcodeIndex && !indexed.unchanged);
     assert.equal(indexed.barcodeIndex?.skus.find(x => x.id === skuId)?.colorName, "藏青");
+    assert.equal(indexed.barcodeIndex?.skus.find(x => x.id === skuId)?.usable, true);
+    assert.equal(indexed.products.find(x => x.id === prodId)?.sizeGroupId, sgId);
     const reads = productMaintenanceReads(issuer.pool, issuer.ordinaryRead, mvccCache);
     const probe = await targetPool.connect();
     try {
@@ -887,6 +890,9 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       await probe.query(`INSERT INTO naijue_erp.product_color_photo(id,product_id,color_id,slot,file_path,thumb_path,mime,byte_size)
         SELECT gen_random_uuid(),$1,$2,slot,'photo','thumb','image/jpeg',10 FROM unnest(ARRAY['FRONT','BACK','HANG_TAG','DETAIL','DETAIL','DETAIL']) slot`, [prodId,colorId]);
       assert.equal((await probe.query("SELECT detail_count FROM naijue_erp.product_color_photo_slot_summary WHERE product_id=$1",[prodId])).rows[0].detail_count,3);
+      await probe.query("SET CONSTRAINTS ALL IMMEDIATE; TRUNCATE naijue_erp.product_color_photo");
+      assert.equal((await probe.query("TABLE naijue_erp.product_color_photo_slot_summary")).rowCount, 0);
+      assert.equal((await probe.query("SELECT FROM pg_trigger WHERE tgname='reset_0043_summary' AND tgtype=32")).rowCount, 5);
     } finally { await probe.query("ROLLBACK"); probe.release(); }
 
     const runSeed = async (work: (c: pg.PoolClient) => Promise<void>) => {
@@ -904,6 +910,21 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       }
     };
 
+    await t.test("catalog index rejects disabled color, disabled fit and wrong size membership", async () => {
+      const check = async () => {
+        const data = await new PostgresCatalogBootstrapReader(issuer.pool, issuer.ordinaryRead).readBootstrap(actor, { includeBarcodeIndex: true }, signal);
+        assert.ok(!data.unchanged);
+        assert.equal(data.barcodeIndex?.skus.find(x => x.id === skuId)?.usable, false);
+      };
+      for (const [table, key] of [["color", colorId], ["fit", fitId]] as const) {
+        await runSeed(async c => { await c.query(`UPDATE naijue_erp.${table} SET enabled=false WHERE id=$1`, [key]); });
+        await check();
+        await runSeed(async c => { await c.query(`UPDATE naijue_erp.${table} SET enabled=true WHERE id=$1`, [key]); });
+      }
+      await runSeed(async c => { await c.query("UPDATE naijue_erp.product SET size_group_id=(SELECT id FROM naijue_erp.size_group WHERE id<>$1 LIMIT 1) WHERE id=$2",[sgId,prodId]); });
+      await check();
+      await runSeed(async c => { await c.query("UPDATE naijue_erp.product SET size_group_id=$1 WHERE id=$2",[sgId,prodId]); });
+    });
     // --- BUG 1 PROOF: sales approved with NULL cost creates 'MISSING' snapshot; backfilling product.purchase_price auto-heals snapshot & profit report ---
     const saleId = randomUUID();
     const saleLineId = randomUUID();
@@ -1095,6 +1116,7 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
           assert.ok("product" in hit);
           assert.equal(hit.sku.id, skuId);
           assert.equal(hit.product.id, prodId);
+          assert.equal(hit.product.minimumPrice, "77.00");
           assert.equal(hit.sku.sizeGroupId, sgId);
           assert.equal(hit.binding.kind, kind);
         }

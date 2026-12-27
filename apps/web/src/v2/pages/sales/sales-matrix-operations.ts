@@ -1,11 +1,8 @@
 import type {
-  CurrentFormProduct,
-  CurrentFormSku,
-  CurrentSalesReferenceItem,
+  CurrentFormProduct, CurrentFormSku, CurrentSalesReferenceItem,
 } from '../../../../../../packages/application/src/current-form-ports.ts';
 import {
-  parseNativeSalesSaveProposal,
-  type NativeSalesSaveProposal,
+  parseNativeSalesSaveProposal, type NativeSalesSaveProposal,
 } from '../../../../../../packages/application/src/native-sales-preparation.ts';
 import { businessDate, entityId } from '../../../../../../packages/domain/src/values.ts';
 import { currentBusinessDate } from '../../../current-form/business-date.ts';
@@ -16,102 +13,57 @@ import { mixedSalesDiscountNotice } from '../../../current-form/sales-proposal.t
 import { salesInputMoney } from '../../../sales/commands/form-model.ts';
 import type { SalesDetailDto, SalesLineDto } from '../../../sales/contracts.ts';
 import {
-  computeSalesMatrixMoney,
-  formatMinorToYuan,
-  formatTenthsToDisplay,
-  hasNegativeSalesDealPriceMismatch,
-  isExplicitZeroSettlementRow,
-  isNonRetailCustomer,
-  normalizeSalesQtyInput,
-  parseDiscountTenths,
-  parseYuanToMinor,
-  productReferencePrice,
-  resolveSalesRowPriceDisplay,
-  salesMatrixMergeKey,
-  type SalesSettlementInputLike,
+  computeSalesMatrixMoney, formatMinorToYuan, formatTenthsToDisplay, hasNegativeSalesDealPriceMismatch,
+  isExplicitZeroSettlementRow, isNonRetailCustomer, normalizeSalesQtyInput, parseDiscountTenths, parseYuanToMinor,
+  productReferencePrice, resolveSalesRowPriceDisplay, salesMatrixMergeKey, type SalesSettlementInputLike,
 } from './sales-v2-core.ts';
 
 export interface V2SalesStaffOption {
-  readonly id: string;
-  readonly name: string;
-  readonly hallId: string | null;
-  readonly hallName: string | null;
+  readonly id: string; readonly name: string; readonly hallId: string | null; readonly hallName: string | null;
   readonly role: string | null;
 }
 
 export interface SalesMatrixSpec {
-  readonly id: string;
-  readonly name: string;
+  readonly id: string; readonly name: string;
 }
 
 export interface SalesMatrixDraftRow {
-  readonly id: string;
-  readonly product: CurrentFormProduct;
-  readonly phase: 'loading' | 'ready' | 'error';
-  readonly skus: readonly CurrentFormSku[];
-  readonly color: SalesMatrixSpec | null;
-  readonly fit: SalesMatrixSpec | null;
-  readonly size: SalesMatrixSpec | null;
-  readonly pendingQty?: string;
-  readonly direction: 'POS' | 'NEG';
-  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
-  readonly dealPrice: string;
-  readonly discount: string;
-  readonly isGift: boolean | null;
-  readonly zeroConfirmed: boolean | null;
-  readonly sizeQuantities: Readonly<Record<string, string>>;
+  readonly id: string; readonly product: CurrentFormProduct; readonly phase: 'loading' | 'ready' | 'error';
+  readonly skus: readonly CurrentFormSku[]; readonly color: SalesMatrixSpec | null;
+  readonly fit: SalesMatrixSpec | null; readonly size: SalesMatrixSpec | null; readonly pendingQty?: string;
+  readonly direction: 'POS' | 'NEG'; readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
+  readonly dealPrice: string; readonly discount: string; readonly isGift: boolean | null;
+  readonly zeroConfirmed: boolean | null; readonly sizeQuantities: Readonly<Record<string, string>>;
   readonly sourceLineBySize: Readonly<Record<string, SalesLineDto>>;
 }
 
 export interface SalesBatchSkuInput {
-  readonly product: CurrentFormProduct;
-  readonly skus: readonly CurrentFormSku[];
-  readonly color: SalesMatrixSpec;
-  readonly fit: SalesMatrixSpec;
-  readonly size: SalesMatrixSpec;
-  readonly quantity: string;
-  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT';
-  readonly dealPrice: string;
-  readonly discount: string;
-  readonly isGift: boolean;
-  readonly zeroConfirmed: boolean;
+  readonly product: CurrentFormProduct; readonly skus: readonly CurrentFormSku[]; readonly color: SalesMatrixSpec;
+  readonly fit: SalesMatrixSpec; readonly size: SalesMatrixSpec; readonly quantity: string;
+  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT'; readonly dealPrice: string; readonly discount: string;
+  readonly isGift: boolean; readonly zeroConfirmed: boolean;
 }
 
 export interface SalesMatrixDraft {
-  readonly businessType: 'SALE' | 'RETURN';
-  readonly businessDate: string;
-  readonly note: string;
-  readonly orderDiscount: string;
-  readonly hall: CurrentSalesReferenceItem | null;
-  readonly customer: CurrentSalesReferenceItem | null;
-  readonly salesperson: CurrentSalesReferenceItem | null;
-  readonly warehouse: CurrentSalesReferenceItem | null;
-  readonly rows: readonly SalesMatrixDraftRow[];
-  readonly settlements: readonly SalesSettlementInputLike[];
-  readonly isCutoffHistory: boolean;
+  readonly businessType: 'SALE' | 'RETURN'; readonly businessDate: string; readonly note: string;
+  readonly orderDiscount: string; readonly hall: CurrentSalesReferenceItem | null;
+  readonly customer: CurrentSalesReferenceItem | null; readonly salesperson: CurrentSalesReferenceItem | null;
+  readonly warehouse: CurrentSalesReferenceItem | null; readonly rows: readonly SalesMatrixDraftRow[];
+  readonly settlements: readonly SalesSettlementInputLike[]; readonly isCutoffHistory: boolean;
   readonly settlementFactsMissing: boolean;
   readonly historicalSaleOrigin?: { readonly kind: 'SIGNED_SALE'; readonly originalOrderDiscount: string };
 }
 
 export interface SalesMatrixSnapshot {
-  readonly draft: SalesMatrixDraft;
-  readonly dirty: boolean;
-  readonly disposed: boolean;
-  readonly seeded: boolean;
-  readonly customerRefreshing: boolean;
-  readonly explicitCreditSale: boolean;
-  readonly errors: readonly string[];
+  readonly draft: SalesMatrixDraft; readonly dirty: boolean; readonly disposed: boolean; readonly seeded: boolean;
+  readonly customerRefreshing: boolean; readonly explicitCreditSale: boolean; readonly errors: readonly string[];
   readonly notice: string | null;
 }
 
 export interface SalesRowSpecReplaceResult {
-  readonly status: 'updated' | 'needs-merge' | 'noop' | 'blocked';
-  readonly targetRowId?: string;
-  readonly nextColor?: SalesMatrixSpec;
-  readonly nextFit?: SalesMatrixSpec;
-  readonly nextSize?: SalesMatrixSpec;
-  readonly movingQuantity?: string;
-  readonly message?: string;
+  readonly status: 'updated' | 'needs-merge' | 'noop' | 'blocked'; readonly targetRowId?: string;
+  readonly nextColor?: SalesMatrixSpec; readonly nextFit?: SalesMatrixSpec; readonly nextSize?: SalesMatrixSpec;
+  readonly movingQuantity?: string; readonly message?: string;
 }
 
 export function createEmptySalesMatrixDraft(): SalesMatrixDraft {
@@ -132,9 +84,7 @@ export function createEmptySalesMatrixDraft(): SalesMatrixDraft {
 }
 
 export function defaultColorFitAndSize(skus: readonly CurrentFormSku[]): {
-  readonly color: SalesMatrixSpec | null;
-  readonly fit: SalesMatrixSpec | null;
-  readonly size: SalesMatrixSpec | null;
+  readonly color: SalesMatrixSpec | null; readonly fit: SalesMatrixSpec | null; readonly size: SalesMatrixSpec | null;
 } {
   const colorMap = new Map<string, string>();
   for (const sku of skus) {
@@ -315,9 +265,7 @@ export function computeReplacedSalesRowSpecsMultiple(
   extraSpecs?: readonly SalesMatrixSpec[],
 ): {
   readonly result: SalesRowSpecReplaceResult & { readonly createdCount?: number; readonly mergedCount?: number };
-  readonly nextDraft?: SalesMatrixDraft;
-  readonly notice?: string | null;
-  readonly delegateSingleId?: string;
+  readonly nextDraft?: SalesMatrixDraft; readonly notice?: string | null; readonly delegateSingleId?: string;
 } {
   const deduped = [...new Set(nextIds.filter(Boolean))];
   if (deduped.length === 0) return { result: { status: 'noop' } };
@@ -511,8 +459,7 @@ export function computeBatchSalesSkuInsertion(
   allocateRowId: () => string,
 ): {
   readonly response: { readonly ok: boolean; readonly addedCount: number; readonly mergedCount: number; readonly message?: string };
-  readonly nextDraft?: SalesMatrixDraft;
-  readonly notice?: string | null;
+  readonly nextDraft?: SalesMatrixDraft; readonly notice?: string | null;
 } {
   const nextRows: SalesMatrixDraftRow[] = [...draft.rows];
   let addedCount = 0;
@@ -624,15 +571,11 @@ export async function hydrateSavedSalesDraftDetail(input: {
   readonly detail: SalesDetailDto;
   readonly reader: Pick<ReturnType<typeof createCurrentFormHttpReader>, 'readSavedEditSkuBatch' | 'readProducts'>;
   readonly readProductSkusComplete: (productId: string, sizeGroupId: string, signal: AbortSignal) => Promise<readonly CurrentFormSku[]>;
-  readonly isOperationalSalesperson: boolean;
-  readonly allocateSavedRowId: () => string;
-  readonly isStillActive: () => boolean;
-  readonly signal: AbortSignal;
+  readonly isOperationalSalesperson: boolean; readonly allocateSavedRowId: () => string;
+  readonly isStillActive: () => boolean; readonly signal: AbortSignal;
 }): Promise<{
-  readonly draft: SalesMatrixDraft;
-  readonly savedWarehouse: { readonly hallId: string; readonly warehouseId: string };
-  readonly lastCustomerTier: string | null;
-  readonly savedSettlementKeys: readonly string[];
+  readonly draft: SalesMatrixDraft; readonly savedWarehouse: { readonly hallId: string; readonly warehouseId: string };
+  readonly lastCustomerTier: string | null; readonly savedSettlementKeys: readonly string[];
   readonly manualSettlementKeys: readonly string[];
 } | null> {
   const { detail, reader, readProductSkusComplete, isOperationalSalesperson, allocateSavedRowId, isStillActive, signal } = input;
@@ -817,13 +760,10 @@ export async function hydrateSavedSalesDraftDetail(input: {
 }
 
 export function compileSalesMatrixSaveProposal(input: {
-  readonly draft: SalesMatrixDraft;
-  readonly seeded: boolean;
+  readonly draft: SalesMatrixDraft; readonly seeded: boolean;
   readonly savedWarehouse: { readonly hallId: string; readonly warehouseId: string } | null;
-  readonly isOperationalSalesperson: boolean;
-  readonly salesId: string | null;
-  readonly originalLineIds: ReadonlySet<string>;
-  readonly originalSettlementIds: ReadonlySet<string>;
+  readonly isOperationalSalesperson: boolean; readonly salesId: string | null;
+  readonly originalLineIds: ReadonlySet<string>; readonly originalSettlementIds: ReadonlySet<string>;
   readonly originalNote: string | null;
 }): { readonly ok: true; readonly proposal: NativeSalesSaveProposal } | { readonly ok: false; readonly errors: readonly string[]; readonly notice: string } {
   const { draft, seeded, savedWarehouse, isOperationalSalesperson, salesId, originalLineIds, originalSettlementIds, originalNote } = input;

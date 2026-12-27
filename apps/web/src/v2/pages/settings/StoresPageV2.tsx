@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { createPartyHttpClient } from '../../../parties/http-client.ts';
 import type { SettingsAuditTarget } from '../../../settings/audit/contracts.ts';
@@ -17,7 +18,7 @@ const LABELS: Readonly<Record<StoreSettingsKind, string>> = { stores: '营业厅
 const STATUS_MULTI_CHOICES = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }] as const;
 const CASHIER_MODE_OPTS = [{ value: 'MALL', label: '商场收银' }, { value: 'SELF', label: '自收银' }] as const;
 
-export function StoresPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<StoresRouteState>) {
+export function StoresPageV2({ active, session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<StoresRouteState>) {
   const [tab, setTab] = useState<StoreSettingsKind>(initialRoute.tab), scope = useMemo(() => session.reads.createScope(`v2-settings-stores:${principal.accountId}`), [session, principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
   const onAccessFailure = useCallback((kind: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind }), [session]);
@@ -39,10 +40,10 @@ export function StoresPageV2({ session, principal, initialRoute, registerLeaveGu
     return () => registerLeaveGuard(() => ({ canLeave: true }));
   }, [registerLeaveGuard, workspace]);
   const onSelectTab = useCallback((next: StoreSettingsKind) => { if (next === tab) return; const active = workspace.getSnapshot()[tab]; if (active && !active.canLeave()) { active.requestClose(); return; } view.tab = next; setTab(next); onRouteChange({ tab: next }); }, [tab, workspace, view, onRouteChange]);
-  return <StoresTab key={tab} kind={tab} halls={halls} currentHallId={principal.hallId} onHallsChanged={bumpHalls} scope={scope} reader={reader} directory={directory} workspace={workspace} view={view} audit={audit} canWrite={writesEnabled()} onSelectTab={onSelectTab} onAccessFailure={onAccessFailure} />;
+  return <StoresTab active={active} key={tab} kind={tab} halls={halls} currentHallId={principal.hallId} onHallsChanged={bumpHalls} scope={scope} reader={reader} directory={directory} workspace={workspace} view={view} audit={audit} canWrite={writesEnabled()} onSelectTab={onSelectTab} onAccessFailure={onAccessFailure} />;
 }
 
-function StoresTab(p: { readonly kind: StoreSettingsKind; readonly halls: readonly SettingsReference[]; readonly currentHallId: string | null; readonly onHallsChanged: () => void; readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly reader: ReturnType<typeof createOrganizationStoreSettingsReader>; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly workspace: ReturnType<typeof createStoreMaintenanceWorkspace>; readonly view: ReturnType<typeof createStoreSettingsViewState>; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly canWrite: boolean; readonly onSelectTab: (t: StoreSettingsKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
+function StoresTab(p: { readonly active: boolean | undefined; readonly kind: StoreSettingsKind; readonly halls: readonly SettingsReference[]; readonly currentHallId: string | null; readonly onHallsChanged: () => void; readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly reader: ReturnType<typeof createOrganizationStoreSettingsReader>; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly workspace: ReturnType<typeof createStoreMaintenanceWorkspace>; readonly view: ReturnType<typeof createStoreSettingsViewState>; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly canWrite: boolean; readonly onSelectTab: (t: StoreSettingsKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
   const { kind, scope, reader, directory, workspace, view, audit, canWrite } = p;
   const controller = useMemo(() => new StoreSettingsReadController({ scope, reader, maintenance: { workspace, directory }, onAccessFailure: p.onAccessFailure }, kind), [scope, reader, workspace, directory, kind, p.onAccessFailure]);
   useEffect(() => () => controller.dispose(), [controller]);
@@ -52,6 +53,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly halls: readon
   const { notice, showNotice, clearNotice } = useSettingsNotice();
   const [, redraw] = useReducer(v => v + 1, 0), [resetEpoch, bumpReset] = useReducer(v => v + 1, 0), [redacted, setRedacted] = useState(false);
   const tableRef = useRef<HTMLDivElement>(null), ui = view.tabs[kind];
+  useReactivation(p.active, () => void controller.queryList(ui.applied));
   const run = useCallback((params = ui.applied) => { ui.applied = { ...params, search: params.search.trim() }; void controller.queryList(ui.applied); redraw(); }, [controller, ui]);
   useEffect(() => { ui.draft = { ...ui.applied }; void controller.queryList(ui.applied); redraw(); }, [controller, ui]);
   const denied = state.phase === 'error' && isAccessHttpError(state.error);

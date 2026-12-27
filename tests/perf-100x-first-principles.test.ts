@@ -110,7 +110,7 @@ test("catalog-bootstrap HTTP route strictly enforces authentication, stamp short
       headers: { cookie: "naijue_session=tok" },
       payload: { ifNoneMatchStamp: salesBody.stamp },
     });
-    assert.deepEqual(notModified.json(), { unchanged: true, stamp: "0|v42" });
+    assert.deepEqual(notModified.json(), { accountId: "00000000-0000-4000-8000-000000000001", unchanged: true, stamp: "0|v42" });
 
     activeRole = "ADMIN";
     const adminRes = await app.inject({ method: "POST", url: "/catalog-bootstrap/query", headers: { cookie: "naijue_session=tok" }, payload: {} });
@@ -148,7 +148,7 @@ test("in-memory catalog search indexes 3,000 styles in sub-millisecond time with
     basePath: "/api",
     fetch: async () => new Response(JSON.stringify({
       unchanged: false,
-      stamp: "0|bench",
+      accountId: "acc-bench", stamp: "0|bench",
       canSeeSupplyChain: false,
       categories: ["T恤", "西裤"],
       seasons: ["夏"],
@@ -270,7 +270,7 @@ test("MvccDomainCache blocks stale in-flight ephemeral cache write-back after in
 test("ensureCatalogBootstrap rejects unbound or cross-account __njCatalogPrefetch and falls back to live fetch", async () => {
   clearCatalogBootstrapMemory();
   const makeResp = (stamp: string) => new Response(JSON.stringify({
-    unchanged: false, stamp, canSeeSupplyChain: false, categories: [], seasons: [], suppliers: [], colors: [], fits: [], products: [], warehouses: [],
+    accountId: "acc-B", unchanged: false, stamp, canSeeSupplyChain: false, categories: [], seasons: [], suppliers: [], colors: [], fits: [], products: [], warehouses: [],
   }), { status: 200, headers: { "content-type": "application/json" } });
   let liveCalls = 0;
   const http = {

@@ -64,7 +64,7 @@ test('createV2Session skips catalog-bootstrap for mustChangePassword and non-cat
       if (input.endsWith('/catalog-bootstrap/query')) {
         catalogCalls++;
         return new Response(JSON.stringify({
-          unchanged: false, stamp: 'h:0123456789abcdef|sc:1:all', canSeeSupplyChain: true,
+          accountId: accountA, unchanged: false, stamp: 'h:0123456789abcdef|sc:1:all', canSeeSupplyChain: true,
           categories: [], seasons: [], suppliers: [], colors: [], fits: [], products: [], warehouses: [],
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
@@ -92,4 +92,34 @@ test('createV2Session skips catalog-bootstrap for mustChangePassword and non-cat
   assert.equal(catalogCalls, 1);
 
   session.dispose();
+});
+
+test('visibility gates catalog on session and storage changes immediately retire the old account', async t => {
+  const { watchSession } = await import('../src/v2/app/runtime.ts');
+  const { catalogAccess, ensureCatalogBootstrap } = await import('../src/catalog/bootstrap-client.ts');
+  const target = new EventTarget(), page = Object.assign(new EventTarget(), { hidden: false });
+  const a = '00000000-0000-4000-8000-000000000001', b = '00000000-0000-4000-8000-000000000002';
+  let accountId = a;
+  const calls: string[] = [];
+  const session = createV2Session({ origin:'https://erp.invalid',basePath:'/api',fetch: async input => {
+    calls.push(new URL(input).pathname);
+    if (input.endsWith('/auth/session')) return Response.json({ principal: { accountId, staffId:a, loginName:'a', role:'ADMIN', hallId:null, authVersion:1 } });
+    return Response.json({ accountId, unchanged:false, stamp:'abc', products:[], warehouses:[], categories:[], seasons:[], colors:[], fits:[], suppliers:[], canSeeSupplyChain:true });
+  } });
+  t.after(() => session.dispose());
+  await session.auth.resolveSession();
+  t.after(watchSession(session,target as Window & typeof globalThis,page as Document));
+  calls.length=0;
+  page.hidden=true; page.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(await ensureCatalogBootstrap(session.http,a),null);
+  page.hidden=false; page.dispatchEvent(new Event('visibilitychange'));
+  await Promise.resolve();
+  assert.deepEqual(calls,['/api/auth/session']);
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.deepEqual(calls,['/api/auth/session','/api/catalog-bootstrap/query']);
+  accountId=b;
+  target.dispatchEvent(Object.assign(new Event('storage'),{key:'nj.session.change'}));
+  assert.equal(catalogAccess(session.http),null);
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.equal(session.auth.getSnapshot().principal?.accountId,b);
 });

@@ -6,10 +6,7 @@ import type { AuthenticationPrincipal } from '../../../authentication/contracts.
 import type { NormalSalesRow } from '../../../documents/normal-list-reader.ts';
 import { isLegacyExchangeSale } from '../../../current-form/sales-business-mode.ts';
 import {
-  defaultDealPriceForProduct,
-  isExplicitZeroSettlementRow,
-  isNonRetailCustomer,
-  productReferencePrice,
+  defaultDealPriceForProduct, isExplicitZeroSettlementRow, isNonRetailCustomer, productReferencePrice,
 } from '../../../current-form/sales-proposal.ts';
 import type { SalesDetailDto, SalesLineDto } from '../../../sales/contracts.ts';
 import { salesInputMoney } from '../../../sales/commands/form-model.ts';
@@ -38,17 +35,10 @@ function resolveSalesOpRole(principal: Pick<AuthenticationPrincipal, 'role' | 'r
 }
 
 export interface SalesRoleCapabilities {
-  readonly role: SalesOperationalRole;
-  readonly canCreate: boolean;
-  readonly canApprove: boolean;
-  readonly canBatchApprove: boolean;
-  readonly canUnapprove: boolean;
-  readonly canPrintLabels: boolean;
-  readonly hideWholesalePrices: boolean;
-  readonly hideMinimumPrice: boolean;
-  readonly lockRetailCustomer: boolean;
-  readonly disallowZeroCreditSale: boolean;
-  readonly blockBelowMinimumApprove: boolean;
+  readonly role: SalesOperationalRole; readonly canCreate: boolean; readonly canApprove: boolean;
+  readonly canBatchApprove: boolean; readonly canUnapprove: boolean; readonly canPrintLabels: boolean;
+  readonly hideWholesalePrices: boolean; readonly hideMinimumPrice: boolean; readonly lockRetailCustomer: boolean;
+  readonly disallowZeroCreditSale: boolean; readonly blockBelowMinimumApprove: boolean;
   readonly restrictSpecialApprove: boolean;
 }
 
@@ -164,9 +154,7 @@ export function formatTenthsToDisplay(tenths: number): string {
  *   so UNIT_PRICE lines (99% of store sales) always display an accurate discount like "3折" / "3.3折".
  */
 export function formatSalesReadOnlyDiscount(line: {
-  readonly isGift: boolean | null;
-  readonly discountTenths: number | null;
-  readonly referencePrice: string | null;
+  readonly isGift: boolean | null; readonly discountTenths: number | null; readonly referencePrice: string | null;
   readonly dealPrice: string;
 }): string | null {
   if (line.isGift === true) return null;
@@ -261,14 +249,9 @@ export function formatSalesSettlementInputDisplay(
 
 interface SalesMatrixPricingFields {
   readonly product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice' | 'minimumPrice' | 'code' | 'name'>;
-  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
-  readonly dealPrice: string;
-  readonly discount: string;
-  readonly isGift: boolean | null;
-  readonly zeroConfirmed: boolean | null;
-  readonly direction?: 'POS' | 'NEG';
-  readonly sizeQuantities?: Readonly<Record<string, string>>;
-  readonly pendingQty?: string;
+  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null; readonly dealPrice: string; readonly discount: string;
+  readonly isGift: boolean | null; readonly zeroConfirmed: boolean | null; readonly direction?: 'POS' | 'NEG';
+  readonly sizeQuantities?: Readonly<Record<string, string>>; readonly pendingQty?: string;
 }
 
 /** True when a sales row represents a negative-quantity return/exchange-in line (no positive qty present). */
@@ -327,9 +310,7 @@ export function hasNegativeSalesDealPriceMismatch(row: SalesMatrixPricingFields)
 
 /** Resolve displayed unit price & discount string from a matrix row without mutating raw input. */
 export function resolveSalesRowPriceDisplay(row: SalesMatrixPricingFields): {
-  readonly dealPrice: string;
-  readonly discount: string;
-  readonly dealMinor: bigint | null;
+  readonly dealPrice: string; readonly discount: string; readonly dealMinor: bigint | null;
 } {
   if (row.isGift === true) {
     return { dealPrice: '0.00', discount: '0', dealMinor: 0n };
@@ -366,40 +347,26 @@ export function salesRowNeedsZeroConfirmation(row: SalesMatrixPricingFields): bo
 }
 
 export interface SalesMatrixRowLike extends SalesMatrixPricingFields {
-  readonly key: string;
-  readonly specLabel?: string;
-  readonly sizeQuantities: Readonly<Record<string, string>>;
+  readonly key: string; readonly specLabel?: string; readonly sizeQuantities: Readonly<Record<string, string>>;
 }
 
 export interface SalesBelowMinimumItem {
-  readonly rowKey: string;
-  readonly productCode?: string;
-  readonly productName?: string;
-  readonly specLabel?: string;
-  readonly productLabel: string;
-  readonly dealPrice: string;
-  readonly minimumPrice: string;
-  readonly diffAmount?: string;
-  readonly afterOrderDiscount?: boolean;
+  readonly rowKey: string; readonly productCode?: string; readonly productName?: string; readonly specLabel?: string;
+  readonly productLabel: string; readonly dealPrice: string; readonly minimumPrice: string;
+  readonly diffAmount?: string; readonly afterOrderDiscount?: boolean;
 }
 
 export interface SalespersonSpecialBlockInfo {
-  readonly reason: 'GIFT_OR_ZERO';
-  readonly title: string;
-  readonly body: string;
+  readonly reason: 'GIFT_OR_ZERO'; readonly title: string; readonly body: string;
 }
 
 interface ExpandedSalesMatrixLine {
-  readonly row: SalesMatrixRowLike;
-  readonly qty: bigint;
-  readonly dealMinor: bigint | null;
+  readonly row: SalesMatrixRowLike; readonly qty: bigint; readonly dealMinor: bigint | null;
   readonly lineAmount: bigint;
 }
 
 function expandSalesMatrixLines(rows: readonly SalesMatrixRowLike[]): {
-  readonly lines: readonly ExpandedSalesMatrixLine[];
-  readonly hasAnyNegative: boolean;
-  readonly totalGross: bigint;
+  readonly lines: readonly ExpandedSalesMatrixLine[]; readonly hasAnyNegative: boolean; readonly totalGross: bigint;
 } {
   const lines: ExpandedSalesMatrixLine[] = [];
   let hasAnyNegative = false;
@@ -437,8 +404,7 @@ const ZERO_PRICE_DETAIL_BLOCK: SalespersonSpecialBlockInfo = {
 };
 
 export function detectSalespersonSpecialBlockForMatrix(input: {
-  readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE';
-  readonly rows: readonly SalesMatrixRowLike[];
+  readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE'; readonly rows: readonly SalesMatrixRowLike[];
   readonly orderDiscount?: string;
 }): SalespersonSpecialBlockInfo | null {
   for (const row of input.rows) {
@@ -579,35 +545,22 @@ export function findBelowMinimumMatrixRows(
 }
 
 export interface SalesSettlementInputLike {
-  readonly key: string;
-  readonly method: CurrentSalesReferenceItem | null;
-  readonly account: CurrentSalesReferenceItem | null;
-  readonly direction: 'RECEIVE' | 'REFUND';
+  readonly key: string; readonly method: CurrentSalesReferenceItem | null;
+  readonly account: CurrentSalesReferenceItem | null; readonly direction: 'RECEIVE' | 'REFUND';
   readonly amount: string;
 }
 
 interface SalesMoneySummary {
-  readonly grossMinor: bigint;
-  readonly orderDiscountMinor: bigint;
-  readonly netDueMinor: bigint;
-  readonly settledMinor: bigint | null;
-  readonly differenceMinor: bigint | null;
-  readonly balanced: boolean;
-  readonly hasNegativeQty: boolean;
-  readonly hasPositiveQty: boolean;
-  readonly outgoingQty: bigint;
-  readonly incomingQty: bigint;
-  readonly giftQty: bigint;
-  readonly netQty: bigint;
+  readonly grossMinor: bigint; readonly orderDiscountMinor: bigint; readonly netDueMinor: bigint;
+  readonly settledMinor: bigint | null; readonly differenceMinor: bigint | null; readonly balanced: boolean;
+  readonly hasNegativeQty: boolean; readonly hasPositiveQty: boolean; readonly outgoingQty: bigint;
+  readonly incomingQty: bigint; readonly giftQty: bigint; readonly netQty: bigint;
 }
 
 export function computeSalesMatrixMoney(params: {
-  readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE';
-  readonly orderDiscount: string;
-  readonly rows: readonly SalesMatrixRowLike[];
-  readonly settlements: readonly SalesSettlementInputLike[];
-  readonly settlementFactsMissing?: boolean;
-  readonly preservesHistoricalSale?: boolean;
+  readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE'; readonly orderDiscount: string;
+  readonly rows: readonly SalesMatrixRowLike[]; readonly settlements: readonly SalesSettlementInputLike[];
+  readonly settlementFactsMissing?: boolean; readonly preservesHistoricalSale?: boolean;
 }): SalesMoneySummary | null {
   let grossMinor = 0n;
   let hasNegativeQty = false;
@@ -709,8 +662,7 @@ export function computeSalesMatrixMoney(params: {
 }
 
 export interface SalesLiveMoneySummary extends SalesMoneySummary {
-  readonly unpricedRowCount: number;
-  readonly discountInvalid: boolean;
+  readonly unpricedRowCount: number; readonly discountInvalid: boolean;
 }
 
 /**
@@ -718,12 +670,9 @@ export interface SalesLiveMoneySummary extends SalesMoneySummary {
  * (empty string or trailing decimal point) or before every row has a deal price filled in.
  */
 export function computeSalesMatrixLiveSummary(params: {
-  readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE';
-  readonly orderDiscount: string;
-  readonly rows: readonly SalesMatrixRowLike[];
-  readonly settlements: readonly SalesSettlementInputLike[];
-  readonly settlementFactsMissing?: boolean;
-  readonly preservesHistoricalSale?: boolean;
+  readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE'; readonly orderDiscount: string;
+  readonly rows: readonly SalesMatrixRowLike[]; readonly settlements: readonly SalesSettlementInputLike[];
+  readonly settlementFactsMissing?: boolean; readonly preservesHistoricalSale?: boolean;
 }): SalesLiveMoneySummary {
   let grossMinor = 0n;
   let hasNegativeQty = false;
@@ -832,12 +781,8 @@ export function computeSalesMatrixLiveSummary(params: {
 }
 
 interface SalesCreditStatusSummary {
-  readonly showBalance: boolean;
-  readonly balanceMinor: bigint;
-  readonly creditLimitMinor: bigint | null;
-  readonly thisUnpaidMinor: bigint;
-  readonly projectedDebtMinor: bigint;
-  readonly overLimit: boolean;
+  readonly showBalance: boolean; readonly balanceMinor: bigint; readonly creditLimitMinor: bigint | null;
+  readonly thisUnpaidMinor: bigint; readonly projectedDebtMinor: bigint; readonly overLimit: boolean;
   readonly shortfallMinor: bigint;
 }
 
@@ -874,8 +819,7 @@ export function computeSalesCreditStatus(
 
 export function formatSalesPaymentStatusText(
   money: (Pick<SalesMoneySummary, 'netDueMinor' | 'settledMinor' | 'differenceMinor' | 'balanced'> & {
-    readonly unpricedRowCount?: number;
-    readonly discountInvalid?: boolean;
+    readonly unpricedRowCount?: number; readonly discountInvalid?: boolean;
   }) | null,
 ): string {
   if (!money) return '';
@@ -902,11 +846,8 @@ export function formatSalesPaymentStatusText(
  * product + color + fit but different direction, gift flag, pricing rule, or price NEVER merge silently.
  */
 export function salesPricingSignature(input: {
-  readonly direction: 'POS' | 'NEG';
-  readonly isGift: boolean | null;
-  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
-  readonly dealPrice: string;
-  readonly discount: string;
+  readonly direction: 'POS' | 'NEG'; readonly isGift: boolean | null;
+  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null; readonly dealPrice: string; readonly discount: string;
   readonly zeroConfirmed: boolean | null;
 }): string {
   const rawDeal = input.dealPrice.trim();
@@ -929,15 +870,9 @@ export function salesPricingSignature(input: {
 }
 
 export function salesMatrixMergeKey(input: {
-  readonly productId: string;
-  readonly colorId: string;
-  readonly fitId: string;
-  readonly direction: 'POS' | 'NEG';
-  readonly isGift: boolean | null;
-  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
-  readonly dealPrice: string;
-  readonly discount: string;
-  readonly zeroConfirmed: boolean | null;
+  readonly productId: string; readonly colorId: string; readonly fitId: string; readonly direction: 'POS' | 'NEG';
+  readonly isGift: boolean | null; readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null; readonly dealPrice: string;
+  readonly discount: string; readonly zeroConfirmed: boolean | null;
 }): string {
   return JSON.stringify([
     input.productId,
@@ -952,25 +887,15 @@ export function salesMatrixMergeKey(input: {
  * gift flags, or positive/negative directions for the same product+color+fit.
  */
 interface SalesReadOnlyMatrixRow {
-  readonly key: string;
-  readonly productId: string;
-  readonly productCode: string;
-  readonly productName: string;
-  readonly color: string;
-  readonly fit: string;
-  readonly direction: 'POS' | 'NEG';
-  readonly isGift: boolean | null;
-  readonly referencePrice: string | null;
-  readonly discountTenths: number | null;
-  readonly dealPrice: string;
-  readonly quantities: Record<string, string>;
-  readonly rowAmountMinor: bigint;
+  readonly key: string; readonly productId: string; readonly productCode: string; readonly productName: string;
+  readonly color: string; readonly fit: string; readonly direction: 'POS' | 'NEG'; readonly isGift: boolean | null;
+  readonly referencePrice: string | null; readonly discountTenths: number | null; readonly dealPrice: string;
+  readonly quantities: Record<string, string>; readonly rowAmountMinor: bigint;
   readonly lines: readonly SalesLineDto[];
 }
 
 interface SalesReadOnlyMatrixSection {
-  readonly sizeGroupId: string;
-  readonly sizeGroupName: string;
+  readonly sizeGroupId: string; readonly sizeGroupName: string;
   readonly sizes: readonly { readonly id: string; readonly name: string }[];
   readonly rows: readonly SalesReadOnlyMatrixRow[];
 }

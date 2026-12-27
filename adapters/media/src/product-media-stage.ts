@@ -221,8 +221,8 @@ export class PrivateProductMediaStage implements ProductMediaStage {
         height: decoded.thumbnail.height, derivedFromOriginalSha256: decoded.thumbnail.derivedFromOriginalSha256 } };
   }
   async stage(value: ProductMediaUploadInput): Promise<ProductMediaUploadDto> {
-    const publish = await this.prepareUpload(value);
     try {
+      const write = await this.prepareUpload(value), publish = await write();
       await this.syncDirectory(path.join(this.root, "stages"));
       const result = await this.durableResult(await publish(), value.signal);
       this.scheduleOpportunisticPrune();
@@ -260,14 +260,17 @@ export class PrivateProductMediaStage implements ProductMediaStage {
     try {
       await this.layout(signal, true);
       const decoded = new Map<string, Promise<ValidatedProductImage>>();
-      const pending: (() => Promise<PreparedProductMediaStage>)[] = [];
+      const writes = [];
       for (let i = 0; i < jobs.length; i += 2) {
         const pair = await Promise.allSettled(jobs.slice(i, i + 2).map(job => this.prepareUpload(job, decoded)));
         for (const result of pair) {
           if (result.status === "rejected") throw result.reason;
-          pending.push(result.value);
+          writes.push(result.value);
         }
       }
+      await this.allowed(binding, "UPLOAD", signal);
+      const pending = [];
+      for (const write of writes) pending.push(await write());
       // Persist all stage names before making any key durable, including on replay.
       await this.syncDirectory(path.join(this.root, "stages"));
       const uploads = [];
@@ -285,7 +288,7 @@ export class PrivateProductMediaStage implements ProductMediaStage {
       throw new DomainError("PRODUCT_MEDIA_NOT_READY", "Batch publication failed");
     }
   }
-  private async prepareUpload(value: ProductMediaUploadInput, cache?: Map<string, Promise<ValidatedProductImage>>): Promise<() => Promise<PreparedProductMediaStage>> {
+  private async prepareUpload(value: ProductMediaUploadInput, cache?: Map<string, Promise<ValidatedProductImage>>): Promise<() => Promise<() => Promise<PreparedProductMediaStage>>> {
     const signal = value.signal, declaredMime = value.declaredMime;
     const binding = { actor: checkedActor(value.actor), productId: scope(value.productId), commandKey: key(value.commandKey) }, uploadKey = key(value.uploadKey); active(signal);
     input(value.bytes instanceof Uint8Array && value.bytes.byteLength > 0);
@@ -301,29 +304,32 @@ export class PrivateProductMediaStage implements ProductMediaStage {
           && r.original.sha256 === digest && r.original.byteSize === bytes.length.toString() && r.original.mime === declaredMime, "IDEMPOTENCY_CONFLICT", "Original upload key has different content or scope");
         return this.verified(r, winner.bytes, signal);
       };
-      const prior = await this.published(index, signal); if (prior) return () => replay(prior);
+      const prior = await this.published(index, signal); if (prior) return async () => () => replay(prior);
       const decoding = cache?.get(digest) ?? this.codec.decode(bytes, declaredMime, signal);
       cache?.set(digest, decoding);
       const decoded = await decoding; active(signal);
       ready(decoded.profile === PRODUCT_IMAGE_CODEC_PROFILE && decoded.original.sha256 === digest && decoded.original.bytes.equals(bytes) && decoded.thumbnail.derivedFromOriginalSha256 === digest);
       if (!cache) await this.allowed(binding, "UPLOAD", signal);
-      const completed = await this.published(index, signal); if (completed) return () => replay(completed);
-      const uploadId = randomUUID(), record = this.stored(binding, uploadKey, uploadId, decoded), directory = path.join(this.root, "stages", uploadId);
-      if(value.assertWriteAdmission){await value.assertWriteAdmission();active(signal);}
-      await mkdir(directory, { mode: 0o700 }); await this.privateDirectory(directory);
-      await this.immutableFile(path.join(directory, "original.bin"), decoded.original.bytes, signal);
-      await this.immutableFile(path.join(directory, "thumbnail.webp"), decoded.thumbnail.bytes, signal);
-      const manifest = Buffer.from(JSON.stringify(record)); await this.immutableFile(path.join(directory, "manifest.json"), manifest, signal);
-      await this.syncDirectory(directory);
       return async () => {
         active(signal);
-        if (value.assertWriteAdmission) { await value.assertWriteAdmission(); active(signal); }
-        try { await link(path.join(directory, "manifest.json"), path.join(this.root, "keys", `${index}.json`)); }
-        catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-          const winner = await this.published(index, signal); ready(winner); return replay(winner);
-        }
-        return this.verified(record, manifest, signal);
+        const completed = await this.published(index, signal); if (completed) return () => replay(completed);
+        const uploadId = randomUUID(), record = this.stored(binding, uploadKey, uploadId, decoded), directory = path.join(this.root, "stages", uploadId);
+        if(value.assertWriteAdmission){await value.assertWriteAdmission();active(signal);}
+        await mkdir(directory, { mode: 0o700 }); await this.privateDirectory(directory);
+        await this.immutableFile(path.join(directory, "original.bin"), decoded.original.bytes, signal);
+        await this.immutableFile(path.join(directory, "thumbnail.webp"), decoded.thumbnail.bytes, signal);
+        const manifest = Buffer.from(JSON.stringify(record)); await this.immutableFile(path.join(directory, "manifest.json"), manifest, signal);
+        await this.syncDirectory(directory);
+        return async () => {
+          active(signal);
+          if (value.assertWriteAdmission) { await value.assertWriteAdmission(); active(signal); }
+          try { await link(path.join(directory, "manifest.json"), path.join(this.root, "keys", `${index}.json`)); }
+          catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+            const winner = await this.published(index, signal); ready(winner); return replay(winner);
+          }
+          return this.verified(record, manifest, signal);
+        };
       };
     } catch (error) { if (error instanceof DomainError) throw error; throw new DomainError("PRODUCT_MEDIA_NOT_READY", "Private media stage could not be verified"); }
   }

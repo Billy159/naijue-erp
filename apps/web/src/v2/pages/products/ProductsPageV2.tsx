@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Selection } from '../../../inventory/contracts.ts';
 import { formatQuantity } from '../../../inventory/model.ts';
@@ -65,6 +66,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
   const productReader = useMemo(() => createProductHttpReader(p.session.http), [p.session.http]);
   const catalogueReader = useMemo(() => createCatalogueSettingsHttpReader(p.session.http), [p.session.http]);
 
+  useReactivation(p.active, () => listState.success && void query.run(listState.success.parameters));
   const [query] = useState(() => createProductManagementQuery(scope, reader));
   const listState = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot);
 

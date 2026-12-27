@@ -12,6 +12,7 @@ import type { TransferWarehouse } from '../transfers/contracts.ts';
 import { HttpQueryError, createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-query.ts';
 
 export interface HydratedCatalogProduct {
+  readonly sizeGroupId?: string; readonly minimumPrice?: string | null;
   readonly id: string; readonly styleCode: string; readonly name: string; readonly systemCode: string;
   readonly category: string; readonly season: string; readonly supplier: string; readonly retailPrice: string;
   readonly year: string; readonly thickness: string; readonly collarPantsType: string;
@@ -40,7 +41,7 @@ const listeners = new Set<() => void>();
 
 interface CatalogAccess {
   readonly key: string; readonly http: HttpQueryOptions; readonly accountId: string;
-  readonly controller: AbortController; readonly role: ReturnType<typeof effectiveOperationalRole>;
+  controller: AbortController; readonly role: ReturnType<typeof effectiveOperationalRole>;
   readonly hallId: string | null;
   restored?: ReturnType<typeof storedIndex>;
   barcodeStamp?: string;
@@ -50,7 +51,17 @@ interface CatalogAccess {
   version: number;
 }
 let access: CatalogAccess | null = null;
-let epoch = 0;
+let epoch = 0, suspended = false;
+export function suspendCatalog() {
+  suspended = true; epoch++; inflightPromise = null;
+  if (access) { access.controller.abort(); delete access.hot; delete access.warming; delete access.barcodeStamp; }
+  activeSnapshot = null; imageCache.clear(); notify();
+}
+export function resumeCatalog(http: HttpQueryOptions) {
+  if (access?.http !== http) return;
+  access.controller = new AbortController(); suspended = false;
+  void ensureCatalogBootstrap(http, access.accountId, true);
+}
 
 export function bindCatalog(http: HttpQueryOptions, principal: AuthenticationPrincipal) {
   const { accountId, role, roles, staffId, hallId, authVersion } = principal;
@@ -64,6 +75,7 @@ export function bindCatalog(http: HttpQueryOptions, principal: AuthenticationPri
     }
     localStorage.setItem(STORAGE_PREFIX + 'scope', key);
   } catch { /* storage disabled */ }
+  suspended = false;
   access = { key, http, accountId, role: effectiveOperationalRole(principal), hallId, controller: new AbortController(), restored: storedIndex(key), verifiedAt: Date.now(), version: 0 };
 }
 
@@ -82,6 +94,13 @@ export function recheckCatalog(http: HttpQueryOptions) {
   void ensureCatalogBootstrap(http, current.accountId);
 }
 
+const belongs = (value: object, id: string) => 'accountId' in value && value.accountId === id;
+function trusted(value: object, id: string) {
+  if (belongs(value, id)) return true;
+  clearCatalogBootstrapMemory(id);
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('nj-session-changed'));
+  return false;
+}
 async function warm(current: CatalogAccess, snapshot: HydratedCatalogSnapshot) {
   const { http, controller: { signal }, key } = current;
   const valid = () => current === access && activeSnapshot === snapshot && !signal.aborted;
@@ -96,7 +115,7 @@ async function warm(current: CatalogAccess, snapshot: HydratedCatalogSnapshot) {
     const full = await client.post('/catalog-bootstrap/query',
       { includeBarcodeIndex: true, ...(stamp ? { ifNoneMatchStamp: stamp } : {}) }, signal,
       v => v as CatalogBootstrapResponse);
-    if (!valid() || !full.stamp) return;
+    if (!valid() || !trusted(full, current.accountId) || !full.stamp) return;
     if (full.unchanged && full.stamp === current.barcodeStamp && current.hot) return;
     const data = full.unchanged ? (previous?.stamp === full.stamp ? previous.data : undefined) : full.barcodeIndex;
     if (current.hot) {
@@ -155,7 +174,7 @@ export function subscribeCatalogBootstrap(listener: () => void): () => void {
 }
 
 export function getCatalogBootstrapSnapshot(accountId?: string | null): HydratedCatalogSnapshot | null {
-  if (!accountId || (access && access.accountId !== accountId)) return null;
+  if (suspended || !accountId || (access && access.accountId !== accountId)) return null;
   if (activeSnapshot && activeSnapshot.accountId === accountId) return activeSnapshot;
   const restored = restoreFromStorage(accountId);
   if (restored) {
@@ -213,7 +232,7 @@ function hydratePayload(accountId: string, payload: StoredPayload): HydratedCata
     const r: CatalogBootstrapProductRecord = payload.products[i]!;
     const codeLower = r.code.toLowerCase();
     const item: HydratedCatalogProduct = {
-      id: r.id,
+      id: r.id, ...(r.sizeGroupId ? { sizeGroupId: r.sizeGroupId } : {}), ...(r.minimumPrice !== undefined ? { minimumPrice: r.minimumPrice } : {}),
       styleCode: r.code,
       name: r.name,
       systemCode: r.systemCode,
@@ -264,7 +283,7 @@ function restoreFromStorage(accountId: string): HydratedCatalogSnapshot | null {
     const raw = localStorage.getItem(STORAGE_PREFIX + (access?.key ?? accountId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredPayload;
-    if (!parsed || parsed.unchanged !== false || typeof parsed.stamp !== 'string' || !Array.isArray(parsed.products) || !Array.isArray(parsed.warehouses)) {
+    if (!parsed || !belongs(parsed, accountId) || parsed.unchanged !== false || typeof parsed.stamp !== 'string' || !Array.isArray(parsed.products) || !Array.isArray(parsed.warehouses)) {
       return null;
     }
     return hydratePayload(accountId, parsed);
@@ -287,6 +306,7 @@ export function ensureCatalogBootstrap(
   forceRevalidate = false,
   sessionRevision?: string,
 ): Promise<HydratedCatalogSnapshot | null> {
+  if (suspended) return Promise.resolve(null);
   if (access && (access.http !== http || access.accountId !== accountId)) return Promise.resolve(null);
   const forcing = forceRevalidate && access;
   if (forcing && access) {
@@ -339,6 +359,7 @@ export function ensureCatalogBootstrap(
         );
       }
       if (generation !== epoch) return null;
+      if (!trusted(res, accountId)) return null;
       if (res.unchanged) {
         if (existing && existing.stamp === res.stamp) {
           verified(http, existing);
@@ -348,7 +369,7 @@ export function ensureCatalogBootstrap(
         // Client lost local storage while prefetch used old stamp: fetch full payload once
         const controller = new AbortController();
         const fresh = await client.post('/catalog-bootstrap/query', {}, controller.signal, v => v as CatalogBootstrapResponse);
-        if (generation !== epoch || fresh.unchanged) return null;
+        if (generation !== epoch || !trusted(fresh, accountId) || fresh.unchanged) return null;
         res = fresh;
       }
       const hydrated = hydratePayload(accountId, res);

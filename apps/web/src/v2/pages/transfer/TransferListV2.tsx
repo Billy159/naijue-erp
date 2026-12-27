@@ -11,28 +11,9 @@ import { readDocumentListSwrSnapshot, writeDocumentListSwrSnapshot } from '../..
 import { documentRowKey, type OrdinaryTransferPage } from '../../../documents/normal-list-reader.ts';
 import { useDocumentListTotals, renderTransferTotalsSummary } from '../../../documents/document-list-totals.tsx';
 import {
-  documentStatusChoices,
-  UiBatchApproveModals,
-  UiBatchBar,
-  type UiBatchApproveFailureRow,
-  UiButton,
-  UiCellLink,
-  UiCheckbox,
-  UiDataTable,
-  UiDateRange,
-  UiDocumentEmpty,
-  UiDocumentStatus,
-  UiFilterBar,
-  UiFilterInput,
-  UiFilterRegion,
-  UiFilterSelect,
-  UiListPage,
-  UiPageHeader,
-  UiPagination,
-  UiProductPicker,
-  UiWarehousePicker,
-  useWarehouseHistory,
-  type UiDataColumn,
+  documentStatusChoices, UiBatchApproveModals, UiBatchBar, type UiBatchApproveFailureRow, UiButton, UiCellLink, UiCheckbox,
+  UiDataTable, UiDateRange, UiDocumentEmpty, UiDocumentStatus, UiFilterBar, UiFilterInput, UiFilterRegion, UiFilterSelect,
+  UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiWarehousePicker, useWarehouseHistory, type UiDataColumn,
 } from '../../ui/index.ts';
 import { useRemoteProductSearch, useTransferWarehouses } from './adapters.ts';
 import { TransferListCategoryCell } from './CategorySummaryCell.tsx';
@@ -41,13 +22,9 @@ import type { NormalTransferRow, V2TransferSession } from './session.ts';
 const BATCH_LIMIT = 50;
 
 interface BatchApproveResponse {
-  readonly totalCount: number;
-  readonly succeededCount: number;
-  readonly failedCount: number;
+  readonly totalCount: number; readonly succeededCount: number; readonly failedCount: number;
   readonly results: readonly {
-    readonly id: string;
-    readonly status: 'APPROVED' | 'FAILED';
-    readonly message?: string;
+    readonly id: string; readonly status: 'APPROVED' | 'FAILED'; readonly message?: string;
   }[];
 }
 

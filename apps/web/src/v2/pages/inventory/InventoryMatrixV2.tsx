@@ -3,29 +3,15 @@ import { Button, Trigger } from '@arco-design/web-react';
 import { INVENTORY_MAX_SELECTIONS } from '../../../../../../packages/application/src/inventory-query-validation.ts';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import type {
-  InventoryCellTarget,
-  InventoryColorFit,
-  InventoryDisplaySettings,
-  InventoryPageRows,
-  InventoryProduct,
-  Selection,
+  InventoryCellTarget, InventoryColorFit, InventoryDisplaySettings, InventoryPageRows, InventoryProduct, Selection,
   StockTotal,
 } from '../../../inventory/contracts.ts';
-import {
-  identifiedDisplaySources,
-  projectInventoryColors,
-  type InventoryDisplayColor,
-} from '../../../inventory/display-projection.ts';
+import { identifiedDisplaySources, projectInventoryColors, type InventoryDisplayColor } from '../../../inventory/display-projection.ts';
 import { inventoryMatrixDimensions } from '../../../inventory/matrix-geometry.ts';
 import { cellLabel, formatQuantity, matrixCellLabel, matrixTotalLabel } from '../../../inventory/model.ts';
 import {
-  InventoryWindowModel,
-  inventorySectionKey,
-  inventorySectionScrollLeft,
-  type InventoryLogicalCell,
-  type InventoryWindowLayout,
-  type InventoryWindowRow,
-  type InventoryWindowViewport,
+  InventoryWindowModel, inventorySectionKey, inventorySectionScrollLeft, type InventoryLogicalCell,
+  type InventoryWindowLayout, type InventoryWindowRow, type InventoryWindowViewport,
 } from '../../../inventory/windowing/model.ts';
 import { createInventoryRenderPlan, type InventoryColumnPart } from '../../../inventory/windowing/render-plan.ts';
 import { observeInventoryFontGeometry } from '../../../inventory/font-measurement.ts';
@@ -34,19 +20,12 @@ import { UiCellLink, UiCheckbox, UiFilterInput } from '../../ui/index.ts';
 import { INVENTORY_POPUP_ALIGN, normalizeFilterSelectionIds, type ColorOptionSummary } from './preferences.ts';
 
 interface InventoryMatrixV2Props {
-  readonly visible: boolean;
-  readonly data: InventoryPageRows;
-  readonly settings: InventoryDisplaySettings;
-  readonly viewport: RefObject<HTMLDivElement | null>;
-  readonly foldProducts: ReadonlySet<string>;
-  readonly foldColors: ReadonlySet<string>;
-  readonly activeProductId?: string | null;
-  readonly colorOptions?: readonly ColorOptionSummary[];
-  readonly activeColors?: readonly Selection[];
-  readonly onApplyColors?: (colors: readonly Selection[]) => void;
-  readonly toggleProduct: (id: string) => void;
-  readonly toggleColor: (id: string) => void;
-  readonly onCell: (targets: readonly InventoryCellTarget[]) => void;
+  readonly visible: boolean; readonly data: InventoryPageRows; readonly settings: InventoryDisplaySettings;
+  readonly viewport: RefObject<HTMLDivElement | null>; readonly foldProducts: ReadonlySet<string>;
+  readonly foldColors: ReadonlySet<string>; readonly activeProductId?: string | null;
+  readonly colorOptions?: readonly ColorOptionSummary[]; readonly activeColors?: readonly Selection[];
+  readonly onApplyColors?: (colors: readonly Selection[]) => void; readonly toggleProduct: (id: string) => void;
+  readonly toggleColor: (id: string) => void; readonly onCell: (targets: readonly InventoryCellTarget[]) => void;
   readonly onProduct: (product: Selection) => void;
 }
 

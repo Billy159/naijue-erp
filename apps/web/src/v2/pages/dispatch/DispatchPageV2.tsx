@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import './dispatch.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from '@arco-design/web-react';
@@ -39,6 +40,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const [activeProduct, setActiveProduct] = useState<{ readonly id: string; readonly code: string } | null>(null);
   const [metaAttempt, setMetaAttempt] = useState(0);
   const [metaState, setMetaState] = useState<{ readonly status: 'loading' | 'ready' | 'error'; readonly data: AnalysisMeta | null; readonly error: string }>({ status: 'loading', data: null, error: '' });
+  useReactivation(p.active, () => setListAttempt(n => n + 1));
   const [listAttempt, setListAttempt] = useState(0);
   const [listState, setListState] = useState<{ readonly status: 'idle' | 'loading' | 'ready' | 'error'; readonly requestKey: string; readonly data: AnalysisList | null; readonly error: string }>({ status: 'idle', requestKey: '', data: null, error: '' });
   const tableScrollRef = useRef<HTMLDivElement>(null);
@@ -229,7 +231,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
       </UiFilterRegion>
 
       <DispatchRankingTableV2
-        filters={effectiveFilters} data={listData} loading={metaState.status === 'loading' || listLoading}
+        filters={effectiveFilters} data={listData} loading={!listData && (metaState.status === 'loading' || listLoading)}
         canViewProfit={canViewProfit} deltaMetric={deltaMetric} onDeltaMetricChange={setDeltaMetric}
         activeProductId={activeProduct?.id ?? null} scrollRef={tableScrollRef}
         onSort={sortCol => { setFilters(prev => ({ ...prev, sortCol, page: 1 })); scrollTop(); }}

@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { FinanceReferencesResult, ProfitMissingCostItem, ProfitReport, ProfitReportDrillItem, ProfitReportRow } from '../../../../../../packages/application/src/finance-ports.ts';
@@ -14,7 +15,7 @@ type ProfitDisplayRow =
 interface IndexedDrillItem { readonly rowId: string; readonly item: ProfitReportDrillItem; }
 interface IndexedMissingCostItem { readonly rowId: string; readonly item: ProfitMissingCostItem; }
 
-export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProps<EmptyFinanceRouteState>) {
+export function FinanceProfitPageV2({ active, session, principal }: V2RegisteredPageProps<EmptyFinanceRouteState>) {
   const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]);
   const canViewPurchase = hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'), filterIdPrefix = useId();
   const initRange = useMemo(() => quickDateRange('YTD'), []);
@@ -49,6 +50,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
       if (reqSeq === loadReqSeqRef.current && !ctrl.signal.aborted) dispatchFinanceError(err, session.onAccessFailure, setError, '加载经营利润表失败');
     } finally { if (reqSeq === loadReqSeqRef.current) setLoading(false); }
   }, [client, requested, drillUnitKey, session, loadAbort]);
+  useReactivation(active, () => void load());
   useEffect(() => { void load(); return () => loadAbort.abort(); }, [load, loadAbort]);
 
   const hallPickerOptions = useMemo(() => {

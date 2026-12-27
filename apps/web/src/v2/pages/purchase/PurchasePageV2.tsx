@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import './purchase.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
@@ -27,6 +28,7 @@ export function PurchasePageV2(p: V2RegisteredPageProps<PurchaseRouteState>) {
   const productReader = useMemo(() => createProductHttpReader(p.session.http), [p.session.http]);
   const [drawer, setDrawer] = useState<{ mode: 'create' } | { mode: 'view'; id: string } | null>(() => (p.initialRoute.mode === 'list' ? null : p.initialRoute));
   const [handoff, setHandoff] = useState<{ readonly id: string; readonly error?: string; readonly notice?: string } | null>(null);
+  useReactivation(p.active, () => setRefreshEpoch(n => n + 1));
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
   const leaveStateRef = useRef<PurchaseDrawerLeaveState>(CLEAN_LEAVE);

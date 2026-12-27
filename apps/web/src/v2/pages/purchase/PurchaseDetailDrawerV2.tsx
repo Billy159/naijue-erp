@@ -407,21 +407,6 @@ export function PurchaseDetailDrawerV2(p: {
     }
   }, [p.currentForm, p.scope.signal, p.denied]);
   const catalogSnap = useCatalogBootstrapSnapshot(p.scope.identity.accountId);
-  useEffect(() => {
-    if (!isEditable || !catalogSnap?.hot || !p.scope.active) return;
-    const ctrl = new AbortController();
-    const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
-    const ids = catalogSnap.products.filter(item => catalogSnap.hot?.product(item.id)).map(item => item.id);
-    // Keep one connection in use at most. Missing prices stay on the normal lookup path.
-    void (async () => {
-      for (let i = 0; i < ids.length && !signal.aborted; i += 200) {
-        await p.client.readProductDefaults(ids.slice(i, i + 200), signal);
-      }
-    })().catch(err => {
-      if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-    });
-    return () => ctrl.abort();
-  }, [isEditable, catalogSnap, p.scope, p.client, p.denied]);
   const readEntryProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
     if (catalogSnap) {

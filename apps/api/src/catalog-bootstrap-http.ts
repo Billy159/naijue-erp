@@ -47,7 +47,7 @@ export function createCatalogBootstrapHttpPlugin(options: CatalogBootstrapHttpOp
       const { actor, controller } = getContext(request);
       const parsed: CatalogBootstrapQueryInput = parseCatalogBootstrapQuery(request.body);
       const result = await reader.readBootstrap(actor, parsed, controller.signal);
-      return reply.type("application/json").send(exactJson(result));
+      return reply.type("application/json").send(exactJson({ ...result, accountId: actor.accountId }));
     });
   };
 }

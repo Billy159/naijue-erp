@@ -4,7 +4,7 @@ import '@arco-design/web-react/es/_util/react-19-adapter';
 import { createRoot } from 'react-dom/client';
 import { parseProductionHostConfiguration } from '../production-host/configuration.ts';
 import { setDefaultLabelApiBase } from '../labels/api.ts';
-import { preloadV2Component } from './app/lazy-page.tsx';
+import { recoverChunk, preloadV2Component } from './app/lazy-page.tsx';
 import { V2_ROUTE_REGISTRY } from './app/registry.ts';
 import { resolveDefaultV2Entry, resolveV2Hash } from './app/route-registry-core.ts';
 import { createV2Session } from './app/runtime.ts';
@@ -35,7 +35,7 @@ async function startV2App() {
   const initial = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
   const initialEntry = initial.kind === 'v2' ? initial.entry : resolveDefaultV2Entry(V2_ROUTE_REGISTRY);
   if (initialEntry) void preloadV2Component(initialEntry.component);
-  const shell = await import('./app/shell-components.tsx');
+  const shell = await import('./app/shell-components.tsx').catch(error => { recoverChunk(); throw error; });
   const { ConfigProvider, zhCN } = shell;
   clearStartupOverlay();
   createRoot(rootEl).render(

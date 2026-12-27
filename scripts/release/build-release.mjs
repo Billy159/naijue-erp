@@ -119,7 +119,6 @@ export async function buildRelease({ buildId, outDir, allowDirty = false, keepRe
 
   const web = await buildProductionHost({
     configuration: publicConfig,
-    immutableChunks: true,
     outdir: path.join(stageDir, 'web'),
     sourceCheckpoint: sourceCommit,
   });

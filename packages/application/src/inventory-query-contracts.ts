@@ -8,38 +8,28 @@ export type InventoryStockCell =
   | { readonly state: "known"; readonly skuId: string | null; readonly quantity: string }
   | { readonly state: "unknown"; readonly skuId: string };
 export interface InventoryStockTotal {
-  readonly knownQuantity: string;
-  readonly completeness: "complete" | "incomplete";
-  readonly unknownCells: number;
+  readonly knownQuantity: string; readonly completeness: "complete" | "incomplete"; readonly unknownCells: number;
 }
 export interface InventoryQueryRow {
-  readonly warehouse: InventorySelection;
-  readonly cells: Readonly<Record<string, InventoryStockCell>>;
+  readonly warehouse: InventorySelection; readonly cells: Readonly<Record<string, InventoryStockCell>>;
   readonly total: InventoryStockTotal;
 }
 export interface InventoryQueryColorFit {
-  readonly color: InventorySelection;
-  readonly fit: InventorySelection;
-  readonly rows: readonly InventoryQueryRow[];
-  readonly sizeTotals: Readonly<Record<string, InventoryStockTotal>>;
-  readonly total: InventoryStockTotal;
+  readonly color: InventorySelection; readonly fit: InventorySelection; readonly rows: readonly InventoryQueryRow[];
+  readonly sizeTotals: Readonly<Record<string, InventoryStockTotal>>; readonly total: InventoryStockTotal;
   readonly skus?: readonly { readonly sizeId: string; readonly skuId: string; readonly mainBarcode?: string | null }[];
 }
 export interface InventoryQueryProduct {
   readonly id: string; readonly code: string; readonly name: string;
   readonly categoryLabel: string; readonly supplierLabel: string; readonly seasonLabel: string;
-  readonly systemCode?: string | null; readonly retailPrice?: string | null;
-  readonly sizeGroup: InventorySelection;
-  readonly sizes: readonly InventorySelection[];
-  readonly colorFits: readonly InventoryQueryColorFit[];
-  readonly sizeTotals: Readonly<Record<string, InventoryStockTotal>>;
-  readonly total: InventoryStockTotal;
+  readonly systemCode?: string | null; readonly retailPrice?: string | null; readonly sizeGroup: InventorySelection;
+  readonly sizes: readonly InventorySelection[]; readonly colorFits: readonly InventoryQueryColorFit[];
+  readonly sizeTotals: Readonly<Record<string, InventoryStockTotal>>; readonly total: InventoryStockTotal;
 }
 export interface InventoryQueryPage {
   readonly page: number; readonly pageSize: InventoryPageSize;
   readonly exactTotalProducts: number; readonly products: readonly InventoryQueryProduct[];
-  readonly warehouseLabels: readonly string[];
-  readonly allMatchesTotal: InventoryStockTotal;
+  readonly warehouseLabels: readonly string[]; readonly allMatchesTotal: InventoryStockTotal;
   readonly readReference: string;
 }
 export type InventoryPageRows = Omit<InventoryQueryPage, "allMatchesTotal"> & {
@@ -87,31 +77,24 @@ export const INVENTORY_OUTPUT_FRAME_MAX_BYTES = Object.freeze({
 export function encodeInventoryOutputFrame(frame: InventoryOutputFrame): string { return JSON.stringify(frame) + "\n"; }
 export interface InventoryQueryCandidate extends InventorySelection {
   readonly disabled?: boolean; readonly parentLabel?: string; readonly depth?: 0 | 1;
-  readonly code?: string; readonly name?: string;
-  readonly parentId?: string | null;
+  readonly code?: string; readonly name?: string; readonly parentId?: string | null;
 }
 export interface InventoryCandidatePage {
   readonly items: readonly InventoryQueryCandidate[]; readonly exactTotal: number; readonly page: number;
 }
 export interface InventoryQuery {
   readonly filter: {
-    readonly productIds: readonly EntityId<"product">[];
-    readonly categoryIds: readonly EntityId<"category">[];
-    readonly warehouseIds: readonly EntityId<"warehouse">[];
-    readonly supplierIds: readonly EntityId<"supplier">[];
-    readonly fitIds: readonly EntityId<"fit">[];
-    readonly seasonIds: readonly EntityId<"season">[];
-    readonly colorIds?: readonly EntityId<"color">[];
-    readonly years?: readonly string[];
+    readonly productIds: readonly EntityId<"product">[]; readonly categoryIds: readonly EntityId<"category">[];
+    readonly warehouseIds: readonly EntityId<"warehouse">[]; readonly supplierIds: readonly EntityId<"supplier">[];
+    readonly fitIds: readonly EntityId<"fit">[]; readonly seasonIds: readonly EntityId<"season">[];
+    readonly colorIds?: readonly EntityId<"color">[]; readonly years?: readonly string[];
   };
   readonly page: number; readonly pageSize: InventoryPageSize;
 }
 export interface InventoryCandidateQuery {
-  readonly kind: InventoryCandidateKind; readonly search: string;
-  readonly page: number; readonly pageSize: 20;
+  readonly kind: InventoryCandidateKind; readonly search: string; readonly page: number; readonly pageSize: 20;
   readonly selectedIds: readonly string[]; readonly categoryIds: readonly EntityId<"category">[];
-  readonly productIds?: readonly EntityId<"product">[];
-  readonly includeDisabled?: boolean;
+  readonly productIds?: readonly EntityId<"product">[]; readonly includeDisabled?: boolean;
 }
 export type InventoryReadIntent =
   | { readonly kind: "inventory"; readonly parameters: InventoryQuery }
@@ -120,19 +103,14 @@ interface InventoryAuthorizedWarehouse {
   readonly id: EntityId<"warehouse">; readonly hallId: EntityId<"hall">; readonly label: string;
 }
 export interface InventoryReadScope {
-  readonly hallIds: readonly EntityId<"hall">[];
-  readonly warehouses: readonly InventoryAuthorizedWarehouse[];
-  readonly hideSupplier?: true;
-  readonly hideYear?: true;
-  readonly allowCrossHallSales?: true;
+  readonly hallIds: readonly EntityId<"hall">[]; readonly warehouses: readonly InventoryAuthorizedWarehouse[];
+  readonly hideSupplier?: true; readonly hideYear?: true; readonly allowCrossHallSales?: true;
 }
 export interface InventoryQueryAuthorization {
   authorize(actor: ActorContext, intent: InventoryReadIntent, signal: AbortSignal): Promise<InventoryReadScope>;
 }
 export interface InventoryReadSnapshot<T> {
-  readonly readReference: string;
-  readonly readiness: "ready";
-  readonly data: T;
+  readonly readReference: string; readonly readiness: "ready"; readonly data: T;
 }
 export interface InventoryScopedRead<P> {
   readonly actor: ActorContext; readonly scope: InventoryReadScope;
@@ -146,6 +124,5 @@ export interface TrustedInventorySnapshotReader {
   readInventoryOutput?(read: InventoryScopedRead<InventoryQuery>): AsyncIterable<InventoryOutputFrame>;
 }
 export interface InventoryQueryDependencies {
-  readonly authorization: InventoryQueryAuthorization;
-  readonly reader: TrustedInventorySnapshotReader;
+  readonly authorization: InventoryQueryAuthorization; readonly reader: TrustedInventorySnapshotReader;
 }

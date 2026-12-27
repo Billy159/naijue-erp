@@ -16,21 +16,6 @@ export interface HotScan extends HotProduct {
 }
 
 export function buildHotIndex(snapshot: HydratedCatalogSnapshot, data: BarcodeIndex, groups: readonly DictionarySizeGroup[]) {
-  // A size can be shared by several groups. Only a unique intersection
-  // across the style's complete set of active sizes identifies its group.
-  const memberships = new Map<string, string[]>();
-  for (const group of groups) for (const size of group.sizes) {
-    const ids = memberships.get(size.id) ?? [];
-    ids.push(group.id);
-    memberships.set(size.id, ids);
-  }
-  const candidates = new Map<string, string[]>();
-  for (const row of data.skus) {
-    if (!row.enabled || !row.sizeId) continue;
-    const ids = memberships.get(row.sizeId) ?? [];
-    const previous = candidates.get(row.productId);
-    candidates.set(row.productId, previous ? previous.filter(id => ids.includes(id)) : ids);
-  }
   const products = new Map<string, HotProduct>();
   const byId = new Map<string, CurrentFormSku>();
   const byProduct = new Map<string, CurrentFormSku[]>();
@@ -42,9 +27,8 @@ export function buildHotIndex(snapshot: HydratedCatalogSnapshot, data: BarcodeIn
     main.set(row.id, row.mainBarcode);
     const item = snapshot.productById.get(row.productId);
     if (!item || item.disabled || row.enabled !== true) continue;
-    const ids = candidates.get(row.productId);
-    const group = ids?.length === 1 ? ids[0] : undefined;
-    if (!group || !row.colorId || !row.fitId || !row.sizeId || !row.colorName || !row.fitName || !row.sizeName) {
+    const group = item.sizeGroupId;
+    if (row.usable !== true || item.minimumPrice === undefined || !group || !row.colorId || !row.fitId || !row.sizeId || !row.colorName || !row.fitName || !row.sizeName) {
       invalid.add(item.id);
       continue;
     }
@@ -69,7 +53,7 @@ export function buildHotIndex(snapshot: HydratedCatalogSnapshot, data: BarcodeIn
     const item = snapshot.productById.get(id)!;
     const product: CurrentFormProduct = Object.freeze({
       id: skus[0]!.productId, code: item.styleCode, name: item.name, sizeGroupId: skus[0]!.sizeGroupId,
-      retailPrice: item.retailPrice || null, minimumPriceAvailability: 'UNAVAILABLE',
+      retailPrice: item.retailPrice || null, minimumPrice: item.minimumPrice!, minimumPriceAvailability: 'UNAVAILABLE',
     });
     products.set(id, { product, skus: Object.freeze(skus) });
   }
@@ -90,7 +74,7 @@ export function buildHotIndex(snapshot: HydratedCatalogSnapshot, data: BarcodeIn
     const id = hit.product.id;
     codes.set(id, (codes.get(id) ?? '') + '\0' + code.toLowerCase());
   }
-  return { groups, codes, product: (id: string) => products.get(id), scan: (code: string) => hits.get(code) ?? null };
+  return { groups, codes, product: (id: string) => products.get(id), scan: (code: string) => hits.get(code) ? { ...hits.get(code)! } : null };
 }
 
 export type HotIndex = ReturnType<typeof buildHotIndex>;

@@ -1,16 +1,11 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import './inventory.css';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Radio, Trigger } from '@arco-design/web-react';
 import { INVENTORY_MAX_SELECTIONS } from '../../../../../../packages/application/src/inventory-query-validation.ts';
 import {
-  defaultDisplaySettings,
-  emptyInventoryFilter,
-  type InventoryCellTarget,
-  type InventoryDisplaySettings,
-  type InventoryFilter,
-  type InventoryPageSize,
-  type InventoryParameters,
-  type Selection,
+  defaultDisplaySettings, emptyInventoryFilter, type InventoryCellTarget, type InventoryDisplaySettings,
+  type InventoryFilter, type InventoryPageSize, type InventoryParameters, type Selection,
 } from '../../../inventory/contracts.ts';
 import { createIndependentInventoryTotal, type IndependentTotalState } from '../../../inventory/independent-total.ts';
 import { createInventoryLedgerHttpReader } from '../../../inventory/ledger-http-reader.ts';
@@ -25,22 +20,8 @@ import { createInventoryHttpReader } from '../../../transport/inventory-http-rea
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import {
-  UiActionMenu,
-  UiAlertBar,
-  UiButton,
-  UiCellLink,
-  UiCheckbox,
-  UiEmpty,
-  UiFilterBar,
-  UiFilterRegion,
-  UiFilterSelect,
-  UiListPage,
-  UiModal,
-  UiPageHeader,
-  UiPagination,
-  UiProductPicker,
-  UiWarehousePicker,
-  type UiFilterBarField,
+  UiActionMenu, UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiEmpty, UiFilterBar, UiFilterRegion, UiFilterSelect,
+  UiListPage, UiModal, UiPageHeader, UiPagination, UiProductPicker, UiWarehousePicker, type UiFilterBarField,
 } from '../../ui/index.ts';
 import { useInventoryCandidates, useInventoryColorCandidates, useInventoryProductPicker, type BatchPasteFeedback } from './adapters.ts';
 import { InventoryCategorySelectV2 } from './InventoryCategorySelectV2.tsx';
@@ -49,21 +30,10 @@ import { InventoryMatrixSkeleton, InventoryMatrixV2 } from './InventoryMatrixV2.
 import { downloadInventoryWorkbook, InventoryOutputModalsV2, type InventoryExportTemplate } from './InventoryOutputModalsV2.tsx';
 import { InventoryProductDrawerV2 } from './InventoryProductDrawerV2.tsx';
 import {
-  collectAllColorFoldKeys,
-  collectPageColorSummaries,
-  effectiveInventoryDisplaySettings,
-  filterColorsSignature,
-  INVENTORY_POPUP_ALIGN,
-  isAllCategoryTreeSelected,
-  mergeInventoryDisplaySettingsUpdate,
-  normalizeFilterSelectionIds,
-  readInventoryDisplayPreferences,
-  readLastInventoryQuerySnapshot,
-  resolveInventoryViewLevel,
-  saveInventoryDisplayPreferences,
-  saveLastInventoryQuerySnapshot,
-  type ColorOptionSummary,
-  type InventoryRouteState,
+  collectAllColorFoldKeys, collectPageColorSummaries, effectiveInventoryDisplaySettings, filterColorsSignature,
+  INVENTORY_POPUP_ALIGN, isAllCategoryTreeSelected, mergeInventoryDisplaySettingsUpdate, normalizeFilterSelectionIds,
+  readInventoryDisplayPreferences, readLastInventoryQuerySnapshot, resolveInventoryViewLevel,
+  saveInventoryDisplayPreferences, saveLastInventoryQuerySnapshot, type ColorOptionSummary, type InventoryRouteState,
   type InventoryViewLevel,
 } from './preferences.ts';
 
@@ -249,6 +219,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     });
   }, [draft.colors, effectiveDraft, normalizeFilterForQuery, pageSize, showSupplier, showYear, success, independentTotal, query]);
 
+  useReactivation(p.active, () => state.phase !== 'loading' && success && run(success.parameters));
   const latestRef = useRef({ run, success });
   latestRef.current = { run, success };
 

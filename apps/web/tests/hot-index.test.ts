@@ -12,15 +12,15 @@ import { DEFAULT_DISPATCH_FILTERS } from '../src/v2/pages/dispatch/model.ts';
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const principal = { accountId: entityId('account', id(1)), staffId: entityId('staff', id(2)), role: 'ADMIN', loginName: 'test', hallId: null, authVersion: 1 };
 const productId = id(3);
-const payload = {
+const payload = { accountId: principal.accountId,
   stamp: 'v1', unchanged: false, canSeeSupplyChain: false, categories: ['夹克'], seasons: [], suppliers: [], colors: [], fits: [],
-  warehouses: [], products: [{ id: productId, name: '秋装', code: 'ABC', systemCode: 'Z', retailPrice: '89.00', categoryIdx: 0,
+  warehouses: [], products: [{ id: productId, name: '秋装', sizeGroupId: id(4), minimumPrice: '70.00', code: 'ABC', systemCode: 'Z', retailPrice: '89.00', categoryIdx: 0,
     seasonIdx: -1, supplierIdx: -1, colorIdxs: [], fitIdxs: [] }],
 };
 const groups = [{ id: id(4), name: '上装', sizes: [5, 6].map(n => ({ id: id(n), name: String(n), displayOrder: n })) }];
 const data: BarcodeIndex = {
   skus: [5, 6].map(n => ({ id: id(n + 10), productId, sizeId: id(n), colorId: id(7), fitId: id(8), sizeName: String(n),
-    colorName: '黑', fitName: 'A', enabled: true, mainBarcode: '00' + n })),
+    usable: true, colorName: '黑', fitName: 'A', enabled: true, mainBarcode: '00' + n })),
   barcodes: [
     { barcode: '005', productId, skuId: id(15), enabled: true, kind: 'MAIN' },
     { barcode: 'old', productId, skuId: id(16), enabled: true, kind: 'LEGACY' },
@@ -40,7 +40,7 @@ test('hot index: exact enabled binding, complete SKU group, indexed search, fall
     if (body.ifNoneMatchStamp) {
       assert.equal(body.ifNoneMatchStamp, body.includeBarcodeIndex ? 'v1:barcodes' : 'v1');
       conditions++;
-      return Response.json({ unchanged: true, stamp: body.ifNoneMatchStamp });
+      return Response.json({ accountId: principal.accountId, unchanged: true, stamp: body.ifNoneMatchStamp });
     }
     return Response.json(body.includeBarcodeIndex ? { ...payload, stamp: 'v1:barcodes', barcodeIndex: data } : payload);
   } };
@@ -77,8 +77,10 @@ test('hot index: exact enabled binding, complete SKU group, indexed search, fall
     assert.equal(buildHotIndex(snapshot, { ...data, barcodes }, groups).scan('005'), null);
   }
   assert.equal(buildHotIndex(snapshot, { ...data, skus: data.skus.map(row => ({ ...row, enabled: false })) }, groups).scan('005'), null);
-  assert.equal(buildHotIndex(snapshot, data, [...groups, { ...groups[0]!, id: id(55) }]).scan('005'), null);
-  assert.equal(buildHotIndex(snapshot, data, []).scan('005'), null);
+  assert.equal(buildHotIndex(snapshot, data, [...groups, { ...groups[0]!, id: id(55) }]).scan('005')?.sku.sizeGroupId, id(4));
+  assert.equal(found.product.minimumPrice, '70.00');
+  assert.notEqual(await scan('005'), found);
+  assert.equal(buildHotIndex(snapshot, { ...data, skus: data.skus.map(row => ({ ...row, usable: false })) }, groups).scan('005'), null);
   bindCatalog(http, { ...principal, role: 'SALESPERSON' });
   assert.equal((await scan('005')).state, 'NOT_FOUND');
   bindCatalog(http, { ...principal, accountId: entityId('account', id(10)) });
@@ -113,4 +115,48 @@ test('combined dispatch list skips meta and drawer follows the data version', as
   await client.queryAnalysisList(DEFAULT_DISPATCH_FILTERS, signal);
   await open();
   assert.equal(calls, 4);
+});
+
+test('shared cookie account mismatch rejects normal, unchanged and indexed responses', async () => {
+  for (const mode of ['normal','unchanged','indexed']) {
+    const http: HttpQueryOptions = { ...base, async fetch(_, init) {
+      const indexed = JSON.parse(String(init.body)).includeBarcodeIndex;
+      if (mode === 'indexed' && !indexed) return Response.json(payload);
+      return Response.json({ ...payload, accountId: id(99), unchanged: mode === 'unchanged', barcodeIndex: data });
+    } };
+    bindCatalog(http, principal);
+    await ensureCatalogBootstrap(http, principal.accountId);
+    for (let n=0; n<100 && catalogAccess(http); n++) await delay(5);
+    assert.equal(catalogAccess(http), null);
+    assert.equal(getCatalogBootstrapSnapshot(principal.accountId), null);
+  }
+});
+test('purchase default re-reads authoritative price on every selection', async () => {
+  const { createPurchaseHttpClient } = await import('../src/purchases/http-client.ts');
+  let price = 10;
+  const http = { ...base, fetch: async () => Response.json({ items: [{ productId, purchasePrice: String(price++) }] }) };
+  bindCatalog(http, principal);
+  const client = createPurchaseHttpClient(http);
+  for (const expected of ['10','11']) assert.equal((await client.readProductDefaults([productId],signal)).items[0]?.purchasePrice,expected);
+  clearCatalogBootstrapMemory(principal.accountId);
+});
+
+test('wholesale scan after undo never reuses the prior successful deal on lookup failure', async () => {
+  const { createSalesSessionScanner } = await import('../src/v2/pages/sales/session-scanner.ts');
+  const product = { id: productId, code: 'ABC', sizeGroupId: id(4), retailPrice: '89.00', minimumPrice: '70.00' };
+  const hit = { state: 'FOUND', barcode: '005', product, skus: data.skus, sku: { ...data.skus[0], productCode: 'ABC' } };
+  let attempts = 0, rows: { dealPrice: string }[] = [];
+  const scanner = createSalesSessionScanner({
+    scope: { active: true, signal }, canScan: () => true, revision: () => 0, nextRow: () => 1,
+    catalogueContext: () => ({}), isOperationalSalesperson: () => false,
+    draft: () => ({ rows, customer: { id: id(13), isHallDefaultCustomer: false }, orderDiscount: '' }),
+    edit: (draft: { rows: typeof rows }) => { rows = draft.rows; return true; },
+    reader: { readBarcode: async () => hit, async readProducts() {
+      if (attempts++) throw Error('offline');
+      return { items: [{ ...product, lastDealPrice: '77.00' }] };
+    } },
+  } as never, 'OUT');
+  assert.ok(await scanner.scan('005')); assert.equal(rows[0]?.dealPrice, '77.00');
+  rows = [];
+  assert.ok(await scanner.scan('005')); assert.equal(rows[0]?.dealPrice, '');
 });

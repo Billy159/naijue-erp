@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { PRODUCT_IMAGE_UPLOAD_MAX_BYTES } from "../../../packages/application/src/product-query-ports.ts";
@@ -11,6 +12,7 @@ import type { CapacityAdmission, CapacityAdmissionLease } from './capacity-admis
 import { observeRequestStage } from "./request-diagnostics.ts";
 const uploadLimit = PRODUCT_IMAGE_UPLOAD_MAX_BYTES;
 interface ProductMediaHttpOptions {
+  readonly internalAccelSecret?: string;
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly provider: Pick<ControlledProductMediaProvider, "deliver"> | null;
   readonly imageStage?: ProductMediaStage | null;
@@ -160,10 +162,13 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
       };
       try {
         requireConnected();
-        const result = await options.provider.deliver({ actor, productId, imageId, revision, variant, signal: controller.signal, ...(request.headers["x-naijue-internal-accel"] === "1" ? { internalAccel: true } : {}) });
+        const supplied = request.headers["x-naijue-internal-accel-secret"], secret = options.internalAccelSecret;
+        const accel = !!secret?.trim() && typeof supplied === "string" && Buffer.byteLength(secret) === Buffer.byteLength(supplied)
+          && timingSafeEqual(Buffer.from(secret), Buffer.from(supplied));
+        const result = await options.provider.deliver({ actor, productId, imageId, revision, variant, signal: controller.signal, ...(accel ? { internalAccel: true } : {}) });
         requireConnected();
         if (!Buffer.isBuffer(result.bytes) || result.bytes.length < 1 || result.bytes.length > 8388608 || !["image/png", "image/jpeg", "image/webp"].includes(result.mime)) throw Error("Invalid controlled media bytes");
-        if (request.headers["x-naijue-internal-accel"] === "1" && result.internalPath &&
+        if (accel && result.internalPath &&
           /^\/_internal_media\/stages\/[a-f0-9-]{36}\/(original\.bin|thumbnail\.webp)$/.test(result.internalPath)) {
           return reply.type(result.mime).header("X-Accel-Redirect", result.internalPath).send();
         }

@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FinanceCategoryRecord } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceCategoryKind, FinanceStatGroup } from '../../../../../../packages/domain/src/finance.ts';
@@ -11,7 +12,7 @@ import { canWriteSettings, makeRequestKey, readSettingsErrorMessage, shouldIgnor
 interface Draft { readonly code: string; readonly name: string; readonly statGroup: FinanceStatGroup; readonly includeInProfit: boolean; readonly description: string }
 const FORM_OPTS = STAT_GROUP_OPTIONS.map(o => ({ value: o.value, label: o.label }));
 
-export function FinanceCategoriesPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<FinanceCategoriesRouteState>) {
+export function FinanceCategoriesPageV2({ active, session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<FinanceCategoriesRouteState>) {
   const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]), canWrite = canWriteSettings(principal, 'finance-categories'), searchId = useId();
   const [tab, setTab] = useState<FinanceCategoryKind>(initialRoute.tab);
   const tabRef = useRef(tab);
@@ -52,6 +53,7 @@ export function FinanceCategoriesPageV2({ session, principal, initialRoute, regi
     }
     (target === 'form' ? setFormErr : setError)(readSettingsErrorMessage(err));
   }, [session]);
+  useReactivation(active, () => void load());
   const load = useCallback(async () => {
     abortRef.current?.abort(); const ac = new AbortController(); abortRef.current = ac; setLoading(true); setError(null);
     try { const d = await client.listCategories({ kind: 'ALL', enabled: 'ALL', search: '' }, ac.signal); if (!ac.signal.aborted) setItems(d); }

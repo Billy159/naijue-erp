@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { LatestQuery, type QuerySnapshot } from '../../../loading/latest-query.ts';
 import { initialPaymentSettingsQuery, type PaymentSettingsKind, type PaymentSettingsPage, type PaymentSettingsQuery, type PaymentSettingsRecord } from '../../../payment-settings/contracts.ts';
@@ -19,7 +20,7 @@ const IDLE = Object.freeze({ phase: 'idle' as const, request: null, success: nul
 type Queries = { list: LatestQuery<PaymentSettingsQuery, PaymentSettingsPage>; detail: LatestQuery<{ id: string }, PaymentSettingsRecord | null> };
 const pendingReadback = (ws: PaymentSettingsWorkspace) => Object.values(ws.getSnapshot()).some(e => e?.getSnapshot().write.phase === 'committed');
 
-export function PaymentsPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<PaymentsRouteState>) {
+export function PaymentsPageV2({ active, session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<PaymentsRouteState>) {
   const [tab, setTab] = useState<PaymentSettingsKind>(initialRoute.tab), scope = useMemo(() => session.reads.createScope(`v2-settings-payments:${principal.accountId}`), [session, principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
   const onAccessFailure = useCallback((k: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind: k }), [session]);
@@ -41,10 +42,10 @@ export function PaymentsPageV2({ session, principal, initialRoute, registerLeave
     return () => registerLeaveGuard(() => ({ canLeave: true }));
   }, [registerLeaveGuard, workspace]);
   const onSelectTab = useCallback((next: PaymentSettingsKind) => { if (next === tab || pendingReadback(workspace)) return; const active = workspace.getSnapshot()[tab]; if (active && !active.canLeave()) { active.requestClose(); return; } view.tab = next; setTab(next); onRouteChange({ tab: next }); }, [tab, workspace, view, onRouteChange]);
-  return <PaymentTab key={tab} kind={tab} scope={scope} reader={reader} workspace={workspace} view={view} methods={methods} onMethodsChanged={bumpMethods} audit={audit} canWrite={writesEnabled()} onSelectTab={onSelectTab} onAccessFailure={onAccessFailure} />;
+  return <PaymentTab active={active} key={tab} kind={tab} scope={scope} reader={reader} workspace={workspace} view={view} methods={methods} onMethodsChanged={bumpMethods} audit={audit} canWrite={writesEnabled()} onSelectTab={onSelectTab} onAccessFailure={onAccessFailure} />;
 }
 
-function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly reader: ReturnType<typeof createPaymentSettingsHttpReader>; readonly workspace: PaymentSettingsWorkspace; readonly view: ReturnType<typeof createPaymentSettingsViewState>; readonly methods: readonly SettingsReference[]; readonly onMethodsChanged: () => void; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly canWrite: boolean; readonly onSelectTab: (t: PaymentSettingsKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
+function PaymentTab(p: { readonly active: boolean | undefined; readonly kind: PaymentSettingsKind; readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly reader: ReturnType<typeof createPaymentSettingsHttpReader>; readonly workspace: PaymentSettingsWorkspace; readonly view: ReturnType<typeof createPaymentSettingsViewState>; readonly methods: readonly SettingsReference[]; readonly onMethodsChanged: () => void; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly canWrite: boolean; readonly onSelectTab: (t: PaymentSettingsKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
   const { kind, scope, reader, workspace, view, audit, canWrite } = p;
   const [binding, setBinding] = useState<{ scope: typeof scope; queries: Queries } | null>(null);
   useEffect(() => {
@@ -66,6 +67,7 @@ function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: Ret
   const denied = list.phase === 'error' && isAccessHttpError(list.error);
   useEffect(() => { if (denied) setRedacted(true); else if (list.phase === 'success') setRedacted(false); }, [denied, list.phase]);
   useEffect(() => { const err = list.error ?? detail.error; if (isAccessHttpError(err)) { if (err.kind === 'forbidden' && workspace.hasUnresolvedWrite()) return; if (err.kind === 'unauthenticated') workspace.dispose(); scope.dispose(); p.onAccessFailure(err.kind); } }, [list.error, detail.error, workspace, scope, p.onAccessFailure]);
+  useReactivation(p.active, () => void queries?.list.run(view.executed[kind]));
   const run = useCallback((q: PaymentSettingsQuery) => { view.executed[kind] = { ...q, search: q.search.trim() }; void queries?.list.run(view.executed[kind]); redraw(); }, [view, kind, queries]);
   useEffect(() => { const c = list.phase === 'success' ? list.success : null; if (c) { const m = Math.max(1, Math.ceil(c.data.total / c.parameters.pageSize)); if (c.parameters.page > m) run({ ...c.parameters, page: m }); } }, [list.phase, list.success, run]);
   const handleSaved = useCallback((msg: string) => {

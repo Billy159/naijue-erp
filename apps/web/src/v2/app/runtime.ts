@@ -1,6 +1,6 @@
 import { createAuthHttpClient } from '../../authentication/http-client.ts';
 import { AuthenticationController, readContextAuthenticationLifecycle } from '../../authentication/model.ts';
-import { bindCatalog, invalidateCatalogReferences, clearCatalogBootstrapMemory, ensureCatalogBootstrap, getCatalogBootstrapSnapshot } from '../../catalog/bootstrap-client.ts';
+import { suspendCatalog, resumeCatalog, bindCatalog, invalidateCatalogReferences, clearCatalogBootstrapMemory, ensureCatalogBootstrap, getCatalogBootstrapSnapshot } from '../../catalog/bootstrap-client.ts';
 import { clearAllDocumentListSwrSnapshots } from '../../documents/list-swr-cache.ts';
 import { ReadContext } from '../../loading/read-scope.ts';
 import type { HttpQueryOptions } from '../../transport/http-query.ts';
@@ -50,6 +50,9 @@ export function createV2Session(options: HttpQueryOptions) {
     const isMutation = method !== 'GET' && method !== 'HEAD' && !NON_MUTATING_POST_RE.test(input);
     const requestGeneration = generation;
     const pending = options.fetch(input, init).then(response => {
+      if (response.ok && method === 'POST' && /\/auth\/(login|logout|password)$/.test(input)) {
+        try { localStorage.setItem('nj.session.change', crypto.randomUUID()); } catch { /* visibility also verifies */ }
+      }
       if (response.status === 401 && activeAccountId && generation === requestGeneration) auth.expire();
       return response;
     });
@@ -159,3 +162,34 @@ export function createV2Session(options: HttpQueryOptions) {
 }
 
 export type V2Session = ReturnType<typeof createV2Session>;
+
+export function watchSession(session: V2Session, target = window, page = document) {
+  const { auth, http } = session;
+  let seq = 0;
+  const changed = () => {
+    seq++; clearCatalogBootstrapMemory(auth.getSnapshot().principal?.accountId);
+    if (!auth.busy) void auth.resolveSession();
+    else {
+      const ticket = seq;
+      const stop = auth.subscribe(() => { if (!auth.busy) { stop(); if (seq === ticket) void auth.resolveSession(); } });
+    }
+  };
+  const storage = (e: StorageEvent) => { if (e.key === 'nj.session.change') changed(); };
+  const verify = async () => {
+    const ticket = ++seq, current = auth.getSnapshot().principal;
+    if (!current) return;
+    suspendCatalog();
+    if (page.hidden) return;
+    const next = await createAuthHttpClient(http).session(new AbortController().signal).catch(() => null);
+    if (ticket !== seq || current !== auth.getSnapshot().principal) return;
+    if (!next || JSON.stringify(next) !== JSON.stringify(current)) return changed();
+    resumeCatalog(http);
+    target.dispatchEvent(new Event('nj-page-resume'));
+  };
+  target.addEventListener('storage', storage); target.addEventListener('nj-session-changed', changed);
+  page.addEventListener('visibilitychange', verify);
+  return () => {
+    seq++; target.removeEventListener('storage', storage); target.removeEventListener('nj-session-changed', changed);
+    page.removeEventListener('visibilitychange', verify);
+  };
+}

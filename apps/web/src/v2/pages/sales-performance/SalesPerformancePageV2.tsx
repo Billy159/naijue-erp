@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import './sales-performance.css';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { beijingTodayIso, type WecomPushPreviewView, type PerformancePeriodMode, type SalesPerformanceHallDetail, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SaveWecomPerformanceSettingsInput, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
@@ -45,6 +46,7 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
     finally { if (seq === reportSeqRef.current && !ac.signal.aborted) setLoading(false); }
   }, [client, mode, anchorDate, handleHttpError]);
   const loadWecomSettings = useCallback(async () => { if (!isAdmin) return; try { setWecomSettings(await client.getWecomSettings()); } catch { /* Non-blocking */ } }, [client, isAdmin]);
+  useReactivation(p.active, () => void loadReport());
   useEffect(() => { void loadReport(); }, [loadReport]); useEffect(() => { void loadWecomSettings(); }, [loadWecomSettings]);
   const closeDetail = useCallback(() => { detailAbortRef.current?.abort(); ++detailSeqRef.current; setSelectedHallKey(null); setDetail(null); setDetailError(null); setDetailLoading(false); }, []);
   const restoreFocusAndScroll = useCallback(() => { const saved = restoreRef.current; restoreRef.current = null; if (!saved) return; requestAnimationFrame(() => { const el = saved.mode === 'board' ? boardViewportRef.current : tableViewportRef.current; if (el) { el.scrollTop = saved.scrollTop; el.scrollLeft = saved.scrollLeft; } if (saved.trigger && document.contains(saved.trigger)) saved.trigger.focus({ preventScroll: true }); }); }, []);

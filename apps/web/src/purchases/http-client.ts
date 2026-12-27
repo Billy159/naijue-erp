@@ -1,5 +1,4 @@
 import { httpErrorMessage, readTransport } from '../transport/http-error-message.ts';
-import { catalogAccess } from '../catalog/bootstrap-client.ts';
 import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from '../../../../packages/application/src/document-payload-budget.ts';
 import { createCommandHttpTransport, type CommandErrorKind, type CommandOutcome } from '../transport/http-command.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryErrorKind, type HttpQueryOptions } from '../transport/http-query.ts';
@@ -81,10 +80,6 @@ function serializeFilter(f: PurchaseFilterDraft) {
 }
 
 export function createPurchaseHttpClient(options: HttpQueryOptions) {
-  const owner = catalogAccess(options);
-  const defaults = new Map<string, PurchaseProductDefaultDto>();
-  let priceVersion = -1;
-  let expires = 0;
   const http = createHttpJsonQuery(options);
   const commandTransport = createCommandHttpTransport(options, {
     label: 'purchase command',
@@ -143,20 +138,7 @@ export function createPurchaseHttpClient(options: HttpQueryOptions) {
     },
     readProductDefaults(productIds: readonly string[], signal: AbortSignal): Promise<{ readonly items: readonly PurchaseProductDefaultDto[] }> {
       const ids = [...new Set(productIds)];
-      const version = owner?.version;
-      const cacheable = owner && owner === catalogAccess(options) && !signal.aborted && ids.length > 0 && ids.length <= 200;
-      if (cacheable && version !== undefined && (priceVersion !== version || Date.now() >= expires)) {
-        defaults.clear();
-        priceVersion = version;
-        expires = Date.now() + 60_000;
-      }
-      if (cacheable && ids.every(id => defaults.has(id))) return Promise.resolve({ items: ids.map(id => defaults.get(id)!) });
-      return http.post('/purchases/product-defaults/query', { productIds: ids }, signal, v => v as { items: PurchaseProductDefaultDto[] }).then(res => {
-        if (cacheable && owner === catalogAccess(options) && priceVersion === version && !signal.aborted) {
-          for (const item of res.items) if (ids.includes(item.productId)) defaults.set(item.productId, item);
-        }
-        return res;
-      });
+      return http.post('/purchases/product-defaults/query', { productIds: ids }, signal, v => v as { items: PurchaseProductDefaultDto[] });
     },
     save(requestKey: string, input: PurchaseSaveInput, signal: AbortSignal): Promise<PurchaseCommandResultDto> {
       return commandTransport.request('/purchases/commands', signal, v => v as PurchaseCommandResultDto, {

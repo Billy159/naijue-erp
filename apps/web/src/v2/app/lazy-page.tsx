@@ -1,5 +1,13 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 
+export function recoverChunk() {
+  try {
+    const key = 'nj.chunk.reload';
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, '1');
+    location.reload();
+  } catch { /* blocked storage: manual retry only */ }
+}
 type LazyV2PageComponent<P extends object> = ComponentType<P> & {
   readonly preload: () => Promise<ComponentType<P> | null>;
 };
@@ -76,7 +84,7 @@ export function createLazyV2Page<P extends object>(
       void preload().then(loaded => {
         if (!alive) return;
         if (loaded) setComp(() => loaded);
-        else setFailed(true);
+        else { recoverChunk(); setFailed(true); }
       });
       return () => { alive = false; };
     }, [Comp, failed]);

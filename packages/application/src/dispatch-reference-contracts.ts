@@ -6,173 +6,93 @@ export type DispatchStoreTab = "existing" | "unpushed";
 export type DispatchSortKey = "score" | "sold" | "avgPrice" | "storeStock" | "priceDiff" | "pressStock";
 
 export interface DispatchStoreOption {
-  readonly hallId: string;
-  readonly hallName: string;
-  readonly defaultWarehouseId: string | null;
+  readonly hallId: string; readonly hallName: string; readonly defaultWarehouseId: string | null;
 }
 
 export interface DispatchCategoryOption {
-  readonly categoryId: string;
-  readonly categoryName: string;
+  readonly categoryId: string; readonly categoryName: string;
 }
 
 export interface DispatchReferenceMetaDto {
-  readonly sourceWarehouseId: string | null;
-  readonly sourceWarehouseName: string;
-  readonly stores: readonly DispatchStoreOption[];
-  readonly categories: readonly DispatchCategoryOption[];
+  readonly sourceWarehouseId: string | null; readonly sourceWarehouseName: string;
+  readonly stores: readonly DispatchStoreOption[]; readonly categories: readonly DispatchCategoryOption[];
 }
 
 export interface DispatchTopStoreDto {
-  readonly hallId: string;
-  readonly hallName: string;
-  readonly sold: number;
-  readonly soldText?: string;
-  readonly stock: number | null;
-  readonly stockText?: string | null;
-  readonly knownStock?: number;
-  readonly knownStockText?: string;
-  readonly hasPosSku?: boolean;
-  readonly avgPrice: number | null;
+  readonly hallId: string; readonly hallName: string; readonly sold: number; readonly soldText?: string;
+  readonly stock: number | null; readonly stockText?: string | null; readonly knownStock?: number;
+  readonly knownStockText?: string; readonly hasPosSku?: boolean; readonly avgPrice: number | null;
   readonly avgPriceText?: string | null;
 }
 
 export interface DispatchReferenceItemDto {
-  readonly productId: string;
-  readonly productCode: string;
-  readonly productName: string;
-  readonly categoryName: string | null;
-  readonly whStock: number;
-  readonly whStockText?: string;
-  readonly whStockPartial?: boolean;
-  readonly whCanDispatch?: boolean;
-  readonly allStoreStock: number;
-  readonly allStoreStockText?: string;
-  readonly allStoreStockPartial?: boolean;
-  readonly sold: number;
-  readonly soldText?: string;
-  readonly soldHalls: number;
-  readonly purchasePrice: number | null;
-  readonly purchasePriceText?: string | null;
-  readonly avgPrice: number | null;
-  readonly avgPriceText?: string | null;
-  readonly lastShipDate: string | null;
-  readonly daysSinceShip: number | null;
-  readonly topSoldStores: readonly DispatchTopStoreDto[];
-  readonly topPriceStores: readonly DispatchTopStoreDto[];
-  readonly topPressStores: readonly DispatchTopStoreDto[];
-  readonly storeStock: number | null;
-  readonly storeStockText?: string | null;
-  readonly storeHasPosSku?: boolean;
-  readonly storeSold: number | null;
-  readonly storeSoldText?: string | null;
-  readonly storeAvgPrice: number | null;
-  readonly storeAvgPriceText?: string | null;
-  readonly priceDiff: number | null;
+  readonly productId: string; readonly productCode: string; readonly productName: string;
+  readonly categoryName: string | null; readonly whStock: number; readonly whStockText?: string;
+  readonly whStockPartial?: boolean; readonly whCanDispatch?: boolean; readonly allStoreStock: number;
+  readonly allStoreStockText?: string; readonly allStoreStockPartial?: boolean; readonly sold: number;
+  readonly soldText?: string; readonly soldHalls: number; readonly purchasePrice: number | null;
+  readonly purchasePriceText?: string | null; readonly avgPrice: number | null; readonly avgPriceText?: string | null;
+  readonly lastShipDate: string | null; readonly daysSinceShip: number | null;
+  readonly topSoldStores: readonly DispatchTopStoreDto[]; readonly topPriceStores: readonly DispatchTopStoreDto[];
+  readonly topPressStores: readonly DispatchTopStoreDto[]; readonly storeStock: number | null;
+  readonly storeStockText?: string | null; readonly storeHasPosSku?: boolean; readonly storeSold: number | null;
+  readonly storeSoldText?: string | null; readonly storeAvgPrice: number | null;
+  readonly storeAvgPriceText?: string | null; readonly priceDiff: number | null;
   readonly priceDiffText?: string | null;
 }
 
 export interface DispatchReferenceListFilter {
-  readonly hallId?: string | null;
-  readonly tab: DispatchGlobalTab | DispatchStoreTab;
-  readonly keyword?: string | null;
-  readonly categoryId?: string | null;
-  readonly days: DispatchDays;
-  readonly inStockOnly: boolean;
-  readonly sortBy: DispatchSortKey;
-  readonly page: number;
+  readonly hallId?: string | null; readonly tab: DispatchGlobalTab | DispatchStoreTab;
+  readonly keyword?: string | null; readonly categoryId?: string | null; readonly days: DispatchDays;
+  readonly inStockOnly: boolean; readonly sortBy: DispatchSortKey; readonly page: number;
   readonly pageSize: 20 | 50 | 100;
 }
 
 export interface DispatchReferenceListDto {
-  readonly mode: "ALL" | "STORE";
-  readonly hallId: string | null;
-  readonly hallName: string | null;
-  readonly tab: DispatchGlobalTab | DispatchStoreTab;
-  readonly days: DispatchDays;
-  readonly primaryCount: number;
-  readonly secondaryCount: number;
-  readonly total: number;
-  readonly page: number;
-  readonly pageSize: number;
+  readonly mode: "ALL" | "STORE"; readonly hallId: string | null; readonly hallName: string | null;
+  readonly tab: DispatchGlobalTab | DispatchStoreTab; readonly days: DispatchDays; readonly primaryCount: number;
+  readonly secondaryCount: number; readonly total: number; readonly page: number; readonly pageSize: number;
   readonly items: readonly DispatchReferenceItemDto[];
 }
 
 interface DispatchProductHallRowDto {
-  readonly hallId: string;
-  readonly hallName: string;
-  readonly defaultWarehouseId: string | null;
-  readonly sold: number;
-  readonly soldText?: string;
-  readonly stock: number | null;
-  readonly stockText?: string | null;
-  readonly knownStock?: number;
-  readonly knownStockText?: string;
-  readonly hasPosSku?: boolean;
-  readonly avgPrice: number | null;
-  readonly avgPriceText?: string | null;
-  readonly rawAvgPrice?: number | null;
-  readonly priceRank?: number | null;
-  readonly soldRank?: number | null;
-  readonly stockRank?: number | null;
+  readonly hallId: string; readonly hallName: string; readonly defaultWarehouseId: string | null;
+  readonly sold: number; readonly soldText?: string; readonly stock: number | null; readonly stockText?: string | null;
+  readonly knownStock?: number; readonly knownStockText?: string; readonly hasPosSku?: boolean;
+  readonly avgPrice: number | null; readonly avgPriceText?: string | null; readonly rawAvgPrice?: number | null;
+  readonly priceRank?: number | null; readonly soldRank?: number | null; readonly stockRank?: number | null;
 }
 
 export interface DispatchProductHallsDto {
-  readonly productId: string;
-  readonly productCode: string;
-  readonly productName: string;
-  readonly categoryName: string | null;
-  readonly whStock: number;
-  readonly whStockText?: string;
-  readonly whStockPartial?: boolean;
-  readonly whCanDispatch?: boolean;
-  readonly allStoreStock: number;
-  readonly allStoreStockText?: string;
-  readonly allStoreStockPartial?: boolean;
-  readonly sold: number;
-  readonly soldText?: string;
-  readonly soldHalls: number;
-  readonly purchasePrice: number | null;
-  readonly purchasePriceText?: string | null;
-  readonly avgPrice: number | null;
-  readonly avgPriceText?: string | null;
+  readonly productId: string; readonly productCode: string; readonly productName: string;
+  readonly categoryName: string | null; readonly whStock: number; readonly whStockText?: string;
+  readonly whStockPartial?: boolean; readonly whCanDispatch?: boolean; readonly allStoreStock: number;
+  readonly allStoreStockText?: string; readonly allStoreStockPartial?: boolean; readonly sold: number;
+  readonly soldText?: string; readonly soldHalls: number; readonly purchasePrice: number | null;
+  readonly purchasePriceText?: string | null; readonly avgPrice: number | null; readonly avgPriceText?: string | null;
   readonly stores: readonly DispatchProductHallRowDto[];
 }
 
 interface DispatchSkuSizeCellDto {
-  readonly skuId: string;
-  readonly sizeId: string;
-  readonly sizeName: string;
-  readonly displayOrder: number;
-  readonly whStock: number | null;
-  readonly whStockText?: string | null;
-  readonly storeStock: number | null;
+  readonly skuId: string; readonly sizeId: string; readonly sizeName: string; readonly displayOrder: number;
+  readonly whStock: number | null; readonly whStockText?: string | null; readonly storeStock: number | null;
   readonly storeStockText?: string | null;
 }
 
 export interface DispatchSkuColorRowDto {
-  readonly colorId: string;
-  readonly colorName: string;
-  readonly fitId: string | null;
-  readonly fitName: string | null;
+  readonly colorId: string; readonly colorName: string; readonly fitId: string | null; readonly fitName: string | null;
   readonly sizes: readonly DispatchSkuSizeCellDto[];
 }
 
 export interface DispatchProductSkuMatrixDto {
-  readonly productId: string;
-  readonly productCode: string;
-  readonly productName: string;
-  readonly sizeGroupId: string;
+  readonly productId: string; readonly productCode: string; readonly productName: string; readonly sizeGroupId: string;
   readonly sizeColumns: readonly { readonly sizeId: string; readonly sizeName: string }[];
   readonly rows: readonly DispatchSkuColorRowDto[];
 }
 
 export interface DispatchSkuMatrixResultDto {
-  readonly hallId: string;
-  readonly hallName: string;
-  readonly targetWarehouseId: string | null;
-  readonly sourceWarehouseId: string | null;
-  readonly sourceWarehouseName: string;
+  readonly hallId: string; readonly hallName: string; readonly targetWarehouseId: string | null;
+  readonly sourceWarehouseId: string | null; readonly sourceWarehouseName: string;
   readonly products: readonly DispatchProductSkuMatrixDto[];
 }
 
@@ -182,9 +102,7 @@ export interface DispatchReferenceStorePort extends MerchandiseAnalysisPort {
   getProductHalls(productId: string, days: DispatchDays): Promise<DispatchProductHallsDto | null>;
   getSkuMatrix(hallId: string, productIds: readonly string[]): Promise<DispatchSkuMatrixResultDto | null>;
   resolveTransferWarehouses(hallId: string): Promise<{
-    readonly fromWarehouseId: string;
-    readonly toWarehouseId: string;
-    readonly hallName: string;
+    readonly fromWarehouseId: string; readonly toWarehouseId: string; readonly hallName: string;
   } | null>;
   hasOperationReceipt?(actorAccountId: string, requestKey: string): Promise<boolean>;
   findTransferReceipt?(actorAccountId: string, requestKey: string): Promise<string | null>;
@@ -192,8 +110,7 @@ export interface DispatchReferenceStorePort extends MerchandiseAnalysisPort {
 }
 
 export class DispatchReferenceError extends Error {
-  readonly code: string;
-  readonly status: number;
+  readonly code: string; readonly status: number;
   constructor(code: string, message: string, status = 400) {
     super(message);
     this.code = code;

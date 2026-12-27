@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import type { DocumentSubRouteState } from '../../app/route-registry-core.ts';
 import './transfer.css';
 import { useEffect, useMemo, useState } from 'react';
@@ -83,6 +84,7 @@ export function TransferPageV2(p: {
   const canApproveRow = () => canBatchApprove;
 
   const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
+  useReactivation(p.active, () => refreshList());
   const refreshList = (resetFilters = false) => {
     if (resetFilters) {
       setResetFilterEpoch(n => n + 1);

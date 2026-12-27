@@ -88,3 +88,33 @@ test('production host returns exact precompressed variants, rejects stale bytes 
   await writeFile(file + '.gz', gzipSync('wrong'));
   await assert.rejects(create(), /does not match/);
 });
+
+test('release keeps retained build routes and reload recovery is once per tab', async t => {
+  const src = await readFile('scripts/release/build-release.mjs','utf8');
+  assert.match(src,/basePath: `\/assets\/\$\{buildId\}\//);
+  assert.doesNotMatch(src,/immutableChunks:\s*true/);
+  const { build } = await import('esbuild');
+  const bundle = await build({ stdin: { contents: `
+    export { recoverChunk } from './apps/web/src/v2/app/lazy-page.tsx';
+    export { useReactivation } from './apps/web/src/v2/app/use-reactivation.ts';
+    export { createRoot } from 'react-dom/client';
+    export { createElement } from 'react';
+    export { flushSync } from 'react-dom';
+  `, resolveDir: process.cwd() }, bundle:true, write:false, globalName:'harness', jsx:'automatic',
+    define:{ 'process.env.NODE_ENV':'"production"' } });
+  const { JSDOM } = (await import('node:module')).createRequire(import.meta.url)('jsdom');
+  const w = new JSDOM('<main></main>', { url:'https://erp.invalid', runScripts:'outside-only', pretendToBeVisual:true }).window;
+  t.after(() => w.close());
+  let reloads=0, refreshes=0, time=10;
+  const api = w.Function('location',bundle.outputFiles[0]!.text+';return harness')({reload(){reloads++;}});
+  api.recoverChunk(); api.recoverChunk(); assert.equal(reloads,1);
+  w.Date.now = () => time;
+  const root=api.createRoot(w.document.querySelector('main'));
+  function Page({active}:{active:boolean}) { api.useReactivation(active,()=>refreshes++); return api.createElement('input'); }
+  const render=(active:boolean)=>api.flushSync(()=>root.render(api.createElement(Page,{active})));
+  render(true); const input=w.document.querySelector('input'); input.value='filter';
+  render(false); time+=2000; render(true); assert.equal(refreshes,0);
+  render(false); time+=3001; render(true); assert.equal(refreshes,1);
+  w.dispatchEvent(new w.Event('nj-page-resume')); assert.equal(refreshes,2);
+  assert.equal(w.document.querySelector('input'),input); assert.equal(input.value,'filter'); root.unmount();
+});

@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FinanceReferencesResult, FundAccountLedgerEntry, FundAccountLedgerReport, FundAccountSalesDayItem, FundAccountSummaryReport, FundAccountSummaryRow } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FundAccountGroup } from '../../../../../../packages/domain/src/finance.ts';
@@ -24,7 +25,7 @@ type FundLedgerDisplayRow =
   | { readonly kind: 'sales-sub'; readonly key: string; readonly item: FundAccountSalesDayItem }
   | { readonly kind: 'daily-subtotal'; readonly key: string; readonly inflowMinor: bigint; readonly outflowMinor: bigint; readonly netMinor: bigint; readonly closingBalanceMinor: bigint };
 
-export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: V2RegisteredPageProps<AccountsRouteState>) {
+export function FinanceAccountsPageV2({ active, session, initialRoute, onRouteChange }: V2RegisteredPageProps<AccountsRouteState>) {
   const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]);
   const filterIdPrefix = useId();
   const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
@@ -75,6 +76,7 @@ export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: 
       if (reqSeq === loadReqSeqRef.current && !ctrl.signal.aborted) { setResult({ report: res, applied: requested }); if (rf) setRefs(rf); }
     } catch (err) { if (reqSeq === loadReqSeqRef.current && !ctrl.signal.aborted) handleErr(err); } finally { if (reqSeq === loadReqSeqRef.current) setLoading(false); }
   }, [client, queryGroup, requested, handleErr, loadAbort]);
+  useReactivation(active, () => void load());
   useEffect(() => { void load(); return () => loadAbort.abort(); }, [load, loadAbort]);
 
   const loadLedger = useCallback(async (accId: string, opts?: { collapse?: boolean; dateFrom?: string; dateTo?: string; page?: number; pageSize?: 50 | 100 | 200 }) => {

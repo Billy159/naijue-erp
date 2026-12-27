@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import './sales.css';
 import '../../../sales/historical-hall-note.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -80,6 +81,7 @@ export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
   const caps = useMemo(() => getSalesRoleCapabilities(p.principal), [p.principal]);
 
   const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
+  useReactivation(p.active, () => refreshList());
   const refreshList = (resetFilters = false) => {
     if (resetFilters) {
       setResetFilterEpoch(n => n + 1);

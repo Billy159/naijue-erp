@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import './replenish.css';
 import { Message } from '@arco-design/web-react';
 import { HttpQueryError } from '../../../transport/http-query.ts';
@@ -41,6 +42,7 @@ export function ReplenishPageV2(p: {
 
   const [drawer, setDrawer] = useState<{ mode: 'create' } | { mode: 'view'; id: string } | { mode: 'edit'; order: ReplenishmentOrderDetailDto } | null>(() => (p.initialRoute.mode === 'list' ? null : p.initialRoute));
   const [editOrder, setEditOrder] = useState<ReplenishmentOrderDetailDto | null>(null);
+  useReactivation(p.active, () => setRefreshEpoch(n => n + 1));
   const [refreshEpoch, setRefreshEpoch] = useState(0), [retrySyncEpoch, setRetrySyncEpoch] = useState(0);
   const [createdNotice, setCreatedNotice] = useState<{ readonly order: ReplenishmentOrderDetailDto; readonly nonce: number } | null>(null);
   const createGuardRef = useRef({ dirty: false, writing: false }), detailWritingRef = useRef(false), listWritingRef = useRef(false), restoreFocusRef = useRef<HTMLElement | null>(null);

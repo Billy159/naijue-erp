@@ -236,6 +236,30 @@ END;
 $$;
 ALTER FUNCTION naijue_erp.sync_latest_purchase() OWNER TO erp35_owner_20261110_r3;
 REVOKE ALL ON FUNCTION naijue_erp.sync_latest_purchase() FROM PUBLIC;
+CREATE OR REPLACE FUNCTION naijue_erp.reset_0043_summary() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,naijue_erp AS $$
+BEGIN
+  IF TG_TABLE_NAME='product_color_photo' THEN DELETE FROM naijue_erp.product_color_photo_slot_summary;
+  ELSIF TG_TABLE_NAME='audit_change' THEN DELETE FROM naijue_erp.product_audit_meter;
+  ELSE
+    DELETE FROM naijue_erp.sku_latest_approved_purchase;
+    INSERT INTO naijue_erp.sku_latest_approved_purchase
+    SELECT l.sku_id,max(h.business_date)
+    FROM naijue_erp.purchase_line l JOIN naijue_erp.purchase_header h ON h.id=l.purchase_id
+    WHERE l.is_current AND h.status='APPROVED' AND h.business_type='PURCHASE'
+      AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch b WHERE b.id=h.import_batch_id AND b.status='IMPORTED')) GROUP BY l.sku_id;
+  END IF;
+  IF TG_TABLE_NAME<>'audit_change' THEN PERFORM naijue_erp.touch_system_domain('PHOTOS'); END IF;
+  RETURN NULL;
+END $$;
+ALTER FUNCTION naijue_erp.reset_0043_summary() OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.reset_0043_summary() FROM PUBLIC;
+DO $$ DECLARE src text; BEGIN
+  FOREACH src IN ARRAY ARRAY['product_color_photo','audit_change','purchase_line','purchase_header','import_batch'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS reset_0043_summary ON naijue_erp.%I',src);
+    EXECUTE format('CREATE TRIGGER reset_0043_summary AFTER TRUNCATE ON naijue_erp.%I FOR EACH STATEMENT EXECUTE FUNCTION naijue_erp.reset_0043_summary()',src);
+  END LOOP;
+END $$;
 DROP TRIGGER IF EXISTS sync_product_audit_meter ON naijue_erp.audit_change;
 CREATE TRIGGER sync_product_audit_meter AFTER INSERT OR DELETE OR UPDATE ON naijue_erp.audit_change
   FOR EACH ROW EXECUTE FUNCTION naijue_erp.sync_product_audit_meter();

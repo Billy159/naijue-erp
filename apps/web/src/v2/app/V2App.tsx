@@ -14,7 +14,7 @@ import {
 } from './navigation-config.tsx';
 import { V2_ROUTE_REGISTRY, type V2RegisteredRoute } from './registry.ts';
 import { findV2RouteByKey, resolveDefaultV2Entry, resolveNavKeyForRoute, resolveV2Hash, type V2LeaveGuard } from './route-registry-core.ts';
-import type { V2Session } from './runtime.ts';
+import { watchSession, type V2Session } from './runtime.ts';
 const DEFAULT_V2_ROUTE = resolveDefaultV2Entry(V2_ROUTE_REGISTRY) ?? V2_ROUTE_REGISTRY[0]!;
 const MAX_KEEP_ALIVE_PAGES = 6;
 interface ActiveV2Location {
@@ -48,6 +48,7 @@ function readInitialV2Location(): ActiveV2Location {
 }
 export function V2App(p: { shell: Shell; session: V2Session; configuration: ProductionHostConfiguration }) {
   const { ForcedPasswordScreen } = p.shell;
+  useEffect(() => watchSession(p.session), [p.session]);
   const state = useSyncExternalStore(p.session.auth.subscribe, p.session.auth.getSnapshot, p.session.auth.getSnapshot);
   return state.principal?.mustChangePassword === true ? <ForcedPasswordScreen auth={p.session.auth} /> : <UnrestrictedV2App {...p} />;
 }
@@ -191,11 +192,7 @@ function UnrestrictedV2App(p: { shell: Shell; session: V2Session; configuration:
     const check = () => { if (!document.hidden) recheckCatalog(p.session.http); };
     check();
     const timer = window.setInterval(check, 60_000);
-    document.addEventListener('visibilitychange', check);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', check);
-    };
+    return () => window.clearInterval(timer);
   }, [principalAccountId, accessForbidden, activeLoc.entry.key, p.session.http]);
   useEffect(() => {
     setPendingAction(null);

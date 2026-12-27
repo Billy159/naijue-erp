@@ -77,7 +77,7 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
         SELECT DISTINCT i.product_id FROM naijue_erp.product_image i
       )
       SELECT p.id, p.product_code, p.name, COALESCE(p.system_item_code, '') AS system_code,
-        p.enabled, p.year, p.retail_price::text AS retail_price,
+        p.enabled, p.year, p.size_group_id, p.minimum_price::text AS minimum_price, p.retail_price::text AS retail_price,
         p.thickness, p.collar_pants_type,
         c.name AS category_name,
         se.name AS season_name,
@@ -126,6 +126,7 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
         categoryIdx,
         seasonIdx,
         supplierIdx,
+        sizeGroupId: String(r.size_group_id), minimumPrice: typeof r.minimum_price === "string" ? r.minimum_price : null,
         retailPrice: typeof r.retail_price === "string" ? r.retail_price : "",
         ...(yearText ? { year: yearText } : {}),
         ...(thickness ? { thickness } : {}),
@@ -175,7 +176,10 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
   private async barcodeIndex(query: PgQuery, products: readonly CatalogBootstrapProductRecord[]): Promise<CatalogBarcodeIndex> {
     const load = async (): Promise<CatalogBarcodeIndex> => {
       const { rows } = await query(`/* catalog-bootstrap:barcode-index */
-        SELECT s.id, s.product_id, s.color_id, s.fit_id, s.size_id, s.enabled,
+        SELECT s.id, s.sku_code, s.product_id, s.color_id, s.fit_id, s.size_id, s.enabled,
+          (s.enabled AND p.enabled AND c.enabled AND f.enabled AND c.deleted_at IS NULL AND f.deleted_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM naijue_erp.product_category pc WHERE pc.id=p.category_id AND pc.deleted_at IS NOT NULL)
+            AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id=p.size_group_id AND m.size_id=s.size_id)) AS usable,
           c.name AS color_name, f.name AS fit_name, z.name AS size_name,
           b.barcode, b.barcode_kind, b.enabled AS barcode_enabled
         FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id AND p.deleted_at IS NULL
@@ -187,7 +191,7 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
       const barcodes: CatalogBarcodeIndex["barcodes"][number][] = [];
       for (const r of rows) {
         const id = String(r.id), productId = String(r.product_id);
-        if (!skus.has(id)) skus.set(id, { id, productId, colorId: String(r.color_id), fitId: String(r.fit_id),
+        if (!skus.has(id)) skus.set(id, { id, productId, usable: r.usable === true, skuCode: String(r.sku_code), colorId: String(r.color_id), fitId: String(r.fit_id),
           sizeId: String(r.size_id), colorName: String(r.color_name), fitName: String(r.fit_name),
           sizeName: String(r.size_name), enabled: r.enabled === true, mainBarcode: null });
         if (typeof r.barcode !== "string") continue;
@@ -252,7 +256,7 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
           suppliers: base.suppliers,
           colors: base.colors,
           fits: base.fits,
-          products: base.products,
+          products: opRole === "ADMIN" || opRole === "WAREHOUSE" || isSp ? base.products : base.products.map(({ minimumPrice: _, ...item }) => item),
           ...(input.includeBarcodeIndex ? { barcodeIndex: await this.barcodeIndex(query, base.products) } : {}),
           warehouses: base.allWarehouses,
           ...(transferWarehouseIds !== undefined ? { transferWarehouseIds } : {}),
