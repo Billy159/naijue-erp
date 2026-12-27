@@ -293,7 +293,8 @@ export function SalesDetailDrawerV2(p: {
         if (!hall || signal.aborted) return;
         const hallId = entityId('hall', hall.id);
 
-        const [custs, warehouses] = await Promise.all([
+        const [custs, warehouses, methods] = await Promise.all([
+          session.current.readSalesReferences({ kind: 'paymentMethod', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
           session.current.readSalesReferences({ kind: 'customer', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
           session.current.readSalesReferences({ kind: 'warehouse', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
         ]);
@@ -316,7 +317,6 @@ export function SalesDetailDrawerV2(p: {
         const curCust = matrix.getSnapshot().draft.customer;
         if (isNonRetailCustomer(curCust)) return;
         const beforeSettle = matrix.getSnapshot().draft;
-        const methods = await session.current.readSalesReferences({ kind: 'paymentMethod', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
         if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
         if (methods && matrix.getSnapshot().draft.settlements.length === 0) {
           const recM = methods.recommendationAvailability === 'AVAILABLE' ? methods.items.filter(r => r.isRecommended === true) : [];

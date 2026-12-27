@@ -42,7 +42,8 @@ export function PurchaseListV2(p: {
   const [draftCount, setDraftCount] = useState<number | undefined>(undefined);
   const [totalsState, setTotalsState] = useState<{ readonly seq: number; readonly phase: 'idle' | 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null }>({ seq: 0, phase: 'idle', data: null });
   const [totalsRetryTick, setTotalsRetryTick] = useState(0);
-  const lastExactTotalRef = useRef<string | null>(null);
+  // Start totals with the list, but publish only for an accepted list response.
+  const pendingTotals = useRef<Promise<PurchaseTotalsDto> | null>(null);
   const totalsFilterRef = useRef<PurchaseFilterDraft>(emptyPurchaseFilter());
   const reqCtrlRef = useRef<AbortController | null>(null);
   const lastAttemptRef = useRef<{ filter: PurchaseFilterDraft; page: number; pageSize: TransferPageSize }>({ filter: emptyPurchaseFilter(), page: 1, pageSize: 20 });
@@ -60,6 +61,9 @@ export function PurchaseListV2(p: {
     const snap = structuredClone(filter);
     lastAttemptRef.current = { filter: snap, page: targetPage, pageSize: targetPageSize };
     setBusy(true); setListError('');
+    const totals = reason === 'page' ? null : p.client.readTotals(snap, signal);
+    void totals?.catch(() => {}); // the list can finish after a rejected aggregate
+    if (reason === 'mutate') setDraftCountSeq(s => s + 1);
     void p.client.readList(snap, targetPage, targetPageSize, signal).then(res => {
       if (signal.aborted) return;
       const total = Number(res.exactTotal);
@@ -72,10 +76,9 @@ export function PurchaseListV2(p: {
           return;
         }
       }
-      lastExactTotalRef.current = res.exactTotal;
+      if (totals) pendingTotals.current = totals;
       setPageSize(res.pageSize as TransferPageSize); setPageData(res); setListSeq(s => s + 1);
       if (reason !== 'page') { totalsFilterRef.current = snap; setApplied(snap); setTotalsQuerySeq(s => s + 1); }
-      if (reason === 'mutate') setDraftCountSeq(s => s + 1);
     }, err => {
       if (signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -97,10 +100,12 @@ export function PurchaseListV2(p: {
     return () => ctrl.abort();
   }, [p.client, p.scope, draftCountSeq]);
   useEffect(() => {
-    if (totalsQuerySeq === 0 || lastExactTotalRef.current === '0') return;
+    if (totalsQuerySeq === 0) return;
     const seq = totalsQuerySeq, ctrl = new AbortController(), signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
     setTotalsState({ seq, phase: 'loading', data: null });
-    void p.client.readTotals(totalsFilterRef.current, signal).then(data => { if (!signal.aborted) setTotalsState({ seq, phase: 'ready', data }); }, err => {
+    const totals = pendingTotals.current ?? p.client.readTotals(totalsFilterRef.current, signal);
+    pendingTotals.current = null;
+    void totals.then(data => { if (!signal.aborted) setTotalsState({ seq, phase: 'ready', data }); }, err => {
       if (signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setTotalsState({ seq, phase: 'error', data: null });
@@ -287,7 +292,7 @@ export function PurchaseListV2(p: {
               { key: 'warehouses', label: '仓库', active: draft.warehouses.length > 0, render: id => <UiWarehousePicker {...warehouseOptions} id={id} label="仓库" {...(recentWarehouses.warehouse ? { recentIds: recentWarehouses.warehouse } : {})} valueKey="id" value={draft.warehouses.map(w => w.id)} onChange={ids => { if (ids.length > FILTER_ID_LIMIT) { setFilterError(`仓库单次最多筛选 ${FILTER_ID_LIMIT} 项，已保留前 ${FILTER_ID_LIMIT} 项。`); setField('warehouses', mapById(ids.slice(0, FILTER_ID_LIMIT), warehouseById, draft.warehouses)); } else { setFilterError(''); setField('warehouses', mapById(ids, warehouseById, draft.warehouses)); } }} /> },
             ]}
             advancedFields={[
-              { key: 'keyword', label: '单号 / 商品 / 备注', active: Boolean(draft.keyword.trim()), render: id => <UiFilterInput id={id} value={draft.keyword} placeholder="输入单号、款号、商品或备注" onChange={keyword => setField('keyword', keyword)} onPressEnter={() => runQuery(false)} /> },
+              { key: 'keyword', label: '单号 / 商品 / 备注', active: Boolean(draft.keyword.trim()), render: id => <UiFilterInput id={id} value={draft.keyword} placeholder="输入单号、款号、商品或备注" onChange={keyword => setField('keyword', keyword)} /> },
               { key: 'businessTypes', label: '业务类型', active: draft.businessTypes.length > 0, render: id => <UiFilterSelect id={id} label="业务类型" choices={businessTypeChoices} value={[...draft.businessTypes]} placeholder="全部业务类型" allLabel="全部业务类型" onChange={next => setField('businessTypes', next as PurchaseBusinessType[])} /> },
             ]}
           />

@@ -325,22 +325,40 @@ export function ProductReadOnlyBarcodesPanelV2(p: {
   // Read every server page before local filtering/pagination; old-code search includes every binding, not just firstConfirmedOld.
   const pageQuery = useMemo(() => new LatestQuery<{ productId: string }, { skus: ProductBarcodeSkuPage | null; records: ProductBarcodeDetails[] }>({
     scope: p.scope, execute: async read => {
-      const skus: ProductBarcodeSkuPage['items'][number][] = [], records: ProductBarcodeDetails[] = [];
-      let first: ProductBarcodeSkuPage | null = null;
-      if (!p.reader) return { skus: null, records };
-      for (let page = 1; ; page++) {
-        const res = await p.reader.read({ ...read, parameters: { productId: entityId('product', read.parameters.productId), view: 'SKU', page, pageSize: 100 } });
-        if (!res || !('kind' in res)) break;
-        first ??= res; skus.push(...res.items);
-        if (skus.length >= res.totalSkus || !res.items.length) break;
+      const reader = p.reader;
+      if (!reader) return { skus: null, records: [] };
+      const productId = entityId('product', read.parameters.productId);
+      async function pages<T>(first: readonly T[], total: number, load: (page: number) => Promise<readonly T[]>) {
+        const rows = [...first];
+        for (let page = 2; page <= Math.ceil(total / 100); page += 2) {
+          const batch = await Promise.all([load(page), page * 100 < total ? load(page + 1) : []]);
+          rows.push(...batch[0], ...batch[1]);
+        }
+        return rows;
       }
-      for (let page = 1; ; page++) {
-        const res = await p.reader.read({ ...read, parameters: { productId: entityId('product', read.parameters.productId), page, pageSize: 100 } });
-        if (!res || 'kind' in res) break;
-        records.push(...res.items);
-        if (records.length >= res.total || !res.items.length) break;
-      }
-      return { skus: first ? { ...first, items: skus } : null, records };
+      const skuPage = async (page: number) => {
+        const res = await reader.read({ ...read, parameters: { productId, view: 'SKU', page, pageSize: 100 } });
+        return res && 'kind' in res ? res : null;
+      };
+      const bindingPage = async (page: number) => {
+        const res = await reader.read({ ...read, parameters: { productId, page, pageSize: 100 } });
+        return res && !('kind' in res) ? res : null;
+      };
+      const [skus, records] = await Promise.all([
+        skuPage(1).then(async res => {
+          if (!res) return null;
+          const skus = res.items;
+          if (skus.length >= res.totalSkus) return res;
+          return { ...res, items: await pages(skus, res.totalSkus, async n => (await skuPage(n))?.items ?? []) };
+        }),
+        bindingPage(1).then(res => {
+          if (!res) return [];
+          const records = [...res.items];
+          if (records.length >= res.total) return records;
+          return pages(records, res.total, async n => (await bindingPage(n))?.items ?? []);
+        }),
+      ]);
+      return { skus, records };
     },
   }), [p.scope, p.reader]);
   useEffect(() => () => pageQuery.dispose(), [pageQuery]);

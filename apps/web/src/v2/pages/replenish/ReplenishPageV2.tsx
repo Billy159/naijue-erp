@@ -27,10 +27,11 @@ const ReplenishDetailDrawerV2 = createLazyV2Page(
 export type ReplenishRouteState = DocumentSubRouteState;
 
 export function ReplenishPageV2(p: {
+  active?: boolean;
   session: V2Session; principal: AuthenticationPrincipal; configuration: ProductionHostConfiguration; initialRoute: ReplenishRouteState;
   registerLeaveGuard?: (fn: V2LeaveGuard) => void; onRouteChange: (next: ReplenishRouteState) => void;
 }) {
-  useIdlePreload([ReplenishCreateDrawerV2, ReplenishDetailDrawerV2]);
+  useIdlePreload([ReplenishCreateDrawerV2, ReplenishDetailDrawerV2], 900, p.active);
   const caps = useMemo(() => resolveReplenishCapabilities(p.principal), [p.principal]);
   const client = useMemo(() => createReplenishmentHttpClient(p.session.http), [p.session.http]);
   const inventoryReader = useMemo(() => createInventoryHttpReader(p.session.http), [p.session.http]);

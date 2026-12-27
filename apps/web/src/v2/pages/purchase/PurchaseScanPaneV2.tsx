@@ -88,7 +88,7 @@ export function PurchaseScanEditablePaneV2(p: {
           if (!mountedRef.current || cur.scope.signal.aborted) return;
           if (businessTypeRef.current !== enqueuedType) { lockError(code, delta, '扫码核对期间业务类型已变更，已暂停写入，请确认后再重新扫码。'); return; }
           cur.onRememberSizeName(sku.sizeId, sku.sizeName);
-          const hit = applyPurchaseScanHit({ rows: cur.rowsRef.current, businessType: enqueuedType, sku, defaultPrice, delta });
+          const hit = applyPurchaseScanHit({ rows: cur.rowsRef.current, businessType: enqueuedType, sku, defaultPrice, delta, ...('skus' in res ? { skus: res.skus } : {}) });
           if (!hit.ok) { lockError(code, delta, hit.message); return; }
           cur.onApplyRows(hit.rows);
           const cellKey = `${hit.rowKey}:${hit.sizeId}`;

@@ -9,7 +9,7 @@ import type { Duplex } from "node:stream";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { gzip, brotliCompress, constants } from "node:zlib";
+import { gzip, brotliCompress, constants, gunzip, brotliDecompress } from "node:zlib";
 import type { PostgresApplicationApi } from "./create-app.ts";
 import { parseProductionHostConfiguration } from "./production-provider-composition.ts";
 import type { ProductionRuntimeConfiguration, ProductionServerConfiguration } from "./production-provider-composition.ts";
@@ -43,6 +43,23 @@ function safeRelative(value: string): boolean {
 interface CapturedAsset { readonly bytes: Buffer; readonly type: string; readonly hash8: string; readonly gzip?: Buffer; readonly br?: Buffer }
 const gzipAsset = promisify(gzip), brotliAsset = promisify(brotliCompress);
 const assetHash8 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex").slice(0, 8).toUpperCase();
+async function compressedVariant(root: string, name: string, bytes: Buffer, suffix: "gz" | "br") {
+  for (const filename of [path.join(root, "compressed", name + "." + suffix), path.join(root, name + "." + suffix)]) {
+    const stat = await lstat(filename).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err;
+      return undefined;
+    });
+    if (!stat) continue;
+    if (!stat.isFile() || stat.size > 17 * 1024 * 1024 || await realpath(filename) !== filename)
+      throw new TypeError("Invalid compressed asset");
+    const encoded = await readFile(filename);
+    const decode = suffix === "gz" ? promisify(gunzip) : promisify(brotliDecompress);
+    if (encoded.length !== stat.size || !(await decode(encoded, { maxOutputLength: Math.max(1, bytes.length) })).equals(bytes))
+      throw new TypeError("Compressed asset does not match build");
+    return encoded;
+  }
+  return suffix === "gz" ? gzipAsset(bytes) : brotliAsset(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } });
+}
 async function captureBuild(root: string, entry: string): Promise<ReadonlyMap<string, CapturedAsset>> {
   if (!path.isAbsolute(root) || path.resolve(root) !== root || !safeRelative(entry) || /synthetic|fixture|harness/i.test(entry)
     || path.extname(entry) !== ".html" || await realpath(root) !== root)
@@ -69,8 +86,7 @@ async function captureBuild(root: string, entry: string): Promise<ReadonlyMap<st
       if (bytes.byteLength !== stat.size || total > 64 * 1024 * 1024) throw new TypeError("Build changed during capture");
       const hash8 = assetHash8(bytes);
       if (/\.(?:html|js|css)$/i.test(relative)) {
-        const gz = await gzipAsset(bytes);
-        const br = await brotliAsset(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } });
+        const [gz, br] = await Promise.all([compressedVariant(root, relative, bytes, "gz"), compressedVariant(root, relative, bytes, "br")]);
         result.set(relative, Object.freeze({ bytes, type, hash8,
           ...(gz.length < bytes.length ? { gzip: gz } : {}), ...(br.length < bytes.length ? { br } : {}) }));
       } else result.set(relative, Object.freeze({ bytes, type, hash8 }));

@@ -17,7 +17,7 @@ const PurchaseDetailDrawerV2 = createLazyV2Page(
 export type PurchaseRouteState = DocumentSubRouteState;
 const CLEAN_LEAVE: PurchaseDrawerLeaveState = { dirty: false, unresolvedWrite: false, scanBlocked: false, scanBlockedReason: '' };
 export function PurchasePageV2(p: V2RegisteredPageProps<PurchaseRouteState>) {
-  useIdlePreload([PurchaseDetailDrawerV2]);
+  useIdlePreload([PurchaseDetailDrawerV2], 900, p.active);
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
   const scope = useMemo(() => p.session.reads.createScope(`v2-purchase:${p.principal.accountId}`), [p.session.reads, p.principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);

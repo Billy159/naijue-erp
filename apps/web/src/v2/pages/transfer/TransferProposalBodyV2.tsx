@@ -224,7 +224,7 @@ export function TransferProposalBodyV2(p: {
     if (!scope.active) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
-    void p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: '', page: 1, pageSize: 20 }, signal)
+    void p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: '', page: 1, pageSize: 20 }, signal, true)
       .then(res => {
         if (signal.aborted) return;
         setEntryProductMap(prev => {
@@ -437,7 +437,7 @@ export function TransferProposalBodyV2(p: {
   const searchEntryProductsPage = useCallback(async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
     const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
     try {
-      const res = await p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: term, page, pageSize: 20 }, signal);
+      const res = await p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: term, page, pageSize: 20 }, signal, true);
       if (signal.aborted) return { ids: [], hasMore: false };
       setEntryProductMap(prev => {
         const next = new Map(prev);
