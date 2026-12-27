@@ -45,7 +45,9 @@ export function createProductWriteCapacityFactory(pool: PgSalesPool, runtime: Db
         const fingerprint = requestHash(p);
         if (admitted) { requireDomain(admitted === fingerprint, 'PRODUCT_EVIDENCE_CAPACITY_NOT_READY', 'Admitted operation cannot change'); await ready(); return; }
         await ready();
-        const result = await client.query(`/* ordinary27-product-history */ SELECT count(*)::text AS count,
+        const meter = await client.query(`/* ordinary27-product-history */ SELECT audit_count::text AS count, total_bytes::text AS bytes
+          FROM naijue_erp.product_audit_meter WHERE product_id=$1::uuid`, [p.targetId]);
+        const result = meter.rows.length ? meter : await client.query(`/* ordinary27-product-history-fallback */ SELECT count(*)::text AS count,
           coalesce(sum(octet_length('[' || coalesce(before_values::text,'null') || ',' || coalesce(after_values::text,'null') || ']')),0)::text AS bytes
           FROM (SELECT before_values,after_values FROM naijue_erp.audit_change WHERE object_type='PRODUCT' AND object_id=$1::uuid LIMIT 1025) history`, [p.targetId]);
         const row = result.rows[0];

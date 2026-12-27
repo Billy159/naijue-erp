@@ -20,6 +20,7 @@ try {
     const byTable = new Map(rlsRes.rows.map(r => [String(r.table_name), Boolean(r.rls_enabled)]));
     for (const reqTable of REQUIRED_NAIJUE_TABLES) assert.ok(byTable.has(reqTable), `Missing required table: naijue_erp.${reqTable}`);
     for (const rlsTable of [
+      "product_audit_meter", "sku_latest_approved_purchase", "product_color_photo_slot_summary",
       "sales_performance_wecom_config", "sales_performance_wecom_log", "party_balance_summary", "customer_product_last_deal",
       "warehouse_zero_admission", "sku_zero_admission", "product_hall_arrival_summary", "hall_sku_daily_sales_summary",
       "finance_party_daily_summary", "finance_fund_daily_summary", "merchandise_state_touch",
@@ -28,6 +29,31 @@ try {
       assert.equal(byTable.get(rlsTable), true, `Expected RLS enabled on naijue_erp.${rlsTable}`);
     }
 
+    const permissions = await client.query(`SELECT c.relname
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      JOIN pg_policy p ON p.polrelid=c.oid AND p.polname='standard_published_runtime'
+      WHERE n.nspname='naijue_erp' AND c.relname=ANY($1::text[])
+        AND pg_get_userbyid(c.relowner)='erp35_owner_20261110_r3'
+        AND $2::regrole::oid=ANY(p.polroles) AND p.polcmd='r'
+        AND has_table_privilege($2::name,c.oid,'SELECT')
+        AND NOT has_table_privilege($2::name,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')`,
+    [["product_audit_meter", "sku_latest_approved_purchase", "product_color_photo_slot_summary"], "erp_unified27_runtime_2393dbc6db9581c2"]);
+    assert.equal(permissions.rowCount, 3, "Read model owner, runtime policy or grants mismatch");
+
+    async function reconcile(table, source) {
+      const result = await client.query(`WITH expected AS (${source}), actual AS (SELECT * FROM naijue_erp.${table})
+        SELECT count(*)::int AS diffs FROM ((TABLE expected EXCEPT ALL TABLE actual)
+          UNION ALL (TABLE actual EXCEPT ALL TABLE expected)) delta`);
+      assert.equal(result.rows[0].diffs, 0, table + " reconciliation");
+    }
+    await reconcile("product_audit_meter", `SELECT object_id,count(*)::int,sum(octet_length('[' || coalesce(before_values::text, 'null') || ',' || coalesce(after_values::text, 'null') || ']')) FROM naijue_erp.audit_change WHERE object_type='PRODUCT' GROUP BY object_id`);
+    await reconcile("sku_latest_approved_purchase", `SELECT l.sku_id,max(h.business_date)
+FROM naijue_erp.purchase_line l JOIN naijue_erp.purchase_header h ON h.id=l.purchase_id
+WHERE l.is_current AND h.status='APPROVED' AND h.business_type='PURCHASE'
+  AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch b WHERE b.id=h.import_batch_id AND b.status='IMPORTED')) GROUP BY l.sku_id`);
+    await reconcile("product_color_photo_slot_summary", `SELECT product_id,color_id,bool_or(slot='FRONT'),bool_or(slot='BACK'),bool_or(slot='HANG_TAG'),
+       count(*) FILTER (WHERE slot='DETAIL')::int,count(*)::int
+FROM naijue_erp.product_color_photo GROUP BY product_id,color_id`);
     // 2. Zero-diff reconciliation: party_balance_summary & finance_party_daily_summary vs full historical PARTY_MOVEMENTS
     const partyDiffRes = await client.query(`
       WITH party_movements AS (

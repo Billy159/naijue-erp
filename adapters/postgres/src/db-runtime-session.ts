@@ -15,6 +15,7 @@ export function assertIssuedDbRuntimePool(runtime: object, pool: PgSalesPool): v
 const POSTGRES_RUNTIME_ROLE = 'erp_unified27_runtime_2393dbc6db9581c2';
 
 export const REQUIRED_NAIJUE_TABLES: readonly string[] = Object.freeze([
+  "product_audit_meter", "sku_latest_approved_purchase", "product_color_photo_slot_summary",
   'audit_change', 'auth_session', 'barcode_scheme', 'color', 'customer', 'customer_product_last_deal',
   'finance_category', 'finance_document', 'finance_document_line', 'finance_document_settlement',
   'finance_fund_daily_summary', 'finance_opening_fund', 'finance_opening_party', 'finance_operation',

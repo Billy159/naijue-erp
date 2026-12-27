@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  CatalogBarcodeIndex,
   CatalogBootstrapProductRecord,
   CatalogBootstrapQueryInput,
   CatalogBootstrapReader,
@@ -178,6 +179,34 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
       : run();
   }
 
+  private async barcodeIndex(query: PgQuery, products: readonly CatalogBootstrapProductRecord[]): Promise<CatalogBarcodeIndex> {
+    const load = async (): Promise<CatalogBarcodeIndex> => {
+      const { rows } = await query(`/* catalog-bootstrap:barcode-index */
+        SELECT s.id, s.product_id, s.color_id, s.fit_id, s.size_id, s.enabled,
+          c.name AS color_name, f.name AS fit_name, z.name AS size_name,
+          b.barcode, b.barcode_kind, b.enabled AS barcode_enabled
+        FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id AND p.deleted_at IS NULL
+        JOIN naijue_erp.color c ON c.id=s.color_id JOIN naijue_erp.fit f ON f.id=s.fit_id
+        JOIN naijue_erp.size z ON z.id=s.size_id LEFT JOIN naijue_erp.sku_barcode b ON b.sku_id=s.id
+        WHERE s.product_id = ANY($1::uuid[])
+        ORDER BY s.id,b.barcode COLLATE "C",b.id`, [products.map(p => p.id)]);
+      const skus = new Map<string, CatalogBarcodeIndex["skus"][number]>();
+      const barcodes: CatalogBarcodeIndex["barcodes"][number][] = [];
+      for (const r of rows) {
+        const id = String(r.id), productId = String(r.product_id);
+        if (!skus.has(id)) skus.set(id, { id, productId, colorId: String(r.color_id), fitId: String(r.fit_id),
+          sizeId: String(r.size_id), colorName: String(r.color_name), fitName: String(r.fit_name),
+          sizeName: String(r.size_name), enabled: r.enabled === true, mainBarcode: null });
+        if (typeof r.barcode !== "string") continue;
+        const kind = r.barcode_kind === "MAIN" ? "MAIN" : "LEGACY";
+        if (kind === "MAIN" && r.barcode_enabled === true) skus.get(id)!.mainBarcode = r.barcode;
+        barcodes.push({ barcode: r.barcode, skuId: id, productId, kind, enabled: r.barcode_enabled === true });
+      }
+      return { skus: [...skus.values()], barcodes };
+    };
+    return this.#mvccCache ? this.#mvccCache.getOrCompute(query, ["CATALOG"], "cb:barcodes", "all", load, 2) : load();
+  }
+
   async readBootstrap(actor: ActorContext, input: CatalogBootstrapQueryInput, signal: AbortSignal): Promise<CatalogBootstrapResponse> {
     const active = () => { if (signal.aborted) throw new DomainError("CATALOG_BOOTSTRAP_ABORTED", "Catalog bootstrap read aborted"); };
     active();
@@ -189,7 +218,7 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
         const canSeeSupplyChain = hasAnyStaffRole(fastIdentity, "ADMIN", "WAREHOUSE");
         const isSp = opRole === "SALESPERSON";
         const domains = isSp ? (["CATALOG", "TRANSFERS"] as const) : (["CATALOG"] as const);
-        const cacheKey = isSp ? `sc:${canSeeSupplyChain ? 1 : 0}:sp:${fastIdentity.hallId ?? ""}` : `sc:${canSeeSupplyChain ? 1 : 0}:all`;
+        const cacheKey = (isSp ? `sc:${canSeeSupplyChain ? 1 : 0}:sp:${fastIdentity.hallId ?? ""}` : `sc:${canSeeSupplyChain ? 1 : 0}:all`) + (input.includeBarcodeIndex ? ":barcodes" : "");
         const fastHit = this.#mvccCache.tryGetFast<CachedCatalogEnvelope>(domains, "cb:payload", cacheKey);
         if (fastHit) {
           if (input.ifNoneMatchStamp === fastHit.value.stamp) return { unchanged: true, stamp: fastHit.value.stamp };
@@ -213,7 +242,7 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
       const canSeeSupplyChain = hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE");
       const isSp = opRole === "SALESPERSON";
       const domains = isSp ? (["CATALOG", "TRANSFERS"] as const) : (["CATALOG"] as const);
-      const cacheKey = isSp ? `sc:${canSeeSupplyChain ? 1 : 0}:sp:${identity.hallId ?? ""}` : `sc:${canSeeSupplyChain ? 1 : 0}:all`;
+      const cacheKey = (isSp ? `sc:${canSeeSupplyChain ? 1 : 0}:sp:${identity.hallId ?? ""}` : `sc:${canSeeSupplyChain ? 1 : 0}:all`) + (input.includeBarcodeIndex ? ":barcodes" : "");
 
       const computeEnvelope = async (): Promise<CachedCatalogEnvelope> => {
         const baseKey = `sc:${canSeeSupplyChain ? 1 : 0}`;
@@ -231,6 +260,7 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
           colors: base.colors,
           fits: base.fits,
           products: base.products,
+          ...(input.includeBarcodeIndex ? { barcodeIndex: await this.barcodeIndex(query, base.products) } : {}),
           warehouses: base.allWarehouses,
           ...(transferWarehouseIds !== undefined ? { transferWarehouseIds } : {}),
         };

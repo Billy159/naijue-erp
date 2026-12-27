@@ -39,9 +39,14 @@ function zero(warehouseId = ids.warehouse, skuId = ids.sku, overrides: Record<st
   return { sql: /posting:zero-key/, rows: [{ warehouse_id: warehouseId, sku_id: skuId, warehouse_published: true, sku_published: true, balance_absent: true, ledger_absent: true, valid_size: true, ...overrides }],
     inspect(values, sql) { assert.deepEqual(values, [warehouseId, skuId, batchId]); assert.match(sql, /FOR SHARE OF w, h, s, p, c, f, m/); assert.doesNotMatch(sql, /SUM\(|CROSS JOIN/); } };
 }
+function endpoints(invalid = false): Step {
+  const wh = [transferIds.fromWarehouse, transferIds.toWarehouse];
+  return { sql: /posting:zero-key/, rows: wh.map((w,i) => zero(w, transferIds.sku, { sku_published: !(invalid && i === 1) }).rows![0]!),
+    inspect(v, sql) { assert.deepEqual(v, [wh, wh.map(() => transferIds.sku), batchId]); assert.match(sql, /FOR SHARE OF w, h, s, p, c, f, m/); } };
+}
 function locks(keys: readonly { warehouseId: string; skuId: string }[], balances: Record<string, unknown>[] = []): Step[] {
   const unique = [...new Map(keys.map(row => [JSON.stringify([row.warehouseId, row.skuId]), row])).entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-  return [...unique.map<Step>(([, row]) => ({ sql: /^SELECT naijue_erp.inventory_key_lock/, inspect(values) { assert.deepEqual(values, [row.warehouseId, row.skuId]); } })),
+  return [{ sql: /^SELECT naijue_erp.inventory_key_lock_batch/, inspect(values) { assert.deepEqual(values, [unique.map(([, r]) => r.warehouseId),unique.map(([, r]) => r.skuId)]); } },
     { sql: /ORDER BY b.warehouse_id, b.sku_id FOR UPDATE OF b/, rows: balances, inspect(values) { assert.deepEqual(values, [unique.map(([, row]) => row.warehouseId), unique.map(([, row]) => row.skuId)]); } }];
 }
 function actionIdentity(kind: 'sales' | 'transfer'): Step[] {
@@ -80,8 +85,12 @@ function transferScenario(): ReturnType<typeof salesScenario> {
     { sql: /FROM naijue_erp.transfer_line/, rows: draft.lines.map(l => ({ id: l.id, transfer_id: l.transferId, line_no: l.lineNo, sku_id: l.skuId, quantity: l.quantity.toString(), is_current: true,
       product_code_snapshot: l.snapshot.productCode, product_name_snapshot: l.snapshot.productName, color_name_snapshot: l.snapshot.colorName, fit_name_snapshot: l.snapshot.fitName, size_name_snapshot: l.snapshot.sizeName, barcode_snapshot: l.snapshot.barcode })) },
     ...actionIdentity('transfer'), { sql: /FROM naijue_erp.inventory_ledger/, rows: [] }, ...locks([{ warehouseId: h.toWarehouseId, skuId: transferIds.sku }, { warehouseId: h.fromWarehouseId, skuId: transferIds.sku }])],
-    proof: [...publication(), zero(h.fromWarehouseId, transferIds.sku), zero(h.toWarehouseId, transferIds.sku)],
-    writes: [ledger, firstInsert("-2"), ledger, firstInsert("2"), ledger, update("-5"), ledger, update("5"), ...finals("transfer")],
+    proof: [...publication(), endpoints()],
+    writes: [{ ...ledger, count: 2 }, { ...firstInsert("-2"), count: 2, inspect(v, sql) {
+      assert.deepEqual(v[2], ["-2","2"]); assert.deepEqual(v[3], [1,1]); assert.deepEqual(v[5], [time,time]); assert.match(sql,/DO NOTHING/); assert.doesNotMatch(sql,/DO UPDATE/);
+    } }, { ...ledger, count: 2 }, { ...update("-5"), count: 2, inspect(v) {
+      assert.deepEqual(v[2], ["-5","5"]); assert.deepEqual(v[3], [2,2]); assert.deepEqual(v[6], [1,1]);
+    } }, ...finals("transfer")],
     execute(client) { let n = 11_000; return createTransferService({ unitOfWork: new PostgresTransferUnitOfWork({ async connect() { return client; } }), authorization: { async assertAllowed() {} }, references: { async assertValid() {} }, now: () => time, newId: kind => sid(kind, n++) })
       .execute({ action: "APPROVE", actor: transferActor, transferId: transferIds.transfer, expectedVersion: version(1), requestKey: "first-actual-approval" }); } };
 }
@@ -119,7 +128,7 @@ for (const [kind, scenario] of [["SALES", salesScenario], ["TRANSFER", transferS
   });
   test(`first-use pg protocol ${kind}: repeated actual lines insert once per used key, preserve negative quantities and commit exact receipt/audit`, async () => {
     const s = scenario(); const client = new Client([begin, ...s.read, ...s.proof, ...s.writes, commit]); await s.execute(client); client.done();
-    assert.equal(client.calls.filter(c => /^INSERT INTO naijue_erp.inventory_balance/.test(c.sql)).length, kind === "SALES" ? 1 : 2);
+    assert.equal(client.calls.filter(c => /^INSERT INTO naijue_erp.inventory_balance/.test(c.sql)).length, 1);
     assert.equal(client.calls.filter(c => c.sql.includes("posting:publication")).length, 1);
     assert.ok(client.calls.findIndex(c => c.sql.includes("posting:zero-key")) < client.calls.findIndex(c => /^INSERT/.test(c.sql)));
   });
@@ -183,8 +192,7 @@ test("first-use pg protocol: waiter rereads the winning balance after canonical 
 });
 
 test("first-use pg protocol TRANSFER: unproven second endpoint prevents all effects despite a proven first endpoint", async () => {
-  const s = transferScenario(); const client = new Client([begin, ...s.read, ...publication(), zero(transferIds.fromWarehouse, transferIds.sku),
-    zero(transferIds.toWarehouse, transferIds.sku, { sku_published: false }), rollback]);
+  const s = transferScenario(); const client = new Client([begin, ...s.read, ...publication(), endpoints(true), rollback]);
   await assert.rejects(s.execute(client), { code: "INVENTORY_NOT_READY" }); client.done(); assert.ok(client.calls.every(c => !/^(INSERT|UPDATE|DELETE)/.test(c.sql)));
 });
 test("first-use pg protocol: zero ledger-insert acknowledgement cannot create a balance or claim success", async () => {
@@ -201,16 +209,61 @@ for (const [kind, scenario] of [["SALES", salesScenario], ["TRANSFER", transferS
     const pairs: readonly (readonly [before: string, after: string])[] = kind === "SALES"
       ? [["0", "-2"], ["-2", "-5"]] : [["0", "-2"], ["0", "2"], ["-2", "-5"], ["2", "5"]];
     const client = new Client([begin, ...s.read, ...s.proof, ...s.writes, commit]); await s.execute(client); client.done();
-    const ledgers = client.calls.filter(c => /^INSERT INTO naijue_erp.inventory_ledger/.test(c.sql)); assert.equal(ledgers.length, pairs.length);
+    const ledgers = client.calls.filter(c => /^INSERT INTO naijue_erp.inventory_ledger/.test(c.sql)); assert.equal(ledgers.length, 2);
+    if (kind === "TRANSFER") {
+      assert.deepEqual(ledgers.flatMap(({values,sql}) => {
+        assert.match(sql, /quantity_before, quantity_after/);
+        return (values[12] as string[]).map((before,i) => {
+          const after = (values[13] as string[])[i]!;
+          assert.equal(BigInt(before) + BigInt((values[5] as string[])[i]!), BigInt(after));
+          return [before, after];
+        });
+      }), pairs);
+    } else
     ledgers.forEach(({ values, sql }, i) => { const pair = pairs[i]!;
       assert.match(sql, /posted_at,\s*quantity_before,\s*quantity_after/);
-      const offset = kind === "SALES" ? 11 : 12;
+      const offset = 11;
       assert.deepEqual(values.slice(offset), [...pair]); assert.equal(values.length, offset + 2);
       assert.equal(typeof values[offset], "string"); assert.equal(typeof values[offset + 1], "string");
       assert.equal(BigInt(pair[0]) + BigInt(String(values[5])), BigInt(pair[1]));
       assert.match(sql, kind === "SALES" ? /\$12::bigint,\s*\$13::bigint/ : /\$13::bigint,\s*\$14::bigint/);
     });
     assert.ok(client.calls.findIndex(c => c.sql.includes("posting:zero-key")) < client.calls.findIndex(c => /^INSERT INTO naijue_erp.inventory_ledger/.test(c.sql)));
-    assert.equal(client.calls.filter(c => /^INSERT INTO naijue_erp.inventory_balance/.test(c.sql)).length, kind === "SALES" ? 1 : 2);
+    assert.equal(client.calls.filter(c => /^INSERT INTO naijue_erp.inventory_balance/.test(c.sql)).length, 1);
   });
 }
+
+test("100 distinct stock keys use four calls, preserve bigint transitions, and reject a partial CAS", async () => {
+  for (const partial of [false, true]) {
+    const entries = Array.from({ length: 100 }, (_,i) => ({ ...syntheticEntry(), id: sid("ledger", 13000+i),
+      skuId: sid("sku", 14000+i), source: { kind: "SALES" as const, salesId: ids.sales, salesLineId: sid("salesLine",15000+i), endpoint: "SALES_WAREHOUSE" as const } }));
+    const calls: string[] = [];
+    const balances = new PostgresPostingBalances(async (sql,v = []) => {
+      calls.push(sql);
+      if (sql.includes("inventory_key_lock_batch")) return { rows: [], rowCount: 1 };
+      if (sql.includes("FOR UPDATE OF b")) return { rowCount: 100, rows: entries.map(e => ({
+        warehouse_id:e.warehouseId, sku_id:e.skuId, quantity:"9007199254740993", version:7, last_operation_id:null, updated_at:time,
+      })) };
+      assert.match(sql,/unnest/);
+      assert.ok(v.every(c => Array.isArray(c) && c.length === 100));
+      if (sql.startsWith("INSERT INTO naijue_erp.inventory_ledger")) {
+        assert.deepEqual(v[12],Array(100).fill("9007199254740993"));
+        assert.deepEqual(v[13],Array(100).fill("9007199254740991"));
+        return { rows: [], rowCount: 100 };
+      }
+      assert.match(sql,/b.version=u.prior/);
+      assert.deepEqual(v[6],Array(100).fill(7));
+      return { rows: [], rowCount: partial ? 99 : 100 };
+    });
+    await balances.lock(entries);
+    if (partial) {
+      await assert.rejects(balances.postBatch(entries), { code: "VERSION_CONFLICT" });
+      assert.throws(() => balances.assertLiveComplete(), { code: "INVENTORY_INTEGRITY_FAILED" });
+    } else {
+      await balances.postBatch(entries);
+      balances.assertLiveComplete();
+      for (const e of entries) assert.equal(balances.get(e.warehouseId,e.skuId)?.version,8);
+    }
+    assert.equal(calls.length,4);
+  }
+});

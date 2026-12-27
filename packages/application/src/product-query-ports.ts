@@ -66,11 +66,11 @@ export interface ControlledProductMedia {
   resolveAvailableThumbnails?(read: ProductMediaRead): Promise<readonly ControlledProductMediaLink[]>;
 }
 export const PRODUCT_IMAGE_UPLOAD_MAX_BYTES = 8_388_608;
-export interface ControlledProductMediaDelivery {
+export interface ControlledProductMediaDelivery { readonly internalAccel?: boolean;
   readonly actor: ActorContext; readonly productId: string; readonly imageId: string;
   readonly revision: string; readonly variant: "thumbnail" | "original"; readonly signal: AbortSignal;
 }
-export interface ControlledProductMediaBytes { readonly bytes: Buffer; readonly mime: ProductImageMime }
+export interface ControlledProductMediaBytes { readonly internalPath?: string; readonly bytes: Buffer; readonly mime: ProductImageMime }
 export interface ControlledProductMediaProvider extends ControlledProductMedia {
   deliver(input: ControlledProductMediaDelivery): Promise<ControlledProductMediaBytes>;
 }
@@ -82,7 +82,14 @@ export interface ProductMediaUploadInput {
 export interface ProductMediaUploadDto {
   readonly uploadId: string; readonly mime: ProductImageMime; readonly byteSize: string; readonly expiresAt: string;
 }
+export interface ProductMediaBatchInput extends Omit<ProductMediaUploadInput, "bytes" | "declaredMime" | "uploadKey"> {
+  readonly files: readonly { contentSha256: string; mimeType: string; bytes: Uint8Array }[];
+  readonly items: readonly { uploadKey: string; contentSha256: string }[];
+}
 export interface ProductMediaStage {
+  stageBatch?(input: ProductMediaBatchInput): Promise<readonly {
+    uploadKey: string; uploadId: string; originalSha256: string; thumbnailSha256: string;
+  }[]>;
   stage(input: ProductMediaUploadInput): Promise<ProductMediaUploadDto>;
 }
 export interface ProductQueryDependencies {

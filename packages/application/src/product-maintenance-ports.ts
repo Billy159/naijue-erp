@@ -137,6 +137,7 @@ export interface ProductMaintenanceTransaction {
 }
 export interface ProductMaintenanceUnitOfWork { readonly seasonContract?: "product-season-array-v1"; transaction<T>(work: (tx: ProductMaintenanceTransaction) => Promise<T>): Promise<T> }
 export interface ProductMaintenanceDependencies {
+  readonly readDetail?: (actor: ActorContext, id: string) => Promise<{ aggregate: ProductAggregate; references: ProductDetailReferences }>;
   readonly unitOfWork: ProductMaintenanceUnitOfWork; readonly now: () => string;
   readonly newId: (kind: "product" | "sku" | "barcode" | "operation") => string;
   readonly media?: ControlledProductMedia | null;

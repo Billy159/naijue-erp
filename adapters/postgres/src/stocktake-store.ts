@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole, hasStaffRole } from "../../../packages/domain/src/roles.ts";
 import { computeStocktakeLines, type StocktakeStatus } from "../../../packages/domain/src/stocktake.ts";
-import { addQuantity, businessDate, entityId, negateQuantity, nextVersion, quantity, version } from "../../../packages/domain/src/values.ts";
+import { addQuantity, businessDate, entityId, negateQuantity, quantity, version } from "../../../packages/domain/src/values.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { StocktakeBarcodeScanResult, StocktakeBookStockItem, StocktakeCommand, StocktakeCommandResult, StocktakeDetailResponse, StocktakeListItem, StocktakeListQuery, StocktakeListResponse, StocktakeProductOption, StocktakeProductPage, StocktakeReferences, StocktakeStorePort } from "../../../packages/application/src/stocktake-ports.ts";
@@ -11,7 +11,7 @@ import type { PgSalesClient, PgSalesPool } from "./sales-unit-of-work.ts";
 import type { DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 import { loadActiveAccountIdentitySnapshot, loadLockedAccountIdentityRecord } from "./account-identity.ts";
-import { sqlUtcTimestamp, versionToSql } from "./codec.ts";
+import { sqlUtcTimestamp } from "./codec.ts";
 import { runReadCommittedTransaction, runRepeatableReadSnapshot } from "./pg-transactions.ts";
 
 type Row = Record<string, unknown>;
@@ -313,7 +313,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
             [warehouseId, allSkuIds, oldVersion !== null ? stocktakeId : null],
           )).rows[0];
           requireDomain(!dupDraft, "INVALID_STATE", `草稿盘点单 ${String(dupDraft?.number ?? "")} 已包含相同商品规格，请勿重复建单盘点`);
-          for (const skuId of [...allSkuIds].sort()) await client.query("SELECT naijue_erp.inventory_key_lock($1::uuid, $2::uuid)", [warehouseId, skuId]);
+          await client.query("SELECT naijue_erp.inventory_key_lock_batch($1::uuid[], $2::uuid[])", [[...allSkuIds].map(() => warehouseId), [...allSkuIds].sort()]);
           const bookRows = (await client.query(
             `SELECT k.sku_id, coalesce(b.quantity, 0)::text AS quantity, coalesce(b.version, 0) AS stocktake_seq, (b.warehouse_id IS NOT NULL OR ${knownZeroSql("$1::uuid", "k.sku_id")}) AS is_known
              FROM unnest($2::uuid[]) AS k(sku_id) LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id = $1::uuid AND b.sku_id = k.sku_id`,
@@ -409,9 +409,12 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
         for (const l of lines) {
           const lineId = entityId("stocktakeLine", String(l.id)), skuId = entityId("sku", String(l.sku_id)), bookQty = quantity(String(l.book_quantity)), countedQty = quantity(String(l.counted_quantity)), varianceQty = addQuantity(countedQty, negateQuantity(bookQty));
           totalBook += bookQty; totalCounted += countedQty; totalVariance += varianceQty;
-          await client.query(`UPDATE naijue_erp.stocktake_line SET version = $2 WHERE id = $1::uuid`, [lineId, newVersion]);
           if (varianceQty !== 0n) { const ledgerId = entityId("ledger", randomUUID()); ledgerEntryIds.push(ledgerId); postingEffects.push({ ledgerId, lineId, skuId, delta: varianceQty }); }
         }
+        const updated = await client.query(`UPDATE naijue_erp.stocktake_line AS l SET version = $2
+          FROM unnest($1::uuid[]) AS u(id) WHERE l.id=u.id AND l.stocktake_id=$3::uuid AND l.is_current`,
+          [lines.map(l => l.id), newVersion, stocktakeId]);
+        requireDomain(updated.rowCount === lines.length, "VERSION_CONFLICT", "盘点明细已变化");
         const postIso = monotonicPostIso(this.now(), [String(header.updated_at), header.approved_at === null ? null : String(header.approved_at), ...keys.map(k => balances.get(k.warehouseId, k.skuId)?.updatedAt)]);
         await client.query(
           `UPDATE naijue_erp.stocktake_header SET status = 'APPROVED', version = $2, total_book_quantity = $3::bigint, total_counted_quantity = $4::bigint, total_variance_quantity = $5::bigint, approved_at = $6::timestamptz, approved_by_account_id = $7::uuid, approved_seq = nextval('naijue_erp.stocktake_approve_seq'), updated_at = $6::timestamptz WHERE id = $1::uuid AND version = $8`,
@@ -420,13 +423,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
         const resultData = { operationId, stocktakeId, version: newVersion, status: "APPROVED", ledgerEntryIds };
         await client.query(`INSERT INTO naijue_erp.operation_receipt (id, actor_account_id, request_key, request_hash, action, target_type, target_id, status, result_data, created_at, completed_at) VALUES ($1::uuid, $2::uuid, $3, $4, 'APPROVE', 'STOCKTAKE', $5::uuid, 'COMMITTED', $6::jsonb, $7::timestamptz, $7::timestamptz)`, [operationId, actor.accountId, command.requestKey, hash, stocktakeId, JSON.stringify(resultData), postIso]);
         await client.query(`INSERT INTO naijue_erp.audit_change (id, operation_id, actor_account_id, object_type, object_id, action, old_version, new_version, before_values, after_values, occurred_at) VALUES ($1::uuid, $2::uuid, $3::uuid, 'STOCKTAKE', $4::uuid, 'APPROVE', $5, $6, $7::jsonb, $8::jsonb, $9::timestamptz)`, [auditId, operationId, actor.accountId, stocktakeId, oldVersion, newVersion, JSON.stringify({ version: oldVersion, status: "DRAFT" }), JSON.stringify({ version: newVersion, status: "APPROVED", totalVarianceQuantity: totalVariance.toString() }), postIso]);
-        for (const eff of postingEffects) {
-          const token = balances.prepareLiveAppend({ id: eff.ledgerId, operationId, eventKind: "APPROVE" as const, warehouseId, skuId: eff.skuId, quantityDelta: eff.delta, source: { kind: "STOCKTAKE" as const, stocktakeId, stocktakeLineId: eff.lineId, endpoint: "STOCKTAKE_WAREHOUSE" as const }, sourceDocumentVersion: version(newVersion), reversesEntryId: null, businessDate: bizDate, postedAt: postIso });
-          await client.query(`INSERT INTO naijue_erp.inventory_ledger (id, operation_id, event_kind, warehouse_id, sku_id, quantity_delta, source_stocktake_line_id, endpoint, source_document_version, reverses_entry_id, business_date, posted_at, quantity_before, quantity_after) VALUES ($1::uuid, $2::uuid, 'APPROVE', $3::uuid, $4::uuid, $5::bigint, $6::uuid, 'STOCKTAKE_WAREHOUSE', $7, NULL, $8::date, $9::timestamptz, $10::bigint, $11::bigint)`, [eff.ledgerId, operationId, warehouseId, eff.skuId, eff.delta.toString(), eff.lineId, versionToSql(version(newVersion)), bizDate, postIso, token.quantityBefore.toString(), token.quantityAfter.toString()]);
-          balances.didAppendLive(token);
-          const prev = balances.get(warehouseId, eff.skuId);
-          await balances.put({ warehouseId, skuId: eff.skuId, quantity: token.quantityAfter, version: prev ? nextVersion(prev.version) : version(1), lastOperationId: operationId, updatedAt: postIso });
-        }
+        await balances.postBatch(postingEffects.map(eff => ({ id: eff.ledgerId, operationId, eventKind: "APPROVE" as const, warehouseId, skuId: eff.skuId, quantityDelta: eff.delta, source: { kind: "STOCKTAKE" as const, stocktakeId, stocktakeLineId: eff.lineId, endpoint: "STOCKTAKE_WAREHOUSE" as const }, sourceDocumentVersion: version(newVersion), reversesEntryId: null, businessDate: bizDate, postedAt: postIso })));
         balances.assertLiveComplete();
         return { operationId, stocktakeId, number: docNumber, version: newVersion, status: "APPROVED", ledgerEntryIds };
       }
@@ -460,13 +457,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
       const resultData = { operationId, stocktakeId, version: newVersion, status: "DRAFT", ledgerEntryIds };
       await client.query(`INSERT INTO naijue_erp.operation_receipt (id, actor_account_id, request_key, request_hash, action, target_type, target_id, status, result_data, created_at, completed_at) VALUES ($1::uuid, $2::uuid, $3, $4, 'UNAPPROVE', 'STOCKTAKE', $5::uuid, 'COMMITTED', $6::jsonb, $7::timestamptz, $7::timestamptz)`, [operationId, actor.accountId, command.requestKey, hash, stocktakeId, JSON.stringify(resultData), unappIso]);
       await client.query(`INSERT INTO naijue_erp.audit_change (id, operation_id, actor_account_id, object_type, object_id, action, old_version, new_version, before_values, after_values, occurred_at) VALUES ($1::uuid, $2::uuid, $3::uuid, 'STOCKTAKE', $4::uuid, 'UNAPPROVE', $5, $6, $7::jsonb, $8::jsonb, $9::timestamptz)`, [auditId, operationId, actor.accountId, stocktakeId, oldVersion, newVersion, JSON.stringify({ version: oldVersion, status: "APPROVED" }), JSON.stringify({ version: newVersion, status: "DRAFT" }), unappIso]);
-      for (const rev of reversals) {
-        const token = balances.prepareLiveAppend({ id: rev.id, operationId, eventKind: "UNAPPROVE" as const, warehouseId, skuId: rev.skuId, quantityDelta: rev.delta, source: { kind: "STOCKTAKE" as const, stocktakeId, stocktakeLineId: rev.lineId, endpoint: "STOCKTAKE_WAREHOUSE" as const }, sourceDocumentVersion: version(newVersion), reversesEntryId: rev.reversesEntryId, businessDate: bizDate, postedAt: unappIso });
-        await client.query(`INSERT INTO naijue_erp.inventory_ledger (id, operation_id, event_kind, warehouse_id, sku_id, quantity_delta, source_stocktake_line_id, endpoint, source_document_version, reverses_entry_id, business_date, posted_at, quantity_before, quantity_after) VALUES ($1::uuid, $2::uuid, 'UNAPPROVE', $3::uuid, $4::uuid, $5::bigint, $6::uuid, 'STOCKTAKE_WAREHOUSE', $7, $8::uuid, $9::date, $10::timestamptz, $11::bigint, $12::bigint)`, [rev.id, operationId, warehouseId, rev.skuId, rev.delta.toString(), rev.lineId, versionToSql(version(newVersion)), rev.reversesEntryId, bizDate, unappIso, token.quantityBefore.toString(), token.quantityAfter.toString()]);
-        balances.didAppendLive(token);
-        const prev = balances.get(warehouseId, rev.skuId)!;
-        await balances.put({ warehouseId, skuId: rev.skuId, quantity: addQuantity(prev.quantity, rev.delta), version: nextVersion(prev.version), lastOperationId: operationId, updatedAt: unappIso });
-      }
+      await balances.postBatch(reversals.map(rev => ({ id: rev.id, operationId, eventKind: "UNAPPROVE" as const, warehouseId, skuId: rev.skuId, quantityDelta: rev.delta, source: { kind: "STOCKTAKE" as const, stocktakeId, stocktakeLineId: rev.lineId, endpoint: "STOCKTAKE_WAREHOUSE" as const }, sourceDocumentVersion: version(newVersion), reversesEntryId: rev.reversesEntryId, businessDate: bizDate, postedAt: unappIso })));
       // When no intervening movement occurred between APPROVE (+1) and UNAPPROVE (+1), exact version = seq + 2 and quantity matches book_quantity, so advance seq for immediate re-approve; if any intervening movement occurred (version >= seq + 3), intentionally keep seq stale so re-approve rejects with VERSION_CONFLICT until the operator refreshes book stock and re-confirms counted quantity.
       await client.query(`UPDATE naijue_erp.stocktake_line sl SET book_stocktake_seq = sl.book_stocktake_seq + 2 WHERE sl.stocktake_id = $1::uuid AND sl.is_current = true AND sl.variance_quantity <> 0 AND EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.warehouse_id = $2::uuid AND b.sku_id = sl.sku_id AND b.quantity = sl.book_quantity AND b.version = sl.book_stocktake_seq + 2)`, [stocktakeId, warehouseId]);
       balances.assertLiveComplete();

@@ -53,25 +53,40 @@ function numberValidation(): Step { return { sql: /\/\* document-number:validate
 function writes(isNew: boolean, previousVersion = 1): Step[] { return [...(isNew ? [...identityRead(), numberValidation()] : []), { sql: isNew ? /^INSERT INTO naijue_erp.transfer_header/ : /^UPDATE naijue_erp.transfer_header/, inspect(v, sql) { assert.equal(v[10], "SALESPERSON"); assert.match(sql, /responsible_staff_id/); assert.equal(v[15], null); assert.equal(v.length, isNew ? 16 : 17); if (!isNew) {
             assert.match(sql, /WHERE id = \$1 AND version = \$17 AND stock_basis = 'RUNTIME_LEDGER'/);
             assert.equal(v[16], previousVersion);
-        } } }, ...(isNew ? [{ sql: /^INSERT INTO naijue_erp.transfer_line/, inspect(v: unknown[], sql: string) { assert.equal(v[4], "9007199254740993"); assert.match(sql, /WHERE transfer_line.transfer_id = EXCLUDED.transfer_id/); } }] : []), { sql: /^INSERT INTO naijue_erp.audit_change/, inspect(v) { const after = JSON.parse(String(v[9])); if (isNew)
+        } } }, ...(isNew ? [{ sql: /^INSERT INTO naijue_erp.transfer_line/, inspect(v: unknown[], sql: string) { assert.deepEqual(v[4], ["9007199254740993"]); assert.match(sql, /WHERE transfer_line.transfer_id = EXCLUDED.transfer_id/); } }] : []), { sql: /^INSERT INTO naijue_erp.audit_change/, inspect(v) { const after = JSON.parse(String(v[9])); if (isNew)
             assert.equal(after.lines[0].quantity, "9007199254740993");
         else
             assert.deepEqual(after.lines, []); } }, { sql: /^INSERT INTO naijue_erp.operation_receipt/, inspect(v, sql) { assert.match(sql, /'TRANSFER'/); assert.equal(v[5], ids.transfer); } }]; }
 function service(client: Client) { let n = 3000; return createTransferService({ unitOfWork: uow(client), authorization: { async assertAllowed() { } }, references: { async assertValid() { } }, now: () => time, newId: kind => sid(kind, n++) }); }
 async function saved(): Promise<TransferDocument> { const f = fixture(); await f.service.execute(save); return f.document(); }
 const lock: Step = { sql: /ORDER BY b.warehouse_id, b.sku_id FOR UPDATE OF b/, rows: [ids.fromWarehouse, ids.toWarehouse].map(warehouse_id => ({ warehouse_id, sku_id: ids.sku, quantity: "0", version: 1, last_operation_id: null, updated_at: time })), inspect(v, sql) { assert.match(sql, /JOIN unnest\(\$1::uuid\[\], \$2::uuid\[\]\)/); assert.deepEqual(v, [[ids.fromWarehouse, ids.toWarehouse], [ids.sku, ids.sku]]); } };
-const keyLocks: Step[] = [ids.fromWarehouse, ids.toWarehouse].map(warehouse => ({ sql: /^SELECT naijue_erp.inventory_key_lock/, inspect(v) { assert.deepEqual(v, [warehouse, ids.sku]); } }));
-const ledger: Step = { sql: /^INSERT INTO naijue_erp.inventory_ledger/, inspect(v, sql) { assert.match(sql, /source_transfer_line_id, endpoint/); assert.equal(typeof v[5], "string"); assert.equal(v[6], ids.line); assert.ok(v[7] === "FROM" || v[7] === "TO"); } };
-const balance: Step = { sql: /^UPDATE naijue_erp.inventory_balance/, inspect(v, sql) { assert.match(sql, /WHERE warehouse_id = \$1 AND sku_id = \$2 AND version = \$7/); assert.equal(typeof v[2], "string"); assert.equal(v[6], 1); } };
+const keyLocks: Step[] = [{ sql: /^SELECT naijue_erp.inventory_key_lock_batch/, inspect(v) { assert.deepEqual(v, [[ids.fromWarehouse,ids.toWarehouse],[ids.sku,ids.sku]]); } }];
+const ledger: Step = { sql: /^INSERT INTO naijue_erp.inventory_ledger/, count: 2, inspect(v, sql) {
+  assert.match(sql, /source_transfer_line_id, endpoint/); assert.deepEqual(v[5], ["-9007199254740993","9007199254740993"]);
+  assert.deepEqual(v[6], [ids.line,ids.line]); assert.deepEqual(v[7], ["FROM","TO"]); } };
+const balance: Step = { sql: /^UPDATE naijue_erp.inventory_balance/, count: 2, inspect(v, sql) {
+  assert.match(sql, /AND b.version=u.prior/); assert.deepEqual(v[2], ["-9007199254740993","9007199254740993"]); assert.deepEqual(v[6], [1,1]); } };
+function paired(steps: Step[]): Step[] {
+  const result: Step[] = [];
+  for (let i=0; i<steps.length; i+=4) {
+    for (const j of [i,i+1]) result.push({ sql: steps[j]!.sql, count: 2, inspect(values,sql) {
+      assert.match(sql,/unnest/);
+      for (const k of [0,1]) steps[j+2*k]!.inspect?.(values.map(v => {
+        assert.ok(Array.isArray(v) && v.length === 2); return v[k];
+      }),sql);
+    } });
+  }
+  return result;
+}
 test("pg protocol transfer: new save writes native facts/audit/receipt without inventory and preserves trusted creator role", async () => { const client = new Client([begin, ...receipt(), ...read(), ...writes(true), commit]); const result = await service(client).execute(save); assert.equal(result.version, 1); assert.equal(result.ledgerEntryIds.length, 0); client.done(); });
 test("pg protocol transfer: approve locks both warehouses in one canonical ordered set before exact per-endpoint writes", async () => {
     const document = await saved();
-    const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/, inspect(v) { assert.deepEqual(v, [`naijue:receipt:${JSON.stringify([actor.accountId, approve.requestKey])}`]); } }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), ...keyLocks, lock, ledger, balance, ledger, balance, ...writes(false), commit]);
+    const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/, inspect(v) { assert.deepEqual(v, [`naijue:receipt:${JSON.stringify([actor.accountId, approve.requestKey])}`]); } }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), ...keyLocks, lock, ledger, balance, ...writes(false), commit]);
     const result = await service(client).execute(approve);
     assert.equal(result.status, "APPROVED");
     client.done();
 });
-test("pg protocol transfer: opposite endpoint failure causes rollback and no commit", async () => { const document = await saved(); const broken = new Error("synthetic PG second endpoint failure"); const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), ...keyLocks, lock, ledger, balance, { ...ledger, error: broken }, rollback]); await assert.rejects(service(client).execute(approve), broken); client.done(); assert.equal(client.releases[0], undefined); });
+test("pg protocol transfer: opposite endpoint failure causes rollback and no commit", async () => { const document = await saved(); const broken = new Error("synthetic PG second endpoint failure"); const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), ...keyLocks, lock, { ...ledger, error: broken }, rollback]); await assert.rejects(service(client).execute(approve), broken); client.done(); assert.equal(client.releases[0], undefined); });
 test("pg protocol transfer: global actor/key owned by SALES conflicts before decoding or reading transfer", async () => { const client = new Client([begin, ...receipt({ target_type: "SALES" }), rollback]); await assert.rejects(service(client).execute(save), { code: "IDEMPOTENCY_CONFLICT" }); client.done(); });
 test("pg protocol transfer: original-key replay decodes exact result then rechecks current target authorization", async () => {
     const document = await saved();
@@ -81,7 +96,7 @@ test("pg protocol transfer: original-key replay decodes exact result then rechec
     assert.deepEqual(await service(client).execute(save), result);
     client.done();
 });
-test("pg protocol transfer: missing coverage remains absent and cannot be inserted", async () => { const document = await saved(); const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), { ...keyLocks[0]! }, { ...keyLocks[1]! }, { ...lock, rows: [] }, { sql: /posting:publication/, rows: [] }, rollback]); await assert.rejects(service(client).execute(approve), { code: "INVENTORY_NOT_READY" }); client.done(); assert.ok(client.calls.every(c => !c.sql.includes("INSERT INTO naijue_erp.inventory_balance"))); });
+test("pg protocol transfer: missing coverage remains absent and cannot be inserted", async () => { const document = await saved(); const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), ...keyLocks, { ...lock, rows: [] }, { sql: /posting:publication/, rows: [] }, rollback]); await assert.rejects(service(client).execute(approve), { code: "INVENTORY_NOT_READY" }); client.done(); assert.ok(client.calls.every(c => !c.sql.includes("INSERT INTO naijue_erp.inventory_balance"))); });
 test("pg protocol transfer: commit uncertainty discards connection and never retries with a new key", async () => { const error = new Error("COMMIT acknowledgement lost"); const client = new Client([begin, { ...commit, error }]); await assert.rejects(uow(client).transaction(async () => 42), error); client.done(); assert.equal(client.releases[0], error); assert.equal(client.calls.filter(c => c.sql === "COMMIT").length, 1); assert.equal(client.calls.some(c => c.sql === "ROLLBACK"), false); });
 test("pg protocol transfer: rollback failure discards connection and reports both failures", async () => { const error = new Error("callback"), rollbackError = new Error("rollback"); const client = new Client([begin, { ...rollback, error: rollbackError }]); await assert.rejects(uow(client).transaction(async () => { throw error; }), AggregateError); client.done(); assert.equal(client.releases[0], rollbackError); });
 test("pg protocol transfer: transaction handle cannot escape callback lifetime", async () => { const client = new Client([begin, commit]); let handle: TransferTransaction | undefined; await uow(client).transaction(async (tx) => { handle = tx; }); await assert.rejects(handle!.getReceipt(actor.accountId, "late"), { code: "TRANSACTION_CLOSED" }); client.done(); });
@@ -96,7 +111,7 @@ test("pg protocol transfer: UNAPPROVE reads original two endpoint facts and appe
     const originalRows = originals.map(l => ({ id: l.id, operation_id: l.operationId, event_kind: l.eventKind, warehouse_id: l.warehouseId, sku_id: l.skuId, quantity_delta: l.quantityDelta.toString(), transfer_id: ids.transfer, source_transfer_line_id: ids.line, endpoint: l.source.endpoint, source_document_version: l.sourceDocumentVersion, reverses_entry_id: null, business_date: l.businessDate, posted_at: l.postedAt }));
     const rows = [ids.fromWarehouse, ids.toWarehouse].map(warehouse_id => ({ warehouse_id, sku_id: ids.sku, quantity: f.balance(warehouse_id)!.toString(), version: 2, last_operation_id: originals[0]!.operationId, updated_at: time }));
     const reverseSteps: Step[] = originals.flatMap(original => [{ sql: /^INSERT INTO naijue_erp.inventory_ledger/, inspect(v) { assert.equal(v[2], "UNAPPROVE"); assert.equal(v[5], (-original.quantityDelta).toString()); assert.equal(v[7], original.source.endpoint); assert.equal(v[8], 3); assert.equal(v[9], original.id); } }, { sql: /^UPDATE naijue_erp.inventory_balance/, inspect(v) { assert.equal(v[2], "0"); assert.equal(v[3], 3); assert.equal(v[6], 2); } }]);
-    const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), { sql: /FROM naijue_erp.inventory_ledger l JOIN naijue_erp.transfer_line tl/, rows: originalRows }, ...keyLocks, { ...lock, rows }, ...reverseSteps, ...writes(false, 2), commit]);
+    const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), { sql: /FROM naijue_erp.inventory_ledger l JOIN naijue_erp.transfer_line tl/, rows: originalRows }, ...keyLocks, { ...lock, rows }, ...paired(reverseSteps), ...writes(false, 2), commit]);
     const command: TransferCommand = { actor, action: "UNAPPROVE", expectedVersion: version(2), requestKey: "unapprove", transferId: ids.transfer };
     const value = await service(client).execute(command);
     assert.equal(value.status, "DRAFT");
@@ -120,7 +135,10 @@ test("pg protocol transfer: line-position swap writes only the two real changed 
     const value = draft(["2", "3"]);
     const proposed = { ...value, lines: value.lines.map(l => ({ ...l, lineNo: l.lineNo === 1 ? 2 : 1 })) };
     const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), { sql: /^UPDATE naijue_erp.transfer_header/ },
-        ...proposed.lines.map(l => ({ sql: /^INSERT INTO naijue_erp.transfer_line/, inspect(v: unknown[]) { assert.equal(v[0], l.id); assert.equal(v[2], l.lineNo); assert.equal(v[11], true); } })),
+        { sql: /^INSERT INTO naijue_erp.transfer_line/, count: 2, inspect(v,sql) {
+          assert.match(sql, /FROM unnest/); assert.deepEqual(v[0], proposed.lines.map(l => l.id));
+          assert.deepEqual(v[2], proposed.lines.map(l => l.lineNo)); assert.deepEqual(v[11], [true,true]);
+        } },
         { sql: /^INSERT INTO naijue_erp.audit_change/, inspect(v) { const before = JSON.parse(String(v[8])), after = JSON.parse(String(v[9])); assert.equal(before.lines.length, 2); assert.equal(after.lines.length, 2); } },
         { sql: /^INSERT INTO naijue_erp.operation_receipt/ }, commit]);
     await service(client).execute({ actor, action: "SAVE", requestKey: "swap", expectedVersion: version(1), draft: proposed });
@@ -128,23 +146,23 @@ test("pg protocol transfer: line-position swap writes only the two real changed 
     assert.ok(client.calls.every(c => !/^UPDATE naijue_erp.transfer_line SET is_current/.test(c.sql)));
 });
 // INACTIVE Layer3 bridge: protocol strings/acknowledgements only, not real PG.
-function layer3TransferLedger(): Step { return { sql: /^INSERT INTO naijue_erp.inventory_ledger/ }; }
+function layer3TransferLedger(): Step { return { sql: /^INSERT INTO naijue_erp.inventory_ledger/, count: 2 }; }
 function assertLayer3TransferPairs(client: Client, pairs: readonly (readonly [
     string,
     string
 ])[]): void {
     const calls = client.calls.filter(c => /^INSERT INTO naijue_erp.inventory_ledger/.test(c.sql));
-    assert.equal(calls.length, pairs.length);
-    calls.forEach(({ values: v, sql }, i) => {
-        const [before, after] = pairs[i]!;
-        assert.match(sql, /posted_at,\s*quantity_before,\s*quantity_after/);
-        assert.match(sql, /\$13::bigint,\s*\$14::bigint/);
-        assert.equal(v.length, 14);
-        assert.deepEqual(v.slice(12), [before, after]);
-        assert.equal(typeof v[12], "string");
-        assert.equal(typeof v[13], "string");
-        assert.equal(BigInt(before) + BigInt(String(v[5])), BigInt(after));
-    });
+    assert.equal(calls.length * 2, pairs.length);
+    assert.deepEqual(calls.flatMap(({values:v,sql}) => {
+      assert.match(sql,/posted_at,\s*quantity_before,\s*quantity_after/);
+      assert.match(sql,/\$13::bigint\[\],\s*\$14::bigint\[\]/);
+      assert.equal(v.length,15);
+      return (v[12] as string[]).map((before,i) => {
+        const after = (v[13] as string[])[i]!;
+        assert.equal(BigInt(before) + BigInt((v[5] as string[])[i]!), BigInt(after));
+        return [before,after];
+      });
+    }),pairs);
 }
 test("LIVE layer3 RED transfer writer bridge: both endpoint keys preserve exact sequential10→8→5 and4→6→9", async () => {
     const f = fixture();
@@ -162,7 +180,7 @@ test("LIVE layer3 RED transfer writer bridge: both endpoint keys preserve exact 
                 assert.equal(v[6], i < 2 ? ids.line : ids.line2);
             } },
         { sql: /^UPDATE naijue_erp.inventory_balance/, inspect(v) { assert.equal(v[2], pair[1]); assert.equal(v[3], Math.floor(i / 2) + 8); assert.equal(v[6], Math.floor(i / 2) + 7); } }]);
-    const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), ...keyLocks, { ...lock, rows }, ...effects, ...writes(false), commit]);
+    const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), ...keyLocks, { ...lock, rows }, ...paired(effects), ...writes(false), commit]);
     const result = await service(client).execute(approve);
     assert.equal(result.ledgerEntryIds.length, 4);
     client.done();
@@ -188,28 +206,28 @@ test("LIVE layer3 RED transfer writer bridge: current unrelated20/8 balances rev
         { sql: /^UPDATE naijue_erp.inventory_balance/, inspect(v) { assert.equal(v[2], pairs[i]![1]); assert.equal(v[3], 10); assert.equal(v[6], 9); } }]);
     const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document),
         { sql: /FROM naijue_erp.inventory_ledger l JOIN naijue_erp.transfer_line tl/, rows: originalRows, inspect(_v, sql) { assert.doesNotMatch(sql, /quantity_before|quantity_after/); } },
-        ...keyLocks, { ...lock, rows }, ...reverseSteps, ...writes(false, 2), commit]);
+        ...keyLocks, { ...lock, rows }, ...paired(reverseSteps), ...writes(false, 2), commit]);
     const command: TransferCommand = { actor, action: "UNAPPROVE", expectedVersion: version(2), requestKey: "layer3-transfer-reverse", transferId: ids.transfer };
     assert.equal((await service(client).execute(command)).ledgerEntryIds.length, 2);
     client.done();
     assertLayer3TransferPairs(client, pairs);
 });
-for (const failure of ["ZERO_ROWS", "TWO_ROWS", "DRIVER_THROW"] as const) {
+for (const failure of ["ZERO_ROWS", "ONE_ROW", "DRIVER_THROW"] as const) {
     test(`LIVE layer3 transfer writer failure ${failure}: second endpoint never acknowledges incomplete INSERT or commits first side`, async () => {
         const document = await saved(), broken = new Error("SYNTHETIC layer3 second endpoint ledger failure");
-        const second: Step = { ...layer3TransferLedger(), ...(failure === "DRIVER_THROW" ? { error: broken } : { count: failure === "ZERO_ROWS" ? 0 : 2 }) };
+        const second: Step = { ...layer3TransferLedger(), ...(failure === "DRIVER_THROW" ? { error: broken } : { count: failure === "ZERO_ROWS" ? 0 : 1 }) };
         const client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), ...keyLocks, lock,
-            layer3TransferLedger(), balance, second, rollback]);
+            second, rollback]);
         await assert.rejects(service(client).execute(approve), failure === "DRIVER_THROW" ? broken : { code: "INVENTORY_INTEGRITY_FAILED" });
         client.done();
         assertLayer3TransferPairs(client, [["0", "-9007199254740993"], ["0", "9007199254740993"]]);
         assert.equal(client.calls.some(c => /^UPDATE naijue_erp.transfer_header|^INSERT INTO naijue_erp.audit_change|^INSERT INTO naijue_erp.operation_receipt|^COMMIT$/.test(c.sql)), false);
-        assert.equal(client.calls.filter(c => /^UPDATE naijue_erp.inventory_balance/.test(c.sql)).length, 1);
+        assert.equal(client.calls.filter(c => /^UPDATE naijue_erp.inventory_balance/.test(c.sql)).length, 0);
     });
 }
 test("LIVE layer3 transfer writer CAS failure: second acknowledged endpoint failure rolls back command without receipt", async () => {
     const document = await saved(), client = new Client([begin, { sql: /^SELECT pg_advisory_xact_lock/ }, { sql: /FROM naijue_erp.operation_receipt/, rows: [] }, ...read(document), ...identityRead(), emptyLedgerRead(), ...keyLocks, lock,
-        layer3TransferLedger(), balance, layer3TransferLedger(), { ...balance, count: 0 }, rollback]);
+        layer3TransferLedger(), { ...balance, count: 1 }, rollback]);
     await assert.rejects(service(client).execute(approve), { code: "VERSION_CONFLICT" });
     client.done();
     assertLayer3TransferPairs(client, [["0", "-9007199254740993"], ["0", "9007199254740993"]]);

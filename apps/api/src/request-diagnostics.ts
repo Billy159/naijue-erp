@@ -197,6 +197,7 @@ const routes = new Set([
   '/mobile-photos/public/:token/photos/:photoId',
   '/mobile-photos/public/:token/files/:photoId/:variant',
   '/mobile-photos/public/:token/retouched/:imageId/:variant',
+  '/products/media/upload-batches',
   '/products/media/uploads',
   '/products/v2/commands',
   '/purchases/batch-approve',

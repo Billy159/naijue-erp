@@ -222,33 +222,37 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
   }
   async function detailV2(actorInput: ActorContext, input: unknown): Promise<ProductMaintenanceDetailV2> {
     const actor = checkedActor(actorInput), { productId } = parseProductQuery(input);
-    return dependencies.unitOfWork.transaction(async tx => {
-      await authorizeProductMaintenance(tx.evidence, actor, "DETAIL");
-      requireDomain(dependencies.unitOfWork.seasonContract === "product-season-array-v1", "PRODUCT_SEASON_NOT_READY", "Verified season array contract is unavailable");
-      const aggregate = await tx.load(productId);
-      requireDomain(aggregate, "PRODUCT_NOT_FOUND", "Product is unavailable"); const p = aggregate.product;
-      const skus = new Map(aggregate.skus.map(s => [s.id, s]));
-      const references = await tx.readReferences(p);
-      requireDomain(references.categoryPath.length > 0 && references.categoryPath.at(-1)!.id === p.categoryId && references.sizeGroup.id === p.sizeGroupId
-        && (references.supplier?.id ?? null) === p.supplierId && (references.season?.id ?? null) === p.seasonId
-        && (references.defaultBarcodeScheme?.id ?? null) === p.defaultBarcodeSchemeId, "INVALID_DATABASE_VALUE", "Maintenance references differ from actual foreign keys");
-      requireDomain(Object.hasOwn(p, "seasonIds") && (p.seasonIds === null || Array.isArray(p.seasonIds)), "INVALID_DATABASE_VALUE", "Season array column was not read");
-      const seasons = references.seasons;
-      requireDomain(Array.isArray(seasons) && seasons.length === (p.seasonIds?.length ?? 0)
-        && new Set(seasons.map(s => s.id)).size === seasons.length && seasons.every(s => p.seasonIds?.includes(s.id)), "INVALID_DATABASE_VALUE", "Season references differ from stored members");
-      const { season: _legacyReference, seasons: _seasons, ...rest } = references;
-      return {
-        productId, version: p.version, deletedAt: p.deletedAt,
-        values: { productCode: p.productCode, name: p.name, categoryId: p.categoryId, supplierId: p.supplierId, seasonIds: p.seasonIds!, sizeGroupId: p.sizeGroupId,
-          year: p.year, systemItemCode: p.systemItemCode, thickness: p.thickness, collarPantsType: p.collarPantsType, defaultBarcodeSchemeId: p.defaultBarcodeSchemeId, enabled: p.enabled, prices: p.prices },
-        skus: aggregate.skus.map(s => ({ id: s.id, expectedVersion: s.version, skuCode: s.skuCode, colorId: s.colorId, fitId: s.fitId, sizeId: s.sizeId, enabled: s.enabled })),
-        barcodes: aggregate.barcodes.map(b => {
-          const s = skus.get(b.skuId); requireDomain(s, "INVALID_DATABASE_VALUE", "Barcode has no actual SKU");
-          return { id: b.id, barcode: b.barcode, colorId: s.colorId, fitId: s.fitId, sizeId: s.sizeId, kind: b.kind, schemeId: b.schemeId, enabled: b.enabled };
-        }),
-        references: { ...rest, seasons },
-      };
-    });
+    requireDomain(dependencies.unitOfWork.seasonContract === "product-season-array-v1", "PRODUCT_SEASON_NOT_READY", "Verified season array contract is unavailable");
+    const { aggregate, references } = dependencies.readDetail
+      ? await dependencies.readDetail(actor, productId)
+      : await dependencies.unitOfWork.transaction(async tx => {
+          await authorizeProductMaintenance(tx.evidence, actor, "DETAIL");
+          const aggregate = await tx.load(productId);
+          requireDomain(aggregate, "PRODUCT_NOT_FOUND", "Product is unavailable");
+          return { aggregate, references: await tx.readReferences(aggregate.product) };
+        });
+    const p = aggregate.product;
+    const skus = new Map(aggregate.skus.map(s => [s.id, s]));
+    requireDomain(references.categoryPath.length > 0 && references.categoryPath.at(-1)!.id === p.categoryId && references.sizeGroup.id === p.sizeGroupId
+      && (references.supplier?.id ?? null) === p.supplierId && (references.season?.id ?? null) === p.seasonId
+      && (references.defaultBarcodeScheme?.id ?? null) === p.defaultBarcodeSchemeId, "INVALID_DATABASE_VALUE", "Maintenance references differ from actual foreign keys");
+    requireDomain(Object.hasOwn(p, "seasonIds") && (p.seasonIds === null || Array.isArray(p.seasonIds)), "INVALID_DATABASE_VALUE", "Season array column was not read");
+    const seasons = references.seasons;
+    requireDomain(Array.isArray(seasons) && seasons.length === (p.seasonIds?.length ?? 0)
+      && new Set(seasons.map(s => s.id)).size === seasons.length && seasons.every(s => p.seasonIds?.includes(s.id)), "INVALID_DATABASE_VALUE", "Season references differ from stored members");
+    const { season: _legacyReference, seasons: _seasons, ...rest } = references;
+    return {
+      productId, version: p.version, deletedAt: p.deletedAt,
+      values: { productCode: p.productCode, name: p.name, categoryId: p.categoryId, supplierId: p.supplierId, seasonIds: p.seasonIds!, sizeGroupId: p.sizeGroupId,
+        year: p.year, systemItemCode: p.systemItemCode, thickness: p.thickness, collarPantsType: p.collarPantsType, defaultBarcodeSchemeId: p.defaultBarcodeSchemeId, enabled: p.enabled, prices: p.prices },
+      skus: aggregate.skus.map(s => ({ id: s.id, expectedVersion: s.version, skuCode: s.skuCode, colorId: s.colorId, fitId: s.fitId, sizeId: s.sizeId, enabled: s.enabled })),
+      barcodes: aggregate.barcodes.map(b => {
+        const s = skus.get(b.skuId); requireDomain(s, "INVALID_DATABASE_VALUE", "Barcode has no actual SKU");
+        return { id: b.id, barcode: b.barcode, colorId: s.colorId, fitId: s.fitId, sizeId: s.sizeId, kind: b.kind, schemeId: b.schemeId, enabled: b.enabled };
+      }),
+      references: { ...rest, seasons },
+    };
+
   }
   async function executeV2(actorInput: ActorContext, input: unknown, signal = new AbortController().signal): Promise<ProductMaintenanceResult> {
     const actor = checkedActor(actorInput);

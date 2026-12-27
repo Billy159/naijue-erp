@@ -4,7 +4,7 @@ import {
   type CategoryGroup, type Hall, type Option, type ProductBase,
 } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import {
-  amount, analysisContext, assessCapacity, buildAnalysisList, computeCategoryBenchmarks, decorateItemWithBenchmark,
+  amount, analysisContext, assessCapacity, indexAnalysisList, computeCategoryBenchmarks, decorateItemWithBenchmark,
   moneyCents, resolveCategoryGroup, resolveHallCity, safeSales, sumStock,
 } from "../../../packages/application/src/merchandise-analysis-engine.ts";
 import {
@@ -103,7 +103,23 @@ interface CachedProduct {
 interface WindowCacheEntry {
   readonly listEntryByProduct: Map<string, ReturnType<typeof projectProduct>["listEntry"]>;
 }
+function productIndex(products: Map<string, CachedProduct>) {
+  const groups = new Map<string, CachedProduct[]>();
+  function add(key: string, cp: CachedProduct) {
+    const group = groups.get(key);
+    if (group) group.push(cp); else groups.set(key, [cp]);
+  }
+  for (const cp of products.values()) {
+    add(cp.base.catGroup, cp);
+    if (cp.base.catGroup === "other") continue;
+    add("all", cp);
+    for (const sid of cp.seasonSet) add("season:" + sid, cp);
+  }
+  return groups;
+}
 interface ModelSnapshot {
+  readonly index: ReturnType<typeof productIndex>;
+  readonly lists: Map<string, ReturnType<typeof indexAnalysisList>>;
   readonly srcKey: string;
   snap: string;
   xminFloor: bigint;
@@ -518,7 +534,7 @@ export class MerchandiseIncrementalReadModel {
         }
         const nextState: ModelSnapshot = {
           srcKey, snap, xminFloor, xmaxCeil, xipSet: curXip,
-          topology: cur.topology, products: nextProducts, touchXids: nextTouches, windowCache: new Map(),
+          topology: cur.topology, products: nextProducts, index: productIndex(nextProducts), lists: new Map(), touchXids: nextTouches, windowCache: new Map(),
         };
         this.state = nextState;
         return nextState;
@@ -530,7 +546,7 @@ export class MerchandiseIncrementalReadModel {
     const touchRes = await q(`SELECT scope_key, xid::text AS xid FROM naijue_erp.merchandise_state_touch WHERE NOT pg_catalog.starts_with(scope_key, 'EXPLICIT_KEY:')`);
     const touchXids = new Map<string, string>();
     for (const r of touchRes.rows) touchXids.set(String(r.scope_key), String(r.xid));
-    const fresh: ModelSnapshot = { srcKey, snap, xminFloor, xmaxCeil, xipSet: curXip, topology, products, touchXids, windowCache: new Map() };
+    const fresh: ModelSnapshot = { srcKey, snap, xminFloor, xmaxCeil, xipSet: curXip, topology, products, index: productIndex(products), lists: new Map(), touchXids, windowCache: new Map() };
     if (!this.state || xmaxCeil >= this.state.xmaxCeil) this.state = fresh;
     return fresh;
   }
@@ -561,14 +577,16 @@ export class MerchandiseIncrementalReadModel {
     const entriesMap = this.getWindowMap(state, filter);
     const allowReturn = state.topology.src.warehouseId !== null;
     const items: ReturnType<typeof projectProduct>["listEntry"][] = [];
-    for (const [pid, cp] of state.products) {
-      if (!kw && cp.base.catGroup === "other") continue;
+    const key = JSON.stringify([filter.startDate, filter.endDate, filter.lyStart, filter.lyEnd, filter.today,
+      filter.period, filter.periodDays, filter.hallId, filter.canViewProfit, [...seasonSet].sort()]);
+    const cached = !kw && state.lists.get(key);
+    if (cached) return cached(filter, meta.halls);
+    const candidates = kw ? state.products.values() : seasonSet.size
+      ? new Set([...seasonSet].flatMap(sid => state.index.get("season:" + sid) ?? []))
+      : state.index.get("all") ?? [];
+    for (const cp of candidates) {
+      const pid = cp.base.productId;
       if (kw && !cp.codeLower.includes(kwLower) && !cp.nameLower.includes(kwLower)) continue;
-      if (!kw && seasonSet.size > 0) {
-        let match = false;
-        for (const sid of seasonSet) if (cp.seasonSet.has(sid)) { match = true; break; }
-        if (!match) continue;
-      }
       let entry = entriesMap.get(pid);
       if (!entry) {
         const facts = buildProductFacts(cp, state.topology, filter.startDate, filter.endDate, filter.lyStart, filter.lyEnd, filter.today);
@@ -577,7 +595,12 @@ export class MerchandiseIncrementalReadModel {
       }
       items.push(entry);
     }
-    return buildAnalysisList(items, filter, meta.halls);
+    const select = indexAnalysisList(items, filter);
+    if (!kw) {
+      if (state.lists.size >= 4) state.lists.delete(state.lists.keys().next().value!);
+      state.lists.set(key, select);
+    }
+    return select(filter, meta.halls);
   }
 
   async tryReadProduct(q: PgQuery, src: Source, productId: string, query: AnalysisQuery): Promise<{ found: true; value: AnalysisProduct | null } | null> {
@@ -596,8 +619,9 @@ export class MerchandiseIncrementalReadModel {
     const entriesMap = this.getWindowMap(state, query);
     const peerEntries: ReturnType<typeof projectProduct>["listEntry"][] = [];
     const allowReturn = state.topology.src.warehouseId !== null;
-    for (const [pid, peer] of state.products) {
-      if (peer.base.catGroup !== cp.base.catGroup) continue;
+    const peers = state.index.get(cp.base.catGroup) ?? [];
+    for (const peer of peers) {
+      const pid = peer.base.productId;
       let entry = entriesMap.get(pid);
       if (!entry) {
         const pf = buildProductFacts(peer, state.topology, query.startDate, query.endDate, query.lyStart, query.lyEnd, query.today);
@@ -614,8 +638,7 @@ export class MerchandiseIncrementalReadModel {
     if (unstockedSet.size > 0) {
       const stylesByHall = new Map<string, number>(), uncByHall = new Map<string, number>(), soldByHall = new Map<string, bigint>();
       const todayMin = addDaysIso(query.today, -29);
-      for (const peer of state.products.values()) {
-        if (peer.base.catGroup !== cp.base.catGroup) continue;
+      for (const peer of peers) {
         for (const hid of unstockedSet) {
           if (peer.shelfConfirmedHalls.has(hid)) stylesByHall.set(hid, (stylesByHall.get(hid) ?? 0) + 1);
           else if (peer.shelfUncertainHalls.has(hid)) uncByHall.set(hid, (uncByHall.get(hid) ?? 0) + 1);

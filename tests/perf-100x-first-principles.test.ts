@@ -41,6 +41,8 @@ test("catalog-bootstrap HTTP route strictly enforces authentication, stamp short
   assert.deepEqual(parseCatalogBootstrapQuery({}), { ifNoneMatchStamp: null });
   assert.deepEqual(parseCatalogBootstrapQuery({ ifNoneMatchStamp: "s-1" }), { ifNoneMatchStamp: "s-1" });
   assert.throws(() => parseCatalogBootstrapQuery({ extra: 1 }));
+  assert.throws(() => parseCatalogBootstrapQuery({ includeBarcodeIndex: 1 }));
+  assert.deepEqual(parseCatalogBootstrapQuery({ includeBarcodeIndex: true }), { includeBarcodeIndex: true, ifNoneMatchStamp: null });
 
   let activeRole: "ADMIN" | "SALESPERSON" | null = "SALESPERSON";
   const app = Fastify();
