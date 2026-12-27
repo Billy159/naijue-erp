@@ -173,7 +173,7 @@ test('offline and 5xx preserve draft scope and generation, retry once before con
   assert.equal(g.sent.length,2); assert.equal(g.scope.active,true);
 });
 
-for (const result of ['changed','401','anonymous','false']) test('pending old-account traffic stopped on '+result,async t=>{
+for (const result of ['changed','downgraded','401','anonymous','false']) test('pending old-account traffic stopped on '+result,async t=>{
   const g=await guarded(t);
   let finish!: (r:Response)=>void;
   const wait = new Promise<Response>(resolve=>{finish=resolve;});
@@ -182,8 +182,9 @@ for (const result of ['changed','401','anonymous','false']) test('pending old-ac
   await Promise.resolve();
   assert.deepEqual(g.sent,[]); assert.equal(g.checks,2);
   const b='00000000-0000-4000-8000-000000000002';
-  g.setProbe(async()=>identity(b));
-  finish(result==='changed'?identity(b):result==='401'?new Response(null,{status:401}):Response.json(result==='false'?{authenticated:false}:{principal:null}));
+  const downgraded = () => Response.json({ principal: { accountId: owner, staffId: owner, loginName:'a', role:'SALESPERSON', hallId: b, authVersion: 2 } });
+  g.setProbe(async()=>result==='downgraded'?downgraded():identity(b));
+  finish(result==='changed'?identity(b):result==='downgraded'?downgraded():result==='401'?new Response(null,{status:401}):Response.json(result==='false'?{authenticated:false}:{principal:null}));
   assert.ok((await pending).every(x=>x.status==='rejected'));
   assert.equal(g.scope.active,false); assert.deepEqual(g.sent,[]);
   await assert.rejects(g.post()); assert.deepEqual(g.sent,[]);

@@ -1,4 +1,4 @@
-import { effectiveOperationalRole } from '../../../../packages/domain/src/roles.ts';
+import { effectiveOperationalRole, hasAnyStaffRole } from '../../../../packages/domain/src/roles.ts';
 import { validateDictionaryPage, validateDictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-validation.ts';
 import type { DictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-ports.ts';
 import type { AuthenticationPrincipal } from '../authentication/contracts.ts';
@@ -42,7 +42,7 @@ const listeners = new Set<() => void>();
 interface CatalogAccess {
   readonly key: string; readonly http: HttpQueryOptions; readonly accountId: string;
   controller: AbortController; readonly role: ReturnType<typeof effectiveOperationalRole>;
-  readonly hallId: string | null;
+  readonly hallId: string | null; readonly canSeeSupplyChain: boolean;
   restored?: ReturnType<typeof storedIndex>;
   barcodeStamp?: string;
   hot?: HotIndex;
@@ -64,8 +64,8 @@ export function resumeCatalog(http: HttpQueryOptions) {
 }
 
 export function bindCatalog(http: HttpQueryOptions, principal: AuthenticationPrincipal) {
-  const { accountId, role, roles, staffId, hallId, authVersion } = principal;
-  const key = JSON.stringify([accountId, staffId, role, [...(roles ?? [])].sort(), hallId, authVersion]);
+  const { accountId, role, roles, staffId, hallId, authVersion, mustChangePassword } = principal;
+  const key = JSON.stringify([accountId, staffId, role, [...(roles ?? [role])].sort(), hallId, authVersion, mustChangePassword === true]);
   if (access || activeSnapshot || inflightPromise) clearCatalogBootstrapMemory(access?.accountId);
   try {
     const last = localStorage.getItem(STORAGE_PREFIX + 'scope');
@@ -76,7 +76,7 @@ export function bindCatalog(http: HttpQueryOptions, principal: AuthenticationPri
     localStorage.setItem(STORAGE_PREFIX + 'scope', key);
   } catch { /* storage disabled */ }
   suspended = false;
-  access = { key, http, accountId, role: effectiveOperationalRole(principal), hallId, controller: new AbortController(), restored: storedIndex(key), verifiedAt: Date.now(), version: 0 };
+  access = { key, http, accountId, role: effectiveOperationalRole(principal), hallId, canSeeSupplyChain: hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'), controller: new AbortController(), restored: storedIndex(key), verifiedAt: Date.now(), version: 0 };
 }
 
 export function catalogAccess(http: HttpQueryOptions) {
@@ -94,7 +94,9 @@ export function recheckCatalog(http: HttpQueryOptions) {
   void ensureCatalogBootstrap(http, current.accountId);
 }
 
-const belongs = (value: object, id: string) => 'accountId' in value && value.accountId === id;
+const belongs = (value: object, id: string) =>
+  'accountId' in value && value.accountId === id
+  && !(access && access.accountId === id && !access.canSeeSupplyChain && 'canSeeSupplyChain' in value && value.canSeeSupplyChain === true);
 function trusted(value: object, id: string) {
   if (belongs(value, id)) return true;
   clearCatalogBootstrapMemory(id);
@@ -321,7 +323,7 @@ export function ensureCatalogBootstrap(
     }
   }
   const existing = getCatalogBootstrapSnapshot(accountId);
-  const key = `${accountId}:${forceRevalidate ? 'force' : (existing?.stamp ?? 'cold')}`;
+  const key = `${access?.key ?? accountId}:${forceRevalidate ? 'force' : (existing?.stamp ?? 'cold')}`;
   if (!forcing && inflightPromise && inflightKey === key) return inflightPromise;
 
   const generation = ++epoch;

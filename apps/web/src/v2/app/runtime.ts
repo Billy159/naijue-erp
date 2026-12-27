@@ -1,5 +1,5 @@
 import { bindBrowserSend, guardBusinessFetch } from '../../transport/json-client.ts';
-import { AuthClientError } from '../../authentication/contracts.ts';
+import { AuthClientError, type AuthenticationPrincipal } from '../../authentication/contracts.ts';
 import { createAuthHttpClient } from '../../authentication/http-client.ts';
 import { AuthenticationController, readContextAuthenticationLifecycle } from '../../authentication/model.ts';
 import { suspendCatalog, resumeCatalog, bindCatalog, invalidateCatalogReferences, clearCatalogBootstrapMemory, ensureCatalogBootstrap, getCatalogBootstrapSnapshot } from '../../catalog/bootstrap-client.ts';
@@ -12,6 +12,8 @@ interface PrefetchedRouteEntry { readonly url: string; readonly body: string; re
 interface PrefetchedCatalogEntry { readonly stamp: string | null; readonly promise: PrefetchedSessionBox; accountId?: string; sessionRevision?: string }
 const NON_MUTATING_POST_RE = /\/(?:query|by-id|list|meta|sku-matrix|resolve|search|workspace|product-stock|candidates)(?:\?|$)/;
 const CATALOG_MUTATION_RE = /\/(?:products\/v2\/commands|products\/media\/uploads|catalogue\/|organization\/|dictionary)/;
+const principalSignature = (p: AuthenticationPrincipal | null | undefined): string | null =>
+  p ? JSON.stringify([p.accountId, p.staffId, p.role, [...(p.roles ?? [p.role])].sort(), p.hallId, p.authVersion, p.mustChangePassword === true]) : null;
 
 function clearBootstrapPrefetches(): void {
   const g = globalThis as { __njSessionPrefetch?: unknown; __njCatalogPrefetch?: unknown; __njRoutePrefetch?: PrefetchedRouteEntry };
@@ -27,6 +29,7 @@ export function createV2Session(options: HttpQueryOptions) {
   let generation = 0;
   let mutationEpoch = 0;
   let activeAccountId: string | null = null;
+  let activePrincipalSig: string | null = null;
   let initialResolvePending = true;
   let catalogDeferTimer: ReturnType<typeof setTimeout> | null = null;
   const cancelCatalogDefer = () => { if (catalogDeferTimer !== null) { clearTimeout(catalogDeferTimer); catalogDeferTimer = null; } };
@@ -86,10 +89,10 @@ export function createV2Session(options: HttpQueryOptions) {
       }
       if (ticket !== pendingIdentityVerification) return;
       pendingIdentityVerification = null;
-      if (!next || !current || current.accountId !== next.accountId) {
+      if (!next || !current || principalSignature(current) !== principalSignature(next)) {
         auth.expire();
         if (next) void auth.resolveSession();
-        throw new Error('登录账号已变更，请重新核对。');
+        throw new Error('登录账号或权限已变更，请重新核对。');
       }
       resumeCatalog(http);
       ticket.resume();
@@ -110,9 +113,12 @@ export function createV2Session(options: HttpQueryOptions) {
     onIdentityChange(change) {
       cancelCatalogDefer();
       const prevAccountId = activeAccountId;
+      const prevPrincipalSig = activePrincipalSig;
       const nextAccountId = change.principal?.accountId ?? null;
+      const nextPrincipalSig = principalSignature(change.principal);
       const mustChangePassword = change.principal?.mustChangePassword === true;
       activeAccountId = nextAccountId;
+      activePrincipalSig = nextPrincipalSig;
       if (change.reason === 'identity' && nextAccountId && !mustChangePassword && initialResolvePending) {
         initialResolvePending = false;
         const g = globalThis as { __njRoutePrefetch?: PrefetchedRouteEntry; __njCatalogPrefetch?: PrefetchedCatalogEntry };
@@ -122,9 +128,9 @@ export function createV2Session(options: HttpQueryOptions) {
         initialResolvePending = false;
         clearBootstrapPrefetches();
       }
-      if (!nextAccountId || (prevAccountId && prevAccountId !== nextAccountId)) {
+      if (!nextAccountId || (prevPrincipalSig && prevPrincipalSig !== nextPrincipalSig)) {
         clearAllDocumentListSwrSnapshots();
-        clearCatalogBootstrapMemory(prevAccountId);
+        clearCatalogBootstrapMemory(prevAccountId ?? nextAccountId);
       }
       baseLifecycle(change);
       generation++;
