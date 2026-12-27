@@ -9,7 +9,7 @@ import { createProductionRequestHandler } from '../../api/src/production-applica
 import { PRODUCTION_PUBLIC_ORIGIN, type ProductionRuntimeConfiguration } from '../../api/src/production-provider-composition.ts';
 
 interface Output { entryPoint?: string; imports: { kind: string; path: string }[] }
-test('two releases reuse hashed chunks and preload the complete inventory graph in at most eight JS/CSS files', async t => {
+test('two releases reuse hashed chunks and preload only the bootstrap and shell graph in at most eight JS/CSS files', async t => {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'nj-delivery-')));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const { buildProductionHost } = await import(new URL('../build-production-host.mjs', import.meta.url).href);
@@ -32,17 +32,24 @@ test('two releases reuse hashed chunks and preload the complete inventory graph 
     needed.add(name);
     for (const dep of outputs[key]!.imports) if (dep.kind === 'import-statement') visit(dep.path);
   };
-  for (const file of ['bootstrap.tsx', 'shell-components.tsx', 'InventoryPageV2.tsx']) {
+  for (const file of ['bootstrap.tsx', 'shell-components.tsx']) {
     const entry = Object.keys(outputs).find(key => key.endsWith('.js') && outputs[key]!.entryPoint?.endsWith('/' + file));
     assert.ok(entry);
     visit(entry);
   }
+  const lazyEntries = ['Inventory', 'Sales', 'Transfer', 'Purchase'].map(name => {
+    const entry = Object.keys(outputs).find(key => key.endsWith('.js') && outputs[key]!.entryPoint?.endsWith('/' + name + 'PageV2.tsx'));
+    assert.ok(entry, name);
+    assert.ok(!needed.has(path.relative(dir, path.resolve(entry))));
+    return entry;
+  });
+  assert.equal(new Set(lazyEntries).size, 4);
   const links = [...html.matchAll(/rel="(?:modulepreload|stylesheet)" href="\/assets\/immutable\/([^"]+)"/g)].map(m => m[1]!.replace(/^v2-[A-F0-9]{8}\./, 'v2.'));
   assert.deepEqual(new Set(links), needed);
   assert.ok(links.length <= 8);
   let total = 0;
   for (const name of needed) total += (await readFile(path.join(dir, 'compressed', name + '.br'))).length;
-  t.diagnostic('inventory files=' + needed.size + ' brBytes=' + total);
+  t.diagnostic('shell files=' + needed.size + ' brBytes=' + total);
   const next = await emit('b');
   const nextHtml = await readFile(path.join(next, 'index.html'), 'utf8');
   const stableUrls = (text: string) => text.match(/\/assets\/immutable\/[^"]+/g);
@@ -89,13 +96,13 @@ test('production host returns exact precompressed variants, rejects stale bytes 
   await assert.rejects(create(), /does not match/);
 });
 
-test('release keeps retained build routes and reload recovery is once per tab', async t => {
+test('release keeps retained build routes and reload recovery resets after a successful page mount', async t => {
   const src = await readFile('scripts/release/build-release.mjs','utf8');
   assert.match(src,/basePath: `\/assets\/\$\{buildId\}\//);
   assert.doesNotMatch(src,/immutableChunks:\s*true/);
   const { build } = await import('esbuild');
   const bundle = await build({ stdin: { contents: `
-    export { recoverChunk } from './apps/web/src/v2/app/lazy-page.tsx';
+    export { recoverChunk, createLazyV2Page } from './apps/web/src/v2/app/lazy-page.tsx';
     export { useReactivation } from './apps/web/src/v2/app/use-reactivation.ts';
     export { createRoot } from 'react-dom/client';
     export { createElement } from 'react';
@@ -116,5 +123,11 @@ test('release keeps retained build routes and reload recovery is once per tab', 
   render(false); time+=2000; render(true); assert.equal(refreshes,0);
   render(false); time+=3001; render(true); assert.equal(refreshes,1);
   w.dispatchEvent(new w.Event('nj-page-resume')); assert.equal(refreshes,2);
-  assert.equal(w.document.querySelector('input'),input); assert.equal(input.value,'filter'); root.unmount();
+  assert.equal(w.document.querySelector('input'),input); assert.equal(input.value,'filter');
+  const Loaded = api.createLazyV2Page(async () => Page);
+  await Loaded.preload();
+  api.flushSync(() => root.render(api.createElement(Loaded, { active:true })));
+  assert.equal(w.sessionStorage.getItem('nj.chunk.reload'), null);
+  api.recoverChunk(); api.recoverChunk(); assert.equal(reloads, 2);
+  root.unmount();
 });

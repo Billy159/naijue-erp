@@ -427,9 +427,11 @@ export class TransferProposalSession {
         nextFit = { id: anchor.fitId, name: anchor.fitName };
       } else {
         const colorFits = [...new Map(validSkus.filter(sku => sku.colorId === nextColor.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
-        nextFit = colorFits.length === 1
+        const choice = colorFits.length === 1
           ? colorFits[0]!
-          : defaultDocumentFit(standardDocumentFitSkus(validSkus), nextColor.id) ?? colorFits[0] ?? { id: anchor.fitId, name: anchor.fitName };
+          : defaultDocumentFit(standardDocumentFitSkus(validSkus), nextColor.id);
+        if (!choice) { this.#publish({ notice: '该颜色有多个版型且无法确定标准版，请先选择版型或新增明细。原行未修改。' }); return { status: 'error' }; }
+        nextFit = choice;
       }
     } else {
       if (nextId === anchor.fitId) return { status: 'noop' };

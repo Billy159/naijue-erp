@@ -2,14 +2,14 @@ import { DomainError } from "../../domain/src/errors.ts";
 import type { ActorContext } from "./ports.ts";
 
 export interface CatalogBarcodeIndex {
-  readonly skus: readonly { id: string; skuCode?: string; usable: boolean; productId: string; colorId: string; fitId: string; sizeId: string;
+  readonly skus: readonly { id: string; skuCode?: string; standardFit: boolean; usable: boolean; productId: string; colorId: string; fitId: string; sizeId: string;
     colorName: string; fitName: string; sizeName: string; mainBarcode: string | null; enabled: boolean }[];
   readonly barcodes: readonly { barcode: string; skuId: string; productId: string; kind: "MAIN" | "LEGACY"; enabled: boolean }[];
 }
 export interface CatalogBootstrapQueryInput { readonly includeBarcodeIndex?: boolean; readonly ifNoneMatchStamp?: string | null }
 export interface CatalogBootstrapProductRecord {
   readonly id: string; readonly code: string; readonly name: string; readonly systemCode: string;
-  readonly sizeGroupId?: string; readonly minimumPrice?: string | null; readonly categoryIdx: number; readonly seasonIdx: number; readonly supplierIdx: number; readonly retailPrice: string;
+  readonly sizeGroupId?: string; readonly minimumPrice?: string | null; readonly categoryId?: string; readonly categoryIdx: number; readonly seasonIdx: number; readonly supplierIdx: number; readonly retailPrice: string;
   readonly year?: string; readonly thickness?: string; readonly collarPantsType?: string;
   readonly colorIdxs: readonly number[]; readonly fitIdxs: readonly number[];
   readonly disabled?: true; readonly hasImages?: true;
@@ -24,7 +24,7 @@ export type CatalogBootstrapResponse =
       readonly categories: readonly string[]; readonly seasons: readonly string[]; readonly suppliers: readonly string[];
       readonly colors: readonly string[]; readonly fits: readonly string[];
       readonly products: readonly CatalogBootstrapProductRecord[]; readonly warehouses: readonly CatalogBootstrapWarehouseRecord[];
-      readonly barcodeIndex?: CatalogBarcodeIndex;
+      readonly baseStamp?: string; readonly barcodeIndex?: CatalogBarcodeIndex;
       readonly transferWarehouseIds?: readonly string[];
     };
 export interface CatalogBootstrapReader {

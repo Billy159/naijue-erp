@@ -15,14 +15,17 @@ export interface HotScan extends HotProduct {
   readonly binding: { readonly id: null; readonly kind: 'MAIN' | 'CONFIRMED_OLD' };
 }
 
-export function buildHotIndex(snapshot: HydratedCatalogSnapshot, data: BarcodeIndex, groups: readonly DictionarySizeGroup[]) {
+function* indexSteps(snapshot: HydratedCatalogSnapshot, data: BarcodeIndex, groups: readonly DictionarySizeGroup[]) {
   const products = new Map<string, HotProduct>();
   const byId = new Map<string, CurrentFormSku>();
   const byProduct = new Map<string, CurrentFormSku[]>();
   const invalid = new Set<string>();
   const coordinates = new Set<string>();
   const main = new Map<string, string | null>();
+  const codes = new Map<string, string>();
+  let processed = 0;
   for (const row of data.skus) {
+    if (++processed % 500 === 0) yield;
     if (main.has(row.id)) throw new TypeError('Duplicate SKU');
     main.set(row.id, row.mainBarcode);
     const item = snapshot.productById.get(row.productId);
@@ -32,11 +35,12 @@ export function buildHotIndex(snapshot: HydratedCatalogSnapshot, data: BarcodeIn
       invalid.add(item.id);
       continue;
     }
+    if (row.skuCode) codes.set(item.id, (codes.get(item.id) ?? '') + '\0' + row.skuCode.toLowerCase());
     const sku: CurrentFormSku = Object.freeze({
       id: entityId('sku', row.id), skuCode: row.skuCode ?? '',
       productId: entityId('product', item.id), productCode: item.styleCode, productName: item.name,
       colorId: entityId('color', row.colorId), colorName: row.colorName,
-      fitId: entityId('fit', row.fitId), fitName: row.fitName,
+      standardFit: row.standardFit, fitId: entityId('fit', row.fitId), fitName: row.fitName,
       sizeId: entityId('size', row.sizeId), sizeName: row.sizeName,
       sizeGroupId: entityId('sizeGroup', group), barcodeAvailability: 'UNAVAILABLE',
     });
@@ -49,17 +53,19 @@ export function buildHotIndex(snapshot: HydratedCatalogSnapshot, data: BarcodeIn
     byProduct.set(item.id, list);
   }
   for (const [id, skus] of byProduct) {
+    if (++processed % 500 === 0) yield;
     if (invalid.has(id)) continue;
     const item = snapshot.productById.get(id)!;
     const product: CurrentFormProduct = Object.freeze({
       id: skus[0]!.productId, code: item.styleCode, name: item.name, sizeGroupId: skus[0]!.sizeGroupId,
+      ...(item.categoryId ? { category: Object.freeze({ id: entityId('category', item.categoryId), label: item.category || null }) } : {}),
       retailPrice: item.retailPrice || null, minimumPrice: item.minimumPrice!, minimumPriceAvailability: 'UNAVAILABLE',
     });
     products.set(id, { product, skus: Object.freeze(skus) });
   }
   const hits = new Map<string, HotScan | null>();
-  const codes = new Map<string, string>();
   for (const row of data.barcodes) {
+    if (++processed % 500 === 0) yield;
     const code = row.barcode;
     if (!code || hits.has(code)) { hits.set(code, null); continue; }
     hits.set(code, null);
@@ -70,15 +76,36 @@ export function buildHotIndex(snapshot: HydratedCatalogSnapshot, data: BarcodeIn
     hits.set(code, { ...info, state: 'FOUND', barcode: code, sku,
       binding: { id: null, kind: row.kind === 'MAIN' ? 'MAIN' : 'CONFIRMED_OLD' } });
   }
-  for (const [code, hit] of hits) if (hit) {
+  for (const [code, hit] of hits) {
+    if (++processed % 500 === 0) yield;
+    if (!hit) continue;
     const id = hit.product.id;
     codes.set(id, (codes.get(id) ?? '') + '\0' + code.toLowerCase());
   }
   return { groups, codes, product: (id: string) => products.get(id), scan: (code: string) => hits.get(code) ? { ...hits.get(code)! } : null };
 }
 
+export function buildHotIndex(...args: Parameters<typeof indexSteps>) {
+  const steps = indexSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+export async function buildHotIndexAsync(signal: AbortSignal, ...args: Parameters<typeof indexSteps>) {
+  const steps = indexSteps(...args);
+  const scheduler = (globalThis as { scheduler?: { yield(): Promise<void> } }).scheduler;
+  for (;;) {
+    signal.throwIfAborted();
+    const step = steps.next();
+    if (step.done) return step.value;
+    await (scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0)));
+  }
+}
+
 export type HotIndex = ReturnType<typeof buildHotIndex>;
-export interface StoredIndex { stamp: string; data: BarcodeIndex }
+export interface StoredIndex { stamp: string; baseStamp: string; data: BarcodeIndex }
 let database: Promise<IDBDatabase> | undefined;
 
 // One authenticated scope per browser. Switching scope retires the old record

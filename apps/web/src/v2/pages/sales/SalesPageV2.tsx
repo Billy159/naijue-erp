@@ -81,7 +81,7 @@ export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
   const caps = useMemo(() => getSalesRoleCapabilities(p.principal), [p.principal]);
 
   const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
-  useReactivation(p.active, () => refreshList());
+  useReactivation(p.active, () => salesSession.list.refreshIfIdle());
   const refreshList = (resetFilters = false) => {
     if (resetFilters) {
       setResetFilterEpoch(n => n + 1);

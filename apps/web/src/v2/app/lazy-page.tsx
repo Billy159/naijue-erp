@@ -79,7 +79,11 @@ export function createLazyV2Page<P extends object>(
     const [Comp, setComp] = useState<ComponentType<P> | null>(() => resolved);
     const [failed, setFailed] = useState(false);
     useEffect(() => {
-      if (Comp || failed) return;
+      if (Comp) {
+        try { sessionStorage.removeItem('nj.chunk.reload'); } catch { /* storage disabled */ }
+        return;
+      }
+      if (failed) return;
       let alive = true;
       void preload().then(loaded => {
         if (!alive) return;

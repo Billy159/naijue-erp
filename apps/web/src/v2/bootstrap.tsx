@@ -7,7 +7,7 @@ import { setDefaultLabelApiBase } from '../labels/api.ts';
 import { recoverChunk, preloadV2Component } from './app/lazy-page.tsx';
 import { V2_ROUTE_REGISTRY } from './app/registry.ts';
 import { resolveDefaultV2Entry, resolveV2Hash } from './app/route-registry-core.ts';
-import { createV2Session } from './app/runtime.ts';
+import { createV2Session, watchSession } from './app/runtime.ts';
 import { V2App } from './app/V2App.tsx';
 
 function clearStartupOverlay(): void {
@@ -31,16 +31,17 @@ async function startV2App() {
   }
   setDefaultLabelApiBase(configuration.http.basePath);
   const session = createV2Session({ ...configuration.http, fetch: globalThis.fetch.bind(globalThis) });
+  const stopWatching = watchSession(session);
   void session.auth.resolveSession();
   const initial = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
   const initialEntry = initial.kind === 'v2' ? initial.entry : resolveDefaultV2Entry(V2_ROUTE_REGISTRY);
   if (initialEntry) void preloadV2Component(initialEntry.component);
-  const shell = await import('./app/shell-components.tsx').catch(error => { recoverChunk(); throw error; });
+  const shell = await import('./app/shell-components.tsx').catch(error => { stopWatching(); session.dispose(); recoverChunk(); throw error; });
   const { ConfigProvider, zhCN } = shell;
   clearStartupOverlay();
   createRoot(rootEl).render(
     <ConfigProvider locale={zhCN} size="default">
-      <V2App shell={shell} session={session} configuration={configuration} />
+      <V2App stopWatching={stopWatching} shell={shell} session={session} configuration={configuration} />
     </ConfigProvider>,
   );
 }

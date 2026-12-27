@@ -58,7 +58,7 @@ export function createV2Session(options: HttpQueryOptions) {
       if (response.ok && method === 'POST' && /\/auth\/(login|logout|password)$/.test(input)) {
         try { localStorage.setItem('nj.session.change', crypto.randomUUID()); } catch { /* visibility also verifies */ }
       }
-      if (response.status === 401 && activeAccountId && generation === requestGeneration) auth.expire();
+      if (response.status === 401 && !/\/auth\/(login|password)$/.test(input) && activeAccountId && generation === requestGeneration) auth.expire();
       return response;
     });
     if (!isMutation) return pending;
@@ -159,11 +159,11 @@ export function createV2Session(options: HttpQueryOptions) {
   return Object.freeze({
     get http() { return http; },
     browserSend: () => scoped(options.fetch, generation),
-    verifyIdentity(resume: () => void, deferred: boolean) {
+    verifyIdentity(resume: () => void) {
       if (!activeAccountId) return;
       pendingIdentityVerification = { resume };
       suspendCatalog();
-      if (!deferred) void pending()?.catch(() => { /* keep the gate closed until the next request */ });
+      void pending()?.catch(() => { /* keep the gate closed until the next request */ });
     },
     reads,
     auth,
@@ -211,7 +211,7 @@ export function watchSession(session: V2Session, target = window, page = documen
   const resume = () => target.dispatchEvent(new Event('nj-page-resume'));
   let stopWaiting: (() => void) | undefined;
   const changed = () => {
-    if (session.auth.getSnapshot().principal) session.verifyIdentity(resume, false);
+    if (session.auth.getSnapshot().principal) session.verifyIdentity(resume);
     else if (!session.auth.busy) void session.auth.resolveSession();
     else stopWaiting ??= session.auth.subscribe(() => {
       if (session.auth.busy) return;
@@ -219,7 +219,7 @@ export function watchSession(session: V2Session, target = window, page = documen
     });
   };
   const storage = (e: StorageEvent) => { if (e.key === 'nj.session.change') changed(); };
-  const verify = () => session.verifyIdentity(resume, page.hidden);
+  const verify = () => { if (!page.hidden) changed(); };
   target.addEventListener('storage', storage); target.addEventListener('nj-session-changed', changed);
   page.addEventListener('visibilitychange', verify);
   return () => {

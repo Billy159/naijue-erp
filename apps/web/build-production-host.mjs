@@ -95,7 +95,7 @@ async function packDesktop(result, options) {
     closure.set(entry, deps);
   }
   const grouped = new Set();
-  const layers = ['bootstrap.tsx', 'shell-components.tsx', 'InventoryPageV2.tsx'].map(name => {
+  const layers = ['bootstrap.tsx', 'shell-components.tsx'].map(name => {
     const key = entries.find(k => outputs[k].entryPoint.endsWith('/' + name));
     const layer = [...closure.get(key)].filter(dep => !grouped.has(dep));
     for (const dep of layer) grouped.add(dep);
@@ -326,7 +326,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     for (const dep of desktop[key].imports) if (dep.kind === 'import-statement') collect(dep.path);
   }
   for (const [key, output] of Object.entries(desktop)) {
-    if (/\/(bootstrap|shell-components|InventoryPageV2)\.tsx$/.test(output.entryPoint ?? '') && key.endsWith('.js')) collect(key);
+    if (/\/(bootstrap|shell-components)\.tsx$/.test(output.entryPoint ?? '') && key.endsWith('.js')) collect(key);
   }
   const preload = [...eager].filter(k => k.endsWith('.js') && !k.endsWith('/v2.js')).map(k => {
     const name = path.basename(k);

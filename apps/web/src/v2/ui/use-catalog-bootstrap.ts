@@ -13,7 +13,8 @@ import type { ReadScope } from '../../loading/read-scope.ts';
 import type { ProductChoice, ProductPhotoGroup, UiProductSearchPageResult } from './ProductPicker.tsx';
 
 export function useCatalogBootstrapSnapshot(accountId: string | null | undefined): HydratedCatalogSnapshot | null {
-  return useSyncExternalStore(subscribeCatalogBootstrap, () => getCatalogBootstrapSnapshot(accountId), () => null);
+  const snapshot = useSyncExternalStore(subscribeCatalogBootstrap, () => getCatalogBootstrapSnapshot(accountId), () => null);
+  return snapshot?.truncated ? null : snapshot;
 }
 
 export function catalogProductToChoice(item: HydratedCatalogProduct, showSupplier: boolean, showYear: boolean): ProductChoice {

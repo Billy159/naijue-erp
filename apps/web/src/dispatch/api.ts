@@ -81,10 +81,10 @@ export function createDispatchReferenceHttpClient(options: HttpQueryOptions) {
       }
       return data;
     },
-    async getAnalysisProduct(id: string, f: Filters, signal: AbortSignal) {
+    async getAnalysisProduct(id: string, f: Filters, signal: AbortSignal, refresh = false) {
       const url = `/dispatch-reference/analysis/product/${encodeURIComponent(id)}?${contextParams(f)}`;
       const cached = drawers.get(url);
-      if (cached && cached.expires > Date.now() && !signal.aborted) return cached.data;
+      if (!refresh && cached && cached.expires > Date.now() && !signal.aborted) return cached.data;
       const start = version;
       const data = await get<AnalysisProduct>(url, signal);
       if (!signal.aborted && start === version) {

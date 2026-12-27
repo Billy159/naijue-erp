@@ -534,3 +534,15 @@ test('entering quantity before selecting color, scanning a color barcode, then s
         context.clear();
     }
 });
+test('committed color change keeps original line until the new fit is unambiguous', async t => {
+    const { session, context } = setup();
+    t.after(() => context.clear());
+    await fill(session);
+    const colorId = entityId('color', uuid(44));
+    const choices = [45, 46].map(n => ({ ...sku, id: entityId('sku', uuid(n)), colorId, fitId: entityId('fit', uuid(n)), standardFit: false }));
+    const change = (rows: CurrentFormSku[]) => session.replaceCommittedRowSpec(transferProposalRowKey(sku), 'color', colorId, [{ ...sku, standardFit: false }, ...rows], undefined);
+    assert.equal(change(choices).status, 'error');
+    assert.equal(session.getSnapshot().draft.lines[0]?.sku?.id, sku.id);
+    assert.equal(change([choices[0]!, { ...choices[1]!, standardFit: true }]).status, 'updated');
+    assert.equal(session.getSnapshot().draft.lines[0]?.sku?.id, choices[1]!.id);
+});

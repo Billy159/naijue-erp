@@ -1,3 +1,4 @@
+import { TransferPageV2, SalesPageV2, PurchasePageV2 } from './documents.ts';
 import type { ComponentType } from 'react';
 import type { AuthenticationPrincipal } from '../../authentication/contracts.ts';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
@@ -22,11 +23,8 @@ type SalesRouteState = DocumentSubRouteState;
 type PurchaseRouteState = DocumentSubRouteState;
 type ReplenishRouteState = DocumentSubRouteState;
 
-const TransferPageV2 = createLazyV2Page(() => import('./documents.ts').then(m => m.TransferPageV2));
 const InventoryPageV2 = createLazyV2Page(() => import('../pages/inventory/InventoryPageV2.tsx').then(m => m.InventoryPageV2));
 const DispatchPageV2 = createLazyV2Page(() => import('./dispatch.ts').then(m => m.DispatchPageV2));
-const SalesPageV2 = createLazyV2Page(() => import('./documents.ts').then(m => m.SalesPageV2));
-const PurchasePageV2 = createLazyV2Page(() => import('./documents.ts').then(m => m.PurchasePageV2));
 const LabelPrintingPageV2 = createLazyV2Page(() => import('./products-labels.ts').then(m => m.LabelPrintingPageV2));
 const ReplenishPageV2 = createLazyV2Page(() => import('./replenish-settings.ts').then(m => m.ReplenishPageV2));
 const SalesPerformancePageV2 = createLazyV2Page(() => import('./dispatch.ts').then(m => m.SalesPerformancePageV2));

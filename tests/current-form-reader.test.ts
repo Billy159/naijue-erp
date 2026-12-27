@@ -994,3 +994,31 @@ test('salesperson payment methods/accounts enforce hall cashier_mode (MALL vs SE
         client.done();
     }
 });
+
+test("customer reference cache probes finance revisions with sales and catalog", async () => {
+    const { MvccDomainCache } = await import("../adapters/postgres/src/mvcc-domain-cache.ts");
+    const client = new Client([begin(), identity(), selectedHall(),
+        { sql: /perf-v3:regclass/, rows: [{ has_touch: true }] },
+        { sql: /perf-v3:mvcc-stamp/, inspect(values) { assert.deepEqual(values, [["CATALOG", "SALES", "FINANCE"]]); } },
+        total("0"), page([]), commit()]);
+    const cached = new PostgresCurrentFormReader({ async connect() { return client; } }, allow, { mvccCache: new MvccDomainCache() });
+    await cached.readSalesReferences(actor, reference("customer"), signal());
+    client.done();
+});
+
+test("barcode projection shares current-form SKU ordering, standard code and category identity", async () => {
+    const { PostgresCatalogBootstrapReader } = await import("../adapters/postgres/src/catalog-bootstrap-reader.ts");
+    const category = sid("category", 1801);
+    const client = new Client([begin(), { sql: /catalog-bootstrap:identity/, rows: [nativeIdentity({ role: "ADMIN" })] },
+        { sql: /catalog-bootstrap:ready/, rows: [{ ready: true }] },
+        { sql: /p.category_id, c.name AS category_name/, rows: [{ id: productId, category_id: category, category_name: "夹克" }] },
+        { sql: /catalog-bootstrap:warehouses/ },
+        { sql: /\(f.code = '5'\) IS TRUE AS standard_fit/, rows: [sku({ standard_fit: true })], inspect(_, sql) {
+            assert.ok(sql.includes('ORDER BY p.product_code COLLATE "C", p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id'));
+        } }, commit()]);
+    const result = await new PostgresCatalogBootstrapReader({ async connect() { return client; } }).readBootstrap(actor, { includeBarcodeIndex: true }, signal());
+    assert.ok(!result.unchanged);
+    assert.equal(result.products[0]?.categoryId, category);
+    assert.equal(result.barcodeIndex?.skus[0]?.standardFit, true);
+    client.done();
+});

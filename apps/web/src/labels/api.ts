@@ -50,7 +50,6 @@ export function setDefaultLabelApiBase(basePath: string): void {
   if (typeof basePath === 'string') defaultLabelApiBase = normalizeBaseUrl(basePath.trim());
 }
 export function createLabelApiClient(apiBase?: string, onAccessFailure?: (error: HttpQueryError) => void): LabelApiClient {
-  const send = browserBusinessFetch();
   const base = normalizeBaseUrl(apiBase ?? defaultLabelApiBase);
 
   async function throwResponseError(res: Response): Promise<never> {
@@ -67,7 +66,7 @@ export function createLabelApiClient(apiBase?: string, onAccessFailure?: (error:
   }
 
   async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-    const res = await readTransport(() => send(`${base}${path}`, {
+    const res = await readTransport(() => browserBusinessFetch()(`${base}${path}`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -105,7 +104,7 @@ export function createLabelApiClient(apiBase?: string, onAccessFailure?: (error:
       if (input.expectedVersion != null) {
         headers['X-Label-Expected-Version'] = String(input.expectedVersion);
       }
-      const res = await readTransport(() => send(`${base}/labels/templates/${encodeURIComponent(input.productId)}/${encodeURIComponent(input.labelKind)}/upload`, {
+      const res = await readTransport(() => browserBusinessFetch()(`${base}/labels/templates/${encodeURIComponent(input.productId)}/${encodeURIComponent(input.labelKind)}/upload`, {
         method: 'POST',
         credentials: 'include',
         headers,
@@ -117,7 +116,7 @@ export function createLabelApiClient(apiBase?: string, onAccessFailure?: (error:
       return data.template;
     },
     async downloadTemplateBytes(productId, labelKind, signal) {
-      const res = await readTransport(() => send(`${base}/labels/templates/${encodeURIComponent(productId)}/${encodeURIComponent(labelKind)}/file`, {
+      const res = await readTransport(() => browserBusinessFetch()(`${base}/labels/templates/${encodeURIComponent(productId)}/${encodeURIComponent(labelKind)}/file`, {
         method: 'GET',
         credentials: 'include',
         signal: signal ?? null,

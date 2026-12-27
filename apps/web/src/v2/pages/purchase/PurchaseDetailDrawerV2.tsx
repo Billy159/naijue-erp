@@ -17,6 +17,7 @@ import { parsePriceToMinor, purchaseBusinessTypeLabels, type PurchaseBusinessTyp
 import { PurchaseCommandError, type PurchaseHttpClient } from '../../../purchases/http-client.ts';
 import { transferCount } from '../../../transfers/format.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
+import { BoundedReadPool, readCompleteSkuPages } from '../../../loading/bounded-read-pool.ts';
 import { formatExactMoney } from '../../../documents/document-list-totals.tsx';
 import { UiActionMenu, UiAlertBar, UiButton, UiDatePicker, UiDocumentHistoryModal, UiDocumentStatus, UiDrawer, UiFilterInput, UiModal, UiProductPhotos, UiProductPicker, UiScanToggleButton, UiSelect, UiSizeMatrix, UiWarehousePicker, type ProductChoice, type UiProductSearchPageResult, type UiSizeMatrixExtraColumn, type UiSizeMatrixRowError, type UiSizeMatrixSection } from '../../ui/index.ts';
 import {
@@ -284,15 +285,12 @@ export function PurchaseDetailDrawerV2(p: {
     }).catch(err => { if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err); });
     return () => ctrl.abort();
   }, [isEditable, p.currentForm, p.scope, p.denied]);
+  const skuPool = useMemo(() => new BoundedReadPool(), []);
   const loadAllProductSkus = useCallback(async (productId: string, signal: AbortSignal): Promise<CurrentFormSku[]> => {
     const typedId = entityId('product', productId);
-    const first = await p.currentForm.readProductSkus({ context: { kind: 'TRANSFER' }, productId: typedId, page: 1, pageSize: 20 }, signal);
-    const items = [...first.items], total = Number(first.exactTotal);
-    for (let pg = 2; items.length < total && pg <= 300; pg++) {
-      const next = await p.currentForm.readProductSkus({ context: { kind: 'TRANSFER' }, productId: typedId, page: pg, pageSize: 20 }, signal);
-      if (!next.items.length) break;
-      items.push(...next.items);
-    }
+    const complete = await readCompleteSkuPages(skuPool, signal, (page, operation) =>
+      p.currentForm.readProductSkus({ context: { kind: 'TRANSFER' }, productId: typedId, page, pageSize: 20 }, operation), 1, typedId, undefined, 300);
+    const items = [...complete.items];
     if (items.length > 0) {
       setSizeNames(prev => {
         let changed = false; const next = { ...prev };
@@ -301,7 +299,7 @@ export function PurchaseDetailDrawerV2(p: {
       });
     }
     return items;
-  }, [p.currentForm]);
+  }, [p.currentForm, skuPool]);
   const rowProductIdsKey = useMemo(() => JSON.stringify([...new Set(rows.filter(r => !r.sourceIsSnapshot && !r.ungrouped && r.skuPhase !== 'loading').map(r => r.productId))].sort()), [rows]);
   useEffect(() => {
     if (!isEditable || !p.scope.active) return;
