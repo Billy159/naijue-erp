@@ -10,72 +10,41 @@ import type { SalesDetailDto } from '../../../sales/contracts.ts';
 import { salesDraftCategories } from '../../../documents/sales-detail-summary.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
-  UiAlertBar,
-  playScanErrorBeep,
-  playScanSuccessBeep,
-  UiButton,
-  UiCellLink,
-  UiProductPicker,
-  UiStatusTag,
-  type ProductChoice,
-  type UiProductSearchPageResult,
+  UiAlertBar, playScanErrorBeep, playScanSuccessBeep, UiButton, UiCellLink, UiProductPicker, UiStatusTag,
+  type ProductChoice, type UiProductSearchPageResult,
 } from '../../ui/index.ts';
 import { groupSalesRetouchedImages } from './adapters.ts';
 import { readCatalogProductDetailFast, useCatalogBootstrapSnapshot } from '../../ui/use-catalog-bootstrap.ts';
 import { SalesEditableHeaderMetaV2, type SalesHeaderFieldErrors } from './SalesEditableHeaderMetaV2.tsx';
 import { SalesEditableRowModalsV2, type SalesSpecMergePrompt } from './SalesEditableRowModalsV2.tsx';
 import type {
-  DocumentLabelLineInput as SalesLabelLineInput,
-  DocumentLabelModalRequest as SalesLabelModalRequest,
+  DocumentLabelLineInput as SalesLabelLineInput, DocumentLabelModalRequest as SalesLabelModalRequest,
 } from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesMinPriceTd, SalesPriceInputWithPopover, SalesStockTd } from './SalesPriceInputV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesSpecMultiSelectV2 } from './SalesSpecMultiSelectV2.tsx';
 import type { SalesStockCellInfo } from './sales-drawer-helpers.ts';
 import {
-  computeSalesCreditStatus,
-  computeSalesMatrixLiveSummary,
-  findBelowMinimumMatrixRows,
-  formatBalanceText,
-  formatSalesTableMoney,
-  formatTenthsToDisplay,
-  hasNegativeSalesDealPriceMismatch,
-  isNonRetailCustomer,
-  parseYuanToMinor,
-  productReferencePrice,
-  resolveSalesRowPriceDisplay,
-  salesInputMoney,
-  salesRowNeedsZeroConfirmation,
-  type SalesLiveMoneySummary,
-  type SalesRoleCapabilities,
+  computeSalesCreditStatus, computeSalesMatrixLiveSummary, findBelowMinimumMatrixRows, formatBalanceText,
+  formatSalesTableMoney, formatTenthsToDisplay, hasNegativeSalesDealPriceMismatch, isNonRetailCustomer, parseYuanToMinor,
+  productReferencePrice, resolveSalesRowPriceDisplay, salesInputMoney, salesRowNeedsZeroConfirmation,
+  type SalesLiveMoneySummary, type SalesRoleCapabilities,
 } from './sales-v2-core.ts';
-import {
-  getSalesRowQuantity,
-  type SalesMatrixDraftRow,
-  type V2SalesSession,
-} from './session.ts';
+import { getSalesRowQuantity, type SalesMatrixDraftRow, type V2SalesSession } from './session.ts';
 
 export type { SalesHeaderFieldErrors };
 
 export interface SalesSkuRowError {
-  readonly color?: string;
-  readonly fit?: string;
-  readonly size?: string;
-  readonly qty?: string;
+  readonly color?: string; readonly fit?: string; readonly size?: string; readonly qty?: string;
   readonly dealPrice?: string;
 }
 
 export interface SalesEditableFooterStats {
-  readonly styles: number;
-  readonly money: SalesLiveMoneySummary;
+  readonly styles: number; readonly money: SalesLiveMoneySummary;
   readonly qtyTotals: {
-    readonly outgoingQty: bigint;
-    readonly incomingQty: bigint;
-    readonly giftQty: bigint;
-    readonly netQty: bigint;
+    readonly outgoingQty: bigint; readonly incomingQty: bigint; readonly giftQty: bigint; readonly netQty: bigint;
   };
-  readonly categorySummary?: SalesDetailDto['categorySummary'];
-  readonly sizeGroupBlocked: boolean;
+  readonly categorySummary?: SalesDetailDto['categorySummary']; readonly sizeGroupBlocked: boolean;
   readonly belowMinimumCount: number;
 }
 
@@ -114,6 +83,7 @@ export function SalesEditableBodyV2(p: {
   const isReturn = draft.businessType === 'RETURN';
   const hallIdValue = draft.hall?.id ?? null;
   const customerIdValue = draft.customer?.id ?? null;
+  const useRetailCatalog = !isNonRetailCustomer(draft.customer);
 
   const [groups, setGroups] = useState<ReadonlyMap<string, DictionarySizeGroup>>(() => new Map());
   const [groupError, setGroupError] = useState(false);
@@ -173,7 +143,7 @@ export function SalesEditableBodyV2(p: {
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
     const context = hallIdValue ? { kind: 'SALES' as const, hallId: entityId('hall', hallIdValue) } : { kind: 'SALES_DRAFT' as const };
     const customerId = customerIdValue ? entityId('customer', customerIdValue) : undefined;
-    void p.session.current.readProducts({ context, search: '', page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, signal)
+    void p.session.current.readProducts({ context, search: '', page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, signal, useRetailCatalog)
       .then(res => {
         if (signal.aborted) return;
         setEntryProductMap(prev => {
@@ -186,7 +156,7 @@ export function SalesEditableBodyV2(p: {
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       });
     return () => ctrl.abort();
-  }, [p.session.current, p.session.scope, hallIdValue, customerIdValue, p.denied]);
+  }, [p.session.current, p.session.scope, hallIdValue, customerIdValue, useRetailCatalog, p.denied]);
 
   const groupIdsWanted = JSON.stringify(
     [...new Set(draft.rows.flatMap(r => (r.product.sizeGroupId ? [String(r.product.sizeGroupId)] : [])))].sort(),
@@ -230,7 +200,7 @@ export function SalesEditableBodyV2(p: {
     const context = hallIdValue ? { kind: 'SALES' as const, hallId: entityId('hall', hallIdValue) } : { kind: 'SALES_DRAFT' as const };
     const customerId = customerIdValue ? entityId('customer', customerIdValue) : undefined;
     try {
-      const res = await p.session.current.readProducts({ context, search: term, page, pageSize: 20, ...(customerId ? { customerId } : {}) }, signal);
+      const res = await p.session.current.readProducts({ context, search: term, page, pageSize: 20, ...(customerId ? { customerId } : {}) }, signal, useRetailCatalog);
       if (signal.aborted) return { ids: [], hasMore: false };
       setEntryProductMap(prev => {
         const next = new Map(prev);
@@ -247,7 +217,7 @@ export function SalesEditableBodyV2(p: {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       throw err;
     }
-  }, [p.session.current, p.session.scope, hallIdValue, customerIdValue, p.denied]);
+  }, [p.session.current, p.session.scope, hallIdValue, customerIdValue, useRetailCatalog, p.denied]);
 
   const readEntryProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);

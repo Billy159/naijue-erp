@@ -254,7 +254,11 @@ test('v2 DispatchPageV2 DOM integration: V3 single-row table, profit isolation, 
       const buttons = Array.from(doc.querySelectorAll('button'));
       assert.ok(!buttons.some(button => button.textContent?.trim() === '查询'));
       assert.ok(buttons.find(button => button.textContent?.trim() === '重置')?.disabled);
-      assert.equal(calls.at(-1)?.searchParams.get('period'), '30d');
+      const lists = calls.filter(url => url.pathname.endsWith('/analysis/list'));
+      assert.equal(lists.length, 1);
+      assert.equal(lists.at(-1)?.searchParams.get('period'), '30d');
+      assert.equal(lists[0]?.searchParams.get('includeMeta'), '1');
+      assert.equal(calls.filter(url => url.pathname.endsWith('/analysis/meta')).length, 1);
       assert.match(doc.body.textContent!, /比前30天/);
       assert.match(doc.body.textContent!, /比去年/);
 

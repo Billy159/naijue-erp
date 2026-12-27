@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { PRODUCT_IMAGE_UPLOAD_MAX_BYTES } from "../../../packages/application/src/product-query-ports.ts";
@@ -11,9 +12,10 @@ import type { CapacityAdmission, CapacityAdmissionLease } from './capacity-admis
 import { observeRequestStage } from "./request-diagnostics.ts";
 const uploadLimit = PRODUCT_IMAGE_UPLOAD_MAX_BYTES;
 interface ProductMediaHttpOptions {
+  readonly internalAccelSecret?: string;
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly provider: Pick<ControlledProductMediaProvider, "deliver"> | null;
-  readonly imageStage?: Pick<ProductMediaStage, "stage"> | null;
+  readonly imageStage?: ProductMediaStage | null;
   readonly capacityAdmission?: CapacityAdmission;
   readonly colorPhotoUpload?: ((request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) | null;
 }
@@ -60,19 +62,15 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
         INVALID_PRODUCT_QUERY: 400, INVALID_PRODUCT_IMAGE_QUERY: 400, INVALID_HTTP_INPUT: 400, INVALID_ID: 400,
         INVALID_UPLOAD: 400, INVALID_MEDIA_TYPE: 400, INVALID_MEDIA_DIMENSIONS: 400, MEDIA_TOO_LARGE: 413,
         PRODUCT_NOT_FOUND: 404, PRODUCT_DELETED: 409, IDEMPOTENCY_CONFLICT: 409, MEDIA_SCOPE_MISMATCH: 409, UPLOAD_EXPIRED: 409 };
-      const parserStatuses: Readonly<Record<string, number>> = { FST_ERR_CTP_BODY_TOO_LARGE: 413, FST_ERR_CTP_INVALID_MEDIA_TYPE: 415 };
+      const parserStatuses: Readonly<Record<string, number>> = { FST_ERR_CTP_EMPTY_JSON_BODY: 400, FST_ERR_CTP_INVALID_JSON_BODY: 400, FST_ERR_CTP_BODY_TOO_LARGE: 413, FST_ERR_CTP_INVALID_MEDIA_TYPE: 415 };
       const status = error instanceof DomainError ? statuses[error.code] : parserStatuses[(error as { code?: string }).code ?? ""];
-      const code = error instanceof DomainError ? error.code : status === 413 ? "BODY_TOO_LARGE" : status === 415 ? "UNSUPPORTED_MEDIA_TYPE" : "INTERNAL_ERROR";
+      const code = error instanceof DomainError ? error.code : status === 400 ? "INVALID_UPLOAD" : status === 413 ? "BODY_TOO_LARGE" : status === 415 ? "UNSUPPORTED_MEDIA_TYPE" : "INTERNAL_ERROR";
       const finalCode = status === undefined ? "INTERNAL_ERROR" : code;
       observeRequestStage("HANDLER", { code: finalCode });
       return reply.code(status ?? 500).send({ error: { code: finalCode,
         message: request.method === "POST" ? "Product image upload could not be completed" : "Controlled product image could not be delivered" } });
     });
-    app.post<{ Body: Buffer }>("/products/media/uploads", { bodyLimit: uploadLimit, async onRequest(request, reply) {
-      const mime = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
-      if (!mime || !["image/png", "image/jpeg", "image/webp"].includes(mime))
-        return reply.code(415).send({ error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "Use binary PNG, JPEG or WEBP" } });
-      if (isColorPhotoUpload(request)) return;
+    async function admit(request: FastifyRequest, reply: FastifyReply) {
       if (imageStage !== null) {
         const controller = new AbortController(), abort = () => controller.abort(), close = () => { if (!reply.raw.writableFinished) controller.abort(); };
         const work: UploadWork = {controller, lease:undefined, working:false, detach() {request.raw.off('aborted',abort);reply.raw.off('close',close);}};
@@ -90,6 +88,47 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
           throw error;
         }
       }
+    }
+    app.post("/products/media/upload-batches", { bodyLimit: 28 * 1024 * 1024, onRequest: admit }, async (request, reply) => {
+      const work = uploads.get(request);
+      if (work) work.working = true;
+      try {
+        assertNoQuery(request.query);
+        if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) return reply.code(415).send({ error: { code: "UNSUPPORTED_MEDIA_TYPE" } });
+        const actor = actors.get(request);
+        if (!imageStage?.stageBatch || !actor || !work?.lease) throw new DomainError("PRODUCT_MEDIA_NOT_READY", "Batch stage unavailable");
+        const lease = work.lease;
+        lease.assertValid();
+        const body = request.body as Record<string, unknown>;
+        function valid(ok: unknown): asserts ok {
+          if (!ok) throw new DomainError("INVALID_UPLOAD", "Invalid media batch");
+        }
+        valid(body && Array.isArray(body.files) && Array.isArray(body.items) && body.files.length <= 64 && body.items.length <= 64);
+        valid(body.productId === null || typeof body.productId === "string");
+        const productId = body.productId === null ? null : entityId("product", body.productId);
+        const commandKey = parseRequestKey(body.commandKey);
+        const files = body.files.map(f => {
+          valid(f && typeof f.base64Data === "string" && typeof f.mimeType === "string" && typeof f.contentSha256 === "string");
+          const bytes = Buffer.from(f.base64Data, "base64");
+          if (bytes.length > uploadLimit) throw new DomainError("MEDIA_TOO_LARGE", "Original too large");
+          valid(bytes.length && bytes.toString("base64") === f.base64Data);
+          return { bytes, mimeType: f.mimeType, contentSha256: f.contentSha256 };
+        });
+        const items = body.items.map(i => {
+          valid(i && typeof i.contentSha256 === "string");
+          return { uploadKey: parseRequestKey(i.uploadKey), contentSha256: i.contentSha256 };
+        });
+        const results = await imageStage.stageBatch({ actor, productId, commandKey, files, items,
+          signal: work.controller.signal, assertWriteAdmission: async () => lease.assertValid() });
+        return { uploads: results };
+      } finally { if (work) work.working = false; await finish(request); }
+    });
+    app.post<{ Body: Buffer }>("/products/media/uploads", { bodyLimit: uploadLimit, async onRequest(request, reply) {
+      const mime = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+      if (!mime || !["image/png", "image/jpeg", "image/webp"].includes(mime))
+        return reply.code(415).send({ error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "Use binary PNG, JPEG or WEBP" } });
+      if (isColorPhotoUpload(request)) return;
+      await admit(request, reply);
     } }, async (request, reply) => {
       if (isColorPhotoUpload(request)) return options.colorPhotoUpload!(request, reply);
       const work=uploads.get(request);
@@ -123,9 +162,16 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
       };
       try {
         requireConnected();
-        const result = await options.provider.deliver({ actor, productId, imageId, revision, variant, signal: controller.signal });
+        const supplied = request.headers["x-naijue-internal-accel-secret"], secret = options.internalAccelSecret;
+        const accel = !!secret?.trim() && typeof supplied === "string" && Buffer.byteLength(secret) === Buffer.byteLength(supplied)
+          && timingSafeEqual(Buffer.from(secret), Buffer.from(supplied));
+        const result = await options.provider.deliver({ actor, productId, imageId, revision, variant, signal: controller.signal, ...(accel ? { internalAccel: true } : {}) });
         requireConnected();
         if (!Buffer.isBuffer(result.bytes) || result.bytes.length < 1 || result.bytes.length > 8388608 || !["image/png", "image/jpeg", "image/webp"].includes(result.mime)) throw Error("Invalid controlled media bytes");
+        if (accel && result.internalPath &&
+          /^\/_internal_media\/stages\/[a-f0-9-]{36}\/(original\.bin|thumbnail\.webp)$/.test(result.internalPath)) {
+          return reply.type(result.mime).header("X-Accel-Redirect", result.internalPath).send();
+        }
         return reply.type(result.mime).send(result.bytes);
       } finally { request.raw.off("aborted", abort); reply.raw.off("close", close); }
     });

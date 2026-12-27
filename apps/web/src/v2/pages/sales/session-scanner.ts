@@ -2,7 +2,7 @@ import type { CurrentFormLineContext, CurrentFormProduct, CurrentFormSku } from 
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { DocumentScanController } from '../../../components/document-scan-controller.ts';
 import type { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
-import { mixedSalesDiscountNotice } from '../../../current-form/sales-proposal.ts';
+import { mixedSalesDiscountNotice, isNonRetailCustomer } from '../../../current-form/sales-proposal.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { HttpQueryError } from '../../../transport/http-query.ts';
 import { type SalesMatrixDraft, type SalesMatrixDraftRow } from './sales-matrix-operations.ts';
@@ -23,7 +23,7 @@ interface ScannerSession {
 }
 
 export function createSalesSessionScanner(session: ScannerSession, direction: 'IN' | 'OUT'): DocumentScanController {
-  const scannedProducts = new WeakMap<object, { readonly product: CurrentFormProduct; readonly customerId: string | null; readonly skus: readonly CurrentFormSku[] }>();
+  type Pricing = { product: CurrentFormProduct; customerId: string | null; skus: readonly CurrentFormSku[] };
   const controller = new DocumentScanController({
     timeoutMs: 3_000,
     scope: session.scope,
@@ -43,6 +43,10 @@ export function createSalesSessionScanner(session: ScannerSession, direction: 'I
       const startedAt = Date.now();
       const result = await session.reader.readBarcode!(query, signal);
       if (result.state !== 'FOUND' || signal.aborted) return result;
+      const customer = session.draft().customer;
+      if ('product' in result && !isNonRetailCustomer(customer) && result.product.minimumPrice !== undefined) {
+        return { ...result, pricing: { product: result.product, skus: result.skus, customerId: customer?.id ?? null } };
+      }
       const remainingMs = 2_500 - (Date.now() - startedAt);
       if (remainingMs <= 150) return result;
       const lookupBudgetMs = Math.min(1_200, remainingMs);
@@ -63,12 +67,13 @@ export function createSalesSessionScanner(session: ScannerSession, direction: 'I
         const found = res.items.find(item => item.id === result.sku.productId);
         if (found) {
           let skus: readonly CurrentFormSku[] = [result.sku];
-          if (found.sizeGroupId) {
+          if ('skus' in result && result.product.sizeGroupId === found.sizeGroupId) skus = result.skus;
+          else if (found.sizeGroupId) {
             try {
               skus = await session.readProductSkusComplete(found.id, found.sizeGroupId, local.signal);
             } catch { /* fallback to single scanned SKU */ }
           }
-          scannedProducts.set(result, { product: found, customerId: expectedCustomerId, skus });
+          if (!local.signal.aborted) return { ...result, pricing: { product: found, customerId: expectedCustomerId, skus } };
         }
       } catch {
         // Non-fatal: barcode still inserts
@@ -116,14 +121,14 @@ export function createSalesSessionScanner(session: ScannerSession, direction: 'I
             ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { ...r.sizeQuantities, [result.sku.sizeId]: nextQ.toString() } }
             : r)),
         }, clearDiscount ? mixedSalesDiscountNotice : null);
-        return { ok, message: ok ? `已录入 ${result.sku.skuCode}，数量 ${nextQ.toString()}。` : '当前草稿已关闭，未录入。' };
+        return { ok, message: ok ? `已录入 ${result.sku.skuCode || result.sku.productCode}，数量 ${nextQ.toString()}。` : '当前草稿已关闭，未录入。' };
       }
 
       const totalLines = draft.rows.length;
       if (totalLines >= 200) {
         return { ok: false, message: '本单明细已达 200 行上限，未新增明细。' };
       }
-      const hydrated = scannedProducts.get(result);
+      const hydrated = (result as typeof result & { pricing?: Pricing }).pricing;
       const sameCustomerHydrated = hydrated && hydrated.customerId === (draft.customer?.id ?? null) ? hydrated : null;
       const product: CurrentFormProduct = {
         id: result.sku.productId,
@@ -172,7 +177,7 @@ export function createSalesSessionScanner(session: ScannerSession, direction: 'I
       return {
         ok,
         message: ok
-          ? `已录入 ${result.sku.skuCode}，数量 ${delta.toString()}。${autoDeal ? `已自动带入单价 ¥${autoDeal}。` : '请补充成交单价。'}`
+          ? `已录入 ${result.sku.skuCode || result.sku.productCode}，数量 ${delta.toString()}。${autoDeal ? `已自动带入单价 ¥${autoDeal}。` : '请补充成交单价。'}`
           : '当前草稿已关闭，未录入。',
       };
     },

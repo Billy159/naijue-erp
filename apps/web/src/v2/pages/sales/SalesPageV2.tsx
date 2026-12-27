@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import './sales.css';
 import '../../../sales/historical-hall-note.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -20,7 +21,7 @@ const SalesDetailDrawerV2 = createLazyV2Page(
 export type SalesRouteState = DocumentSubRouteState;
 
 export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
-  useIdlePreload([SalesDetailDrawerV2]);
+  useIdlePreload([SalesDetailDrawerV2], 900, p.active);
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
   const salesSession = useMemo(
     () => createV2SalesSession(p.session, { instanceId: `v2-sales:${p.principal.accountId}`, newRequestKey }),
@@ -80,6 +81,7 @@ export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
   const caps = useMemo(() => getSalesRoleCapabilities(p.principal), [p.principal]);
 
   const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
+  useReactivation(p.active, () => refreshList());
   const refreshList = (resetFilters = false) => {
     if (resetFilters) {
       setResetFilterEpoch(n => n + 1);

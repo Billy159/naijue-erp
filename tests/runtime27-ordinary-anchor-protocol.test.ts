@@ -49,7 +49,7 @@ class Client implements PgSalesClient {
     else if(sql.includes('transfer-authorization:identity'))rows=[{account_id:values[0],staff_id:sid('staff',810),login_enabled:true,role:'WAREHOUSE',employment_status:'在职',hall_id:null}];
     else if(sql.includes('FROM naijue_erp.sales_settlement WHERE sales_id'))rows=this.settlements;
     else if(!/^(BEGIN |COMMIT$|ROLLBACK$|SELECT pg_advisory|SELECT naijue_erp.inventory_key_lock|UPDATE naijue_erp.(sales_header|sales_settlement|transfer_header|inventory_balance)|INSERT INTO naijue_erp.inventory_ledger|INSERT INTO naijue_erp.audit_change|INSERT INTO naijue_erp.operation_receipt)/.test(sql))throw new Error(`Unexpected protocol SQL ${sql}`);
-    return {rows,rowCount:1};
+    return {rows,rowCount:sql.includes("unnest") && /^(INSERT|UPDATE)/.test(sql) && Array.isArray(values[0]) ? values[0].length : 1};
   }
   release():void{}
 }
@@ -119,8 +119,10 @@ test(`Published transfer UOW uses the selected anchor on both reversal endpoints
   assert.equal(result.version,8);assert.equal(result.ledgerEntryIds.length,2);
   assert.deepEqual(c.calls.find(x=>x.sql.includes('document-inventory:anchor'))?.values,['TRANSFER',transferIds.transfer]);
   const ledger=c.calls.filter(x=>/^INSERT INTO naijue_erp.inventory_ledger/.test(x.sql));
-  assert.deepEqual(ledger.map(x=>x.values.slice(12)),[['20','22',sid('operation',810)],['8','6',sid('operation',810)]]);
-  assert.ok(ledger.every(x=>x.values[2]==='UNAPPROVE'&&x.values[9]===null));
+  assert.equal(ledger.length,1);
+  assert.deepEqual(ledger[0]!.values.slice(12),[['20','8'],['22','6'],[sid('operation',810),sid('operation',810)]]);
+  assert.deepEqual(ledger[0]!.values[2],['UNAPPROVE','UNAPPROVE']);
+  assert.deepEqual(ledger[0]!.values[9],[null,null]);
   const update=c.calls.find(x=>/^UPDATE naijue_erp.transfer_header/.test(x.sql))!;
   assert.deepEqual(update.values.slice(8,12),[null,null,null,null]);
   assert.match(update.sql,/stock_basis = 'CUTOFF_HISTORY'/);
@@ -156,8 +158,9 @@ test('Published transfer approval accepts verified anchor and rolls back when an
     assert.equal(approved.version,2);
     assert.equal(approved.ledgerEntryIds.length,2);
     const ledger=c.calls.filter(x=>/^INSERT INTO naijue_erp.inventory_ledger/.test(x.sql));
-    assert.ok(ledger.every(x=>x.values[2]==='APPROVE'));
-    assert.deepEqual(ledger.map(x=>x.values.slice(12)),[['20','18'],['8','10']]);
+    assert.equal(ledger.length,1);
+    assert.deepEqual(ledger[0]!.values[2],['APPROVE','APPROVE']);
+    assert.deepEqual(ledger[0]!.values.slice(12),[['20','8'],['18','10'],[null,null]]);
     assert.equal(c.calls.filter(x=>/^INSERT INTO naijue_erp.operation_receipt/.test(x.sql)).length,1);
     assert.equal(c.calls.at(-1)?.sql,'COMMIT');
   }

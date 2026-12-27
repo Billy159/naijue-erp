@@ -2,11 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import type { InventoryReader } from '../../../inventory/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import {
-  emptySalesFilter,
-  type SalesBusinessTypeGroup,
-  type SalesFilterDraft,
-  type SalesListQuery,
-  type SalesQueryPageSize,
+  emptySalesFilter, type SalesBusinessTypeGroup, type SalesFilterDraft, type SalesListQuery, type SalesQueryPageSize,
   type SalesReference,
 } from '../../../sales/contracts.ts';
 import { salesHallLabel } from '../../../sales/historical-hall.ts';
@@ -17,61 +13,29 @@ import { readDocumentListSwrSnapshot, writeDocumentListSwrSnapshot } from '../..
 import { documentRowKey, type OrdinarySalesPage } from '../../../documents/normal-list-reader.ts';
 import { renderSalesTotalsSummary, useDocumentListTotals } from '../../../documents/document-list-totals.tsx';
 import {
-  documentStatusChoices,
-  UiBatchApproveModals,
-  UiBatchBar,
-  type UiBatchApproveFailureRow,
-  UiButton,
-  UiCellLink,
-  UiCheckbox,
-  UiDataTable,
-  UiDateRange,
-  UiDocumentEmpty,
-  UiDocumentStatus,
-  UiFilterBar,
-  UiFilterInput,
-  UiFilterRegion,
-  UiFilterSelect,
-  UiListPage,
-  UiPageHeader,
-  UiPagination,
-  UiProductPicker,
-  UiWarehousePicker,
-  useWarehouseHistory,
-  type UiDataColumn,
+  documentStatusChoices, UiBatchApproveModals, UiBatchBar, type UiBatchApproveFailureRow, UiButton, UiCellLink, UiCheckbox,
+  UiDataTable, UiDateRange, UiDocumentEmpty, UiDocumentStatus, UiFilterBar, UiFilterInput, UiFilterRegion, UiFilterSelect,
+  UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiWarehousePicker, useWarehouseHistory, type UiDataColumn,
   type UiFilterChoice,
 } from '../../ui/index.ts';
 import {
-  buildSalesHallChoices,
-  buildSalesStaffChoices,
-  buildSalesWarehousePickerOptions,
-  useSalesFilterReferences,
+  buildSalesHallChoices, buildSalesStaffChoices, buildSalesWarehousePickerOptions, useSalesFilterReferences,
   useSalesRemoteProductSearch,
 } from './adapters.ts';
 import { SalesCustomerSelectV2 } from './SalesCustomerSelectV2.tsx';
 import { SalesListCategoryCell } from './SalesCategoryCell.tsx';
 import {
-  classifySalesListRow,
-  describeSalesBatchApproveImpact,
-  formatSalesBusinessTypeCell,
-  formatSalesListQtyCell,
-  formatSalesTableMoney,
-  formatSalesUpdatedMinute,
-  resolveSalesListCustomerScope,
-  type SalesOperationalRole,
+  classifySalesListRow, describeSalesBatchApproveImpact, formatSalesBusinessTypeCell, formatSalesListQtyCell,
+  formatSalesTableMoney, formatSalesUpdatedMinute, resolveSalesListCustomerScope, type SalesOperationalRole,
 } from './sales-v2-core.ts';
 import type { NormalSalesRow, V2SalesSession, V2SalesStaffOption } from './session.ts';
 
 const BATCH_LIMIT = 50;
 
 interface BatchApproveResponse {
-  readonly totalCount: number;
-  readonly succeededCount: number;
-  readonly failedCount: number;
+  readonly totalCount: number; readonly succeededCount: number; readonly failedCount: number;
   readonly results: readonly {
-    readonly id: string;
-    readonly status: 'APPROVED' | 'FAILED';
-    readonly message?: string;
+    readonly id: string; readonly status: 'APPROVED' | 'FAILED'; readonly message?: string;
   }[];
 }
 

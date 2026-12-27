@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { copyStaffText } from './staff-copy.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { LatestQuery, type QuerySnapshot } from '../../../loading/latest-query.ts';
@@ -18,7 +19,7 @@ const LOGIN_ENABLED_OPTS = [{ value: 'true', label: '已开通' }, { value: 'fal
 const EMP_MULTI_CHOICES = [{ value: '在职', label: '在职员工' }, { value: '离职', label: '离职员工' }] as const;
 const IDLE = Object.freeze({ phase: 'idle' as const, request: null, success: null, error: null }), NO_SUB = () => () => {};
 type Queries = { list: LatestQuery<StaffSettingsQuery, StaffSettingsPage>; detail: LatestQuery<{ id: string }, StaffSettingsRecord | null> };
-export function StaffPageV2({ session, principal, registerLeaveGuard }: V2RegisteredPageProps<StaffRouteState>) {
+export function StaffPageV2({ active, session, principal, registerLeaveGuard }: V2RegisteredPageProps<StaffRouteState>) {
   const scope = useMemo(() => session.reads.createScope(`v2-settings-staff:${principal.accountId}`), [session, principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
   const onAccessFailure = useCallback((k: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind: k }), [session]);
@@ -47,6 +48,7 @@ export function StaffPageV2({ session, principal, registerLeaveGuard }: V2Regist
   const denied = list.phase === 'error' && isAccessHttpError(list.error);
   useEffect(() => { if (denied) setRedacted(true); else if (list.phase === 'success') setRedacted(false); }, [denied, list.phase]);
   useEffect(() => { const err = list.error ?? detail.error; if (isAccessHttpError(err)) { if (err.kind === 'forbidden' && workspace.hasUnresolvedWrite()) return; if (err.kind === 'unauthenticated') workspace.dispose(); scope.dispose(); onAccessFailure(err.kind); } }, [list.error, detail.error, workspace, scope, onAccessFailure]);
+  useReactivation(active, () => void queries?.list.run(view.executed));
   const run = useCallback((q: StaffSettingsQuery) => { view.executed = { ...q, search: q.search.trim() }; void queries?.list.run(view.executed); redraw(); }, [view, queries]);
   useEffect(() => { const c = list.phase === 'success' ? list.success : null; if (c) { const m = Math.max(1, Math.ceil(c.data.total / c.parameters.pageSize)); if (c.parameters.page > m) run({ ...c.parameters, page: m }); } }, [list.phase, list.success, run]);
   useEffect(() => {

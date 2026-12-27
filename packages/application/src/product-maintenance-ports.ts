@@ -74,9 +74,7 @@ export interface ProductMaintenanceDetailV2 {
 }
 export interface ProductSkuSelection { readonly colorIds: readonly string[]; readonly fitIds: readonly string[] }
 interface ProductMainBarcodeAddition {
-  readonly skuId: string;
-  readonly barcode: string;
-  readonly schemeId: string;
+  readonly skuId: string; readonly barcode: string; readonly schemeId: string;
 }
 export type ProductMaintenanceCommandV2 = { readonly requestKey: string } & (
   { readonly action: "CREATE"; readonly values: ProductWriteValuesV2 & { readonly seasonIds: readonly string[] }; readonly skus: readonly ProductSkuInput[]; readonly barcodes: readonly ProductBarcodeInput[]; readonly skuSelection?: ProductSkuSelection }
@@ -137,9 +135,9 @@ export interface ProductMaintenanceTransaction {
 }
 export interface ProductMaintenanceUnitOfWork { readonly seasonContract?: "product-season-array-v1"; transaction<T>(work: (tx: ProductMaintenanceTransaction) => Promise<T>): Promise<T> }
 export interface ProductMaintenanceDependencies {
+  readonly readDetail?: (actor: ActorContext, id: string) => Promise<{ aggregate: ProductAggregate; references: ProductDetailReferences }>;
   readonly unitOfWork: ProductMaintenanceUnitOfWork; readonly now: () => string;
   readonly newId: (kind: "product" | "sku" | "barcode" | "operation") => string;
-  readonly media?: ControlledProductMedia | null;
-  readonly imageStage?: ProductImageStageConsumer | null;
+  readonly media?: ControlledProductMedia | null; readonly imageStage?: ProductImageStageConsumer | null;
   readonly newImageId?: () => string;
 }

@@ -1,4 +1,6 @@
-import { inflateSync } from "node:zlib";
+import { inflate } from "node:zlib";
+import { promisify } from "node:util";
+const decompress = promisify(inflate);
 import type { BtwDetectedFields, LabelKind } from "../../../packages/application/src/label-printing-ports.ts";
 
 const IEND_MARKER = Buffer.from("49454e44ae4260820001", "hex");
@@ -23,7 +25,7 @@ function extractMfcUtf16Strings(dec: Buffer): string[] {
   return out;
 }
 
-export function inspectBtwTemplateBytes(bytes: Buffer, kind: LabelKind): BtwDetectedFields {
+export async function inspectBtwTemplateBytes(bytes: Buffer, kind: LabelKind): Promise<BtwDetectedFields> {
   const headerAscii = bytes.subarray(0, Math.min(bytes.length, 256)).toString("latin1");
   const isBtwHeader = headerAscii.includes("Bar Tender Format") || headerAscii.includes("Seagull Scientific");
   const markerPos = bytes.lastIndexOf(IEND_MARKER);
@@ -34,7 +36,7 @@ export function inspectBtwTemplateBytes(bytes: Buffer, kind: LabelKind): BtwDete
   }
   let dec: Buffer;
   try {
-    dec = inflateSync(bytes.subarray(zpos), { maxOutputLength: MAX_BTW_INFLATE_BYTES });
+    dec = await decompress(bytes.subarray(zpos), { maxOutputLength: MAX_BTW_INFLATE_BYTES });
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
     if (code === "ERR_BUFFER_TOO_LARGE" || err instanceof RangeError) {

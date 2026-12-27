@@ -1,7 +1,7 @@
 import { parseNativeTransferSaveProposal, prepareNativeTransferOnTransaction } from './native-transfer-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate, entityId } from '../../domain/src/values.ts';
-import { applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
+import { applyInventoryEntries, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
 import { planDocumentInventoryTransition } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentInventoryPriorEvidence } from "../../domain/src/document-inventory-effects.ts";
@@ -33,11 +33,8 @@ function validateDraft(draft: TransferDraft, previous?: TransferDocument): void 
   planTransferEffects({ ...draft.header, status: "DRAFT", version: version(1) }, draft.lines);
 }
 interface TransferReceiptView {
-  readonly requestKey: string;
-  readonly action: TransferReceiptRow["action"];
-  readonly status: TransferReceiptRow["status"];
-  readonly completedAt: string;
-  readonly result: TransferResult;
+  readonly requestKey: string; readonly action: TransferReceiptRow["action"];
+  readonly status: TransferReceiptRow["status"]; readonly completedAt: string; readonly result: TransferResult;
 }
 
 export function createTransferService(dependencies: TransferDependencies): {
@@ -174,7 +171,7 @@ export function createTransferService(dependencies: TransferDependencies): {
           }
         }
         requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
-        for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
+        await applyInventoryEntries(tx, effects); for (const effect of effects) ledgerEntryIds.push(effect.id);
       } else if (isPostingAction) {
         const rawTime = now();
         requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "A real action time with timezone is required");

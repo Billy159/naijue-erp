@@ -2,10 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { PayrollStorePort } from "../../../packages/application/src/payroll-ports.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
-import {
-  installAuthenticatedPlugin,
-  type HttpAuthenticationInput,
-} from "./http-plugin-helpers.ts";
+import { installAuthenticatedPlugin, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { buildFinancePayrollXlsx, buildOriginalStructureXlsx } from "./payroll-xlsx.ts";
 
 export function createPayrollHttpPlugin(options: {
@@ -72,7 +69,7 @@ export function createPayrollHttpPlugin(options: {
             return { name: candidate, rows: Array.isArray(s.entries) ? s.entries : [] };
           })
         : [];
-      const buf = buildOriginalStructureXlsx({ sheets });
+      const buf = await buildOriginalStructureXlsx({ sheets });
       const fname = encodeURIComponent(`工资全量备份_${b.periodMonth || "全部"}.xlsx`);
       return reply
         .header("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -82,7 +79,7 @@ export function createPayrollHttpPlugin(options: {
 
     post("/payroll/export/finance", async (actor, b, reply) => {
       const preview = (await options.store.getFinanceExportPreview(actor, b.periodMonth)) as any;
-      const buf = buildFinancePayrollXlsx(String(b.periodMonth || ""), preview);
+      const buf = await buildFinancePayrollXlsx(String(b.periodMonth || ""), preview);
       const fname = encodeURIComponent(`${b.periodMonth || "当月"}财务工资表.xlsx`);
       return reply
         .header("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

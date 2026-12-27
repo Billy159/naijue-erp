@@ -432,6 +432,7 @@ export function validateAndCollectPurchaseLines(input: {
   return { ok: true, fieldErrors, rowErrors, lines };
 }
 interface PurchaseScanHitInput {
+  readonly skus?: readonly CurrentFormSku[];
   readonly rows: readonly PurchaseRowState[]; readonly businessType: PurchaseBusinessType;
   readonly sku: { readonly id: string; readonly productId: string; readonly productCode: string; readonly productName: string; readonly sizeGroupId: string; readonly colorId: string; readonly colorName: string; readonly fitId: string; readonly fitName: string; readonly sizeId: string; readonly sizeName: string };
   readonly defaultPrice: string; readonly delta: bigint;
@@ -439,7 +440,7 @@ interface PurchaseScanHitInput {
 type PurchaseScanHitResult =
   | { readonly ok: true; readonly rows: readonly PurchaseRowState[]; readonly rowKey: string; readonly sizeId: string; readonly before: string | null; readonly after: string; readonly unitPrice: string }
   | { readonly ok: false; readonly message: string };
-export function applyPurchaseScanHit({ rows, businessType, sku, defaultPrice, delta }: PurchaseScanHitInput): PurchaseScanHitResult {
+export function applyPurchaseScanHit({ rows, businessType, sku, skus, defaultPrice, delta }: PurchaseScanHitInput): PurchaseScanHitResult {
   const wantedSign: 'IN' | 'OUT' = delta < 0n ? 'OUT' : 'IN';
   const compatible = (r: PurchaseRowState) => { const s = rowDirectionSign(r, businessType); return s === wantedSign || s === 'EMPTY'; };
   const cellMatchesSign = (r: PurchaseRowState) => { const raw = r.cells[sku.sizeId]?.quantity?.trim() ?? ''; if (!raw) return false; const q = parsePurchaseQty(raw, businessType); return q !== null && q !== 0n && (q < 0n ? 'OUT' : 'IN') === wantedSign; };
@@ -463,7 +464,7 @@ export function applyPurchaseScanHit({ rows, businessType, sku, defaultPrice, de
   const newKey = freshPurchaseRowKey(), afterQty = delta.toString();
   return {
     ok: true, rowKey: newKey, sizeId: sku.sizeId, before: null, after: afterQty, unitPrice: defaultPrice,
-    rows: [...rows, { key: newKey, productId: sku.productId, productCode: sku.productCode, productName: sku.productName, sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName, unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id }, cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } }, allowEmptyOnSave: true }],
+    rows: [...rows, { key: newKey, ...(skus ? { skus, skuPhase: 'ready' as const } : {}), productId: sku.productId, productCode: sku.productCode, productName: sku.productName, sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName, unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id }, cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } }, allowEmptyOnSave: true }],
   };
 }
 export function resolvePurchaseSectionSizes(group: DictionarySizeGroup | undefined, rows: readonly PurchaseRowState[], sizeNames: Readonly<Record<string, string>>): { id: string; name: string; retainedOnly: boolean }[] {

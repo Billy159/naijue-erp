@@ -1,4 +1,6 @@
-import { deflateRawSync } from "node:zlib";
+import { deflateRaw } from "node:zlib";
+import { promisify } from "node:util";
+const compress = promisify(deflateRaw);
 
 interface FinancePayrollXlsxData {
   readonly dilan?: readonly Record<string, unknown>[];
@@ -27,14 +29,14 @@ function crc32(b: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function zip(files: readonly [string, string][]): Buffer {
+async function zip(files: readonly [string, string][]): Promise<Buffer> {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let off = 0;
   for (const [name, str] of files) {
     const n = Buffer.from(name);
     const raw = Buffer.from(str);
-    const d = deflateRawSync(raw);
+    const d = await compress(raw);
     const crc = crc32(raw);
     const h = Buffer.alloc(30);
     h.writeUInt32LE(0x04034b50, 0);
@@ -165,7 +167,7 @@ function worksheetXml(rows: readonly (readonly unknown[])[]): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${body}</sheetData></worksheet>`;
 }
 
-function buildWorkbook(names: readonly string[], sheets: readonly (readonly (readonly unknown[])[])[]): Buffer {
+async function buildWorkbook(names: readonly string[], sheets: readonly (readonly (readonly unknown[])[])[]): Promise<Buffer> {
   const safeNames = names.length > 0 ? names : ["工资表"];
   const safeSheets = sheets.length > 0 ? sheets : [[]];
   const files: [string, string][] = [
@@ -190,7 +192,7 @@ function buildWorkbook(names: readonly string[], sheets: readonly (readonly (rea
   return zip(files);
 }
 
-export function buildFinancePayrollXlsx(month: string, data: FinancePayrollXlsxData): Buffer {
+export async function buildFinancePayrollXlsx(month: string, data: FinancePayrollXlsxData): Promise<Buffer> {
   const ym = month || "当月";
   return buildWorkbook(
     ["狄兰职工工资", "奈爵职工工资"],
@@ -201,9 +203,9 @@ export function buildFinancePayrollXlsx(month: string, data: FinancePayrollXlsxD
   );
 }
 
-export function buildOriginalStructureXlsx(data: {
+export async function buildOriginalStructureXlsx(data: {
   readonly sheets?: readonly { readonly name: string; readonly rows: readonly Record<string, unknown>[] }[];
-}): Buffer {
+}): Promise<Buffer> {
   const ss = data.sheets ?? [];
   return buildWorkbook(
     ss.map(s => s.name),

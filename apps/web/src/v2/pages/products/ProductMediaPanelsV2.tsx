@@ -1,3 +1,4 @@
+import { browserBusinessFetch } from '../../../transport/json-client.ts';
 import { httpErrorMessage, readTransport } from '../../../transport/http-error-message.ts';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Dropdown, Image, Menu, Trigger } from '@arco-design/web-react';
@@ -705,8 +706,9 @@ export function MobileColorPhotosPanelV2(p: {
   const isSilentAbort = (e: unknown, c: AbortController) => c.signal.aborted || (e instanceof DOMException && e.name === 'AbortError') || isAccessDeniedError(e);
   useEffect(() => () => { loadAbortRef.current?.abort(); actionAbortRef.current?.abort(); }, []);
 
+  const send = useMemo(() => browserBusinessFetch(), []);
   const requestJson = useCallback(async <T,>(url: string, init: RequestInit, signal: AbortSignal): Promise<T> => {
-    const res = await readTransport(() => fetch(url, { credentials: 'include', ...init, signal }));
+    const res = await readTransport(() => send(url, { credentials: 'include', ...init, signal }));
     const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
     if (!res.ok) {
       const msg = httpErrorMessage(res.status, body);

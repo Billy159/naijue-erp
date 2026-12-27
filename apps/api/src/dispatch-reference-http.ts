@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import {
-  DispatchReferenceError,
-  type DispatchDays,
-  type DispatchGlobalTab,
-  type DispatchReferenceStorePort,
-  type DispatchSortKey,
+  DispatchReferenceError, type DispatchDays, type DispatchGlobalTab, type DispatchReferenceStorePort, type DispatchSortKey,
   type DispatchStoreTab,
 } from "../../../packages/application/src/dispatch-reference-contracts.ts";
 import {
@@ -19,15 +15,11 @@ import { hasAnyStaffRole, type RoleSubject } from "../../../packages/domain/src/
 import { beijingDateIso, entityId } from "../../../packages/domain/src/values.ts";
 import { resolveSessionPrincipal, type AuthenticationHttpOptions } from "./authentication.ts";
 export interface DispatchTransferWarehouseCheck {
-  readonly hallId: string;
-  readonly fromWarehouseId: string;
-  readonly toWarehouseId: string;
-  readonly isRetry: boolean;
+  readonly hallId: string; readonly fromWarehouseId: string; readonly toWarehouseId: string; readonly isRetry: boolean;
   readonly qtyBySku: ReadonlyMap<string, number>;
 }
 interface DispatchReferenceHttpOptions {
-  readonly authentication: AuthenticationHttpOptions;
-  readonly store: DispatchReferenceStorePort;
+  readonly authentication: AuthenticationHttpOptions; readonly store: DispatchReferenceStorePort;
   readonly now: () => string;
   readonly executeTransferCommand?: (command: TransferCommand, warehouseCheck?: DispatchTransferWarehouseCheck) => Promise<TransferResult>;
 }
@@ -182,11 +174,13 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!canViewProfit && (sortCol === "margin" || sortCol === "rate" || sortCol === "capital")) {
         throw new DispatchReferenceError("FORBIDDEN", "无权按毛利排序", 403);
       }
-      const result = await store.queryAnalysisList({
+      const list = await store.queryAnalysisList({
         ...analysisQuery(q, canViewProfit), role, tags, actions, page, pageSize, seasonIds,
         keyword: singleQueryStr(q.keyword, "keyword"), sortCol,
         catGroup: choice(q, "catGroup", categoryGroups.map(g => g.key), "all"),
       });
+      const result = q.includeMeta === "1"
+        ? { ...list, meta: { ...await store.getAnalysisMeta(canViewProfit), canViewProfit } } : list;
       if (canViewProfit) return result;
       return { ...result, canViewProfit, roleCounts: { ...result.roleCounts, profit: null },
         summary: { ...result.summary, totalMargin: null, totalTiedCapital: null },

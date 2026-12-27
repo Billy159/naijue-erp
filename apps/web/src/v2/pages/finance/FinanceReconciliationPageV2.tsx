@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { FinanceDocumentListItem, FinanceDocumentListPage, FinanceReferencesResult, PartyReconciliationReport, PartyReconciliationRow, PartyStatementEntry, PartyStatementReport } from '../../../../../../packages/application/src/finance-ports.ts';
@@ -24,7 +25,7 @@ function renderBalance(value: string) {
   return <span className={tone === 'payable' ? 'fin-v2-neg' : tone === 'receivable' ? 'fin-v2-pos' : 'fin-v2-muted'}>{text}</span>;
 }
 
-export function FinanceReconciliationPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<ReconciliationRouteState>) {
+export function FinanceReconciliationPageV2({ active, session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<ReconciliationRouteState>) {
   const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]);
   const accountScope = principal.accountId;
   const canViewPurchase = hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'), filterIdPrefix = useId();
@@ -98,6 +99,7 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
     } catch (err) { if (reqSeq === loadReqSeqRef.current && !ctrl.signal.aborted) handleErr(err); } finally { if (reqSeq === loadReqSeqRef.current) setLoading(false); }
   }, [client, requested, handleErr, loadAbort]);
   const latestLoadRef = useRef(load); latestLoadRef.current = load;
+  useReactivation(active, () => void load());
   useEffect(() => { void load(); return () => loadAbort.abort(); }, [load, loadAbort]);
 
   const loadDebtList = useCallback(async () => {

@@ -1,3 +1,4 @@
+import { sqlColumns } from "./sql-columns.ts";
 import { checkedDbRuntimeCapability, type DbRuntimeCapability } from './db-runtime-capability.ts';
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
@@ -26,6 +27,7 @@ export class PostgresPostingBalances {
   private readonly query: Query;
   private locked: Set<string> | undefined;
   private readonly balances = new Map<string, InventoryBalanceRow>();
+  private readonly missing = new Map<string, Key>();
   private readonly provenZero = new Set<string>();
   private readonly firstEffects = new Map<string, PostingProof>();
   private readonly liveByKey = new Map<string, PendingLiveLedgerAppend>();
@@ -51,9 +53,9 @@ export class PostgresPostingBalances {
     })).entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
     if (this.runtime27) await this.runtime27.capability.assertReady(this.runtime27.client, "INVENTORY_ADMISSION");
     this.locked = new Set(unique.map(([identity]) => identity));
-    // Separate awaited calls make evaluation order explicit, independent of a SQL planner's target-list evaluation.
-    for (const [, row] of unique) await this.query("SELECT naijue_erp.inventory_key_lock($1::uuid, $2::uuid)", [row.warehouseId, row.skuId]);
     if (unique.length === 0) return;
+    await this.query("SELECT naijue_erp.inventory_key_lock_batch($1::uuid[], $2::uuid[])",
+      [unique.map(([, row]) => row.warehouseId), unique.map(([, row]) => row.skuId)]);
     const rows = (await this.query(`SELECT b.warehouse_id, b.sku_id, b.quantity::text, b.version, b.last_operation_id, ${sqlUtcTimestamp("b.updated_at")} AS updated_at
       FROM naijue_erp.inventory_balance b JOIN unnest($1::uuid[], $2::uuid[]) AS k(warehouse_id, sku_id)
       ON k.warehouse_id = b.warehouse_id AND k.sku_id = b.sku_id ORDER BY b.warehouse_id, b.sku_id FOR UPDATE OF b`,
@@ -65,6 +67,7 @@ export class PostgresPostingBalances {
       integrity(this.locked.has(identity) && !this.balances.has(identity), "Unexpected or duplicate locked balance");
       this.balances.set(identity, balance);
     }
+    for (const [id, row] of unique) if (!this.balances.has(id)) this.missing.set(id, row);
   }
   get(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): InventoryBalanceRow | undefined {
     requireDomain(this.locked?.has(key(warehouseId, skuId)), "TRANSACTION_SCOPE", "Balance must belong to the complete locked posting set");
@@ -101,6 +104,7 @@ export class PostgresPostingBalances {
     const identity = key(warehouseId, skuId);
     requireDomain(this.locked?.has(identity) && !this.balances.has(identity), "TRANSACTION_SCOPE", "Only an absent locked posting key can acquire a zero proof");
     if (this.provenZero.has(identity)) return;
+    if (this.missing.size > 1) return this.proveMissing();
     if (this.runtime27) {
       await this.runtime27.capability.assertReady(this.runtime27.client, "INVENTORY_ADMISSION");
       const rows = (await this.query(`/* runtime27:baseline-scope-zero */ SELECT naijue_erp.standard_inventory_key_proof($1::uuid,$2::uuid)->>'state' AS state,
@@ -130,6 +134,41 @@ export class PostgresPostingBalances {
     integrity(booleanValue(row.balance_absent) && booleanValue(row.ledger_absent) && booleanValue(row.valid_size), "Missing balance is not a previously unused valid native key");
     this.provenZero.add(identity);
   }
+  private async proveMissing(): Promise<void> {
+    const params = sqlColumns([...this.missing.values()].map(k => [k.warehouseId, k.skuId]));
+    if (this.runtime27) await this.runtime27.capability.assertReady(this.runtime27.client, "INVENTORY_ADMISSION");
+    const result = this.runtime27
+      ? await this.query(`/* runtime27:baseline-scope-zero */ SELECT k.wid AS warehouse_id, k.sid AS sku_id,
+          naijue_erp.standard_inventory_key_proof(k.wid,k.sid)->>'state' AS state,
+          NOT EXISTS(SELECT FROM naijue_erp.inventory_balance WHERE warehouse_id=k.wid AND sku_id=k.sid) AS balance_absent,
+          NOT EXISTS(SELECT FROM naijue_erp.inventory_ledger WHERE warehouse_id=k.wid AND sku_id=k.sid) AS ledger_absent
+          FROM unnest($1::uuid[], $2::uuid[]) k(wid,sid)`, params)
+      : await this.query(`/* posting:zero-key */ SELECT w.id AS warehouse_id, s.id AS sku_id,
+      EXISTS (SELECT 1 FROM naijue_erp.import_record r WHERE r.import_batch_id = $3::uuid AND r.status = 'IMPORTED'
+        AND r.target_type = 'WAREHOUSE' AND r.target_id = w.id) AS warehouse_published,
+      EXISTS (SELECT 1 FROM naijue_erp.import_record r WHERE r.import_batch_id = $3::uuid AND r.status = 'IMPORTED'
+        AND r.target_type = 'SKU' AND r.target_id = s.id) AS sku_published,
+      NOT EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.warehouse_id = w.id AND b.sku_id = s.id) AS balance_absent,
+      NOT EXISTS (SELECT 1 FROM naijue_erp.inventory_ledger l WHERE l.warehouse_id = w.id AND l.sku_id = s.id) AS ledger_absent,
+      m.size_id IS NOT NULL AS valid_size
+      FROM unnest($1::uuid[], $2::uuid[]) k(wid,sid) JOIN naijue_erp.warehouse w ON w.id=k.wid JOIN naijue_erp.hall h ON h.id = w.hall_id
+      JOIN naijue_erp.sku s ON s.id = k.sid JOIN naijue_erp.product p ON p.id = s.product_id
+      JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
+      JOIN naijue_erp.size_group_member m ON m.size_group_id = p.size_group_id AND m.size_id = s.size_id
+      ORDER BY w.id,s.id FOR SHARE OF w, h, s, p, c, f, m`, [...params, await this.publication()]);
+    const verified = new Set<string>();
+    for (const row of result.rows) {
+      const id = key(stringValue(row.warehouse_id), stringValue(row.sku_id));
+      requireDomain(this.missing.has(id) && !verified.has(id) && (this.runtime27
+        ? row.state === "EXPLICIT_ZERO" : row.warehouse_published === true && row.sku_published === true),
+        "INVENTORY_NOT_READY", "Missing or ambiguous baseline proof");
+      requireDomain(row.balance_absent === true && row.ledger_absent === true && (this.runtime27 || row.valid_size === true),
+        this.runtime27 ? "INVENTORY_NOT_READY" : "INVENTORY_INTEGRITY_FAILED", "Expected unused baseline key");
+      verified.add(id);
+    }
+    requireDomain(verified.size === this.missing.size, "INVENTORY_NOT_READY", "Incomplete baseline proofs");
+    for (const id of verified) this.provenZero.add(id);
+  }
   assertCanAppend(row: PostingProof): void {
     const identity = key(row.warehouseId, row.skuId);
     requireDomain(this.locked?.has(identity), "TRANSACTION_SCOPE", "Ledger key must belong to the complete locked posting set");
@@ -146,7 +185,7 @@ export class PostgresPostingBalances {
       && ((row.eventKind === "UNAPPROVE" && ((row.reversesEntryId !== null) !== (row.baselineAnchorOperationId != null)))
         || (row.eventKind === "APPROVE" && row.reversesEntryId === null && row.baselineAnchorOperationId == null))
       && row.quantityDelta !== 0n, "TRANSACTION_SCOPE", "Only exact native live effects may prepare recorded balances");
-    requireDomain(this.locked && [...this.locked].every(identity => this.balances.has(identity) || this.provenZero.has(identity)),
+    requireDomain(this.locked && this.provenZero.size === this.missing.size,
       "INVENTORY_NOT_READY", "Every locked ordinary posting key requires known stock or its own explicit published-zero proof before any append");
     this.assertCanAppend(row);
     requireDomain(!this.liveWriteFailed, "TRANSACTION_SCOPE", "A failed live write requires transaction abandonment");
@@ -161,6 +200,65 @@ export class PostgresPostingBalances {
     const pending: PendingLiveLedgerAppend = { row, expected: Object.freeze(expected), token, appended: false };
     this.liveByKey.set(key(row.warehouseId, row.skuId), pending);
     return token;
+  }
+  /** A ledger BEFORE trigger reads the preceding balance. Repeated keys therefore
+   * advance in successive rounds, with one CAS per key in each round. */
+  async postBatch(input: readonly InventoryLedgerRow[]): Promise<void> {
+    this.assertLiveComplete();
+    requireDomain(!this.firstEffects.size, "TRANSACTION_SCOPE", "Complete any pending first effect before posting a batch");
+    const rounds: InventoryLedgerRow[][] = [], depth = new Map<string, number>();
+    for (const row of structuredClone(input)) {
+      const id = key(row.warehouseId, row.skuId), i = depth.get(id) ?? 0;
+      (rounds[i] ??= []).push(row);
+      depth.set(id, i + 1);
+    }
+    try {
+      for (const rows of rounds) {
+        const kind = rows[0]!.source.kind;
+        const sourceColumn = { SALES: "source_sales_line_id", TRANSFER: "source_transfer_line_id",
+          PURCHASE: "source_purchase_line_id", STOCKTAKE: "source_stocktake_line_id" }[kind];
+        const ledger = rows.map(row => {
+          const source = row.source;
+          integrity(source.kind === kind, "Mixed inventory source");
+          const lineId = source.kind === "SALES" ? source.salesLineId : source.kind === "TRANSFER" ? source.transferLineId
+            : source.kind === "PURCHASE" ? source.purchaseLineId : source.stocktakeLineId;
+          const token = this.prepareLiveAppend(row);
+          return [row.id,row.operationId,row.eventKind,row.warehouseId,row.skuId,row.quantityDelta.toString(),lineId,
+            source.endpoint,versionToSql(row.sourceDocumentVersion),row.reversesEntryId,row.businessDate,row.postedAt,
+            token.quantityBefore.toString(),token.quantityAfter.toString(),row.baselineAnchorOperationId ?? null];
+        });
+        const written = await this.query(`INSERT INTO naijue_erp.inventory_ledger (id, operation_id, event_kind, warehouse_id, sku_id, quantity_delta,
+          ${sourceColumn}, endpoint, source_document_version, reverses_entry_id, business_date, posted_at, quantity_before, quantity_after, baseline_anchor_operation_id)
+          SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::uuid[], $5::uuid[], $6::bigint[], $7::uuid[],
+            $8::text[], $9::integer[], $10::uuid[], $11::date[], $12::timestamptz[], $13::bigint[], $14::bigint[], $15::uuid[])`, sqlColumns(ledger));
+        integrity(written.rowCount === rows.length, "Incomplete inventory ledger batch");
+        const inserts: unknown[][] = [], updates: unknown[][] = [];
+        for (const [id, { expected: b }] of this.liveByKey) {
+          const prev = this.balances.get(id);
+          const values = [b.warehouseId,b.skuId,b.quantity.toString(),versionToSql(b.version),b.lastOperationId,b.updatedAt];
+          if (prev) updates.push([...values, versionToSql(prev.version)]);
+          else inserts.push(values);
+        }
+        if (inserts.length) {
+          const result = await this.query(`INSERT INTO naijue_erp.inventory_balance (warehouse_id, sku_id, quantity, version, last_operation_id, updated_at)
+            SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::bigint[], $4::integer[], $5::uuid[], $6::timestamptz[])
+            ON CONFLICT (warehouse_id, sku_id) DO NOTHING`, sqlColumns(inserts));
+          requireDomain(result.rowCount === inserts.length, "VERSION_CONFLICT", "Inventory first-insert failed");
+        }
+        if (updates.length) {
+          const result = await this.query(`UPDATE naijue_erp.inventory_balance b SET quantity=u.qty, version=u.ver, last_operation_id=u.op, updated_at=u.ts
+            FROM unnest($1::uuid[], $2::uuid[], $3::bigint[], $4::integer[], $5::uuid[], $6::timestamptz[], $7::integer[]) u(wid,sid,qty,ver,op,ts,prior)
+            WHERE b.warehouse_id=u.wid AND b.sku_id=u.sid AND b.version=u.prior`, sqlColumns(updates));
+          requireDomain(result.rowCount === updates.length, "VERSION_CONFLICT", "Inventory compare-and-swap failed");
+        }
+        integrity(this.liveByKey.size === rows.length, "Unexpected pending inventory effects");
+        for (const [id, pending] of this.liveByKey) this.balances.set(id, pending.expected);
+        this.liveByKey.clear();
+      }
+    } catch (error) {
+      this.liveWriteFailed = true;
+      throw error;
+    }
   }
   didAppendLive(token: PreparedLiveLedgerAppend): void {
     let pending: PendingLiveLedgerAppend | undefined;

@@ -137,7 +137,8 @@ export function createPurchaseHttpClient(options: HttpQueryOptions) {
       return { items: res.items.map(item => ({ ...item, enabled: true })), total: res.total };
     },
     readProductDefaults(productIds: readonly string[], signal: AbortSignal): Promise<{ readonly items: readonly PurchaseProductDefaultDto[] }> {
-      return http.post('/purchases/product-defaults/query', { productIds: [...new Set(productIds)] }, signal, v => v as { items: PurchaseProductDefaultDto[] });
+      const ids = [...new Set(productIds)];
+      return http.post('/purchases/product-defaults/query', { productIds: ids }, signal, v => v as { items: PurchaseProductDefaultDto[] });
     },
     save(requestKey: string, input: PurchaseSaveInput, signal: AbortSignal): Promise<PurchaseCommandResultDto> {
       return commandTransport.request('/purchases/commands', signal, v => v as PurchaseCommandResultDto, {

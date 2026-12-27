@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
@@ -116,6 +116,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     let bytes: Buffer; try { bytes = await readFile(abs); } catch { throw new ProductColorPhotoError("PRODUCT_IMAGE_NOT_FOUND", "图片文件不存在", 404); }
     return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").header("X-Content-Type-Options", "nosniff").type(variant === "thumbnail" ? "image/webp" : row.mime).send(bytes);
   }
+  const queuePages = new WeakMap<object, { stamp: string; items: readonly unknown[] }>();
   const retouchedManifestCache = new Map<string, boolean>();
   async function isRetouchedManifest(fileRef: string): Promise<boolean> {
     if (!fileRef.startsWith("staged-product-media:")) return false;
@@ -204,7 +205,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     app.get<{ Params: { photoId: string; variant: string } }>("/product-color-photos/files/:photoId/:variant", async (req, reply) => {
       if (!(await reqActor(req, reply))) return; return deliverFile(reqUuid(req.params.photoId, "图片标识"), req.params.variant, reply);
     });
-    app.get<{ Params: { token: string }; Querystring: { tab?: string; q?: string; limit?: string; offset?: string } }>("/mobile-photos/public/:token/queue", async (req, reply) => {
+    app.get<{ Params: { token: string }; Querystring: { ifNoneMatchStamp?: string; tab?: string; q?: string; limit?: string; offset?: string } }>("/mobile-photos/public/:token/queue", async (req, reply) => {
       reply.header("Cache-Control", "no-store"); if (!(await reqPublic(req, reply, false))) return;
       const tab = req.query.tab === "done" ? "done" : "pending";
       const rawQ = typeof req.query.q === "string" ? req.query.q : "";
@@ -214,6 +215,9 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
       const rawOff = req.query.offset === undefined || req.query.offset === "" ? 0 : Number(req.query.offset);
       if (!Number.isSafeInteger(rawOff) || rawOff < 0) throw new ProductColorPhotoError("INVALID_INPUT", "分页偏移参数无效", 400);
       const res = await store.listQueue({ tab, query, limit, offset: rawOff });
+      const requested = req.query.ifNoneMatchStamp ?? req.headers["x-if-none-match-stamp"];
+      const cached = queuePages.get(res);
+      if (cached) return requested === cached.stamp ? { unchanged: true, stamp: cached.stamp } : { ...res, ...cached };
       const items = await Promise.all(res.items.map(async item => {
         const { retouchedFileRefs, ...rest } = item;
         if (!retouchedFileRefs || retouchedFileRefs.length === 0) return rest;
@@ -221,7 +225,9 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
         const cnt = flags.filter(Boolean).length;
         return cnt > 0 ? { ...rest, retouchedCount: cnt } : rest;
       }));
-      return { ...res, items };
+      const stamp = createHash("sha256").update(JSON.stringify([tab, query, limit, rawOff, res.pendingCount, res.doneCount, res.hasMore, items])).digest("hex");
+      queuePages.set(res, { stamp, items });
+      return requested === stamp ? { unchanged: true, stamp } : { ...res, items, stamp };
     });
     app.get<{ Params: { token: string; productId: string } }>("/mobile-photos/public/:token/products/:productId", async (req, reply) => {
       reply.header("Cache-Control", "no-store"); const token = await reqPublic(req, reply, false); if (!token) return;

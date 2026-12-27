@@ -147,6 +147,14 @@ test("product color photos: upload, overwrite, 5-detail cap, auto-complete queue
   assert.equal(q1.json().pendingCount, 1);
   assert.equal(q1.json().items.length, 1);
 
+  const stamp = q1.json().stamp;
+  assert.match(stamp, /^[a-f0-9]{64}$/);
+  for (const viaHeader of [true,false]) {
+    const same = await app.inject({ method: "GET", url: `/mobile-photos/public/${token}/queue?tab=pending${viaHeader ? "" : "&ifNoneMatchStamp=" + stamp}`,
+      headers: viaHeader ? { "x-if-none-match-stamp": stamp } : {} });
+    assert.deepEqual(same.json(), { unchanged: true, stamp });
+  }
+
   // 4. Mobile uploads FRONT, BACK, HANG_TAG -> still pending until >= 3 details
   for (const slot of ["FRONT", "BACK", "HANG_TAG"]) {
     const up = await app.inject({

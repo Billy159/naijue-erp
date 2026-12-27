@@ -1,52 +1,29 @@
-import { ForcedPasswordScreen } from './ForcedPasswordScreen.tsx';
+import { recheckCatalog } from '../../catalog/bootstrap-client.ts';
+import type { UiNavigationGroup } from '../ui/shell.tsx';
+import type { UnifiedPasswordFields } from './shell-components.tsx';
+type Shell = typeof import('./shell-components.tsx');
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Input } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { isLabelPrintActive } from '../../labels/api.ts';
-import { UiAlertBar, UiButton, UiCheckbox, UiModal } from '../ui/controls.tsx';
 import { effectiveOperationalRole } from '../../../../../packages/domain/src/roles.ts';
 import { ReminderContext, useReminderFeed } from '../pages/replenish/reminders.ts';
-import { UiAppShell, UiSidebar, type UiNavigationGroup } from '../ui/shell.tsx';
 import { V2RouteWorkbenchSkeleton, preloadV2Component } from './lazy-page.tsx';
 import {
-  BRAND_MARK,
-  BRAND_NAME,
-  BRAND_SUBTITLE,
-  BRAND_TITLE,
-  UnifiedAccountFooter,
-  UnifiedPasswordModal,
-  ensureNavGroupExpanded,
-  filterNavGroupsForSubject,
-  formatRoleSummary,
-  readInitialExpandedNavGroups,
-  saveExpandedNavGroups,
-  type UnifiedPasswordFields,
+  BRAND_MARK, BRAND_NAME, BRAND_SUBTITLE, BRAND_TITLE, ensureNavGroupExpanded, filterNavGroupsForSubject, formatRoleSummary,
+  readInitialExpandedNavGroups, saveExpandedNavGroups,
 } from './navigation-config.tsx';
 import { V2_ROUTE_REGISTRY, type V2RegisteredRoute } from './registry.ts';
-import {
-  findV2RouteByKey,
-  resolveDefaultV2Entry,
-  resolveNavKeyForRoute,
-  resolveV2Hash,
-  type V2LeaveGuard,
-} from './route-registry-core.ts';
-import type { V2Session } from './runtime.ts';
+import { findV2RouteByKey, resolveDefaultV2Entry, resolveNavKeyForRoute, resolveV2Hash, type V2LeaveGuard } from './route-registry-core.ts';
+import { watchSession, type V2Session } from './runtime.ts';
 const DEFAULT_V2_ROUTE = resolveDefaultV2Entry(V2_ROUTE_REGISTRY) ?? V2_ROUTE_REGISTRY[0]!;
 const MAX_KEEP_ALIVE_PAGES = 6;
-const KEEP_ALIVE_STALE_MS = 20_000;
 interface ActiveV2Location {
-  readonly entry: V2RegisteredRoute;
-  readonly routeState: unknown;
-  readonly canonicalHash: string;
+  readonly entry: V2RegisteredRoute; readonly routeState: unknown; readonly canonicalHash: string;
   readonly fallbackCanonicalHash: string | null;
 }
 interface KeepAliveSlot {
-  readonly entry: V2RegisteredRoute;
-  readonly routeState: unknown;
-  readonly currentHash: string;
-  readonly mountRev: number;
-  readonly lastActiveSeq: number;
-  readonly hiddenAt: number | null;
+  readonly entry: V2RegisteredRoute; readonly routeState: unknown; readonly currentHash: string;
+  readonly mountRev: number; readonly lastActiveSeq: number;
 }
 function hasVisibleOverlayPortal(): boolean {
   if (typeof document === 'undefined') return false;
@@ -69,11 +46,14 @@ function readInitialV2Location(): ActiveV2Location {
     fallbackCanonicalHash: DEFAULT_V2_ROUTE.defaultHash,
   };
 }
-export function V2App(p: { session: V2Session; configuration: ProductionHostConfiguration }) {
+export function V2App(p: { shell: Shell; session: V2Session; configuration: ProductionHostConfiguration }) {
+  const { ForcedPasswordScreen } = p.shell;
+  useEffect(() => watchSession(p.session), [p.session]);
   const state = useSyncExternalStore(p.session.auth.subscribe, p.session.auth.getSnapshot, p.session.auth.getSnapshot);
   return state.principal?.mustChangePassword === true ? <ForcedPasswordScreen auth={p.session.auth} /> : <UnrestrictedV2App {...p} />;
 }
-function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHostConfiguration }) {
+function UnrestrictedV2App(p: { shell: Shell; session: V2Session; configuration: ProductionHostConfiguration }) {
+  const { Input, UiButton, UiCheckbox, UiModal, UiAlertBar, UiAppShell, UiSidebar, UnifiedAccountFooter, UnifiedPasswordModal } = p.shell;
   const authState = useSyncExternalStore(p.session.auth.subscribe, p.session.auth.getSnapshot, p.session.auth.getSnapshot);
   const accessSnapshot = useSyncExternalStore(
     p.session.subscribeAccess,
@@ -95,7 +75,7 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
   const [activeLoc, setActiveLoc] = useState<ActiveV2Location>(readInitialV2Location);
   const [keepAlive, setKeepAlive] = useState<{ readonly scopeKey: string; readonly items: readonly KeepAliveSlot[] }>(() => ({
     scopeKey: '',
-    items: [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1, hiddenAt: null }],
+    items: [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1 }],
   }));
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => readInitialExpandedNavGroups(activeLoc.entry.key));
   const activeEntryRef = useRef<V2RegisteredRoute>(activeLoc.entry);
@@ -119,30 +99,24 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
     const prevKey = activeEntryRef.current.key;
     const overlayOpen = evictOutgoing || hasVisibleOverlayPortal();
     void preloadV2Component(nextEntry.component);
-    const now = Date.now();
     setKeepAlive(prev => {
       const next = [...prev.items];
       if (prevKey !== nextEntry.key) {
         const prevIdx = next.findIndex(s => s.entry.key === prevKey);
-        if (prevIdx >= 0) {
-          if (overlayOpen || next[prevIdx]!.currentHash !== next[prevIdx]!.entry.defaultHash) {
-            leaveGuardsRef.current.delete(prevKey);
-            next.splice(prevIdx, 1);
-          } else {
-            next[prevIdx] = { ...next[prevIdx]!, hiddenAt: now };
-          }
+        if (prevIdx >= 0 && (overlayOpen || next[prevIdx]!.currentHash !== next[prevIdx]!.entry.defaultHash)) {
+          leaveGuardsRef.current.delete(prevKey);
+          next.splice(prevIdx, 1);
         }
       }
       const seq = ++keepAliveSeqRef.current;
       const targetIdx = next.findIndex(s => s.entry.key === nextEntry.key);
       if (targetIdx >= 0) {
         const existing = next[targetIdx]!;
-        const isStale = existing.hiddenAt !== null && now - existing.hiddenAt >= KEEP_ALIVE_STALE_MS;
-        if (!evictOutgoing && !isStale && existing.currentHash === nextCanonicalHash) {
-          next[targetIdx] = { ...existing, lastActiveSeq: seq, hiddenAt: null };
+        if (!evictOutgoing && existing.currentHash === nextCanonicalHash) {
+          next[targetIdx] = { ...existing, lastActiveSeq: seq };
         } else {
           leaveGuardsRef.current.delete(nextEntry.key);
-          next[targetIdx] = { entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: existing.mountRev + 1, lastActiveSeq: seq, hiddenAt: null };
+          next[targetIdx] = { entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: existing.mountRev + 1, lastActiveSeq: seq };
         }
       } else {
         if (next.length >= MAX_KEEP_ALIVE_PAGES) {
@@ -156,7 +130,7 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
             next.splice(lruIdx, 1);
           }
         }
-        next.push({ entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: 0, lastActiveSeq: seq, hiddenAt: null });
+        next.push({ entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: 0, lastActiveSeq: seq });
       }
       return { ...prev, items: next };
     });
@@ -172,7 +146,7 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
       scopeKey: activeScopeKey,
       items: !activeScopeKey
         ? []
-        : [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: seq, hiddenAt: null }],
+        : [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: seq }],
     });
   }, [activeScopeKey, keepAlive.scopeKey, activeLoc]);
   useEffect(() => {
@@ -213,6 +187,13 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
       leaveGuardsRef.current.delete(activeLoc.entry.key);
     }
   }, [accessForbidden, principal, activeLoc.entry]);
+  useEffect(() => {
+    if (!principalAccountId || accessForbidden) return;
+    const check = () => { if (!document.hidden) recheckCatalog(p.session.http); };
+    check();
+    const timer = window.setInterval(check, 60_000);
+    return () => window.clearInterval(timer);
+  }, [principalAccountId, accessForbidden, activeLoc.entry.key, p.session.http]);
   useEffect(() => {
     setPendingAction(null);
     setNavBlocked(null);
@@ -369,7 +350,7 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
   const defaultAllowedEntry = resolveDefaultV2Entry(V2_ROUTE_REGISTRY, principal) ?? DEFAULT_V2_ROUTE;
   const renderedSlots: readonly KeepAliveSlot[] = keepAlive.scopeKey === activeScopeKey && keepAlive.items.some(s => s.entry.key === activeEntry.key)
     ? keepAlive.items
-    : [{ entry: activeEntry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1, hiddenAt: null }];
+    : [{ entry: activeEntry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1 }];
   const performNavigate = (route: string, evictOutgoing = false) => {
     const targetEntry = findV2RouteByKey(V2_ROUTE_REGISTRY, route);
     if (targetEntry) {
@@ -507,6 +488,7 @@ function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHos
                   aria-hidden={!isActive || undefined}
                 >
                   <PageComponent
+                    active={isActive}
                     session={p.session}
                     principal={principal}
                     configuration={p.configuration}

@@ -53,7 +53,7 @@ export function DispatchRankingTableV2({
   const columns: UiDataColumn<AnalysisItem>[] = [
     {
       key: 'rank', header: '#', headerClassName: 'dp-v2-col-rank', className: 'dp-v2-col-rank nj-tabular nj-muted-cell',
-      render: r => pageBase + Math.max(0, rows.indexOf(r)) + 1,
+      render: (_, index) => pageBase + index + 1,
     },
     {
       key: 'productCode', header: '款号 / 品名', cellTitle: r => (r.productName ? `${r.productCode} · ${r.productName}` : r.productCode),

@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { CUSTOMER_PRICE_TIER_OPTIONS, customerPriceTierLabel, DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier } from '../../../../../../packages/application/src/customer-pricing.ts';
 import { PartyClientError, partyLabels, type PartyKind, type PartyRecord } from '../../../parties/contracts.ts';
@@ -15,7 +16,7 @@ const STATUS_MULTI_CHOICES = [{ value: 'ENABLED', label: '正常' }, { value: 'D
 const TIER_OPTS = CUSTOMER_PRICE_TIER_OPTIONS.map(o => ({ value: o.value, label: o.label }));
 const pendingReadback = (ws: PartyWorkspace) => (['CUSTOMER', 'SUPPLIER'] as const).some(k => { const s = ws.get(k).getSnapshot(); return Boolean(s.editor) && s.write.phase === 'committed'; });
 
-export function PartiesPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<PartiesRouteState>) {
+export function PartiesPageV2({ active, session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<PartiesRouteState>) {
   const [kind, setKind] = useState<PartyKind>(initialRoute.tab), scope = useMemo(() => session.reads.createScope(`v2-settings-parties:${principal.accountId}`), [session, principal.accountId]);
   useEffect(() => { setKind(initialRoute.tab); }, [initialRoute]);
   useEffect(() => () => scope.dispose(), [scope]);
@@ -33,11 +34,12 @@ export function PartiesPageV2({ session, principal, initialRoute, registerLeaveG
   const onSelectKind = useCallback((next: PartyKind) => { if (next === kind || pendingReadback(workspace)) return; const active = workspace.get(kind); if (!active.canLeave()) { active.requestClose(); return; } setKind(next); onRouteChange({ tab: next }); }, [kind, workspace, onRouteChange]);
   if (!scope.active) return null;
   const controller = workspace.get(kind);
-  return <PartyTab key={controller.instanceId} controller={controller} kind={kind} readOnly={readOnly} audit={audit} onSelectKind={onSelectKind} onAccessFailure={onAccessFailure} />;
+  return <PartyTab active={active} key={controller.instanceId} controller={controller} kind={kind} readOnly={readOnly} audit={audit} onSelectKind={onSelectKind} onAccessFailure={onAccessFailure} />;
 }
 
-function PartyTab(p: { readonly controller: PartyMaintenanceController; readonly kind: PartyKind; readonly readOnly: boolean; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly onSelectKind: (k: PartyKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
+function PartyTab(p: { readonly active: boolean | undefined; readonly controller: PartyMaintenanceController; readonly kind: PartyKind; readonly readOnly: boolean; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly onSelectKind: (k: PartyKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
   const { controller, kind, readOnly, audit } = p, label = partyLabels[kind];
+  useReactivation(p.active, () => void controller.queryList(controller.executedQuery));
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot), query = useSyncExternalStore(controller.list.subscribe, controller.list.getSnapshot, controller.list.getSnapshot);
   const [auditModal, setAuditModal] = useState<{ open: boolean; target?: SettingsAuditTarget; label?: string }>({ open: false });
   const { notice, showNotice, clearNotice } = useSettingsNotice();

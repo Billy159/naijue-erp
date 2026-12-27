@@ -5,15 +5,8 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { PurchaseBusinessType, PurchaseDetailDto } from '../../../purchases/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
-  playScanErrorBeep,
-  playScanSuccessBeep,
-  UiScanSoundToggle,
-  SCAN_BARCODE_PREFIX_ICON,
-  SCAN_CLOSE_ICON,
-  UiAlertBar,
-  UiButton,
-  UiDetailTable,
-  UiFilterInput,
+  playScanErrorBeep, playScanSuccessBeep, UiScanSoundToggle, SCAN_BARCODE_PREFIX_ICON, SCAN_CLOSE_ICON, UiAlertBar,
+  UiButton, UiDetailTable, UiFilterInput,
 } from '../../ui/index.ts';
 import { applyPurchaseScanHit, formatPurchaseTableMoney, formatScanUnitPrice, normalizePurchaseCellInput, parsePurchaseQty, parsePurchaseRowUnitPriceToMinor, type PurchaseRowState } from './model.ts';
 type CurrentFormReader = ReturnType<typeof createCurrentFormHttpReader>;
@@ -95,7 +88,7 @@ export function PurchaseScanEditablePaneV2(p: {
           if (businessTypeRef.current !== enqueuedType) { lockError(code, delta, '刚才单据仓库或类型有变动，请重新扫一下这件商品。'); return; }
           cur.onRememberSizeName(sku.sizeId, sku.sizeName);
           const previous = cur.rowsRef.current;
-          const hit = applyPurchaseScanHit({ rows: previous, businessType: enqueuedType, sku, defaultPrice, delta });
+          const hit = applyPurchaseScanHit({ rows: previous, businessType: enqueuedType, sku, defaultPrice, delta, ...('skus' in res ? { skus: res.skus } : {}) });
           if (!hit.ok) { lockError(code, delta, hit.message); return; }
           cur.onApplyRows(hit.rows);
           playScanSuccessBeep();

@@ -181,3 +181,30 @@ test("media upload HTTP aborts the existing stage signal and removes request/res
   for (const fn of requestAdded) assert.ok(!raw!.listeners("aborted").includes(fn));
   for (const fn of responseAdded) assert.ok(!response!.listeners("close").includes(fn));
 });
+
+test("batch JSON uses the upload lease and internal acceleration is opt-in", async t => {
+  const app = Fastify(); t.after(() => app.close());
+  const internalPath = "/_internal_media/stages/00000000-0000-4000-8000-000000000001/thumbnail.webp";
+  const sha = "a".repeat(64);
+  const uploads = [{ uploadKey: "batch-key-a", uploadId: sid("product", 1), originalSha256: sha, thumbnailSha256: sha }];
+  app.register(createProductMediaHttpPlugin({ authenticate: async () => actor, capacityAdmission: testCapacity(),
+    provider: { async deliver() { return { mime: "image/webp", bytes: Buffer.from("abc"), internalPath }; } },
+    imageStage: { async stage() { throw Error("unexpected single"); }, async stageBatch(input) {
+      await input.assertWriteAdmission!();
+      assert.deepEqual(input.files[0]!.bytes, Buffer.from("abc")); return uploads;
+    } } }));
+  const payload = { commandKey: "batch-command", productId: null, files: [{ contentSha256: sha, mimeType: "image/png", base64Data: "YWJj" }],
+    items: [{ uploadKey: "batch-key-a", contentSha256: sha }] };
+  const result = await app.inject({ method: "POST", url: "/products/media/upload-batches", payload });
+  assert.deepEqual(result.json(), { uploads });
+  assert.equal((await app.inject(url)).body, "abc");
+  const forged = await app.inject({ url, headers: { "x-naijue-internal-accel": "1", "x-naijue-internal-accel-secret": "fake" } });
+  assert.equal(forged.body, "abc"); assert.equal(forged.headers["x-accel-redirect"], undefined);
+  const proxy = Fastify(); t.after(() => proxy.close());
+  proxy.register(createProductMediaHttpPlugin({ authenticate: async () => actor, internalAccelSecret: "test",
+    provider: { async deliver(input) { return { mime: "image/webp", bytes: Buffer.from(input.internalAccel ? "proxy" : "abc"), internalPath }; } } }));
+  assert.equal((await proxy.inject({ url, headers: { "x-naijue-internal-accel-secret": "fake" } })).body, "abc");
+  const redirected = await proxy.inject({ url, headers: { "x-naijue-internal-accel-secret": "test" } });
+  assert.equal(redirected.headers["x-accel-redirect"], internalPath);
+  assert.equal(redirected.body, "");
+});

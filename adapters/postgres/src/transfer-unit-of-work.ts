@@ -1,3 +1,4 @@
+import { sqlColumns } from "./sql-columns.ts";
 import { runDocumentTransaction } from "./pg-transactions.ts";
 import { readPublishedDocumentInventoryAnchor } from './published-document-inventory-anchor-reader.ts';
 import { checkedDbRuntimeCapability, type DbRuntimeCapability } from './db-runtime-capability.ts';
@@ -282,6 +283,16 @@ class PostgresTransferTransaction implements TransferTransaction {
         sourceDocumentVersion: versionFromSql(row.source_document_version), reversesEntryId: nullableId("ledger", row.reverses_entry_id),
         ...(row.baseline_anchor_operation_id === undefined ? {} : { baselineAnchorOperationId: nullableId("operation", row.baseline_anchor_operation_id) }), businessDate: businessDate(stringValue(row.business_date)), postedAt: stringValue(row.posted_at) }));
   }
+  async applyInventoryBatch(input: readonly InventoryLedgerRow[]): Promise<void> {
+    const entries = structuredClone(input);
+    await this.assertOrdinaryOrigin();
+    for (const row of entries) {
+      requireDomain(row.source.kind === "TRANSFER" && row.source.transferId === this.loaded?.id, "TRANSACTION_SCOPE", "Only the loaded runtime transfer may post");
+      if (row.baselineAnchorOperationId != null) requireDomain(this.anchor?.receipt.id === row.baselineAnchorOperationId,
+        'INVALID_BASELINE_ANCHOR', 'First reversal must reference this ordinary document migration anchor');
+    }
+    await this.balances.postBatch(entries);
+  }
   async appendLedger(input: InventoryLedgerRow): Promise<void> {
     const row: InventoryLedgerRow = structuredClone(input);
     requireDomain(row.source.kind === "TRANSFER" && row.source.transferId === this.loaded?.id, "TRANSACTION_SCOPE", "Only the loaded runtime transfer may post");
@@ -317,17 +328,21 @@ class PostgresTransferTransaction implements TransferTransaction {
       ? await this.query(`INSERT INTO naijue_erp.transfer_header (${columns}, stock_basis) VALUES (${values.map((_v,i) => `$${i+1}`).join(",")}, 'RUNTIME_LEDGER') ON CONFLICT (id) DO NOTHING`, values)
       : await this.query(`UPDATE naijue_erp.transfer_header SET ${columns.split(", ").slice(1).map((field,i) => `${field} = $${i+2}`).join(", ")} WHERE id = $1 AND version = $17 AND stock_basis = '${loaded.stockBasis}'`, [...values,versionToSql(loaded.version)]);
     requireDomain(written.rowCount === 1, "VERSION_CONFLICT", "Transfer compare-and-swap failed");
-    for (const l of document.lines) {
+    const linesToWrite = document.lines.filter(l => {
+      requireDomain(l.transferId === h.id, "FOREIGN_LINE_ID", "Transfer line cannot move across owners");
       const previous = this.previousLines.get(l.id);
-      if (previous !== undefined && requestHash(previous) === requestHash(l)) continue;
-      requireDomain(l.transferId === h.id, "FOREIGN_LINE_ID", "Transfer line cannot move across owners"); const s = l.snapshot;
-      const row = await this.query(`INSERT INTO naijue_erp.transfer_line (id,transfer_id,line_no,sku_id,quantity,product_code_snapshot,product_name_snapshot,color_name_snapshot,fit_name_snapshot,size_name_snapshot,barcode_snapshot,is_current)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (id) DO UPDATE SET line_no=EXCLUDED.line_no, sku_id=EXCLUDED.sku_id,
-        quantity=EXCLUDED.quantity, product_code_snapshot=EXCLUDED.product_code_snapshot, product_name_snapshot=EXCLUDED.product_name_snapshot,
-        color_name_snapshot=EXCLUDED.color_name_snapshot, fit_name_snapshot=EXCLUDED.fit_name_snapshot, size_name_snapshot=EXCLUDED.size_name_snapshot,
-        barcode_snapshot=EXCLUDED.barcode_snapshot, is_current=EXCLUDED.is_current WHERE transfer_line.transfer_id = EXCLUDED.transfer_id`,
-        [l.id,l.transferId,l.lineNo,l.skuId,l.quantity.toString(),s.productCode,s.productName,s.colorName,s.fitName,s.sizeName,s.barcode,l.isCurrent]);
-      requireDomain(row.rowCount === 1, "FOREIGN_LINE_ID", "Transfer line identity belongs to another document");
+      return previous === undefined || requestHash(previous) !== requestHash(l);
+    }).map(l => {
+      const s = l.snapshot;
+      return [l.id, l.transferId,l.lineNo,l.skuId,l.quantity.toString(),s.productCode,s.productName,s.colorName,s.fitName,s.sizeName,s.barcode,l.isCurrent];
+    });
+    if (linesToWrite.length) {
+      const columns = "id transfer_id line_no sku_id quantity product_code_snapshot product_name_snapshot color_name_snapshot fit_name_snapshot size_name_snapshot barcode_snapshot is_current".split(" ");
+      const written = await this.query(`INSERT INTO naijue_erp.transfer_line (${columns.join(", ")})
+        SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::integer[], $4::uuid[], $5::bigint[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::boolean[])
+        ON CONFLICT (id) DO UPDATE SET ${columns.slice(2).map(c => `${c} = EXCLUDED.${c}`).join(", ")}
+        WHERE transfer_line.transfer_id = EXCLUDED.transfer_id`, sqlColumns(linesToWrite));
+      requireDomain(written.rowCount === linesToWrite.length, "FOREIGN_LINE_ID", "Line identity belongs to another document");
     }
   }
   async appendAudit(row: TransferAuditRow): Promise<void> {

@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from 'react';
 import { Input } from '@arco-design/web-react';
 import type { V2Session } from './runtime.ts';
-import { UiButton, UiAlertBar } from '../ui/index.ts';
+import { UiButton, UiAlertBar } from '../ui/controls.tsx';
 
 /** A standalone boundary: no business shell, page, navigation or read scope is mounted. */
 export function ForcedPasswordScreen({ auth }: { auth: V2Session['auth'] }) {

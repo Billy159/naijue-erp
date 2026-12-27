@@ -11,35 +11,20 @@ import { UiAlertBar, UiButton, UiDrawer } from '../../ui/index.ts';
 import { SalesDetailSkeletonV2, SalesDrawerFooterV2 } from './SalesDrawerFooterV2.tsx';
 import { SalesDrawerModalsV2, type SalesBelowMinModalState, type SalesDrawerConfirmAction } from './SalesDrawerModalsV2.tsx';
 import {
-  SalesEditableBodyV2,
-  type SalesEditableFooterStats,
-  type SalesHeaderFieldErrors,
-  type SalesSkuRowError,
+  SalesEditableBodyV2, type SalesEditableFooterStats, type SalesHeaderFieldErrors, type SalesSkuRowError,
 } from './SalesEditableBodyV2.tsx';
 import type { DocumentLabelModalRequest as SalesLabelModalRequest } from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesProductSidePanelV2, type SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesReadBodyV2 } from './SalesReadBodyV2.tsx';
 import { SalesScanEditablePaneV2, SalesScanReadOnlyPaneV2 } from './SalesScanPaneV2.tsx';
 import {
-  countShortageStockCells,
-  findBelowMinimumDetailLines,
-  parseSalesNegativeStockError,
-  validateSalesMatrixDraftForSave,
-  type SalesNegativeStockModalState,
-  type SalesStockSnapshot,
+  countShortageStockCells, findBelowMinimumDetailLines, parseSalesNegativeStockError, validateSalesMatrixDraftForSave,
+  type SalesNegativeStockModalState, type SalesStockSnapshot,
 } from './sales-drawer-helpers.ts';
 import {
-  canApproveSalesDocument,
-  detectSalespersonSpecialBlockForDetail,
-  detectSalespersonSpecialBlockForMatrix,
-  findBelowMinimumMatrixRows,
-  getSalesRoleCapabilities,
-  isLegacyExchangeSale,
-  isNonRetailCustomer,
-  ownsSalesDraft,
-  requiresPreservingFactsMode,
-  type SalesBelowMinimumItem,
-  type SalespersonSpecialBlockInfo,
+  canApproveSalesDocument, detectSalespersonSpecialBlockForDetail, detectSalespersonSpecialBlockForMatrix,
+  findBelowMinimumMatrixRows, getSalesRoleCapabilities, isLegacyExchangeSale, isNonRetailCustomer, ownsSalesDraft,
+  requiresPreservingFactsMode, type SalesBelowMinimumItem, type SalespersonSpecialBlockInfo,
 } from './sales-v2-core.ts';
 import { canLeaveV2Sales, type V2SalesSession } from './session.ts';
 import { useSalesDrawerHeader } from './useSalesDrawerHeader.tsx';
@@ -293,7 +278,8 @@ export function SalesDetailDrawerV2(p: {
         if (!hall || signal.aborted) return;
         const hallId = entityId('hall', hall.id);
 
-        const [custs, warehouses] = await Promise.all([
+        const [custs, warehouses, methods] = await Promise.all([
+          session.current.readSalesReferences({ kind: 'paymentMethod', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
           session.current.readSalesReferences({ kind: 'customer', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
           session.current.readSalesReferences({ kind: 'warehouse', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
         ]);
@@ -316,7 +302,6 @@ export function SalesDetailDrawerV2(p: {
         const curCust = matrix.getSnapshot().draft.customer;
         if (isNonRetailCustomer(curCust)) return;
         const beforeSettle = matrix.getSnapshot().draft;
-        const methods = await session.current.readSalesReferences({ kind: 'paymentMethod', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
         if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
         if (methods && matrix.getSnapshot().draft.settlements.length === 0) {
           const recM = methods.recommendationAvailability === 'AVAILABLE' ? methods.items.filter(r => r.isRecommended === true) : [];

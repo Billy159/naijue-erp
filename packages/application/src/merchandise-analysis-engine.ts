@@ -108,8 +108,7 @@ export function assessCapacity(onShelfCount: number, sold30d: number, uncertainS
 }
 
 type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold60d" | "daysInHall" | "daysSinceArrival"> & {
-  readonly hasWarehouseNeg?: boolean;
-  readonly liveSold60d?: number;
+  readonly hasWarehouseNeg?: boolean; readonly liveSold60d?: number;
 };
 const specKey = (s: Spec) => [s.colorId, s.fitId, s.sizeId].join("/");
 export function addStock(a: number | null, b: number | null): number | null {
@@ -359,9 +358,7 @@ function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): 
 }
 
 interface AnalysisListEntry {
-  readonly item: AnalysisItem;
-  readonly revenueCents: bigint;
-  readonly capitalCents: bigint | null;
+  readonly item: AnalysisItem; readonly revenueCents: bigint; readonly capitalCents: bigint | null;
   readonly marginCents: bigint | null;
 }
 
@@ -369,28 +366,25 @@ interface AnalysisListEntry {
 export function buildAnalysisList(
   items: readonly (AnalysisItem | AnalysisListEntry)[], q: AnalysisListFilter, halls: readonly Hall[],
 ): AnalysisList {
-  const { page, pageSize, canViewProfit } = q;
-  const reqTags: readonly ProductTag[] = q.tags && q.tags.length > 0
-    ? q.tags
-    : (q.role !== "all" ? [q.role] : []);
-  if (!canViewProfit && (q.role === "profit" || reqTags.includes("profit"))) {
-    throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
-  }
-  const reqActions = q.actions ?? [];
+  return indexAnalysisList(items, q)(q, halls);
+}
+
+// Build ranks over the entire season cohort before filtering. Category counts
+// depend on tags and actions, while role and action totals always use the cohort.
+export function indexAnalysisList(items: readonly (AnalysisItem | AnalysisListEntry)[], q: AnalysisListFilter) {
+  const { canViewProfit } = q;
   const isSearching = !!q.keyword;
   const isStoreMode = Boolean(q.hallId);
   const benchmarks = computeCategoryBenchmarks(items, isSearching, canViewProfit, isStoreMode);
   const roleCounts = { new_arrival: 0, best: 0, profit: canViewProfit ? 0 : null, shortage: 0, overstock: 0 };
   const actionCounts: Record<WarehouseActionCode, number> = { reorder: 0, missing: 0, slow: 0, price: 0 };
-  const catGroupCounts = { all: 0, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
-  const selected: AnalysisItem[] = [];
-  const whStocks: (number | null)[] = [], storeStocks: (number | null)[] = [], overstockQtys: (number | null)[] = [];
-  let totalSold = 0n;
-  let totalRevCents = 0n;
-  let margin: bigint | null = null;
-  let capital: bigint | null = null;
-  let capitalPoisoned = !canViewProfit;
-
+  type Ranked = AnalysisListEntry & { overstock: boolean };
+  const all: Ranked[] = [];
+  const groups = new Map<string, Ranked[]>();
+  function add(key: string, row: Ranked) {
+    const list = groups.get(key);
+    if (list) list.push(row); else groups.set(key, [row]);
+  }
   for (const row of items) {
     const rawItem = "item" in row ? row.item : row;
     const baseItem = canViewProfit
@@ -414,34 +408,72 @@ export function buildAnalysisList(
       if ((item.actionCounts[code] ?? 0) > 0) actionCounts[code]++;
     }
 
-    const matchTag = (t: ProductTag) => (t === "new_arrival" ? isNew : ranks[t]);
-    if (!isSearching && reqTags.length > 0 && !reqTags.every(matchTag)) continue;
-    if (!isSearching && reqActions.length > 0 && !reqActions.every(a => (item.actionCounts[a] ?? 0) > 0)) continue;
+    const ranked = { item, revenueCents, marginCents, capitalCents, overstock: ranks.overstock };
+    all.push(ranked);
+    add(item.catGroup, ranked);
+    if (isNew) add("tag:new_arrival", ranked);
+    for (const [tag, match] of Object.entries(ranks)) if (match && tag !== "new_arrival") add("tag:" + tag, ranked);
+    for (const code of warehouseActionCodes) if ((item.actionCounts[code] ?? 0) > 0) add("action:" + code, ranked);
+  }
+  const counts = { all: all.length, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
+  for (const row of all) counts[row.item.catGroup]++;
+  return (filter: AnalysisListFilter, halls: readonly Hall[]): AnalysisList => {
+    if (filter.canViewProfit !== canViewProfit) throw new DispatchReferenceError("FORBIDDEN", "分析权限已变更", 403);
+    return select(filter, halls);
+  };
+  function select(q: AnalysisListFilter, halls: readonly Hall[]): AnalysisList {
+    const { page, pageSize, canViewProfit } = q;
+    const reqTags: readonly ProductTag[] = q.tags && q.tags.length > 0
+      ? q.tags
+      : (q.role !== "all" ? [q.role] : []);
+    if (!canViewProfit && (q.role === "profit" || reqTags.includes("profit"))) {
+      throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
+    }
+    const reqActions = q.actions ?? [];
+    const catGroupCounts = { all: 0, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
+    const selected: AnalysisItem[] = [];
+    const whStocks: (number | null)[] = [], storeStocks: (number | null)[] = [], overstockQtys: (number | null)[] = [];
+    let totalSold = 0n;
+    let totalRevCents = 0n;
+    let margin: bigint | null = null;
+    let capital: bigint | null = null;
+    let capitalPoisoned = !canViewProfit;
 
-    catGroupCounts.all++;
-    catGroupCounts[item.catGroup]++;
-    if (!isSearching && q.catGroup !== "all" && q.catGroup !== item.catGroup) continue;
-
-    selected.push(item);
-    totalSold += BigInt(item.hallSold ?? item.sold);
-    totalRevCents += revenueCents;
-    whStocks.push(item.whStock);
-    storeStocks.push(q.hallId ? item.hallStock : item.storeStock);
-    const stock = q.hallId ? item.hallStock : item.totalStock;
-    if (stock === null || ranks.overstock) overstockQtys.push(stock);
-    if (canViewProfit && marginCents !== null) margin = (margin ?? 0n) + marginCents;
-    if (!capitalPoisoned) {
-      if (stock === null || (capitalCents !== null && item.tiedCapital === null)) {
-        capitalPoisoned = true;
-      } else if (capitalCents !== null && item.tiedCapital !== null) {
-        capital = (capital ?? 0n) + capitalCents;
+    const keys = isSearching ? [] : [...reqTags.map(t => "tag:" + t), ...reqActions.map(a => "action:" + a)];
+    const category = isSearching ? "all" : q.catGroup;
+    let candidates: Ranked[];
+    if (!keys.length) {
+      Object.assign(catGroupCounts, counts);
+      candidates = category === "all" ? all : groups.get(category) ?? [];
+    } else {
+      const lists = keys.map(k => groups.get(k) ?? []).sort((a,b) => a.length - b.length);
+      const rest = lists.slice(1).map(list => new Set(list));
+      candidates = lists[0]!.filter(row => rest.every(set => set.has(row)));
+      for (const row of candidates) { catGroupCounts.all++; catGroupCounts[row.item.catGroup]++; }
+    }
+    for (const { item, revenueCents, marginCents, capitalCents, overstock } of candidates) {
+      if (category !== "all" && category !== item.catGroup) continue;
+      selected.push(item);
+      totalSold += BigInt(item.hallSold ?? item.sold);
+      totalRevCents += revenueCents;
+      whStocks.push(item.whStock);
+      storeStocks.push(q.hallId ? item.hallStock : item.storeStock);
+      const stock = q.hallId ? item.hallStock : item.totalStock;
+      if (stock === null || overstock) overstockQtys.push(stock);
+      if (canViewProfit && marginCents !== null) margin = (margin ?? 0n) + marginCents;
+      if (!capitalPoisoned) {
+        if (stock === null || (capitalCents !== null && item.tiedCapital === null)) {
+          capitalPoisoned = true;
+        } else if (capitalCents !== null && item.tiedCapital !== null) {
+          capital = (capital ?? 0n) + capitalCents;
+        }
       }
     }
+    const totalWhStock = sumStock(whStocks), totalStoreStock = sumStock(storeStocks), totalOverstockQty = sumStock(overstockQtys);
+    selected.sort((a, b) => compareItems(a, b, q) || a.productCode.localeCompare(b.productCode) || a.productId.localeCompare(b.productId));
+    return { ...analysisContext(q, halls), isSearching, roleCounts: { ...roleCounts }, actionCounts: { ...actionCounts }, catGroupCounts, total: selected.length, page, pageSize,
+      summary: { totalSold: safeSales(totalSold), totalRevenue: amount(totalRevCents) ?? 0, totalWhStock, totalStoreStock, totalOverstockQty,
+        totalMargin: amount(margin), totalTiedCapital: capitalPoisoned ? null : (selected.length === 0 ? 0 : amount(capital)) },
+      items: selected.slice((page - 1) * pageSize, page * pageSize) };
   }
-  const totalWhStock = sumStock(whStocks), totalStoreStock = sumStock(storeStocks), totalOverstockQty = sumStock(overstockQtys);
-  selected.sort((a, b) => compareItems(a, b, q) || a.productCode.localeCompare(b.productCode) || a.productId.localeCompare(b.productId));
-  return { ...analysisContext(q, halls), isSearching, roleCounts, actionCounts, catGroupCounts, total: selected.length, page, pageSize,
-    summary: { totalSold: safeSales(totalSold), totalRevenue: amount(totalRevCents) ?? 0, totalWhStock, totalStoreStock, totalOverstockQty,
-      totalMargin: amount(margin), totalTiedCapital: capitalPoisoned ? null : (selected.length === 0 ? 0 : amount(capital)) },
-    items: selected.slice((page - 1) * pageSize, page * pageSize) };
 }

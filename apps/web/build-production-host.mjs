@@ -1,3 +1,5 @@
+import { gzip, brotliCompress, constants } from 'node:zlib';
+import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -5,10 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build, transform } from 'esbuild';
 import {
-  parseProductionHostConfiguration,
-  BUILD_VALIDATION_ORIGIN,
-  serializeHostConfiguration,
-  releaseAssetReference,
+  parseProductionHostConfiguration, BUILD_VALIDATION_ORIGIN, serializeHostConfiguration, releaseAssetReference,
 } from './src/production-host/configuration.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -77,11 +76,69 @@ const REPLENISH_MOBILE_INSTANT_SHELL =
   + '<div class="mrp-footer"><span class="mrp-footer-total">共 0 款 · 合计 0 件</span><button type="button" class="mrp-btn mrp-btn--primary" disabled>提交补货单</button></div>'
   + '</div>';
 
+// esbuild partitions shared modules by their exact set of importers. Give
+// consumers of each hot layer the same dependency set, then link again.
+async function packDesktop(result, options) {
+  const outputs = result.metafile.outputs;
+  const entries = Object.keys(outputs).filter(k => k.endsWith('.js') && outputs[k].entryPoint);
+  const closure = new Map();
+  for (const entry of entries) {
+    const deps = new Set();
+    function visit(file) {
+      for (const imp of outputs[file].imports) {
+        if (imp.kind !== 'import-statement' || deps.has(imp.path)) continue;
+        deps.add(imp.path);
+        visit(imp.path);
+      }
+    }
+    visit(entry);
+    closure.set(entry, deps);
+  }
+  const grouped = new Set();
+  const layers = ['bootstrap.tsx', 'shell-components.tsx', 'InventoryPageV2.tsx'].map(name => {
+    const key = entries.find(k => outputs[k].entryPoint.endsWith('/' + name));
+    const layer = [...closure.get(key)].filter(dep => !grouped.has(dep));
+    for (const dep of layer) grouped.add(dep);
+    return layer;
+  });
+  // Use stable virtual paths. esbuild includes module identity in chunk hashes.
+  const virtual = path.join(root, 'desktop-modules');
+  const original = key => outputs[relative(path.join(options.outdir, path.relative(virtual, path.resolve(root, key))))];
+  const sources = new Map();
+  for (const file of result.outputFiles) {
+    if (!file.path.endsWith('.js')) {
+      await mkdir(path.dirname(file.path), { recursive: true });
+      await writeFile(file.path, file.contents);
+      continue;
+    }
+    const deps = closure.get(relative(file.path));
+    const extra = deps ? layers.filter(layer => layer.some(k => deps.has(k))).flat() : [];
+    const imports = extra.map(k => 'import "./' + path.relative(path.dirname(file.path), path.resolve(root, k)) + '";');
+    sources.set(path.join(virtual, path.relative(options.outdir, file.path)), file.text + '\n' + imports.join('\n'));
+  }
+  const packed = await build({
+    ...options, splitting: true, entryPoints: { v2: path.join(virtual, 'v2.js') },
+    plugins: [{ name: 'desktop-layers', setup(builder) {
+      builder.onResolve({filter: /\.js$/}, a => ({path: path.resolve(a.resolveDir, a.path)}));
+      builder.onLoad({filter: /\.js$/}, a => ({contents: sources.get(a.path), loader: 'js'}));
+    }}],
+  });
+  for (const [key, record] of Object.entries(packed.metafile.outputs)) {
+    if (record.entryPoint) record.entryPoint = original(record.entryPoint).entryPoint;
+    record.inputs = Object.assign({}, ...Object.keys(record.inputs).map(k => original(k).inputs));
+    outputs[key] = record;
+  }
+  for (const key of Object.keys(outputs)) {
+    if (key.endsWith('.js') && !packed.metafile.outputs[key]) delete outputs[key];
+  }
+  return result;
+}
+
 const LAZY_PAGE_CSS_RE =
   /apps[\\/]web[\\/]src[\\/](?:v2[\\/]pages[\\/].+|sales[\\/]historical-hall-note)\.css$/;
 
 /** Production frontend builder emitting the code-split V2 workbench and single-file standalone mobile/guide pages. */
-export async function buildProductionHost({ configuration, outdir, sourceCheckpoint }) {
+export async function buildProductionHost({ configuration, outdir, sourceCheckpoint, immutableChunks = false }) {
   const checked = parseProductionHostConfiguration(configuration, BUILD_VALIDATION_ORIGIN);
   if (!path.isAbsolute(outdir ?? '') || !/^[a-f0-9]{40}$/.test(sourceCheckpoint ?? '')) {
     throw new TypeError('Exact source and absolute fresh output are required.');
@@ -126,7 +183,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
             minify: true,
             target: ['chrome86', 'edge86', 'firefox86', 'safari14'],
           });
-          const styleId = 'nj-pcss-' + sha256(args.path).slice(0, 8);
+          const styleId = 'nj-pcss-' + sha256(relative(args.path)).slice(0, 8);
           const js = `if(typeof document!=="undefined"&&!document.getElementById(${JSON.stringify(styleId)})){const s=document.createElement("style");s.id=${JSON.stringify(styleId)};s.textContent=${JSON.stringify(min.code)};document.head.appendChild(s);}`;
           return { contents: js, loader: 'js', resolveDir: path.dirname(args.path) };
         });
@@ -182,37 +239,40 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     loader: { '.svg': 'file', '.png': 'file', '.jpg': 'file', '.webp': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
   };
 
-  // Pass 1: Code-split V2 desktop workbench (with per-route on-demand CSS injection)
-  const v2Result = await build({
-    ...sharedEsbuildOptions,
-    plugins: [makePlugin({ inlinePageCss: true })],
-    entryPoints: {
-      v2: 'apps/web/src/v2/bootstrap.tsx',
-    },
-    splitting: true,
-  });
+  const [v2Result, standaloneResult, replenishMobileResult] = await Promise.all([
+    // Pass 1: Code-split V2 desktop workbench (with per-route on-demand CSS injection)
+    build({
+      write: false,
+      ...sharedEsbuildOptions,
+      plugins: [makePlugin({ inlinePageCss: true })],
+      entryPoints: {
+        v2: 'apps/web/src/v2/bootstrap.tsx',
+      },
+      splitting: true,
+    }).then(result => packDesktop(result, sharedEsbuildOptions)),
 
-  // Pass 2: Single-file standalone bundles for public guide and mobile photo uploader (eliminates HTTP/1.1 multi-chunk waterfall)
-  const standaloneResult = await build({
-    ...sharedEsbuildOptions,
-    plugins: [makePlugin()],
-    entryPoints: {
-      'help-sales': 'apps/web/src/v2/help-sales-bootstrap.tsx',
-      'mobile-photo': 'apps/web/src/mobile-photo/bootstrap.ts',
-    },
-    splitting: false,
-  });
+    // Pass 2: Single-file standalone bundles for public guide and mobile photo uploader (eliminates HTTP/1.1 multi-chunk waterfall)
+    build({
+      ...sharedEsbuildOptions,
+      plugins: [makePlugin()],
+      entryPoints: {
+        'help-sales': 'apps/web/src/v2/help-sales-bootstrap.tsx',
+        'mobile-photo': 'apps/web/src/mobile-photo/bootstrap.ts',
+      },
+      splitting: false,
+    }),
 
-  // Pass 3: Zero-framework standalone mobile replenishment page (single JS file + CSS inlined directly into replenish-mobile.html)
-  const replenishMobileResult = await build({
-    ...sharedEsbuildOptions,
-    plugins: [makePlugin()],
-    entryPoints: {
-      'replenish-mobile': 'apps/web/src/v2/mobile-replenish/bootstrap.ts',
-    },
-    splitting: false,
-    write: false,
-  });
+    // Pass 3: Zero-framework standalone mobile replenishment page (single JS file + CSS inlined directly into replenish-mobile.html)
+    build({
+      ...sharedEsbuildOptions,
+      plugins: [makePlugin()],
+      entryPoints: {
+        'replenish-mobile': 'apps/web/src/v2/mobile-replenish/bootstrap.ts',
+      },
+      splitting: false,
+      write: false,
+    }),
+  ]);
 
   let replenishMobileCss = '';
   let replenishMobileJsWritten = false;
@@ -246,9 +306,33 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   };
   await writeFile(path.join(outdir, 'metafile.json'), JSON.stringify(mergedMetafile, null, 2) + '\n');
 
-  const v2CssHref = attribute(releaseAssetReference(checked, 'v2.css'));
-  const v2JsHref = attribute(releaseAssetReference(checked, 'v2.js'));
-
+  // Relative ESM imports inherit the entry URL. Use a verified hash on
+  // releases, keeping the entire build-scoped graph as the fallback.
+  const scoped = name => attribute(releaseAssetReference(checked, name));
+  const desktopUrl = async ext => {
+    if (!immutableChunks) return scoped('v2.' + ext);
+    const digest = sha256(await readFile(path.join(outdir, 'v2.' + ext))).slice(0, 8).toUpperCase();
+    return '/assets/immutable/v2-' + digest + '.' + ext;
+  };
+  const [v2CssHref, v2JsHref] = await Promise.all([desktopUrl('css'), desktopUrl('js')]);
+  const cssFallback = immutableChunks ? ` onerror="this.onerror=null;this.href=this.dataset.fallback" data-fallback="${scoped('v2.css')}"` : '';
+  const jsFallback = immutableChunks ? ` onerror="const s=document.createElement('script');s.type='module';s.src=this.dataset.fallback;this.after(s)" data-fallback="${scoped('v2.js')}"` : '';
+  const chunkBase = immutableChunks ? '/assets/immutable/chunks/' : checked.assets.basePath + 'chunks/';
+  const desktop = v2Result.metafile.outputs;
+  const eager = new Set();
+  function collect(key) {
+    if (eager.has(key)) return;
+    eager.add(key);
+    for (const dep of desktop[key].imports) if (dep.kind === 'import-statement') collect(dep.path);
+  }
+  for (const [key, output] of Object.entries(desktop)) {
+    if (/\/(bootstrap|shell-components|InventoryPageV2)\.tsx$/.test(output.entryPoint ?? '') && key.endsWith('.js')) collect(key);
+  }
+  const preload = [...eager].filter(k => k.endsWith('.js') && !k.endsWith('/v2.js')).map(k => {
+    const name = path.basename(k);
+    if (!/^chunk-[A-Z0-9]{8}\.js$/.test(name)) throw new Error('Expected a hashed desktop chunk');
+    return `<link rel="modulepreload" href="${attribute(chunkBase + name)}">`;
+  }).join('');
   const serializedConfig = json({ configuration: serializeHostConfiguration(checked) });
   const apiBaseJson = json(checked.http.basePath);
   const transferDefaultBody = JSON.stringify({ page: 1, pageSize: 20, filter: { startDate: null, endDate: null, statuses: [], fromWarehouseIds: [], toWarehouseIds: [], number: null } });
@@ -267,11 +351,11 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
 
   const appHtml =
     `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
-    + `<title>杰威亚服饰 ERP</title><link rel="icon" href="${BRAND_FAVICON}">${v2Prefetch}${INSTANT_SHELL_STYLE}<link rel="stylesheet" href="${v2CssHref}"><link rel="modulepreload" href="${v2JsHref}"></head>`
+    + `<title>杰威亚服饰 ERP</title><link rel="icon" href="${BRAND_FAVICON}">${v2Prefetch}${INSTANT_SHELL_STYLE}<link rel="stylesheet" href="${v2CssHref}"${cssFallback}><link rel="modulepreload" href="${v2JsHref}">${preload}</head>`
     + `<body>${INSTANT_SHELL_MARKUP}<div id="root"></div>`
     + `<script id="naijue-erp-v2-configuration" type="application/json">${serializedConfig}</script>`
     + `<script id="naijue-erp-production-configuration" type="application/json">${serializedConfig}</script>`
-    + `<script type="module" src="${v2JsHref}"></script></body></html>`;
+    + `<script type="module" src="${v2JsHref}"${jsFallback}></script></body></html>`;
 
   await writeFile(path.join(outdir, 'index.html'), appHtml);
   await writeFile(path.join(outdir, 'v2.html'), appHtml);
@@ -324,6 +408,16 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
       }
     }
   };
+  const compress = promisify(gzip), brotli = promisify(brotliCompress);
+  await Promise.all((await readdir(outdir, { recursive: true })).filter(name => /\.(html|js|css)$/.test(name)).map(async name => {
+    const bytes = await readFile(path.join(outdir, name));
+    const target = path.join(outdir, 'compressed', name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await Promise.all([
+      compress(bytes, { level: 9 }).then(data => writeFile(target + '.gz', data)),
+      brotli(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } }).then(data => writeFile(target + '.br', data)),
+    ]);
+  }));
   await walk(outdir);
   const unexpectedCss = files
     .map(file => file.path)

@@ -2,10 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import {
-  computeFinanceExportRows,
-  computePaymentSplits,
-  computeSeniorityHints,
-  resolveSettlementDateRange,
+  computeFinanceExportRows, computePaymentSplits, computeSeniorityHints, resolveSettlementDateRange,
 } from "../../../packages/domain/src/payroll.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { PayrollQuery, WarehouseHistory, WarehouseOptions, PayrollSheetInput, PayrollStorePort } from "../../../packages/application/src/payroll-ports.ts";
@@ -645,6 +642,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
 
   getFinanceExportPreview(actor: ActorContext, periodMonth: string) {
     return this.#run(actor, async q => {
+      await q("SET LOCAL work_mem = '64MB'");
       const { employees, splits } = await this.#computeMonthSplits(q, periodMonth);
       const rawOv = (await q(`SELECT * FROM naijue_erp.payroll_finance_override WHERE period_month = $1`, [periodMonth])).rows;
       const overrides = rawOv.map(r => ({
@@ -741,6 +739,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
 
   getFullExportData(actor: ActorContext, periodMonth?: string) {
     return this.#run(actor, async q => {
+      await q("SET LOCAL work_mem = '64MB'");
       const rows = (await q(`SELECT s.id, s.title, s.period_month, COALESCE(p.name, e.name, '工资表') AS sheet_label,
                   COALESCE(jsonb_agg(jsonb_build_object(
                     '月份', en.period_month,

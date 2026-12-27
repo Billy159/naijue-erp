@@ -51,6 +51,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0040_salesperson_incoming_transfer_ignore_negative_stock.sql"
   "adapters/postgres/migrations/0041_wecom_push_day_mode.sql"
   "adapters/postgres/migrations/0042_payroll_accounts_and_staff_link.sql"
+  "adapters/postgres/migrations/0043_perf_100x_set_ops_and_read_models.sql"
 )
 
 remote() {

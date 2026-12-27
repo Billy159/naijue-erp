@@ -57,8 +57,7 @@ export interface TransferProposalSnapshot {
   readonly draft: TransferProposal; readonly dirty: boolean; readonly disposed: boolean;
   readonly errors: readonly string[]; readonly notice: string | null;
   readonly matrixQuantities: Readonly<Record<string, { readonly rowKey: string; readonly product: CurrentFormProduct; readonly colorId: string; readonly fitId: string; readonly sizeId: string; readonly sizeName: string; readonly quantity: string }>>;
-  readonly pending: TransferPendingEntry;
-  readonly pendingRows: readonly TransferPendingRow[];
+  readonly pending: TransferPendingEntry; readonly pendingRows: readonly TransferPendingRow[];
   readonly replacement: { readonly key: string; readonly originals: readonly TransferProposalLine[]; readonly previousPending: TransferPendingEntry } | null;
   readonly appendRequest: { readonly kind: 'entry' | 'replace'; readonly quantity: string } | null;
   readonly entry: { readonly product: CurrentFormProduct; readonly skus: readonly CurrentFormSku[]; readonly page: number; readonly exactTotal: bigint } | null;
@@ -404,11 +403,9 @@ export class TransferProposalSession {
     group: DictionarySizeGroup | undefined,
     confirmMerge = false,
   ): {
-    readonly status: 'updated' | 'noop' | 'needs-merge' | 'error';
-    readonly targetRowKey?: string;
+    readonly status: 'updated' | 'noop' | 'needs-merge' | 'error'; readonly targetRowKey?: string;
     readonly nextColor?: { readonly id: string; readonly name: string };
-    readonly nextFit?: { readonly id: string; readonly name: string };
-    readonly movingQuantity?: string;
+    readonly nextFit?: { readonly id: string; readonly name: string }; readonly movingQuantity?: string;
   } {
     if (this.#state.disposed) return { status: 'error' };
     const originals = this.#state.draft.lines.filter(row => transferProposalRowKey(transferProposalLineIdentity(row)) === rowKey);
@@ -1135,7 +1132,7 @@ export class TransferProposalSession {
           const promoted = this.#mergePendingRowIntoDraft(targetRow, sku);
           if (promoted.ok) remember();
           if (!promoted.ok || !promoted.nextSkuQty) return { ok: false, message: '原数量或规格尚未有效、存在冲突或已达上限，请先核对；未覆盖输入。' };
-          return { ok: true, message: `已录入 ${sku.skuCode}，数量 ${promoted.nextSkuQty}。` };
+          return { ok: true, message: `已录入 ${sku.skuCode || sku.productCode}，数量 ${promoted.nextSkuQty}。` };
         }
         const coordinate = JSON.stringify([sku.productId, sku.colorId, sku.fitId, sku.sizeId]);
         const matching = draft.lines.filter(row => lineCoordinate(row) === coordinate), existing = matching[0];
@@ -1156,11 +1153,11 @@ export class TransferProposalSession {
           const provenance = existing?.existingLineId ? this.#savedLines.get(existing.existingLineId) : undefined;
           const line:TransferProposalLine = existing ? existing.sku ? { ...existing, quantity: next }
             : { sku, product: existing.product, quantity: next, ...(existing.existingLineId ? { existingLineId: existing.existingLineId } : {}), ...(provenance?.skuId === sku.id ? { sourceSnapshot: provenance.snapshot } : {}) }
-            : { sku, quantity: next, ...(cell ? { product: cell.product } : {}) };
+            : { sku, quantity: next, ...(cell ? { product: cell.product } : 'product' in result ? { product: result.product } : {}) };
           const nextMatrix = { ...matrix }; delete nextMatrix[matrixKey];
           const ok = this.#edit({ ...draft, lines: existing ? draft.lines.map(row => row === existing ? line : row) : [...draft.lines, line] }, nextMatrix);
           if (ok) remember();
-          return { ok, message: ok ? `已录入 ${sku.skuCode}，数量 ${next}。` : '当前草稿已关闭，未录入。' };
+          return { ok, message: ok ? `已录入 ${sku.skuCode || sku.productCode}，数量 ${next}。` : '当前草稿已关闭，未录入。' };
         } catch { return { ok: false, message: '原数量或规格尚未有效、存在冲突或已达上限，请先核对；未覆盖输入。' }; }
       },
     });

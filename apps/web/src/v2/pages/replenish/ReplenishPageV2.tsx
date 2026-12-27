@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import './replenish.css';
 import { Message } from '@arco-design/web-react';
 import { HttpQueryError } from '../../../transport/http-query.ts';
@@ -27,10 +28,11 @@ const ReplenishDetailDrawerV2 = createLazyV2Page(
 export type ReplenishRouteState = DocumentSubRouteState;
 
 export function ReplenishPageV2(p: {
+  active?: boolean;
   session: V2Session; principal: AuthenticationPrincipal; configuration: ProductionHostConfiguration; initialRoute: ReplenishRouteState;
   registerLeaveGuard?: (fn: V2LeaveGuard) => void; onRouteChange: (next: ReplenishRouteState) => void;
 }) {
-  useIdlePreload([ReplenishCreateDrawerV2, ReplenishDetailDrawerV2]);
+  useIdlePreload([ReplenishCreateDrawerV2, ReplenishDetailDrawerV2], 900, p.active);
   const caps = useMemo(() => resolveReplenishCapabilities(p.principal), [p.principal]);
   const client = useMemo(() => createReplenishmentHttpClient(p.session.http), [p.session.http]);
   const inventoryReader = useMemo(() => createInventoryHttpReader(p.session.http), [p.session.http]);
@@ -40,6 +42,7 @@ export function ReplenishPageV2(p: {
 
   const [drawer, setDrawer] = useState<{ mode: 'create' } | { mode: 'view'; id: string } | { mode: 'edit'; order: ReplenishmentOrderDetailDto } | null>(() => (p.initialRoute.mode === 'list' ? null : p.initialRoute));
   const [editOrder, setEditOrder] = useState<ReplenishmentOrderDetailDto | null>(null);
+  useReactivation(p.active, () => setRefreshEpoch(n => n + 1));
   const [refreshEpoch, setRefreshEpoch] = useState(0), [retrySyncEpoch, setRetrySyncEpoch] = useState(0);
   const [createdNotice, setCreatedNotice] = useState<{ readonly order: ReplenishmentOrderDetailDto; readonly nonce: number } | null>(null);
   const createGuardRef = useRef({ dirty: false, writing: false }), detailWritingRef = useRef(false), listWritingRef = useRef(false), restoreFocusRef = useRef<HTMLElement | null>(null);

@@ -1,17 +1,11 @@
 import type { FastifyPluginAsync } from "fastify";
 import {
-  parseCatalogBootstrapQuery,
-  type CatalogBootstrapReader,
+  parseCatalogBootstrapQuery, type CatalogBootstrapQueryInput, type CatalogBootstrapReader,
 } from "../../../packages/application/src/catalog-bootstrap-ports.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
-  checkedActorContext,
-  exactJson,
-  hasUnexpectedQuery,
-  installAuthenticatedPlugin,
-  isJsonContentType,
-  replyUnsupportedMediaType,
-  type HttpAuthenticationInput,
+  checkedActorContext, exactJson, hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType,
+  replyUnsupportedMediaType, type HttpAuthenticationInput,
 } from "./http-plugin-helpers.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 
@@ -51,9 +45,9 @@ export function createCatalogBootstrapHttpPlugin(options: CatalogBootstrapHttpOp
       }
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const { actor, controller } = getContext(request);
-      const parsed = parseCatalogBootstrapQuery(request.body);
+      const parsed: CatalogBootstrapQueryInput = parseCatalogBootstrapQuery(request.body);
       const result = await reader.readBootstrap(actor, parsed, controller.signal);
-      return reply.type("application/json").send(exactJson(result));
+      return reply.type("application/json").send(exactJson({ ...result, accountId: actor.accountId }));
     });
   };
 }

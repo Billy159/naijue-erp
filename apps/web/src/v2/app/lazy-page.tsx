@@ -1,6 +1,13 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
-import { UiButton } from '../ui/controls.tsx';
 
+export function recoverChunk() {
+  try {
+    const key = 'nj.chunk.reload';
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, '1');
+    location.reload();
+  } catch { /* blocked storage: manual retry only */ }
+}
 type LazyV2PageComponent<P extends object> = ComponentType<P> & {
   readonly preload: () => Promise<ComponentType<P> | null>;
 };
@@ -12,13 +19,15 @@ export function preloadV2Component(component: unknown): Promise<unknown> {
   return Promise.resolve(component);
 }
 
-export function useIdlePreload(components: readonly unknown[], delayMs = 900): void {
+export function useIdlePreload(components: readonly unknown[], delayMs = 900, active = true): void {
   useEffect(() => {
+    if (!active) return;
     const timer = setTimeout(() => {
+      if (document.hidden) return;
       for (const comp of components) void preloadV2Component(comp);
     }, delayMs);
     return () => clearTimeout(timer);
-  }, [delayMs]);
+  }, [delayMs, active]);
 }
 
 export function V2RouteWorkbenchSkeleton() {
@@ -75,7 +84,7 @@ export function createLazyV2Page<P extends object>(
       void preload().then(loaded => {
         if (!alive) return;
         if (loaded) setComp(() => loaded);
-        else setFailed(true);
+        else { recoverChunk(); setFailed(true); }
       });
       return () => { alive = false; };
     }, [Comp, failed]);
@@ -85,7 +94,7 @@ export function createLazyV2Page<P extends object>(
         <div className="nj-v2-boot">
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
             <span>页面加载未完成，请检查网络后重试。</span>
-            <UiButton type="primary" onClick={() => setFailed(false)}>重试</UiButton>
+            <button type="button" className="arco-btn arco-btn-primary" onClick={() => setFailed(false)}>重试</button>
           </div>
         </div>
       );

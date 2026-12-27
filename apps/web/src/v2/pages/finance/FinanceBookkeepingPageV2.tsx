@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FinanceDocumentDetail, FinanceDocumentListItem, FinanceDocumentListPage, FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceScopeKind } from '../../../../../../packages/domain/src/finance.ts';
@@ -17,7 +18,7 @@ const RECEIPT_SUB_CHOICES: readonly UiFilterChoice[] = [
   { value: 'SECONDARY', label: '收入单' },
 ];
 
-export function FinanceBookkeepingPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<BookkeepingRouteState>) {
+export function FinanceBookkeepingPageV2({ active, session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<BookkeepingRouteState>) {
   const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]);
   const accountScope = principal.accountId;
   const { notice, showNotice, clearNotice } = useFinanceNotice();
@@ -147,6 +148,7 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
     })();
     return () => ctrl.abort();
   }, [initialRoute, loadRefs, client, handleErr, setEditorWithBaseline, openAbort, listAbort]);
+  useReactivation(active, () => void loadList());
   useEffect(() => { void loadList(); return () => listAbort.abort(); }, [loadList, listAbort]);
 
   const guardDirtyAction = (action: () => void) => { if (saving || uncertainAction !== null || writeLockRef.current) return; if (isDirty) { setDiscardConfirm({ run: action }); return; } action(); };

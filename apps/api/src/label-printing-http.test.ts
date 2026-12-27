@@ -24,9 +24,9 @@ function buildFakeBtw(utf16Strings: readonly string[]): Buffer {
   return Buffer.concat([header, iend, compressed]);
 }
 
-test("inspectBtwTemplateBytes detects named fields, model pattern, barcode and rejects non-btw bytes", () => {
+test("inspectBtwTemplateBytes detects named fields, model pattern, barcode and rejects non-btw bytes", async () => {
   const priceBtw = buildFakeBtw(["barcode", "6901234567890", "size_text", "175/92A", "颜色：灰蓝色", "版型：标准"]);
-  const inspected = inspectBtwTemplateBytes(priceBtw, "PRICE_TAG");
+  const inspected = await inspectBtwTemplateBytes(priceBtw, "PRICE_TAG");
   assert.equal(inspected.zlibOk, true);
   assert.equal(inspected.hasNamedBarcode, true);
   assert.equal(inspected.hasNamedSize, true);
@@ -37,12 +37,12 @@ test("inspectBtwTemplateBytes detects named fields, model pattern, barcode and r
   assert.equal(inspected.warning, null);
 
   const careBtw = buildFakeBtw(["型号：180/96A", "颜色：黑色"]);
-  const inspectedCare = inspectBtwTemplateBytes(careBtw, "CARE_LABEL");
+  const inspectedCare = await inspectBtwTemplateBytes(careBtw, "CARE_LABEL");
   assert.equal(inspectedCare.zlibOk, true);
   assert.equal(inspectedCare.hasModelPattern, true);
   assert.equal(inspectedCare.warning, null);
 
-  const invalid = inspectBtwTemplateBytes(Buffer.from("not a btw file"), "PRICE_TAG");
+  const invalid = await inspectBtwTemplateBytes(Buffer.from("not a btw file"), "PRICE_TAG");
   assert.equal(invalid.zlibOk, false);
   assert.match(invalid.warning ?? "", /不是有效/);
 
@@ -53,7 +53,7 @@ test("inspectBtwTemplateBytes detects named fields, model pattern, barcode and r
     Buffer.from("49454e44ae4260820001", "hex"),
     bombCompressed,
   ]);
-  const bombInspected = inspectBtwTemplateBytes(bombBtw, "PRICE_TAG");
+  const bombInspected = await inspectBtwTemplateBytes(bombBtw, "PRICE_TAG");
   assert.equal(bombInspected.zlibOk, false);
   assert.equal(bombInspected.warning, "标签模板解压体积异常，请确认 .btw 文件未损坏");
 });
@@ -81,7 +81,7 @@ test("label printing HTTP routes handle upload, download, query and print batch 
     sha256: sha,
     byteSize: sampleBytes.length,
     version: 1,
-    detectedFields: inspectBtwTemplateBytes(sampleBytes, "PRICE_TAG"),
+    detectedFields: await inspectBtwTemplateBytes(sampleBytes, "PRICE_TAG"),
     updatedByName: "林小燕",
     updatedAt: "2026-12-08T00:00:00.000Z",
   };

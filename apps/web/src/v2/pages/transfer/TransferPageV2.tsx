@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import type { DocumentSubRouteState } from '../../app/route-registry-core.ts';
 import './transfer.css';
 import { useEffect, useMemo, useState } from 'react';
@@ -20,6 +21,7 @@ const TransferDetailDrawerV2 = createLazyV2Page(
 
 
 export function TransferPageV2(p: {
+  active?: boolean;
   session: V2Session;
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
@@ -27,7 +29,7 @@ export function TransferPageV2(p: {
   registerLeaveGuard?: (fn: () => { readonly canLeave: boolean; readonly blockedTitle?: string; readonly blockedReason?: string; readonly forceDiscard?: () => void }) => void;
   onRouteChange: (next: DocumentSubRouteState) => void;
 }) {
-  useIdlePreload([TransferDetailDrawerV2]);
+  useIdlePreload([TransferDetailDrawerV2], 900, p.active);
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
   const transferSession = useMemo(() => createV2TransferSession(p.session, {
     instanceId: `v2-transfer:${p.principal.accountId}`,
@@ -82,6 +84,7 @@ export function TransferPageV2(p: {
   const canApproveRow = () => canBatchApprove;
 
   const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
+  useReactivation(p.active, () => refreshList());
   const refreshList = (resetFilters = false) => {
     if (resetFilters) {
       setResetFilterEpoch(n => n + 1);

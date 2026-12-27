@@ -10,6 +10,7 @@ export interface InventoryPostingTransaction {
   getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<InventoryBalanceRow | undefined>;
   getWarehouseAllowNegativeStock?(warehouseId: EntityId<"warehouse">): Promise<boolean>;
   assertAbsentBalanceIsPublishedZero?(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<void>;
+  applyInventoryBatch?(entries: readonly InventoryLedgerRow[]): Promise<void>;
   appendLedger(row: InventoryLedgerRow): Promise<void>;
   putBalance(row: InventoryBalanceRow): Promise<void>;
 }
@@ -54,6 +55,10 @@ export async function resolvePostLockTimestamp(
     if (bal && bal.lastOperationId !== null) floors.push(bal.updatedAt);
   }
   return advanceTimestampAfter(candidateIso, floors);
+}
+export async function applyInventoryEntries(tx: InventoryPostingTransaction, entries: readonly InventoryLedgerRow[]): Promise<void> {
+  if (tx.applyInventoryBatch && entries.some(e => e.warehouseId !== entries[0]!.warehouseId || e.skuId !== entries[0]!.skuId)) return tx.applyInventoryBatch(entries);
+  for (const entry of entries) await applyInventoryEntry(tx, entry);
 }
 export async function applyInventoryEntry(tx: InventoryPostingTransaction, entry: InventoryLedgerRow): Promise<void> {
   const balance = await tx.getBalance(entry.warehouseId, entry.skuId);

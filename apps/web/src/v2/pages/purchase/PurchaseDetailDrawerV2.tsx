@@ -33,9 +33,8 @@ import {
 } from './model.ts';
 import { PurchaseDetailCategoryFooterV2 } from './PurchaseCategoryCellV2.tsx';
 import {
-  DocumentLabelModalHostV2,
-  type DocumentLabelLineInput as PurchaseLabelLineInput,
-  type DocumentLabelModalRequest as PurchaseLabelModalRequest,
+  DocumentLabelModalHostV2, type DocumentLabelLineInput as PurchaseLabelLineInput, type DocumentLabelModalRequest as
+  PurchaseLabelModalRequest,
 } from '../labels/DocumentLabelModalHostV2.tsx';
 import { PurchaseScanEditablePaneV2, PurchaseScanReadOnlyPaneV2, type PurchaseScanGuardState } from './PurchaseScanPaneV2.tsx';
 import { PurchaseSlipPrintModalV2 } from './PurchaseSlipPrintModalV2.tsx';
@@ -158,19 +157,11 @@ export function PurchaseDetailDrawerV2(p: {
   const [rowErrors, setRowErrors] = useState<Record<string, UiSizeMatrixRowError>>({});
   const [confirmAction, setConfirmAction] = useState<'APPROVE' | 'UNAPPROVE' | 'VOID' | null>(null);
   const [negativeStockModal, setNegativeStockModal] = useState<{
-    readonly allowNegativeStock: boolean;
-    readonly warehouseName: string;
-    readonly purchaseId: string;
-    readonly version: number;
-    readonly wasCreate: boolean;
+    readonly allowNegativeStock: boolean; readonly warehouseName: string; readonly purchaseId: string;
+    readonly version: number; readonly wasCreate: boolean;
     readonly items: readonly {
-      readonly skuId: string;
-      readonly code: string;
-      readonly name: string;
-      readonly spec: string;
-      readonly currentQuantity: string;
-      readonly outQuantity: string;
-      readonly afterQuantity: string;
+      readonly skuId: string; readonly code: string; readonly name: string; readonly spec: string;
+      readonly currentQuantity: string; readonly outQuantity: string; readonly afterQuantity: string;
     }[];
   } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -287,7 +278,7 @@ export function PurchaseDetailDrawerV2(p: {
   useEffect(() => {
     if (!isEditable || !p.scope.active) return;
     const ctrl = new AbortController(), signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
-    void p.currentForm.readProducts({ context: { kind: 'TRANSFER' }, search: '', page: 1, pageSize: 20 }, signal).then(res => {
+    void p.currentForm.readProducts({ context: { kind: 'TRANSFER' }, search: '', page: 1, pageSize: 20 }, signal, true).then(res => {
       if (signal.aborted) return;
       setEntryProductMap(prev => { const m = new Map(prev); for (const item of res.items) m.set(item.id, item); return m; });
     }).catch(err => { if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err); });
@@ -405,7 +396,7 @@ export function PurchaseDetailDrawerV2(p: {
   const searchEntryProductsPage = useCallback(async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
     try {
-      const res = await p.currentForm.readProducts({ context: { kind: 'TRANSFER' }, search: term, page, pageSize: 20 }, signal);
+      const res = await p.currentForm.readProducts({ context: { kind: 'TRANSFER' }, search: term, page, pageSize: 20 }, signal, true);
       if (signal.aborted) return { ids: [], hasMore: false };
       setEntryProductMap(prev => { const m = new Map(prev); for (const item of res.items) m.set(item.id, item); return m; });
       const totalNum = Number(res.exactTotal);

@@ -1,3 +1,17 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { execFileSync } from "node:child_process";
+import { createCatalogBootstrapHttpPlugin } from "../apps/api/src/catalog-bootstrap-http.ts";
+import { createDictionaryReadHttpPlugin } from "../apps/api/src/dictionary-read-http.ts";
+import { PostgresDictionaryReadReader } from "../adapters/postgres/src/dictionary-read-reader.ts";
+import { bindCatalog, catalogAccess, clearCatalogBootstrapMemory, ensureCatalogBootstrap } from "../apps/web/src/catalog/bootstrap-client.ts";
+import { createCurrentFormHttpReader } from "../apps/web/src/current-form/http-reader.ts";
+import { createDispatchReferenceHttpClient } from "../apps/web/src/dispatch/api.ts";
+import type { HttpQueryOptions } from "../apps/web/src/transport/http-query.ts";
+import { createProductColorPhotoHttpPlugin } from "../apps/api/src/product-color-photo-http.ts";
+import { PostgresPostingBalances } from "../adapters/postgres/src/inventory-posting-balances.ts";
+import { PostgresCatalogBootstrapReader } from "../adapters/postgres/src/catalog-bootstrap-reader.ts";
+import { PostgresProductColorPhotoStore } from "../adapters/postgres/src/product-color-photo-store.ts";
+import { productMaintenanceReads } from "../adapters/postgres/src/product-maintenance-store.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -614,24 +628,26 @@ test("Bug 9, Bug 10 & Bug 11: merchandise analysis protects live recent donors o
     },
     store: {
       async queryAnalysisList() { return listAdmin; },
+      async getAnalysisMeta() { return { seasons: [] }; },
     } as unknown as Parameters<typeof createDispatchReferenceHttpPlugin>[0]["store"],
     now: () => "2026-12-15T12:00:00.000Z",
   }));
   const res = await app.inject({
     method: "GET",
-    url: "/dispatch-reference/analysis/list?role=profit&period=30d",
+    url: "/dispatch-reference/analysis/list?role=profit&period=30d&includeMeta=1",
     headers: { cookie: "__Host-naijue_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", origin: "https://erp.example.test" },
   });
   assert.equal(res.statusCode, 200);
   const body = res.json();
   assert.equal(body.canViewProfit, true);
+  assert.deepEqual(body.meta, { seasons: [], canViewProfit: true });
   assert.equal(body.summary.totalTiedCapital, 600);
   assert.equal(body.items[0].cost, 200);
   assert.equal(body.items[0].tiedCapital, 600);
   await app.close();
 });
 
-test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 14 against real schema + RLS runtime role", async t => {
+test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 14 against real schema + RLS runtime role", async t => {
   const adminPgUrl = process.env.NAIJUE_TEST_PG_URL;
   if (!adminPgUrl) {
     t.skip("NAIJUE_TEST_PG_URL not set");
@@ -681,7 +697,7 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
 
     targetPool = new pg.Pool({ connectionString: targetUrl.toString(), max: 4 });
     targetPool.on("error", () => {});
-    const serverPort = Number((await targetPool.query("SELECT inet_server_port() AS port")).rows[0].port);
+    const serverPort = Number((await targetPool.query("SELECT COALESCE(inet_server_port(), current_setting($$port$$)::int) AS port")).rows[0].port);
 
     // Seed baseline import batches + receipt so standard_business_ready() === true under RLS
     const baseBatchId = randomUUID();
@@ -806,6 +822,9 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
            ($3::uuid, $5::uuid, 0, 1, now())`,
         [hqWhId, storeClearanceWhId, storeMainWhId, skuId, skuId2],
       );
+      await seedClient.query("UPDATE naijue_erp.product SET minimum_price=77.00 WHERE id=$1", [prodId]);
+      await seedClient.query(`INSERT INTO naijue_erp.sku_barcode(id,barcode,sku_id,barcode_kind,enabled)
+        VALUES(gen_random_uuid(),'00123',$1,'MAIN',true),(gen_random_uuid(),'00987',$1,'CONFIRMED_OLD',true)`, [skuId]);
       await seedClient.query("COMMIT");
     } finally {
       seedClient.release();
@@ -839,6 +858,43 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     const mvccCache = new MvccDomainCache();
     const actor = { accountId: entityId("account", adminAccId), hallId: null, role: "ADMIN" as const };
 
+    // 0043: real RLS, root lock contention, derived reads and receipt domain routing.
+    const cb = new PostgresCatalogBootstrapReader(issuer.pool, issuer.ordinaryRead, mvccCache);
+    const signal = new AbortController().signal;
+    const plain = await cb.readBootstrap(actor, {}, signal);
+    const indexed = await cb.readBootstrap(actor, { includeBarcodeIndex: true, ifNoneMatchStamp: plain.stamp }, signal);
+    assert.ok(!plain.unchanged && !plain.barcodeIndex && !indexed.unchanged);
+    assert.equal(indexed.barcodeIndex?.skus.find(x => x.id === skuId)?.colorName, "藏青");
+    assert.equal(indexed.barcodeIndex?.skus.find(x => x.id === skuId)?.usable, true);
+    assert.equal(indexed.products.find(x => x.id === prodId)?.sizeGroupId, sgId);
+    const reads = productMaintenanceReads(issuer.pool, issuer.ordinaryRead, mvccCache);
+    const probe = await targetPool.connect();
+    try {
+      await probe.query("BEGIN");
+      await probe.query("SELECT id FROM naijue_erp.product WHERE id=$1 FOR UPDATE", [prodId]);
+      await reads.authorizeUpload(actor, prodId);
+      assert.equal((await reads.readDetail(actor, prodId)).aggregate.product.id, prodId);
+      await probe.query(`CREATE TEMP TABLE operation_receipt (target_type text, status text, action text);
+        CREATE TRIGGER test_domain AFTER INSERT ON operation_receipt FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v3_domain_sync()`);
+      for (const [target,domain] of [["SALES","SALES"],["TRANSFER","TRANSFERS"],["STOCKTAKE","INVENTORY"],["PURCHASE","PURCHASES"],["PRODUCT","CATALOG"],["OTHER",null]]) {
+        await probe.query("SELECT set_config('naijue.perf_v3_q','{}',true)");
+        await probe.query("INSERT INTO operation_receipt VALUES($1,'COMMITTED','EDIT')", [target]);
+        const queue = (await probe.query("SELECT current_setting('naijue.perf_v3_q')::jsonb AS q")).rows[0].q;
+        assert.deepEqual(Object.keys(queue), domain ? [`DOM:${domain}:`] : []);
+      }
+      await probe.query(`CREATE TEMP TABLE audit_sample (object_type text, object_id uuid, before_values jsonb, after_values jsonb);
+        CREATE TRIGGER test_meter AFTER INSERT OR UPDATE OR DELETE ON audit_sample FOR EACH ROW EXECUTE FUNCTION naijue_erp.sync_product_audit_meter()`);
+      await probe.query(`INSERT INTO audit_sample VALUES('PRODUCT',$1,NULL,'{"note":"夹克"}'),('PRODUCT',$1,'{}',NULL)`, [prodId]);
+      const meter = await probe.query(`SELECT audit_count,total_bytes::int AS bytes FROM naijue_erp.product_audit_meter WHERE product_id=$1`, [prodId]);
+      assert.deepEqual(meter.rows, [{ audit_count: 2, bytes: Buffer.byteLength('[null,{"note": "夹克"}][{},null]') }]);
+      await probe.query(`INSERT INTO naijue_erp.product_color_photo(id,product_id,color_id,slot,file_path,thumb_path,mime,byte_size)
+        SELECT gen_random_uuid(),$1,$2,slot,'photo','thumb','image/jpeg',10 FROM unnest(ARRAY['FRONT','BACK','HANG_TAG','DETAIL','DETAIL','DETAIL']) slot`, [prodId,colorId]);
+      assert.equal((await probe.query("SELECT detail_count FROM naijue_erp.product_color_photo_slot_summary WHERE product_id=$1",[prodId])).rows[0].detail_count,3);
+      await probe.query("SET CONSTRAINTS ALL IMMEDIATE; TRUNCATE naijue_erp.product_color_photo");
+      assert.equal((await probe.query("TABLE naijue_erp.product_color_photo_slot_summary")).rowCount, 0);
+      assert.equal((await probe.query("SELECT FROM pg_trigger WHERE tgname='reset_0043_summary' AND tgtype=32")).rowCount, 5);
+    } finally { await probe.query("ROLLBACK"); probe.release(); }
+
     const runSeed = async (work: (c: pg.PoolClient) => Promise<void>) => {
       const c = await targetPool!.connect();
       try {
@@ -854,6 +910,21 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       }
     };
 
+    await t.test("catalog index rejects disabled color, disabled fit and wrong size membership", async () => {
+      const check = async () => {
+        const data = await new PostgresCatalogBootstrapReader(issuer.pool, issuer.ordinaryRead).readBootstrap(actor, { includeBarcodeIndex: true }, signal);
+        assert.ok(!data.unchanged);
+        assert.equal(data.barcodeIndex?.skus.find(x => x.id === skuId)?.usable, false);
+      };
+      for (const [table, key] of [["color", colorId], ["fit", fitId]] as const) {
+        await runSeed(async c => { await c.query(`UPDATE naijue_erp.${table} SET enabled=false WHERE id=$1`, [key]); });
+        await check();
+        await runSeed(async c => { await c.query(`UPDATE naijue_erp.${table} SET enabled=true WHERE id=$1`, [key]); });
+      }
+      await runSeed(async c => { await c.query("UPDATE naijue_erp.product SET size_group_id=(SELECT id FROM naijue_erp.size_group WHERE id<>$1 LIMIT 1) WHERE id=$2",[sgId,prodId]); });
+      await check();
+      await runSeed(async c => { await c.query("UPDATE naijue_erp.product SET size_group_id=$1 WHERE id=$2",[sgId,prodId]); });
+    });
     // --- BUG 1 PROOF: sales approved with NULL cost creates 'MISSING' snapshot; backfilling product.purchase_price auto-heals snapshot & profit report ---
     const saleId = randomUUID();
     const saleLineId = randomUUID();
@@ -874,6 +945,36 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
         [saleLineId, prodId],
       );
     });
+    const totalsProbe = await targetPool.connect();
+    try {
+      await totalsProbe.query("BEGIN");
+      await totalsProbe.query("UPDATE naijue_erp.sales_header SET status='DRAFT', approved_at=NULL, approved_by_account_id=NULL,version=3 WHERE id=$1", [saleId]);
+      await totalsProbe.query("SELECT naijue_erp.refresh_sales_maintained_totals_v1(ARRAY[$1::uuid])", [saleId]);
+      await totalsProbe.query("UPDATE naijue_erp.sales_line SET is_current=false WHERE id=$1", [saleLineId]);
+      assert.equal((await totalsProbe.query("SELECT * FROM naijue_erp.sales_maintained_totals_v1 WHERE document_id=$1",[saleId])).rowCount,0);
+      await totalsProbe.query("UPDATE naijue_erp.sales_line SET is_current=true WHERE id=$1", [saleLineId]);
+      assert.equal((await totalsProbe.query("SELECT quantity::text FROM naijue_erp.sales_maintained_totals_v1 WHERE document_id=$1",[saleId])).rows[0].quantity,"2");
+      const secondLine = randomUUID();
+      await totalsProbe.query(`INSERT INTO naijue_erp.sales_line (id,sales_id,line_no,sku_id,quantity,is_current,reference_price,deal_price,
+        pricing_rule,zero_confirmed,line_amount,allocated_discount,is_gift,product_code_snapshot,product_name_snapshot,color_name_snapshot,fit_name_snapshot,size_name_snapshot)
+        SELECT $1,sales_id,2,$2,quantity,true,reference_price,deal_price,pricing_rule,zero_confirmed,line_amount,allocated_discount,is_gift,
+          'EMP-002','实证桑蚕丝T恤',color_name_snapshot,fit_name_snapshot,size_name_snapshot FROM naijue_erp.sales_line WHERE id=$3`,
+        [secondLine,skuId2,saleLineId]);
+      await totalsProbe.query("SET LOCAL ROLE erp_unified27_runtime_2393dbc6db9581c2");
+      const warehouseId = entityId("warehouse",storeMainWhId), operationId = entityId("operation",randomUUID());
+      const entries = [skuId,skuId2].map((sku,i) => ({
+        id: entityId("ledger",randomUUID()), operationId, eventKind: "APPROVE" as const, warehouseId, skuId: entityId("sku",sku),
+        quantityDelta: quantity("-2"), source: { kind: "SALES" as const, salesId: entityId("sales",saleId),
+          salesLineId: entityId("salesLine", i ? secondLine : saleLineId), endpoint: "SALES_WAREHOUSE" as const },
+        sourceDocumentVersion: version(4), reversesEntryId: null, businessDate: businessDate("2026-12-10"), postedAt: new Date().toISOString(),
+      }));
+      const balances = new PostgresPostingBalances((sql,values) => totalsProbe.query(sql,values));
+      await balances.lock(entries);
+      await balances.postBatch(entries);
+      balances.assertLiveComplete();
+      assert.equal((await totalsProbe.query("SELECT FROM naijue_erp.inventory_ledger WHERE operation_id=$1",[operationId])).rowCount,2);
+      assert.equal((await totalsProbe.query("SELECT FROM naijue_erp.inventory_balance WHERE last_operation_id=$1 AND version=2",[operationId])).rowCount,2);
+    } finally { await totalsProbe.query("ROLLBACK"); totalsProbe.release(); }
     await targetPool.query(`SELECT naijue_erp.recompute_hall_daily_performance_summary('2026-12-10'::date, $1::text)`, [storeHallId]);
 
     const snapBefore = (await targetPool.query(`SELECT unit_cost::text, cost_source FROM naijue_erp.sales_line_cost_snapshot WHERE sales_line_id = $1::uuid`, [saleLineId])).rows[0]!;
@@ -922,6 +1023,34 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
         [randomUUID(), randomUUID(), poInId, poRetId, skuId2],
       );
     });
+    const migration = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/migrations/0043_perf_100x_set_ops_and_read_models.sql"), "utf8");
+    await targetPool.query(migration);
+    const latest = await targetPool.connect();
+    try {
+      await latest.query("BEGIN");
+      await latest.query("UPDATE naijue_erp.purchase_header SET status='DRAFT', approved_at=NULL, approved_by_account_id=NULL,version=3 WHERE id=$1",[poInId]);
+      assert.equal((await latest.query("SELECT FROM naijue_erp.sku_latest_approved_purchase WHERE sku_id=$1", [skuId2])).rowCount,0);
+    } finally { await latest.query("ROLLBACK"); latest.release(); }
+    const photos = new PostgresProductColorPhotoStore(issuer.pool, new MvccDomainCache(256, 200));
+    const page = await photos.listQueue({ tab: "pending", query: "", limit: 10 });
+    assert.equal(page.items.find(x => x.productId === prodId2)?.lastPurchaseDate, "2026-12-01");
+    const mobile = Fastify();
+    try {
+      await mobile.register(createProductColorPhotoHttpPlugin({ authenticate: async () => null, store: photos,
+        codec: { async decode() { throw Error("unexpected upload"); } }, mediaRoot: process.cwd() }));
+      const url = `/mobile-photos/public/${encodeURIComponent(await photos.getPublicToken())}/queue?tab=pending&limit=10`;
+      const stamp = (await mobile.inject(url)).json().stamp;
+      assert.match(stamp, /^[a-f0-9]{64}$/);
+      const times = [];
+      for (let i=0; i<100; i++) {
+        const start = performance.now();
+        const hit = await mobile.inject({ url, headers: { "x-if-none-match-stamp": stamp } });
+        times.push(performance.now() - start);
+        assert.deepEqual(hit.json(), { unchanged: true, stamp });
+      }
+      times.sort((a,b) => a-b);
+      t.diagnostic(`queue Fastify.inject warm n=100 p50=${times[49]!.toFixed(3)}ms p95=${times[94]!.toFixed(3)}ms max=${times[99]!.toFixed(3)}ms`);
+    } finally { await mobile.close(); }
     await targetPool.query(`SELECT naijue_erp.refresh_product_cost_state(ARRAY[$1::uuid])`, [prodId2]);
 
     const pcsRow = (await targetPool.query(`SELECT avg_purchase_cost::text, latest_purchase_cost::text FROM naijue_erp.product_cost_state WHERE product_id = $1::uuid`, [prodId2])).rows[0]!;
@@ -949,6 +1078,60 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     assert.equal(backfillSnap.cost_source, "PURCHASE_AVG");
 
     const dispatchStore = new PostgresDispatchReferenceStore(issuer.pool as unknown as PgPool, mvccCache);
+    await t.test("PG → Fastify → web: indexed main and legacy scans, combined dispatch metadata", async () => {
+      const app = Fastify();
+      const principal = { ...actor, staffId: entityId("staff", adminStaffId), loginName: "admin", authVersion: 1 };
+      const authenticate = async () => ({ accountId: actor.accountId, hallId: null });
+      const origin = "https://erp.example.test";
+      const calls: URL[] = [];
+      const http: HttpQueryOptions = { origin, basePath: "", async fetch(input, init) {
+        const url = new URL(input);
+        calls.push(url);
+        const res = await app.inject({
+          method: init.method === "POST" ? "POST" : "GET", url: url.pathname + url.search,
+          headers: { origin, cookie: "__Host-naijue_session=" + "A".repeat(43),
+            ...(init.body ? { "content-type": "application/json" } : {}) },
+          ...(init.body ? { payload: String(init.body) } : {}),
+        });
+        return new Response(res.body, { status: res.statusCode, headers: { "content-type": "application/json" } });
+      } };
+      try {
+        await app.register(createCatalogBootstrapHttpPlugin({ authenticate, reader: new PostgresCatalogBootstrapReader(issuer.pool, issuer.ordinaryRead, new MvccDomainCache()) }));
+        await app.register(createDictionaryReadHttpPlugin({ authenticate, dependencies: {
+          authorization: { async authorize(_, intent) { return { kind: intent.kind, targetId: null }; } },
+          reader: new PostgresDictionaryReadReader(issuer.pool),
+        } }));
+        await app.register(createDispatchReferenceHttpPlugin({
+          authentication: { trustedOrigin: origin, service: { async resolve() { return { ...principal, roles: ["ADMIN"] }; } } as never },
+          store: dispatchStore, now: () => "2026-12-15T12:00:00.000Z",
+        }));
+        bindCatalog(http, principal);
+        const reader = createCurrentFormHttpReader(http);
+        await ensureCatalogBootstrap(http, actor.accountId);
+        for (let i = 0; i < 200 && !catalogAccess(http)?.hot; i++) await delay(10);
+        assert.ok(catalogAccess(http)?.hot, calls.map(u => u.pathname).join(","));
+        const before = calls.length;
+        for (const [barcode, kind] of [["00123", "MAIN"], ["00987", "CONFIRMED_OLD"]] as const) {
+          const hit = await reader.readBarcode({ context: { kind: "TRANSFER_DRAFT" }, barcode }, signal);
+          assert.ok("product" in hit);
+          assert.equal(hit.sku.id, skuId);
+          assert.equal(hit.product.id, prodId);
+          assert.equal(hit.product.minimumPrice, "77.00");
+          assert.equal(hit.sku.sizeGroupId, sgId);
+          assert.equal(hit.binding.kind, kind);
+        }
+        assert.equal(calls.length, before);
+        const list = await createDispatchReferenceHttpClient(http).queryAnalysisList({
+          hallId: null, seasonIds: [], period: "30d", startDate: "", endDate: "", keyword: "EMP-002",
+          role: "all", tags: [], actions: [], catGroup: "all", sortCol: "sold", page: 1, pageSize: 50,
+        }, signal);
+        assert.equal(calls.length, before + 1);
+        assert.equal(calls.at(-1)?.searchParams.get("includeMeta"), "1");
+        assert.equal(list.meta.sourceWarehouseId, hqWhId);
+        assert.equal(list.meta.canViewProfit, true);
+        assert.ok(list.items.some(item => item.productId === prodId2));
+      } finally { clearCatalogBootstrapMemory(actor.accountId); await app.close(); }
+    });
     const analysisRes = await dispatchStore.queryAnalysisList({
       period: "custom",
       startDate: "2026-12-01",
@@ -1072,6 +1255,14 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       bytes: btwBuf,
     });
     assert.equal(tplCleared.careWidth, null);
+    // The fixture imports documents in replica mode, which bypasses incremental summary triggers.
+    await targetPool.query("SELECT naijue_erp.recompute_customer_product_last_deal($1,id) FROM naijue_erp.product", [customerId]);
+    await targetPool.query("SELECT naijue_erp.recompute_party_balance_pair('CUSTOMER',$1,'SUPPLIER',$2)", [customerId, supplierId]);
+    await targetPool.query("SELECT naijue_erp.rebuild_perf_100x_v2_summaries()");
+    await targetPool.query("SELECT naijue_erp.recompute_hall_daily_performance_summary(NULL, NULL)");
+    execFileSync(process.execPath, ["scripts/verify-perf-100x.mjs"], {
+      env: { ...process.env, NAIJUE_VERIFY_PG_URL: targetUrl.toString() }, stdio: "inherit",
+    });
   } finally {
     if (ownedRuntimePool) await ownedRuntimePool.dispose().catch(() => {});
     if (targetPool) await targetPool.end().catch(() => {});

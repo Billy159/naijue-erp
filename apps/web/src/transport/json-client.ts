@@ -2,6 +2,38 @@ import { httpErrorMessage, readTransport } from './http-error-message.ts';
 import type { HttpQueryOptions } from './http-query.ts';
 import { resolveSameOriginBase } from './http-stream.ts';
 
+type Send = HttpQueryOptions['fetch'];
+// Keep the final generation check and dispatch in the same turn, including after a superseding tab event.
+export function guardBusinessFetch(send: Send, base: string, current: () => boolean, pending: () => Promise<void> | null) {
+  const dispatch = async (url: string, init: RequestInit, started?: () => void) => {
+    const path = new URL(url, base + '/').pathname;
+    const root = new URL(base).pathname.replace(/\/$/, '');
+    const route = path.startsWith(root + '/') ? path.slice(root.length) : '';
+    if (!/^\/(?:auth\/(?:session|login|logout)$|(?:mobile-photos|replenishment)\/public\/)/.test(route)) {
+      for (;;) {
+        init.signal?.throwIfAborted();
+        if (!current()) throw new Error('账号已变更，请重新核对单据。');
+        const check = pending();
+        if (!check) break;
+        await check;
+      }
+    }
+    started?.();
+    return send(url, init);
+  };
+  return Object.assign((url: string, init: RequestInit) => dispatch(url, init), { dispatchCommand: dispatch });
+}
+
+// The standalone label and color-photo clients do not receive HttpQueryOptions.
+let browserSend: (() => Send) | undefined;
+export function bindBrowserSend(get: () => Send) {
+  browserSend = get;
+  return () => { if (browserSend === get) browserSend = undefined; };
+}
+export function browserBusinessFetch(): Send {
+  return browserSend?.() ?? ((url, init) => fetch(url, init));
+}
+
 type JsonRequest = { method: 'GET' } | { method: 'POST'; body: unknown };
 
 export function createJsonRequest(http: HttpQueryOptions) {

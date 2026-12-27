@@ -1,3 +1,4 @@
+import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Selection } from '../../../inventory/contracts.ts';
 import { formatQuantity } from '../../../inventory/model.ts';
@@ -7,12 +8,8 @@ import { categoryTreeIndex } from '../../../product-categories/tree-model.ts';
 import type { CatalogueSettingsCategory } from '../../../product-settings/colors/contracts.ts';
 import { createCatalogueSettingsHttpReader } from '../../../product-settings/colors/http-reader.ts';
 import {
-  emptyProductFilter,
-  productFilterParameters,
-  type ProductFilterDraft,
-  type ProductManagementListPage,
-  type ProductManagementListQuery,
-  type ProductManagementPageSize,
+  emptyProductFilter, productFilterParameters, type ProductFilterDraft, type ProductManagementListPage,
+  type ProductManagementListQuery, type ProductManagementPageSize,
 } from '../../../products/contracts.ts';
 import { createProductManagementHttpReader } from '../../../products/http-reader.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
@@ -22,29 +19,12 @@ import { createProductHttpReader } from '../../../transport/product-http-reader.
 import { createLazyV2Page, useIdlePreload } from '../../app/lazy-page.tsx';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import {
-  UiAlertBar,
-  UiButton,
-  UiCellLink,
-  UiDataTable,
-  UiEmpty,
-  UiFilterBar,
-  UiFilterRegion,
-  UiFilterSelect,
-  UiListPage,
-  UiPageHeader,
-  UiPagination,
-  UiProductPicker,
-  type UiDataColumn,
-  type UiFilterBarField,
-  type UiFilterChoice,
+  UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterBar, UiFilterRegion, UiFilterSelect, UiListPage,
+  UiPageHeader, UiPagination, UiProductPicker, type UiDataColumn, type UiFilterBarField, type UiFilterChoice,
 } from '../../ui/index.ts';
 import {
-  isAccessDeniedError,
-  readProductsErrorMessage,
-  readProductsListSnapshot,
-  saveProductsListSnapshot,
-  useProductFilterCandidates,
-  useProductManagementPicker,
+  isAccessDeniedError, readProductsErrorMessage, readProductsListSnapshot, saveProductsListSnapshot,
+  useProductFilterCandidates, useProductManagementPicker,
 } from './adapters.ts';
 import type { DictModalTabKey } from './CataloguePanelsV2.tsx';
 import { ProductCategorySidebarV2 } from './ProductCategorySidebarV2.tsx';
@@ -58,19 +38,14 @@ const ProductWorkbenchDrawerV2 = createLazyV2Page(
   { fallback: null },
 );
 import {
-  SHAPE_LABEL_MAP,
-  allowedShapeCodesForCategories,
-  canMaintainProducts,
-  collectCategorySubtreeIds,
-  formatProductPrice,
-  isKnownShapeCode,
-  type ProductsRouteState,
+  SHAPE_LABEL_MAP, allowedShapeCodesForCategories, canMaintainProducts, collectCategorySubtreeIds, formatProductPrice,
+  isKnownShapeCode, type ProductsRouteState,
 } from './routes-core.ts';
 
 type ProductManagementListItem = ProductManagementListPage['items'][number];
 
 export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
-  useIdlePreload([ProductWorkbenchDrawerV2]);
+  useIdlePreload([ProductWorkbenchDrawerV2], 900, p.active);
   const scope = useMemo(() => p.session.reads.createScope(`v2-products:${p.principal.accountId}`), [p.session.reads, p.principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
 
@@ -91,6 +66,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
   const productReader = useMemo(() => createProductHttpReader(p.session.http), [p.session.http]);
   const catalogueReader = useMemo(() => createCatalogueSettingsHttpReader(p.session.http), [p.session.http]);
 
+  useReactivation(p.active, () => listState.success && void query.run(listState.success.parameters));
   const [query] = useState(() => createProductManagementQuery(scope, reader));
   const listState = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot);
 
