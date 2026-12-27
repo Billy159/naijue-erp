@@ -130,6 +130,9 @@ export function createCommandHttpTransport<E extends Error>(
       if (payload !== undefined) init.body = payload;
       const pending = Promise.resolve().then(() => {
         checkpoint();
+        if ('dispatchCommand' in fetch && typeof fetch.dispatchCommand === 'function') {
+          return fetch.dispatchCommand(url, init, () => { dispatched = true; }) as Promise<Response>;
+        }
         dispatched = true;
         return fetch(url, init);
       });

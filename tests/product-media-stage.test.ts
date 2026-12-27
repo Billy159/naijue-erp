@@ -228,7 +228,7 @@ test("media batch authenticates before and after decode, deduplicates decode, du
   const file = { contentSha256, mimeType: input.declaredMime, bytes: input.bytes };
   const batch = { ...input, files: [file, file], items: ["batch-key-a", "batch-key-b"].map(uploadKey => ({ uploadKey, contentSha256 })) };
   const results = await store.stageBatch(batch);
-  assert.equal(authorizations.length, 2);
+  assert.equal(authorizations.length, 3);
   assert.equal(decode.mock.callCount(), 1);
   assert.equal(results.length, 2);
   assert.notEqual(results[0]!.uploadId, results[1]!.uploadId);
@@ -250,4 +250,23 @@ test("batch rejects revocation during decode before writing any stage", async t 
     items: [{ uploadKey: "batch-denied", contentSha256 }] }), { code: "FORBIDDEN" });
   assert.equal(authorizations.length, 2);
   for (const dir of ["stages","keys"]) assert.deepEqual(await readdir(path.join(root, dir)), []);
+});
+
+test("batch revocation after durable stage sync prevents every key publication", async t => {
+  const { store, input, root, revoke, authorizations } = await fixture(t);
+  const io = store as unknown as { syncDirectory(path: string): Promise<void> };
+  const sync = io.syncDirectory.bind(io);
+  t.mock.method(io, "syncDirectory", async (directory: string) => {
+    await sync(directory);
+    if (directory === path.join(root, "stages")) {
+      assert.equal((await readdir(directory)).length, 2);
+      assert.deepEqual(await readdir(path.join(root,"keys")), []);
+      revoke();
+    }
+  });
+  const contentSha256 = createHash("sha256").update(input.bytes).digest("hex");
+  await assert.rejects(store.stageBatch({ ...input, files: [{ contentSha256, mimeType: input.declaredMime, bytes: input.bytes }],
+    items: ["batch-disk-a","batch-disk-b"].map(uploadKey => ({ uploadKey, contentSha256 })) }), { code: "FORBIDDEN" });
+  assert.equal(authorizations.length, 3);
+  assert.deepEqual(await readdir(path.join(root,"keys")), []);
 });

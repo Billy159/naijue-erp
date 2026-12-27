@@ -123,6 +123,7 @@ export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
       return request('/auth/login', { loginName: input.loginName, password: input.password }, signal, loginResult);
     },
     session: signal => request('/auth/session', undefined, signal, value => {
+      if (value && typeof value === 'object' && Object.keys(value).length === 1 && 'authenticated' in value && value.authenticated === false) return null;
       const row = record(value, ['principal']); return row.principal === null ? null : principal(row.principal);
     }),
     logout: signal => request('/auth/logout', {}, signal, () => undefined),

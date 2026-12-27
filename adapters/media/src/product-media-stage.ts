@@ -273,6 +273,7 @@ export class PrivateProductMediaStage implements ProductMediaStage {
       for (const write of writes) pending.push(await write());
       // Persist all stage names before making any key durable, including on replay.
       await this.syncDirectory(path.join(this.root, "stages"));
+      await this.allowed(binding, "UPLOAD", signal);
       const uploads = [];
       for (const publish of pending) {
         active(signal);

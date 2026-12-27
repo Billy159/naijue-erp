@@ -80,7 +80,7 @@ export function bindCatalog(http: HttpQueryOptions, principal: AuthenticationPri
 }
 
 export function catalogAccess(http: HttpQueryOptions) {
-  return access?.http === http ? access : null;
+  return !suspended && access?.http === http ? access : null;
 }
 
 export function invalidateCatalogReferences(http: HttpQueryOptions) {
