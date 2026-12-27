@@ -1810,3 +1810,11 @@ test('sales RETURN mode auto-normalizes positive refund amounts to REFUND and di
   sess.dispose();
   scope.dispose();
 });
+
+test('SalesDetailDrawerV2 default reference Promise.all aligns [custs, warehouses, methods] with customer, warehouse, paymentMethod', () => {
+  const drawerSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../src/v2/pages/sales/SalesDetailDrawerV2.tsx'), 'utf8');
+  const match = drawerSrc.match(/const\s*\[\s*custs\s*,\s*warehouses\s*,\s*methods\s*\]\s*=\s*await\s+Promise\.all\(\[([\s\S]*?)\]\);/);
+  assert.ok(match, 'Expected SalesDetailDrawerV2 to fetch [custs, warehouses, methods] via Promise.all');
+  const kinds = [...match[1]!.matchAll(/kind:\s*'([^']+)'/g)].map(m => m[1]);
+  assert.deepEqual(kinds, ['customer', 'warehouse', 'paymentMethod']);
+});
