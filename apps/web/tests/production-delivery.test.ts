@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createProductionRequestHandler } from '../../api/src/production-application-host.ts';
 import { PRODUCTION_PUBLIC_ORIGIN, type ProductionRuntimeConfiguration } from '../../api/src/production-provider-composition.ts';
 
-interface Output { entryPoint?: string; imports: { kind: string; path: string }[] }
+interface Output { inputs: Record<string, unknown>; entryPoint?: string; imports: { kind: string; path: string }[] }
 test('two releases reuse hashed chunks and preload only the bootstrap and shell graph in at most eight JS/CSS files', async t => {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'nj-delivery-')));
   t.after(() => rm(temp, { recursive: true, force: true }));
@@ -37,13 +37,25 @@ test('two releases reuse hashed chunks and preload only the bootstrap and shell 
     assert.ok(entry);
     visit(entry);
   }
-  const lazyEntries = ['Inventory', 'Sales', 'Transfer', 'Purchase'].map(name => {
-    const entry = Object.keys(outputs).find(key => key.endsWith('.js') && outputs[key]!.entryPoint?.endsWith('/' + name + 'PageV2.tsx'));
+  const pages = ['Inventory', 'Sales', 'Transfer', 'Purchase', 'Dispatch', 'SalesPerformance', 'Replenish',
+    'FinanceBookkeeping', 'FinanceProfit', 'FinanceReconciliation', 'FinanceAccounts', 'FinancePayroll',
+    'Stores', 'Parties', 'Staff', 'Payments', 'FinanceCategories', 'Products'];
+  const lazyEntries = [...pages.map(name => name + 'PageV2.tsx'), 'CataloguePagesV2.tsx', 'labels/index.ts'].map(name => {
+    const entry = Object.keys(outputs).find(key => key.endsWith('.js') && outputs[key]!.entryPoint?.endsWith('/' + name));
     assert.ok(entry, name);
     assert.ok(!needed.has(path.relative(dir, path.resolve(entry))));
     return entry;
   });
-  assert.equal(new Set(lazyEntries).size, 4);
+  assert.equal(new Set(lazyEntries).size, pages.length + 2);
+  const visited = new Set<string>();
+  function checkProductImports(key: string) {
+    if (visited.has(key)) return;
+    visited.add(key);
+    const output = outputs[key]!;
+    assert.ok(!Object.keys(output.inputs).some(file => file.endsWith('/LabelPrintingPageV2.tsx')), key);
+    for (const dep of output.imports) if (dep.kind === 'import-statement') checkProductImports(dep.path);
+  }
+  checkProductImports(lazyEntries[pages.indexOf('Products')]!);
   const links = [...html.matchAll(/rel="(?:modulepreload|stylesheet)" href="\/assets\/immutable\/([^"]+)"/g)].map(m => m[1]!.replace(/^v2-[A-F0-9]{8}\./, 'v2.'));
   assert.deepEqual(new Set(links), needed);
   assert.ok(links.length <= 8);

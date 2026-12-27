@@ -1,3 +1,4 @@
+import { useSettingsList } from '../../app/list-swr.ts';
 import { useReactivation } from '../../app/use-reactivation.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { LatestQuery, type QuerySnapshot } from '../../../loading/latest-query.ts';
@@ -84,7 +85,8 @@ function PaymentTab(p: { readonly active: boolean | undefined; readonly kind: Pa
     else openRecord(null);
   };
   const methodChoices = useMemo(() => toDirectoryChoices(p.methods, view.method), [p.methods, view.method]);
-  const cur = redacted || denied ? null : list.success, data = cur?.data, applied = list.request?.parameters ?? cur?.parameters ?? view.executed[kind], draft = view.drafts[kind], loading = list.phase === 'loading', rows = data?.items ?? [];
+  const cur = redacted || denied ? null : list.success, applied = list.request?.parameters ?? cur?.parameters ?? view.executed[kind], draft = view.drafts[kind], loading = list.phase === 'loading';
+  const data = useSettingsList('payments', scope, kind, list, applied, redacted || denied), rows = data?.items ?? [];
   const searchDebounce = useDebouncedCallback((nextSearch: string) => {
     if (tableRef.current) tableRef.current.scrollTop = 0;
     run({ ...view.drafts[kind], search: nextSearch, page: 1, pageSize: view.executed[kind].pageSize });
@@ -186,7 +188,7 @@ function PaymentTab(p: { readonly active: boolean | undefined; readonly kind: Pa
         ) : null}
       </UiFilterRegion>
       <UiDataTable<PaymentSettingsRecord>
-        scrollRef={tableRef} ariaLabel={`${LABELS[kind]}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading}
+        scrollRef={tableRef} ariaLabel={`${LABELS[kind]}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
         onRowClick={r => { if (!loading && edState?.write.phase !== 'committed' && !shouldIgnoreRowClick()) activate(r.id, 'edit'); }}
         empty={<UiEmpty message={list.phase === 'error' ? '资料尚未读取' : `暂无符合条件的${LABELS[kind]}`} actions={applied.search || applied.status !== 'normal' || applied.paymentMethodId ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />}
       />

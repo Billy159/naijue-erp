@@ -1,3 +1,4 @@
+import { beginListRefresh, useListSeed } from '../../app/list-swr.ts';
 import { useReactivation } from '../../app/use-reactivation.ts';
 import './dispatch.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -50,7 +51,9 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const meta = metaState.data;
   const effectiveFilters = useMemo(() => sanitizeFiltersForProfit(filters, meta?.canViewProfit ?? false), [filters, meta?.canViewProfit]);
   const requestKey = useMemo(() => JSON.stringify(effectiveFilters), [effectiveFilters]);
-  const listData = listState.requestKey === requestKey ? listState.data : null;
+  const seed = useListSeed<AnalysisList>('dispatch', scope, effectiveFilters, allowed && metaState.status !== 'error'
+    && (listState.requestKey !== requestKey || listState.status === 'loading'));
+  const listData = (listState.requestKey === requestKey ? listState.data : null) ?? seed;
   const listError = listState.requestKey === requestKey && listState.status === 'error' ? listState.error : '';
   const listLoading = Boolean(meta) && (listState.requestKey !== requestKey || listState.status === 'loading');
   const canViewProfit = Boolean(meta?.canViewProfit && (listData?.canViewProfit ?? true));
@@ -60,8 +63,10 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
     const controller = new AbortController();
     const signal = AbortSignal.any([scope.signal, controller.signal]);
     setListState(prev => ({ status: 'loading', requestKey, data: prev.requestKey === requestKey ? prev.data : null, error: '' }));
+    const save = beginListRefresh('dispatch', scope, effectiveFilters);
     void client.queryAnalysisList(effectiveFilters, signal).then(
       data => { if (!signal.aborted) {
+        save(data);
         setMetaState({ status: 'ready', data: data.meta, error: '' });
         setListState({ status: 'ready', requestKey, data, error: '' });
       } },

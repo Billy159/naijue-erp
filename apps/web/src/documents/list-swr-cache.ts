@@ -1,40 +1,67 @@
-const SWR_PREFIX = 'nj.erp.doclist.swr.v1:';
-const MAX_AGE_MS = 10 * 60 * 1000;
-interface StoredSwrEntry<T> { readonly savedAt: number; readonly accountId: string; readonly sessionRevision: string; readonly data: T }
-const storageKey = (kind: 'transfers' | 'sales', accountId: string, sessionRevision: string): string =>
-  `${SWR_PREFIX}${kind}:${accountId}:${sessionRevision}`;
+import type { ReadIdentity } from '../loading/read-scope.ts';
 
-export function readDocumentListSwrSnapshot<T>(kind: 'transfers' | 'sales', accountId: string | null | undefined, sessionRevision = ''): T | null {
-  if (!accountId || typeof sessionStorage === 'undefined') return null;
+const SWR_PREFIX = 'nj.erp.doclist.swr.v1:';
+const OWNER = SWR_PREFIX + 'owner';
+const MAX_AGE_MS = 10 * 60 * 1000;
+const MAX_ENTRY_CHARS = 512 * 1024;
+export type ListKind = 'transfers' | 'sales' | 'purchase' | 'replenish' | 'dispatch' | 'stores' | 'parties' | 'staff' | 'payments' | 'finance-categories';
+const listeners = new Set<() => void>();
+let revision = 0;
+let currentOwner = '';
+export const swrRevision = () => revision;
+export function subscribeSwr(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function listSignature(identity: ReadIdentity, parameters: unknown) {
+  return JSON.stringify([identity.permissionRevision, parameters]);
+}
+
+const storageKey = (kind: ListKind, accountId: string, sessionRevision: string, signature: string) =>
+  SWR_PREFIX + JSON.stringify([kind, accountId, sessionRevision, signature]);
+
+export function readDocumentListSwrSnapshot<T>(kind: ListKind, accountId: string | null | undefined, sessionRevision = '', signature = ''): T | null {
+  if (!accountId || !sessionRevision) return null;
   try {
-    const key = storageKey(kind, accountId, sessionRevision);
+    const key = storageKey(kind, accountId, sessionRevision, signature);
     const raw = sessionStorage.getItem(key);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredSwrEntry<T>;
+    const parsed = JSON.parse(raw);
     if (!parsed || parsed.accountId !== accountId || parsed.sessionRevision !== sessionRevision || typeof parsed.savedAt !== 'number' || Date.now() - parsed.savedAt > MAX_AGE_MS || !parsed.data) {
       sessionStorage.removeItem(key);
       return null;
     }
-    return parsed.data;
+    return parsed.data as T;
   } catch { return null; }
 }
 
-export function writeDocumentListSwrSnapshot<T>(kind: 'transfers' | 'sales', accountId: string | null | undefined, sessionRevision: string, data: T): void {
-  if (!accountId || typeof sessionStorage === 'undefined') return;
+export function writeDocumentListSwrSnapshot<T>(kind: ListKind, accountId: string | null | undefined, sessionRevision: string, data: T, signature = '', started = revision): void {
+  if (!accountId || !sessionRevision || started !== revision) return;
   try {
-    const payload: StoredSwrEntry<T> = { savedAt: Date.now(), accountId, sessionRevision, data };
-    sessionStorage.setItem(storageKey(kind, accountId, sessionRevision), JSON.stringify(payload));
-  } catch { /* ignore quota */ }
+    const key = storageKey(kind, accountId, sessionRevision, signature);
+    const raw = JSON.stringify({ savedAt: Date.now(), accountId, sessionRevision, data });
+    sessionStorage.removeItem(key);
+    if (currentOwner) sessionStorage.setItem(OWNER, currentOwner);
+    if (key.length + raw.length <= MAX_ENTRY_CHARS) sessionStorage.setItem(key, raw);
+  } catch { /* quota or storage disabled */ }
 }
 
 export function clearAllDocumentListSwrSnapshots(): void {
-  if (typeof sessionStorage === 'undefined') return;
+  revision++;
   try {
-    const toRemove: string[] = [];
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const k = sessionStorage.key(i);
-      if (k?.startsWith(SWR_PREFIX)) toRemove.push(k);
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith(SWR_PREFIX)) sessionStorage.removeItem(key);
     }
-    for (const k of toRemove) sessionStorage.removeItem(k);
-  } catch { /* ignore */ }
+  } catch { /* storage disabled */ }
+  for (const listener of listeners) listener();
+}
+
+// Session revisions restart on a browser reload. Verify the resolved principal first.
+export function bindListSwrOwner(owner: string): void {
+  try {
+    if (sessionStorage.getItem(OWNER) !== owner) clearAllDocumentListSwrSnapshots();
+    currentOwner = owner;
+  } catch { /* storage disabled */ }
 }

@@ -3,7 +3,7 @@ import { AuthClientError, type AuthenticationPrincipal } from '../../authenticat
 import { createAuthHttpClient } from '../../authentication/http-client.ts';
 import { AuthenticationController, readContextAuthenticationLifecycle } from '../../authentication/model.ts';
 import { suspendCatalog, resumeCatalog, bindCatalog, invalidateCatalogReferences, clearCatalogBootstrapMemory, ensureCatalogBootstrap, getCatalogBootstrapSnapshot } from '../../catalog/bootstrap-client.ts';
-import { clearAllDocumentListSwrSnapshots } from '../../documents/list-swr-cache.ts';
+import { bindListSwrOwner, clearAllDocumentListSwrSnapshots } from '../../documents/list-swr-cache.ts';
 import { ReadContext } from '../../loading/read-scope.ts';
 import type { HttpQueryOptions } from '../../transport/http-query.ts';
 
@@ -47,14 +47,19 @@ export function createV2Session(options: HttpQueryOptions) {
       if (box) {
         delete g.__njSessionPrefetch;
         return box.then(x => {
-          if (x.ok) return x.r;
+          if (x.ok) {
+            if (x.r.status === 401 || x.r.status === 403) clearAllDocumentListSwrSnapshots();
+            return x.r;
+          }
           throw x.e;
         });
       }
     }
     const isMutation = method !== 'GET' && method !== 'HEAD' && !NON_MUTATING_POST_RE.test(input);
+    if (isMutation) clearAllDocumentListSwrSnapshots();
     const requestGeneration = generation;
     const pending = options.fetch(input, init).then(response => {
+      if (response.status === 401 || response.status === 403) clearAllDocumentListSwrSnapshots();
       if (response.ok && method === 'POST' && /\/auth\/(login|logout|password)$/.test(input)) {
         try { localStorage.setItem('nj.session.change', crypto.randomUUID()); } catch { /* visibility also verifies */ }
       }
@@ -84,6 +89,7 @@ export function createV2Session(options: HttpQueryOptions) {
       let next;
       try { next = await probe.session(new AbortController().signal); }
       catch (error) {
+        if (error instanceof AuthClientError && error.kind === 'forbidden') clearAllDocumentListSwrSnapshots();
         if (!(error instanceof AuthClientError && (error.kind === 'unauthenticated' || error.kind === 'credentials'))) throw error;
         next = null;
       }
@@ -128,8 +134,10 @@ export function createV2Session(options: HttpQueryOptions) {
         initialResolvePending = false;
         clearBootstrapPrefetches();
       }
+      const initialProbe = change.reason === 'initial' || (change.reason === 'verification' && initialResolvePending);
+      if (nextPrincipalSig) bindListSwrOwner(nextPrincipalSig);
       if (!nextAccountId || (prevPrincipalSig && prevPrincipalSig !== nextPrincipalSig)) {
-        clearAllDocumentListSwrSnapshots();
+        if (!initialProbe) clearAllDocumentListSwrSnapshots();
         clearCatalogBootstrapMemory(prevAccountId ?? nextAccountId);
       }
       baseLifecycle(change);
@@ -154,11 +162,14 @@ export function createV2Session(options: HttpQueryOptions) {
     },
   });
   const stopAnonymous = auth.subscribe(() => {
-    if (auth.getSnapshot().phase === 'anonymous') clearCatalogBootstrapMemory('anonymous');
+    if (auth.getSnapshot().phase === 'anonymous') {
+      clearAllDocumentListSwrSnapshots();
+      clearCatalogBootstrapMemory('anonymous');
+    }
   });
   return Object.freeze({
     get http() { return http; },
-    browserSend: () => scoped(options.fetch, generation),
+    browserSend: () => scoped(wrappedFetch, generation),
     verifyIdentity(resume: () => void) {
       if (!activeAccountId) return;
       pendingIdentityVerification = { resume };

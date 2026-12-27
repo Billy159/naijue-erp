@@ -1,3 +1,4 @@
+import { usePagedList } from '../../app/list-swr.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { InventoryReader } from '../../../inventory/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
@@ -35,7 +36,7 @@ export function PurchaseListV2(p: {
   const [busy, setBusy] = useState(false);
   const [listError, setListError] = useState('');
   const [filterError, setFilterError] = useState('');
-  const [pageData, setPageData] = useState<PurchaseListPageDto | null>(null);
+  const [pageData, beginPage, seeded] = usePagedList<PurchaseListPageDto>('purchase', p.scope, [applied, 1, pageSize]);
   const [listSeq, setListSeq] = useState(0);
   const [totalsQuerySeq, setTotalsQuerySeq] = useState(0);
   const [draftCountSeq, setDraftCountSeq] = useState(1);
@@ -60,6 +61,7 @@ export function PurchaseListV2(p: {
     const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
     const snap = structuredClone(filter);
     lastAttemptRef.current = { filter: snap, page: targetPage, pageSize: targetPageSize };
+    const finishPage = beginPage([snap, targetPage, targetPageSize]);
     setBusy(true); setListError('');
     const totals = reason === 'page' ? null : p.client.readTotals(snap, signal);
     void totals?.catch(() => {}); // the list can finish after a rejected aggregate
@@ -77,14 +79,15 @@ export function PurchaseListV2(p: {
         }
       }
       if (totals) pendingTotals.current = totals;
-      setPageSize(res.pageSize as TransferPageSize); setPageData(res); setListSeq(s => s + 1);
+      setPageSize(res.pageSize as TransferPageSize); finishPage(res); setListSeq(s => s + 1);
       if (reason !== 'page') { totalsFilterRef.current = snap; setApplied(snap); setTotalsQuerySeq(s => s + 1); }
     }, err => {
       if (signal.aborted) return;
+      finishPage(null);
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setListError('进货单读取失败，请重试。');
     }).finally(() => { if (reqCtrlRef.current === ctrl) { reqCtrlRef.current = null; setBusy(false); } });
-  }, [p.client, p.scope, p.denied]);
+  }, [beginPage, p.client, p.scope, p.denied]);
   useEffect(() => { execute(emptyPurchaseFilter(), 1, 20, 'filter'); return () => { reqCtrlRef.current?.abort(); reqCtrlRef.current = null; }; }, [execute]);
   const lastRefreshRef = useRef(p.refreshEpoch);
   useEffect(() => { if (p.refreshEpoch > 0 && p.refreshEpoch !== lastRefreshRef.current) { lastRefreshRef.current = p.refreshEpoch; const cur = lastAttemptRef.current; execute(cur.filter, cur.page, cur.pageSize, 'mutate'); } }, [p.refreshEpoch, execute]);
@@ -141,7 +144,7 @@ export function PurchaseListV2(p: {
   const [approveResult, setApproveResult] = useState<{ readonly succeededCount: number; readonly failures: readonly UiBatchApproveFailureRow[] } | null>(null);
   const approveKeyRef = useRef<string | null>(null);
   useEffect(() => { setSelectedIds(new Set()); setBatchNotice(''); }, [listSeq, page, size, batchActive]);
-  const eligibleRows = useMemo(() => (batchActive ? rows.filter(r => r.status === 'DRAFT') : []), [batchActive, rows]);
+  const eligibleRows = useMemo(() => (batchActive && !seeded ? rows.filter(r => r.status === 'DRAFT') : []), [batchActive, seeded, rows]);
   const eligibleIdSet = useMemo(() => new Set(eligibleRows.map(r => r.id)), [eligibleRows]);
   const activeIds = useMemo(() => { const s = new Set<string>(); for (const id of selectedIds) if (eligibleIdSet.has(id)) s.add(id); return s; }, [selectedIds, eligibleIdSet]);
   const selectedRows = useMemo(() => eligibleRows.filter(r => activeIds.has(r.id)), [eligibleRows, activeIds]);
@@ -311,7 +314,7 @@ export function PurchaseListV2(p: {
       </UiFilterRegion>
       <UiDataTable
         className="pu-list-table"
-        scrollRef={scrollRef} loading={busy} rows={rows} columns={columns} rowKey={r => r.id}
+        scrollRef={scrollRef} loading={busy && !seeded} rows={rows} columns={columns} rowKey={r => r.id}
         ariaLabel={busy ? '正在读取单据' : '进货单数据列表'}
         isRowSelected={r => batchActive && activeIds.has(r.id)}
         isRowInteractive={r => batchActive && eligibleIdSet.has(r.id) && !approveSubmitting}
