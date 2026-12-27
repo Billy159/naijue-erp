@@ -97,7 +97,7 @@ test('createV2Session skips catalog-bootstrap for mustChangePassword and non-cat
 });
 
 test('visibility gates catalog on session and storage changes immediately retire the old account', async t => {
-  const { catalogAccess, ensureCatalogBootstrap } = await import('../src/catalog/bootstrap-client.ts');
+  const { catalogAccess } = await import('../src/catalog/bootstrap-client.ts');
   const target = new EventTarget(), page = Object.assign(new EventTarget(), { hidden: false });
   const a = '00000000-0000-4000-8000-000000000001', b = '00000000-0000-4000-8000-000000000002';
   let accountId = a;
@@ -112,7 +112,8 @@ test('visibility gates catalog on session and storage changes immediately retire
   t.after(watchSession(session,target as Window & typeof globalThis,page as Document));
   calls.length=0;
   page.hidden=true; page.dispatchEvent(new Event('visibilitychange'));
-  assert.equal(await ensureCatalogBootstrap(session.http,a),null);
+  assert.ok(catalogAccess(session.http));
+  assert.deepEqual(calls, []);
   page.hidden=false; page.dispatchEvent(new Event('visibilitychange'));
   await Promise.resolve();
   assert.deepEqual(calls,['/api/auth/session']);
@@ -218,4 +219,52 @@ test('public endpoints and login/logout bypass a failed identity probe', async t
   }
   assert.equal(g.sent.length,4);
   await assert.rejects(g.post()); assert.equal(g.sent.length,4);
+});
+
+test('password credentials error retains the principal and scope, expired session retires both', async t => {
+  let code = 'INVALID_CREDENTIALS';
+  const session = createV2Session({ origin: 'https://erp.invalid', basePath: '/api', fetch: async url =>
+    url.endsWith('/auth/session') ? identity() : Response.json({ error: { code } }, { status: 401 }) });
+  t.after(() => session.dispose());
+  await session.auth.resolveSession();
+  const scope = session.reads.createScope('draft');
+  const change = () => session.auth.changeOwnPassword({ currentPassword: 'wrong', newPassword: 'Synthetic-12345' });
+  assert.equal(await change(), false);
+  assert.equal(session.auth.getSnapshot().error?.kind, 'credentials');
+  assert.equal(session.auth.getSnapshot().principal?.accountId, owner);
+  assert.ok(scope.active);
+  code = 'UNAUTHENTICATED';
+  assert.equal(await change(), false);
+  assert.equal(session.auth.getSnapshot().principal, null);
+  assert.equal(scope.active, false);
+});
+
+test('a label client constructed before session registration waits for verification', async t => {
+  const { createLabelApiClient } = await import('../src/labels/api.ts');
+  const labels = createLabelApiClient('/api');
+  const g = await guarded(t);
+  let resolve!: (value: Response) => void;
+  const probe = new Promise<Response>(done => { resolve = done; });
+  g.setProbe(() => probe);
+  g.switchTab();
+  const pending = labels.listTemplates({ labelKind: 'PRICE_TAG' });
+  assert.deepEqual(g.sent, []);
+  resolve(identity());
+  await pending;
+  assert.deepEqual(g.sent, ['/api/labels/templates/query']);
+});
+
+test('reactivation cannot supersede the latest in-flight filter', async t => {
+  const { LatestQuery } = await import('../src/loading/latest-query.ts');
+  const g = await guarded(t);
+  const seen: string[] = [];
+  const query = new LatestQuery<string, string>({ scope: g.scope, execute: async ({ parameters }) => {
+    seen.push(parameters); return parameters;
+  } });
+  await query.run('old');
+  const pending = query.run('new');
+  query.refreshIfIdle();
+  assert.equal((await pending).status, 'success');
+  query.refreshIfIdle();
+  assert.deepEqual(seen, ['old', 'new', 'new']);
 });

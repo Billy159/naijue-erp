@@ -117,7 +117,7 @@ const SKU_COLUMNS = `s.id, s.sku_code, s.product_id, p.product_code, p.name AS p
   s.color_id, c.name AS color_name, s.fit_id, f.name AS fit_name, s.size_id, sz.name AS size_name,
   p.size_group_id, m.size_id AS member_size_id, s.enabled AS sku_enabled, p.enabled AS product_enabled,
   c.enabled AS color_enabled, f.enabled AS fit_enabled`;
-const SKU_ORDER = `p.product_code COLLATE "C", p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id`;
+export const SKU_ORDER = `p.product_code COLLATE "C", p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id`;
 function sku(row: Record<string, unknown>): CurrentFormSku {
   const sizeId = id("size", row.size_id);
   requireDomain(row.sku_enabled === true && row.product_enabled === true && row.color_enabled === true && row.fit_enabled === true
@@ -464,7 +464,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         const result = await this.page(query, parameters, from, where, columns, order, values, decode, orderValues);
         return (parameters.kind === "customer" || parameters.kind === "warehouse") ? Object.freeze({ ...result, recommendationAvailability: parameters.hallId !== null ? "AVAILABLE" as const : "UNAVAILABLE" as const }) : result;
       };
-      return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG", "SALES"], "cf:sales-ref", JSON.stringify([identity, grant, roles, parameters]), runRef) : runRef();
+      return this.mvccCache ? this.mvccCache.getOrCompute(query, parameters.kind === "customer" ? ["CATALOG", "SALES", "FINANCE"] : ["CATALOG", "SALES"], "cf:sales-ref", JSON.stringify([identity, grant, roles, parameters]), runRef) : runRef();
     });
   }
   readTransferWarehouses(actor: ActorContext, input: CurrentTransferWarehouseQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentTransferWarehouse>> {

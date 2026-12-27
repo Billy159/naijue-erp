@@ -84,7 +84,7 @@ export function TransferPageV2(p: {
   const canApproveRow = () => canBatchApprove;
 
   const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
-  useReactivation(p.active, () => refreshList());
+  useReactivation(p.active, () => transferSession.list.refreshIfIdle());
   const refreshList = (resetFilters = false) => {
     if (resetFilters) {
       setResetFilterEpoch(n => n + 1);

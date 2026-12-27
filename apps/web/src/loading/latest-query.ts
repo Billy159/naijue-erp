@@ -55,6 +55,11 @@ export class LatestQuery<P, D> {
     return () => { this.#listeners.delete(listener); };
   };
 
+  refreshIfIdle(): void {
+    const { phase, success } = this.#snapshot;
+    if (phase === 'success' && success) void this.run(success.parameters);
+  }
+
   async run(parameters: P): Promise<QueryOutcome<D>> {
     if (!this.#options.scope.active || this.#snapshot.phase === 'disposed') {
       return { status: 'discarded', reason: 'disposed' };

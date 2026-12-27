@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@arco-design/web-react';
 import type {
   AllocationRoute, AnalysisProduct, Option, StockCell,
@@ -20,6 +20,7 @@ import {
 const ALL_SPEC_SENTINEL = '__ALL_SPEC__';
 
 interface DispatchProductDrawerV2Props {
+  readonly refreshEpoch?: number;
   readonly productId: string; readonly productCodeHint?: string; readonly filters: DispatchFilters;
   readonly canViewProfit: boolean; readonly client: DispatchReferenceHttpClient; readonly scope: ReadScope;
   readonly denied: (error: HttpQueryError) => void; readonly onClose: () => void;
@@ -309,23 +310,27 @@ function UnifiedWarehouseTable({
   );
 }
 
-export function DispatchProductDrawerV2({ productId, productCodeHint, filters, canViewProfit, client, scope, denied, onClose }: DispatchProductDrawerV2Props) {
+export function DispatchProductDrawerV2({ refreshEpoch = 0, productId, productCodeHint, filters, canViewProfit, client, scope, denied, onClose }: DispatchProductDrawerV2Props) {
   const [colorId, setColorId] = useState('');
   const [fitId, setFitId] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ readonly status: 'loading' | 'ready' | 'error'; readonly data: AnalysisProduct | null; readonly error: string }>({ status: 'loading', data: null, error: '' });
 
+  const loaded = useRef<{ id: string; epoch: number } | null>(null);
   useEffect(() => { setColorId(''); setFitId(''); }, [productId]);
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([scope.signal, controller.signal]);
     setState({ status: 'loading', data: null, error: '' });
+    const refreshing = loaded.current?.id === productId && loaded.current.epoch !== refreshEpoch;
     if (!signal.aborted) {
-      void client.getAnalysisProduct(productId, filters, signal).then(
+      void client.getAnalysisProduct(productId, filters, signal, refreshing || attempt > 0).then(
         data => {
           if (!signal.aborted) {
             setState({ status: 'ready', data, error: '' });
-            setColorId(pickDefaultColorId(data));
+            loaded.current = { id: productId, epoch: refreshEpoch };
+            setColorId(old => refreshing && (!old || data.colors.some(c => c.id === old)) ? old : pickDefaultColorId(data));
+            setFitId(old => data.fits.some(f => f.id === old) ? old : '');
           }
         },
         err => {
@@ -336,7 +341,7 @@ export function DispatchProductDrawerV2({ productId, productCodeHint, filters, c
       );
     }
     return () => controller.abort();
-  }, [client, productId, filters, scope, denied, attempt]);
+  }, [client, productId, filters, scope, denied, attempt, refreshEpoch]);
 
   const product = state.data;
   const effectiveProfit = Boolean(canViewProfit && product?.canViewProfit);

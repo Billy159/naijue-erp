@@ -141,7 +141,7 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
   const current = () => owner && owner === catalogAccess(options) ? owner : null;
   const index = (context?: CurrentFormProductQuery['context'] | CurrentFormBarcodeQuery['context']) => {
     const access = current();
-    if (!access?.hot || !access.role || access.role === 'FINANCE') return;
+    if (!access?.hot || Date.now() - access.verifiedAt >= 60_000 || !access.role || access.role === 'FINANCE') return;
     if (!context) return access.hot;
     const snapshot = getCatalogBootstrapSnapshot(access.accountId);
     if (!snapshot) return;
@@ -158,6 +158,9 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
     }
     return access.hot;
   };
+  // Every complete read owns a signal shared by all of its pages.
+  type Source = { firstPage: number; skus: readonly CurrentFormSku[] | null };
+  const sources = new WeakMap<AbortSignal, Map<string, Source>>();
   let salesperson: { version: number; expires: number; value: CurrentSalesReferenceItem } | undefined;
   const references = new Map<string, { expires: number; value: CurrentFormPage<CurrentSalesReferenceItem> }>();
   const customerHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','customer-v3');return options.fetch(input,{...init,headers});}});
@@ -249,7 +252,7 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
       const parsed = parseCurrentFormProductQuery(parameters);
       const hot = preferLocal && index(parsed.context);
       const snapshot = hot && getCatalogBootstrapSnapshot(owner?.accountId);
-      if (!signal.aborted && snapshot && hot) {
+      if (!signal.aborted && snapshot && !snapshot.truncated && hot) {
         const { page, pageSize } = parsed;
         const result = searchCatalogProductsInMemory(snapshot, parsed.search, page, pageSize, false);
         const items = result.items.flatMap(item => hot.product(item.id)?.product ?? []);
@@ -261,7 +264,16 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
     },
     readProductSkus(parameters: CurrentFormProductSkuQuery, signal: AbortSignal) {
       const parsed = parseCurrentFormProductSkuQuery(parameters);
-      const skus = !signal.aborted && index(parsed.context)?.product(parsed.productId)?.skus;
+      const key = JSON.stringify([parsed.context, parsed.productId]);
+      const pinned = sources.get(signal) ?? new Map<string, Source>();
+      const available = index(parsed.context)?.product(parsed.productId)?.skus ?? null;
+      const prior = pinned.get(key);
+      if (!prior || prior.firstPage === parsed.page) {
+        pinned.set(key, { firstPage: parsed.page, skus: available });
+        sources.set(signal, pinned);
+      }
+      const skus = pinned.get(key)!.skus;
+      if (skus && (skus !== available || signal.aborted)) return Promise.reject(new Error('SKU_SOURCE_CHANGED'));
       if (skus) {
         const { page, pageSize } = parsed;
         return Promise.resolve({ page, pageSize, exactTotal: BigInt(skus.length), items: skus.slice((page - 1) * pageSize, page * pageSize) });

@@ -46,9 +46,9 @@ function readInitialV2Location(): ActiveV2Location {
     fallbackCanonicalHash: DEFAULT_V2_ROUTE.defaultHash,
   };
 }
-export function V2App(p: { shell: Shell; session: V2Session; configuration: ProductionHostConfiguration }) {
+export function V2App(p: { shell: Shell; stopWatching?: () => void; session: V2Session; configuration: ProductionHostConfiguration }) {
   const { ForcedPasswordScreen } = p.shell;
-  useEffect(() => watchSession(p.session), [p.session]);
+  useEffect(() => p.stopWatching ?? watchSession(p.session), [p.session, p.stopWatching]);
   const state = useSyncExternalStore(p.session.auth.subscribe, p.session.auth.getSnapshot, p.session.auth.getSnapshot);
   return state.principal?.mustChangePassword === true ? <ForcedPasswordScreen auth={p.session.auth} /> : <UnrestrictedV2App {...p} />;
 }

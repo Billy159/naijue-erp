@@ -864,6 +864,7 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     const plain = await cb.readBootstrap(actor, {}, signal);
     const indexed = await cb.readBootstrap(actor, { includeBarcodeIndex: true, ifNoneMatchStamp: plain.stamp }, signal);
     assert.ok(!plain.unchanged && !plain.barcodeIndex && !indexed.unchanged);
+    assert.equal(indexed.baseStamp, plain.stamp);
     assert.equal(indexed.barcodeIndex?.skus.find(x => x.id === skuId)?.colorName, "藏青");
     assert.equal(indexed.barcodeIndex?.skus.find(x => x.id === skuId)?.usable, true);
     assert.equal(indexed.products.find(x => x.id === prodId)?.sizeGroupId, sgId);
@@ -1117,9 +1118,14 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
           assert.equal(hit.sku.id, skuId);
           assert.equal(hit.product.id, prodId);
           assert.equal(hit.product.minimumPrice, "77.00");
+          assert.deepEqual(hit.product.category, { id: catId, label: "男装夹克" });
+          assert.equal(hit.sku.standardFit, false); // The fixture uses code A, not 5.
           assert.equal(hit.sku.sizeGroupId, sgId);
           assert.equal(hit.binding.kind, kind);
         }
+        assert.equal(calls.length, before);
+        const bySku = await reader.readProducts({ context: { kind: "TRANSFER" }, search: "emp-001-a-1", page: 1, pageSize: 20 }, signal, true);
+        assert.deepEqual(bySku.items.map(item => item.id), [prodId]);
         assert.equal(calls.length, before);
         const list = await createDispatchReferenceHttpClient(http).queryAnalysisList({
           hallId: null, seasonIds: [], period: "30d", startDate: "", endDate: "", keyword: "EMP-002",

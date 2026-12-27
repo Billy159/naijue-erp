@@ -249,6 +249,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
 
       {activeProduct ? (
         <DispatchProductDrawerV2
+          refreshEpoch={listAttempt}
           productId={activeProduct.id} productCodeHint={activeProduct.code} filters={effectiveFilters}
           canViewProfit={canViewProfit} client={client} scope={scope} denied={handleDenied} onClose={handleCloseProduct}
         />

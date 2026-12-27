@@ -2,7 +2,7 @@ import { effectiveOperationalRole, hasAnyStaffRole } from '../../../../packages/
 import { validateDictionaryPage, validateDictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-validation.ts';
 import type { DictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-ports.ts';
 import type { AuthenticationPrincipal } from '../authentication/contracts.ts';
-import { buildHotIndex, storedIndex, type HotIndex } from './hot-index.ts';
+import { buildHotIndexAsync, storedIndex, type HotIndex } from './hot-index.ts';
 import type {
   CatalogBootstrapProductRecord, CatalogBootstrapResponse, CatalogBootstrapWarehouseRecord,
 } from '../../../../packages/application/src/catalog-bootstrap-ports.ts';
@@ -14,14 +14,14 @@ import { HttpQueryError, createHttpJsonQuery, type HttpQueryOptions } from '../t
 export interface HydratedCatalogProduct {
   readonly sizeGroupId?: string; readonly minimumPrice?: string | null;
   readonly id: string; readonly styleCode: string; readonly name: string; readonly systemCode: string;
-  readonly category: string; readonly season: string; readonly supplier: string; readonly retailPrice: string;
+  readonly categoryId?: string; readonly category: string; readonly season: string; readonly supplier: string; readonly retailPrice: string;
   readonly year: string; readonly thickness: string; readonly collarPantsType: string;
   readonly colors: readonly string[]; readonly fitLabel: string; readonly disabled: boolean;
   readonly hasImages: boolean; readonly searchLower: string; readonly codeLower: string;
 }
 
 export interface HydratedCatalogSnapshot {
-  readonly hot?: HotIndex; readonly accountId: string; readonly stamp: string; readonly canSeeSupplyChain: boolean;
+  readonly truncated?: boolean; readonly hot?: HotIndex; readonly accountId: string; readonly stamp: string; readonly canSeeSupplyChain: boolean;
   readonly products: readonly HydratedCatalogProduct[];
   readonly productById: ReadonlyMap<string, HydratedCatalogProduct>;
   readonly warehouses: readonly CatalogBootstrapWarehouseRecord[];
@@ -47,20 +47,22 @@ interface CatalogAccess {
   barcodeStamp?: string;
   hot?: HotIndex;
   warming?: string;
-  verifiedAt: number;
+  checkedAt: number; verifiedAt: number;
   version: number;
 }
 let access: CatalogAccess | null = null;
 let epoch = 0, suspended = false;
 export function suspendCatalog() {
   suspended = true; epoch++; inflightPromise = null;
-  if (access) { access.controller.abort(); delete access.hot; delete access.warming; delete access.barcodeStamp; }
-  activeSnapshot = null; imageCache.clear(); notify();
+  access?.controller.abort();
+  if (access) delete access.warming;
+  notify();
 }
 export function resumeCatalog(http: HttpQueryOptions) {
   if (access?.http !== http) return;
   access.controller = new AbortController(); suspended = false;
-  void ensureCatalogBootstrap(http, access.accountId, true);
+  notify();
+  void ensureCatalogBootstrap(http, access.accountId, false);
 }
 
 export function bindCatalog(http: HttpQueryOptions, principal: AuthenticationPrincipal) {
@@ -76,7 +78,7 @@ export function bindCatalog(http: HttpQueryOptions, principal: AuthenticationPri
     localStorage.setItem(STORAGE_PREFIX + 'scope', key);
   } catch { /* storage disabled */ }
   suspended = false;
-  access = { key, http, accountId, role: effectiveOperationalRole(principal), hallId, canSeeSupplyChain: hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'), controller: new AbortController(), restored: storedIndex(key), verifiedAt: Date.now(), version: 0 };
+  access = { key, http, accountId, role: effectiveOperationalRole(principal), hallId, canSeeSupplyChain: hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'), controller: new AbortController(), restored: storedIndex(key), checkedAt: Date.now(), verifiedAt: 0, version: 0 };
 }
 
 export function catalogAccess(http: HttpQueryOptions) {
@@ -90,7 +92,7 @@ export function invalidateCatalogReferences(http: HttpQueryOptions) {
 
 export function recheckCatalog(http: HttpQueryOptions) {
   const current = catalogAccess(http);
-  if (!current || inflightPromise || Date.now() - current.verifiedAt < 15_000) return;
+  if (!current || inflightPromise || Date.now() - current.checkedAt < 15_000) return;
   void ensureCatalogBootstrap(http, current.accountId);
 }
 
@@ -112,22 +114,30 @@ async function warm(current: CatalogAccess, snapshot: HydratedCatalogSnapshot) {
     const client = createHttpJsonQuery({ ...http, maxResponseBytes: 32 * 1024 * 1024, timeoutMs: 120_000 });
     // Barcode and basic projections have different content stamps. Check the
     // exact projection even if no product fields changed.
-    delete current.restored;
-    const stamp = current.barcodeStamp ?? previous?.stamp;
+    const restored = previous?.baseStamp === snapshot.stamp ? previous : undefined;
+    const stamp = current.barcodeStamp ?? restored?.stamp;
     const full = await client.post('/catalog-bootstrap/query',
       { includeBarcodeIndex: true, ...(stamp ? { ifNoneMatchStamp: stamp } : {}) }, signal,
       v => v as CatalogBootstrapResponse);
     if (!valid() || !trusted(full, current.accountId) || !full.stamp) return;
-    if (full.unchanged && full.stamp === current.barcodeStamp && current.hot) return;
-    const data = full.unchanged ? (previous?.stamp === full.stamp ? previous.data : undefined) : full.barcodeIndex;
+    if (full.unchanged && full.stamp === current.barcodeStamp && current.hot) {
+      current.verifiedAt = Date.now();
+      return;
+    }
+    const data = full.unchanged ? (restored?.stamp === full.stamp ? restored.data : undefined) : full.barcodeIndex;
     if (current.hot) {
       delete current.hot;
       delete current.barcodeStamp;
       current.version++;
     }
     if (!data) return;
-    const source = full.unchanged ? snapshot : hydratePayload(snapshot.accountId, full);
-    if (source.canSeeSupplyChain !== snapshot.canSeeSupplyChain) return;
+    if (!full.unchanged && full.canSeeSupplyChain !== snapshot.canSeeSupplyChain) return;
+    // A concurrent edit between the two projections requires a new base.
+    if (!full.unchanged && full.baseStamp && full.baseStamp !== snapshot.stamp) {
+      void ensureCatalogBootstrap(http, current.accountId);
+      return;
+    }
+    const verifiedAt = Date.now();
     const groups: DictionarySizeGroup[] = [];
     for (let page = 1; ; page++) {
       const query = { search: '', page, pageSize: 100 } as const;
@@ -138,28 +148,32 @@ async function warm(current: CatalogAccess, snapshot: HydratedCatalogSnapshot) {
       if (groups.length >= result.total) break;
       if (!result.items.length) return;
     }
-    const hot = buildHotIndex(source, data, groups);
+    const hot = await buildHotIndexAsync(signal, snapshot, data, groups);
+    if (!valid()) return;
+    delete current.restored;
+    current.verifiedAt = verifiedAt;
     current.barcodeStamp = full.stamp;
     current.hot = hot;
-    if (!full.unchanged) void storedIndex(key, { stamp: full.stamp, data });
-    activeSnapshot = { ...source, stamp: snapshot.stamp, hot };
+    if (!full.unchanged) void storedIndex(key, { stamp: full.stamp, baseStamp: snapshot.stamp, data });
+    activeSnapshot = { ...snapshot, hot };
     notify();
   } catch (error) {
     if (valid() && error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) {
       clearCatalogBootstrapMemory(current.accountId);
     }
   } finally {
-    if (current.warming === snapshot.stamp) delete current.warming;
+    if (!signal.aborted && current.warming === snapshot.stamp) delete current.warming;
   }
 }
 
 function verified(http: HttpQueryOptions, snapshot: HydratedCatalogSnapshot) {
   const current = catalogAccess(http);
   if (!current || current.accountId !== snapshot.accountId) return;
-  current.verifiedAt = Date.now();
+  current.checkedAt = Date.now();
   if (!snapshot.products.length || current.warming === snapshot.stamp) return;
   current.warming = snapshot.stamp;
-  const start = () => { if (access === current) void warm(current, snapshot); };
+  const controller = current.controller;
+  const start = () => { if (access === current && controller === current.controller && !controller.signal.aborted && snapshot === activeSnapshot) void warm(current, snapshot); };
   if (typeof requestIdleCallback === 'function') requestIdleCallback(start, { timeout: 1500 });
   else setTimeout(start, 0);
 }
@@ -212,7 +226,7 @@ export function clearCatalogBootstrapMemory(clearPersistentForAccount?: string |
 }
 
 export function getCachedProductImages(stamp: string, productId: string): readonly ProductImageSummary[] | undefined {
-  return imageCache.get(`${stamp}\0${productId}`);
+  return suspended ? undefined : imageCache.get(`${stamp}\0${productId}`);
 }
 
 export function setCachedProductImages(stamp: string, productId: string, images: readonly ProductImageSummary[]): void {
@@ -238,6 +252,7 @@ function hydratePayload(accountId: string, payload: StoredPayload): HydratedCata
       styleCode: r.code,
       name: r.name,
       systemCode: r.systemCode,
+      ...(r.categoryId ? { categoryId: r.categoryId } : {}),
       category: r.categoryIdx >= 0 ? (categories[r.categoryIdx] ?? '') : '',
       season: r.seasonIdx >= 0 ? (seasons[r.seasonIdx] ?? '') : '',
       supplier: canSeeSupplyChain && r.supplierIdx >= 0 ? (suppliers[r.supplierIdx] ?? '') : '',
@@ -272,7 +287,7 @@ function hydratePayload(accountId: string, payload: StoredPayload): HydratedCata
     accountId,
     stamp,
     canSeeSupplyChain,
-    products,
+    products, truncated: products.length >= 20_000,
     productById,
     warehouses: payload.warehouses,
     transferWarehouses,
@@ -352,7 +367,7 @@ export function ensureCatalogBootstrap(
         if (!box.r.ok) return existing;
         res = (await box.r.json()) as CatalogBootstrapResponse;
       } else {
-        const controller = new AbortController();
+        const controller = access?.controller ?? new AbortController();
         res = await client.post(
           '/catalog-bootstrap/query',
           currentStamp ? { ifNoneMatchStamp: currentStamp } : {},
@@ -369,7 +384,7 @@ export function ensureCatalogBootstrap(
           return existing;
         }
         // Client lost local storage while prefetch used old stamp: fetch full payload once
-        const controller = new AbortController();
+        const controller = access?.controller ?? new AbortController();
         const fresh = await client.post('/catalog-bootstrap/query', {}, controller.signal, v => v as CatalogBootstrapResponse);
         if (generation !== epoch || !trusted(fresh, accountId) || fresh.unchanged) return null;
         res = fresh;
