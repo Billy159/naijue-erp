@@ -161,7 +161,7 @@ export function UiSortHeading({ label, direction, onClick, className, arrowsClas
 export interface UiDataColumn<Row> {
   key: React.Key;
   header: React.ReactNode;
-  render: (row: Row) => React.ReactNode;
+  render: (row: Row, index: number) => React.ReactNode;
   className?: string;
   headerClassName?: string;
   headerAriaSort?: React.AriaAttributes['aria-sort'];
@@ -195,7 +195,7 @@ export function UiDataTable<Row>({
   rows, columns, rowKey, loading, empty, ariaLabel = '数据列表', scrollRef, className, tableClassName,
   rowClassName, isRowSelected, isRowInteractive, onRowClick, selectionTone = 'primary',
 }: UiDataTableProps<Row>) {
-  function renderRow(row: Row) {
+  function renderRow(row: Row, index: number) {
     const clickable = !!onRowClick && (isRowInteractive?.(row) ?? true);
     function handleClick(event: React.MouseEvent<HTMLTableRowElement>) {
       const target = event.target as Element;
@@ -210,7 +210,7 @@ export function UiDataTable<Row>({
         onClick={clickable ? handleClick : undefined}
       >
         {columns.map(column => (
-          <td key={column.key} className={column.className} title={column.cellTitle?.(row)}>{column.render(row)}</td>
+          <td key={column.key} className={column.className} title={column.cellTitle?.(row)}>{column.render(row, index)}</td>
         ))}
       </tr>
     );

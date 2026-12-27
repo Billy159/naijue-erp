@@ -95,7 +95,7 @@ export function PurchaseScanEditablePaneV2(p: {
           if (businessTypeRef.current !== enqueuedType) { lockError(code, delta, '刚才单据仓库或类型有变动，请重新扫一下这件商品。'); return; }
           cur.onRememberSizeName(sku.sizeId, sku.sizeName);
           const previous = cur.rowsRef.current;
-          const hit = applyPurchaseScanHit({ rows: previous, businessType: enqueuedType, sku, defaultPrice, delta });
+          const hit = applyPurchaseScanHit({ rows: previous, businessType: enqueuedType, sku, defaultPrice, delta, ...('skus' in res ? { skus: res.skus } : {}) });
           if (!hit.ok) { lockError(code, delta, hit.message); return; }
           cur.onApplyRows(hit.rows);
           playScanSuccessBeep();

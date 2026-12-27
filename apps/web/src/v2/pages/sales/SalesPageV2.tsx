@@ -20,7 +20,7 @@ const SalesDetailDrawerV2 = createLazyV2Page(
 export type SalesRouteState = DocumentSubRouteState;
 
 export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
-  useIdlePreload([SalesDetailDrawerV2]);
+  useIdlePreload([SalesDetailDrawerV2], 900, p.active);
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
   const salesSession = useMemo(
     () => createV2SalesSession(p.session, { instanceId: `v2-sales:${p.principal.accountId}`, newRequestKey }),

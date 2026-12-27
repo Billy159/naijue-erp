@@ -2,8 +2,13 @@ import '../browser-compat.ts';
 import './ui/style.css';
 import '@arco-design/web-react/es/_util/react-19-adapter';
 import { createRoot } from 'react-dom/client';
-import { ConfigProvider } from '@arco-design/web-react';
-import zhCN from '@arco-design/web-react/es/locale/zh-CN';
+import { parseProductionHostConfiguration } from '../production-host/configuration.ts';
+import { setDefaultLabelApiBase } from '../labels/api.ts';
+import { preloadV2Component } from './app/lazy-page.tsx';
+import { V2_ROUTE_REGISTRY } from './app/registry.ts';
+import { resolveDefaultV2Entry, resolveV2Hash } from './app/route-registry-core.ts';
+import { createV2Session } from './app/runtime.ts';
+import { V2App } from './app/V2App.tsx';
 
 function clearStartupOverlay(): void {
   document.getElementById('nj-instant-shell')?.remove();
@@ -20,23 +25,6 @@ async function startV2App() {
     ?? document.getElementById('naijue-erp-production-configuration');
   if (!el?.textContent) throw new Error('Missing host configuration.');
   const payload = JSON.parse(el.textContent) as { configuration: unknown };
-  const [
-    { parseProductionHostConfiguration },
-    { setDefaultLabelApiBase },
-    { preloadV2Component },
-    { V2_ROUTE_REGISTRY },
-    { resolveDefaultV2Entry, resolveV2Hash },
-    { createV2Session },
-    { V2App },
-  ] = await Promise.all([
-    import('../production-host/configuration.ts'),
-    import('../labels/api.ts'),
-    import('./app/lazy-page.tsx'),
-    import('./app/registry.ts'),
-    import('./app/route-registry-core.ts'),
-    import('./app/runtime.ts'),
-    import('./app/V2App.tsx'),
-  ]);
   const configuration = parseProductionHostConfiguration(payload.configuration, location.origin);
   if (location.protocol !== 'https:' || location.origin !== configuration.http.origin) {
     throw new TypeError('Production requires same-origin HTTPS.');
@@ -47,10 +35,12 @@ async function startV2App() {
   const initial = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
   const initialEntry = initial.kind === 'v2' ? initial.entry : resolveDefaultV2Entry(V2_ROUTE_REGISTRY);
   if (initialEntry) void preloadV2Component(initialEntry.component);
+  const shell = await import('./app/shell-components.tsx');
+  const { ConfigProvider, zhCN } = shell;
   clearStartupOverlay();
   createRoot(rootEl).render(
     <ConfigProvider locale={zhCN} size="default">
-      <V2App session={session} configuration={configuration} />
+      <V2App shell={shell} session={session} configuration={configuration} />
     </ConfigProvider>,
   );
 }

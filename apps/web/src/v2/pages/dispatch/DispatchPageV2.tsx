@@ -45,22 +45,6 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const overlayReturnRef = useRef<{ trigger: HTMLElement | null; scrollTop: number; scrollLeft: number } | null>(null);
   const handleDenied = useCallback((err: HttpQueryError) => { p.session.onAccessFailure(err); scope.dispose(); }, [p.session, scope]);
 
-  useEffect(() => {
-    if (!allowed || !scope.active) return;
-    const controller = new AbortController();
-    const signal = AbortSignal.any([scope.signal, controller.signal]);
-    setMetaState(prev => ({ status: 'loading', data: prev.data, error: '' }));
-    void client.getAnalysisMeta(signal).then(
-      data => { if (!signal.aborted) setMetaState({ status: 'ready', data, error: '' }); },
-      err => {
-        if (signal.aborted) return;
-        if (err instanceof HttpQueryError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) handleDenied(err);
-        else setMetaState(prev => ({ status: 'error', data: prev.data, error: err instanceof Error ? err.message : '基础数据加载失败' }));
-      },
-    );
-    return () => controller.abort();
-  }, [allowed, client, scope, handleDenied, metaAttempt]);
-
   const meta = metaState.data;
   const effectiveFilters = useMemo(() => sanitizeFiltersForProfit(filters, meta ? meta.canViewProfit : false), [filters, meta]);
   const requestKey = useMemo(() => JSON.stringify(effectiveFilters), [effectiveFilters]);
@@ -70,20 +54,24 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const canViewProfit = Boolean(meta?.canViewProfit && (listData?.canViewProfit ?? true));
 
   useEffect(() => {
-    if (!allowed || !meta || !scope.active) return;
+    if (!allowed || !scope.active) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([scope.signal, controller.signal]);
     setListState(prev => ({ status: 'loading', requestKey, data: prev.requestKey === requestKey ? prev.data : null, error: '' }));
     void client.queryAnalysisList(effectiveFilters, signal).then(
-      data => { if (!signal.aborted) setListState({ status: 'ready', requestKey, data, error: '' }); },
+      data => { if (!signal.aborted) {
+        setMetaState({ status: 'ready', data: data.meta, error: '' });
+        setListState({ status: 'ready', requestKey, data, error: '' });
+      } },
       err => {
         if (signal.aborted) return;
         if (err instanceof HttpQueryError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) handleDenied(err);
+        else if (!meta) setMetaState({ status: 'error', data: null, error: '基础数据加载失败' });
         else setListState(prev => ({ status: 'error', requestKey, data: prev.requestKey === requestKey ? prev.data : null, error: err instanceof Error ? err.message : '列表加载失败' }));
       },
     );
     return () => controller.abort();
-  }, [allowed, meta, client, effectiveFilters, requestKey, scope, handleDenied, listAttempt]);
+  }, [allowed, client, effectiveFilters, requestKey, scope, handleDenied, listAttempt, metaAttempt]);
 
   const isSearching = Boolean(effectiveFilters.keyword);
   const activeHall = useMemo(() => (meta && effectiveFilters.hallId ? meta.halls.find(h => h.hallId === effectiveFilters.hallId) ?? null : null), [meta, effectiveFilters.hallId]);

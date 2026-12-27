@@ -1,3 +1,5 @@
+import { catalogAccess, getCatalogBootstrapSnapshot, searchCatalogProductsInMemory } from '../catalog/bootstrap-client.ts';
+import type { HotScan } from '../catalog/hot-index.ts';
 import { isCustomerPriceTier, type CustomerPriceTier } from '../../../../packages/application/src/customer-pricing.ts';
 import { parseCatalogueSettingsListQuery, validateCatalogueSettingsPage } from '../../../../packages/application/src/catalogue-settings-read-validation.ts';
 import type { CatalogueSettingsListQuery } from '../../../../packages/application/src/catalogue-settings-read-ports.ts';
@@ -135,6 +137,29 @@ function sku(value: unknown): CurrentFormSku {
 }
 export function createCurrentFormHttpReader(options: HttpQueryOptions) {
   const http = createHttpJsonQuery(options);
+  const owner = catalogAccess(options);
+  const current = () => owner && owner === catalogAccess(options) ? owner : null;
+  const index = (context?: CurrentFormProductQuery['context'] | CurrentFormBarcodeQuery['context']) => {
+    const access = current();
+    if (!access?.hot || !access.role || access.role === 'FINANCE') return;
+    if (!context) return access.hot;
+    const snapshot = getCatalogBootstrapSnapshot(access.accountId);
+    if (!snapshot) return;
+    if (context.kind === 'SALES' || context.kind === 'SALES_DRAFT') {
+      const hall = context.kind === 'SALES' ? context.hallId : access.hallId;
+      if (access.role === 'SALESPERSON' && (!hall || access.hallId !== hall)) return;
+      if (hall && !snapshot.warehouses.some(w => w.hallEnabled && w.hallId === hall &&
+        (!('warehouseId' in context) || w.id === context.warehouseId))) return;
+    }
+    if (context.kind === 'TRANSFER' && 'fromWarehouseId' in context) {
+      for (const id of [context.fromWarehouseId, context.toWarehouseId]) {
+        if (!snapshot.transferWarehouses.some(w => w.id === id && w.enabled)) return;
+      }
+    }
+    return access.hot;
+  };
+  let salesperson: { version: number; expires: number; value: CurrentSalesReferenceItem } | undefined;
+  const references = new Map<string, { expires: number; value: CurrentFormPage<CurrentSalesReferenceItem> }>();
   const customerHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','customer-v3');return options.fetch(input,{...init,headers});}});
   const productHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-product-pricing','product-pricing-v2');return options.fetch(input,{...init,headers});}});
   const selfSalespersonHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-salesperson','self-v1');return options.fetch(input,{...init,headers});}});
@@ -142,10 +167,14 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
   const warehouseHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','warehouse-v1');return options.fetch(input,{...init,headers});}});
   return Object.freeze({
     readAuthenticatedSalesperson(signal: AbortSignal) {
+      const version = current()?.version;
+      if (!signal.aborted && salesperson && salesperson.version === version && salesperson.expires > Date.now()) return Promise.resolve(salesperson.value);
       const parameters = { kind: 'salesperson', hallId: null, search: '', page: 1, pageSize: 20 } as const;
-      return selfSalespersonHttp.post('/current-form/sales-references/query', parameters, signal, value => {
-        const result = page(value, parameters, row => salesReference(row, parameters));
-        return result.exactTotal === 1n ? result.items[0] ?? null : null;
+      return selfSalespersonHttp.post('/current-form/sales-references/query', parameters, signal, raw => {
+        const result = page(raw, parameters, row => salesReference(row, parameters));
+        const value = result.exactTotal === 1n ? result.items[0] ?? null : null;
+        if (value && version !== undefined && current()?.version === version) salesperson = { version, expires: Date.now() + 30_000, value };
+        return value;
       });
     },
     readFits(parameters: CatalogueSettingsListQuery, signal: AbortSignal) {
@@ -153,10 +182,17 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
       return http.post('/catalogue-settings-read/fits/query', query, signal, value => validateCatalogueSettingsPage(value, query));
     },
     readSizeGroups(parameters: DictionaryListQuery, signal: AbortSignal) {
+      const groups = index()?.groups;
+      if (!signal.aborted && groups && !parameters.search && parameters.page >= 1) {
+        const { page, pageSize } = parameters;
+        return Promise.resolve({ page, pageSize, total: groups.length, items: groups.slice((page - 1) * pageSize, page * pageSize) });
+      }
       return http.post('/dictionary-read/size-groups/query', parameters, signal, value => validateDictionaryPage(value, parameters, validateDictionarySizeGroup));
     },
-    readBarcode(parameters: CurrentFormBarcodeQuery, signal: AbortSignal): Promise<CurrentFormBarcodeResult> {
+    readBarcode(parameters: CurrentFormBarcodeQuery, signal: AbortSignal): Promise<CurrentFormBarcodeResult | HotScan> {
       const parsed = parseCurrentFormBarcodeQuery(parameters);
+      const hit = !signal.aborted && index(parsed.context)?.scan(parsed.barcode);
+      if (hit) return Promise.resolve(hit);
       return http.post('/current-form/barcode/query', parsed, signal, value => {
         const row = object(value, ['state', 'barcode', 'binding', 'sku']);
         if (row.barcode !== parsed.barcode) invalid();
@@ -191,18 +227,45 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
     readSalesReferences(parameters: CurrentSalesReferenceQuery, signal: AbortSignal) {
       const parsed = parseCurrentSalesReferenceQuery(parameters);
       const client = parsed.kind === 'customer' ? customerHttp : parsed.kind === 'warehouse' ? warehouseHttp : parsed.kind === 'hall' ? hallHttp : http;
-      return client.post('/current-form/sales-references/query', parsed, signal, value => page(value, parsed, (row, recommendation) => salesReference(row, parsed, recommendation), parsed.kind === 'paymentAccount',parsed.kind==='customer',parsed.kind==='warehouse'));
+      const cacheable = current() && !signal.aborted && !parsed.search && ['hall', 'warehouse', 'paymentMethod', 'paymentAccount'].includes(parsed.kind);
+      const key = JSON.stringify([owner?.version, parsed]);
+      const cached = cacheable && references.get(key);
+      if (cached && cached.expires > Date.now()) return Promise.resolve(cached.value);
+      const request = client.post('/current-form/sales-references/query', parsed, signal, value => page(value, parsed, (row, recommendation) => salesReference(row, parsed, recommendation), parsed.kind === 'paymentAccount',parsed.kind==='customer',parsed.kind==='warehouse'));
+      if (!cacheable) return request;
+      return request.then(value => {
+        if (current() && !signal.aborted) {
+          if (references.size >= 128) references.clear();
+          references.set(key, { value, expires: Date.now() + 30_000 });
+        }
+        return value;
+      });
     },
     readTransferWarehouses(parameters: CurrentTransferWarehouseQuery, signal: AbortSignal) {
       const parsed = parseCurrentTransferWarehouseQuery(parameters);
       return http.post('/current-form/transfer-warehouses/query', parsed, signal, value => page(value, parsed, row => warehouse(row, parsed)));
     },
-    readProducts(parameters: CurrentFormProductQuery, signal: AbortSignal) {
+    readProducts(parameters: CurrentFormProductQuery, signal: AbortSignal, preferLocal = false) {
       const parsed = parseCurrentFormProductQuery(parameters);
+      const hot = preferLocal && index(parsed.context);
+      const snapshot = hot && getCatalogBootstrapSnapshot(owner?.accountId);
+      if (!signal.aborted && snapshot && hot) {
+        const { page, pageSize } = parsed;
+        const result = searchCatalogProductsInMemory(snapshot, parsed.search, page, pageSize, false);
+        const items = result.items.flatMap(item => hot.product(item.id)?.product ?? []);
+        if (items.length && items.length === result.items.length) {
+          return Promise.resolve({ page, pageSize, exactTotal: BigInt(result.total), items });
+        }
+      }
       return productHttp.post('/current-form/products/query', parsed, signal, value => page(value, parsed, product));
     },
     readProductSkus(parameters: CurrentFormProductSkuQuery, signal: AbortSignal) {
       const parsed = parseCurrentFormProductSkuQuery(parameters);
+      const skus = !signal.aborted && index(parsed.context)?.product(parsed.productId)?.skus;
+      if (skus) {
+        const { page, pageSize } = parsed;
+        return Promise.resolve({ page, pageSize, exactTotal: BigInt(skus.length), items: skus.slice((page - 1) * pageSize, page * pageSize) });
+      }
       let marker: string | null = null;
       const resolved = createHttpJsonQuery({ ...options, fetch: async (input, init) => {
         const headers = new Headers(init.headers);

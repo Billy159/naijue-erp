@@ -34,10 +34,13 @@ export function createDispatchReferenceHttpClient(options: HttpQueryOptions) {
   const get = async <T>(path: string, signal?: AbortSignal) =>
     parseJson<T>(await send(path, { method: 'GET' }, signal));
 
+  const drawers = new Map<string, { data: AnalysisProduct; expires: number }>();
+  let version: unknown;
+  let legacy = false;
   return Object.freeze({
     getMeta: (signal?: AbortSignal) => get<DispatchReferenceMetaDto>('/dispatch-reference/meta', signal),
     getAnalysisMeta: (signal: AbortSignal) => get<AnalysisMeta>('/dispatch-reference/analysis/meta', signal),
-    queryAnalysisList: (f: Filters, signal: AbortSignal) => {
+    async queryAnalysisList(f: Filters, signal: AbortSignal) {
       const qs = contextParams(f);
       qs.set('role', f.keyword ? 'all' : f.role);
       qs.set('catGroup', f.keyword ? 'all' : f.catGroup);
@@ -50,10 +53,46 @@ export function createDispatchReferenceHttpClient(options: HttpQueryOptions) {
       if (f.sortCol) qs.set('sortCol', f.sortCol);
       qs.set('page', String(f.page));
       qs.set('pageSize', String(f.pageSize));
-      return get<AnalysisList>(`/dispatch-reference/analysis/list?${qs}`, signal);
+      const url = '/dispatch-reference/analysis/list?';
+      const separate = async () => {
+        const [list, meta] = await Promise.all([
+          get<AnalysisList>(url + qs, signal), get<AnalysisMeta>('/dispatch-reference/analysis/meta', signal),
+        ]);
+        return { ...list, meta };
+      };
+      const combined = async () => {
+        try {
+          const list = await get<AnalysisList & { meta?: AnalysisMeta }>(url + 'includeMeta=1&' + qs, signal);
+          if (list.meta) return { ...list, meta: list.meta };
+          legacy = true;
+          return { ...list, meta: await get<AnalysisMeta>('/dispatch-reference/analysis/meta', signal) };
+        } catch (err) {
+          if (!(err instanceof DispatchReferenceHttpError) || err.status !== 400 || signal.aborted) throw err;
+          legacy = true;
+          return separate();
+        }
+      };
+      const data = await (legacy ? separate() : combined());
+      if (!signal.aborted) {
+        const facts = data as { dataVersion?: string; stamp?: string; meta: AnalysisMeta & { dataVersion?: string } };
+        const next = facts.dataVersion ?? facts.meta.dataVersion ?? facts.stamp ?? data;
+        if (version !== next) drawers.clear();
+        version = next;
+      }
+      return data;
     },
-    getAnalysisProduct: (id: string, f: Filters, signal: AbortSignal) =>
-      get<AnalysisProduct>(`/dispatch-reference/analysis/product/${encodeURIComponent(id)}?${contextParams(f)}`, signal),
+    async getAnalysisProduct(id: string, f: Filters, signal: AbortSignal) {
+      const url = `/dispatch-reference/analysis/product/${encodeURIComponent(id)}?${contextParams(f)}`;
+      const cached = drawers.get(url);
+      if (cached && cached.expires > Date.now() && !signal.aborted) return cached.data;
+      const start = version;
+      const data = await get<AnalysisProduct>(url, signal);
+      if (!signal.aborted && start === version) {
+        if (drawers.size >= 32) drawers.delete(drawers.keys().next().value!);
+        drawers.set(url, { data, expires: Date.now() + 60_000 });
+      }
+      return data;
+    },
   });
 }
 

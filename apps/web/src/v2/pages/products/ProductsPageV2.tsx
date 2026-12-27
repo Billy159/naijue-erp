@@ -70,7 +70,7 @@ import {
 type ProductManagementListItem = ProductManagementListPage['items'][number];
 
 export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
-  useIdlePreload([ProductWorkbenchDrawerV2]);
+  useIdlePreload([ProductWorkbenchDrawerV2], 900, p.active);
   const scope = useMemo(() => p.session.reads.createScope(`v2-products:${p.principal.accountId}`), [p.session.reads, p.principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
 

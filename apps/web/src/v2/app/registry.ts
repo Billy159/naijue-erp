@@ -36,16 +36,17 @@ type SalesRouteState = DocumentSubRouteState;
 type PurchaseRouteState = DocumentSubRouteState;
 type ReplenishRouteState = DocumentSubRouteState;
 
-const TransferPageV2 = createLazyV2Page(() => import('../pages/transfer/TransferPageV2.tsx').then(m => m.TransferPageV2));
+const TransferPageV2 = createLazyV2Page(() => import('./documents.ts').then(m => m.TransferPageV2));
 const InventoryPageV2 = createLazyV2Page(() => import('../pages/inventory/InventoryPageV2.tsx').then(m => m.InventoryPageV2));
-const DispatchPageV2 = createLazyV2Page(() => import('../pages/dispatch/DispatchPageV2.tsx').then(m => m.DispatchPageV2));
-const SalesPageV2 = createLazyV2Page(() => import('../pages/sales/SalesPageV2.tsx').then(m => m.SalesPageV2));
-const PurchasePageV2 = createLazyV2Page(() => import('../pages/purchase/PurchasePageV2.tsx').then(m => m.PurchasePageV2));
-const LabelPrintingPageV2 = createLazyV2Page(() => import('../pages/labels/index.ts').then(m => m.LabelPrintingPageV2));
-const ReplenishPageV2 = createLazyV2Page(() => import('../pages/replenish/ReplenishPageV2.tsx').then(m => m.ReplenishPageV2));
-const SalesPerformancePageV2 = createLazyV2Page(() => import('../pages/sales-performance/SalesPerformancePageV2.tsx').then(m => m.SalesPerformancePageV2));
+const DispatchPageV2 = createLazyV2Page(() => import('./dispatch.ts').then(m => m.DispatchPageV2));
+const SalesPageV2 = createLazyV2Page(() => import('./documents.ts').then(m => m.SalesPageV2));
+const PurchasePageV2 = createLazyV2Page(() => import('./documents.ts').then(m => m.PurchasePageV2));
+const LabelPrintingPageV2 = createLazyV2Page(() => import('./products-labels.ts').then(m => m.LabelPrintingPageV2));
+const ReplenishPageV2 = createLazyV2Page(() => import('./replenish-settings.ts').then(m => m.ReplenishPageV2));
+const SalesPerformancePageV2 = createLazyV2Page(() => import('./dispatch.ts').then(m => m.SalesPerformancePageV2));
 
 export interface V2RegisteredPageProps<TRouteState = unknown> {
+  readonly active?: boolean;
   readonly session: V2Session;
   readonly principal: AuthenticationPrincipal;
   readonly configuration: ProductionHostConfiguration;
