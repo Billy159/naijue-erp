@@ -279,9 +279,9 @@ export function SalesDetailDrawerV2(p: {
         const hallId = entityId('hall', hall.id);
 
         const [custs, warehouses, methods] = await Promise.all([
-          session.current.readSalesReferences({ kind: 'paymentMethod', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
           session.current.readSalesReferences({ kind: 'customer', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
           session.current.readSalesReferences({ kind: 'warehouse', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
+          session.current.readSalesReferences({ kind: 'paymentMethod', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
         ]);
         if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
         if (!matrix.getSnapshot().draft.warehouse && warehouses?.items.length) {
