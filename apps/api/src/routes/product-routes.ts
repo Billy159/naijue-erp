@@ -30,11 +30,8 @@ import { createProductMaintenanceHttpPlugin } from "../product-maintenance-http.
 import { createProductMediaHttpPlugin } from "../product-media-http.ts";
 
 interface ProductRoutesOptions {
-  readonly pool: PgPool;
-  readonly options: PostgresApplicationApiOptions;
-  readonly auth: RegisteredAuthRoutes;
-  readonly capacity: CapacityAdmission;
-  readonly issuer: DbRuntimeSession | null;
+  readonly pool: PgPool; readonly options: PostgresApplicationApiOptions; readonly auth: RegisteredAuthRoutes;
+  readonly capacity: CapacityAdmission; readonly issuer: DbRuntimeSession | null;
   readonly maintenanceProof: DbMaintenanceCapabilities | null;
   readonly policies: { readonly inventory: InventoryQueryAuthorization; readonly products: ProductQueryAuthorization };
   readonly extensions: SourceConfirmedApplicationReadAuthorization | null;

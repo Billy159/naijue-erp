@@ -1,27 +1,16 @@
+import type { CatalogBarcodeIndex } from '../../../../packages/application/src/catalog-bootstrap-ports.ts';
 import type { CurrentFormProduct, CurrentFormSku } from '../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-ports.ts';
 import { entityId } from '../../../../packages/domain/src/values.ts';
 import type { HydratedCatalogSnapshot } from './bootstrap-client.ts';
 
-export interface BarcodeIndex {
-  readonly skus: readonly {
-    id: string; productId: string; colorId: string | null; fitId: string | null; sizeId: string | null;
-    colorName: string; fitName: string; sizeName: string; mainBarcode: string | null; enabled: boolean;
-    skuCode?: string;
-  }[];
-  readonly barcodes: readonly {
-    barcode: string; skuId: string; productId: string; kind: 'MAIN' | 'LEGACY'; enabled: boolean;
-  }[];
-}
+export type BarcodeIndex = CatalogBarcodeIndex;
 
 export interface HotProduct {
-  readonly product: CurrentFormProduct;
-  readonly skus: readonly CurrentFormSku[];
+  readonly product: CurrentFormProduct; readonly skus: readonly CurrentFormSku[];
 }
 export interface HotScan extends HotProduct {
-  readonly state: 'FOUND';
-  readonly barcode: string;
-  readonly sku: CurrentFormSku;
+  readonly state: 'FOUND'; readonly barcode: string; readonly sku: CurrentFormSku;
   // The compact response carries no binding primary key.
   readonly binding: { readonly id: null; readonly kind: 'MAIN' | 'CONFIRMED_OLD' };
 }

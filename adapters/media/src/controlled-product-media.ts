@@ -8,14 +8,8 @@ import { entityId } from "../../../packages/domain/src/values.ts";
 import { activeProductRead, checkedProductGrant, parseProductImageQuery } from "../../../packages/application/src/product-query-validation.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import type {
-  ControlledProductMediaBytes,
-  ControlledProductMediaDelivery,
-  ControlledProductMediaLink,
-  ControlledProductMediaProvider,
-  ProductImageMime,
-  ProductMediaRead,
-  ProductQueryAuthorization,
-  CurrentProductImageSnapshotReader,
+  ControlledProductMediaBytes, ControlledProductMediaDelivery, ControlledProductMediaLink, ControlledProductMediaProvider,
+  ProductImageMime, ProductMediaRead, ProductQueryAuthorization, CurrentProductImageSnapshotReader,
 } from "../../../packages/application/src/product-query-ports.ts";
 export type { ControlledProductMediaBytes, ControlledProductMediaDelivery, ControlledProductMediaProvider };
 
@@ -44,9 +38,7 @@ const fingerprint = (manifest: PrivateProductMediaManifest): string => createHas
   ...[manifest.original, manifest.thumbnail].map(b => b === null ? null : [b.rootKey, b.relativePath, b.mime, b.byteSize.toString(), b.sha256])
 ])).digest("hex");
 type BatchWaiter = {
-  readonly signal: AbortSignal;
-  readonly resolve: (bytes: Buffer) => void;
-  readonly reject: (error: unknown) => void;
+  readonly signal: AbortSignal; readonly resolve: (bytes: Buffer) => void; readonly reject: (error: unknown) => void;
   readonly abort: () => void;
 };
 type PendingByteBatch = { readonly controller: AbortController; readonly waiters: Set<BatchWaiter> };

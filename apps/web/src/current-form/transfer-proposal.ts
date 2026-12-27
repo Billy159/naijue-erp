@@ -57,8 +57,7 @@ export interface TransferProposalSnapshot {
   readonly draft: TransferProposal; readonly dirty: boolean; readonly disposed: boolean;
   readonly errors: readonly string[]; readonly notice: string | null;
   readonly matrixQuantities: Readonly<Record<string, { readonly rowKey: string; readonly product: CurrentFormProduct; readonly colorId: string; readonly fitId: string; readonly sizeId: string; readonly sizeName: string; readonly quantity: string }>>;
-  readonly pending: TransferPendingEntry;
-  readonly pendingRows: readonly TransferPendingRow[];
+  readonly pending: TransferPendingEntry; readonly pendingRows: readonly TransferPendingRow[];
   readonly replacement: { readonly key: string; readonly originals: readonly TransferProposalLine[]; readonly previousPending: TransferPendingEntry } | null;
   readonly appendRequest: { readonly kind: 'entry' | 'replace'; readonly quantity: string } | null;
   readonly entry: { readonly product: CurrentFormProduct; readonly skus: readonly CurrentFormSku[]; readonly page: number; readonly exactTotal: bigint } | null;
@@ -404,11 +403,9 @@ export class TransferProposalSession {
     group: DictionarySizeGroup | undefined,
     confirmMerge = false,
   ): {
-    readonly status: 'updated' | 'noop' | 'needs-merge' | 'error';
-    readonly targetRowKey?: string;
+    readonly status: 'updated' | 'noop' | 'needs-merge' | 'error'; readonly targetRowKey?: string;
     readonly nextColor?: { readonly id: string; readonly name: string };
-    readonly nextFit?: { readonly id: string; readonly name: string };
-    readonly movingQuantity?: string;
+    readonly nextFit?: { readonly id: string; readonly name: string }; readonly movingQuantity?: string;
   } {
     if (this.#state.disposed) return { status: 'error' };
     const originals = this.#state.draft.lines.filter(row => transferProposalRowKey(transferProposalLineIdentity(row)) === rowKey);

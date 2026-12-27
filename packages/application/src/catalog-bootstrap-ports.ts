@@ -2,7 +2,7 @@ import { DomainError } from "../../domain/src/errors.ts";
 import type { ActorContext } from "./ports.ts";
 
 export interface CatalogBarcodeIndex {
-  readonly skus: readonly { id: string; productId: string; colorId: string; fitId: string; sizeId: string;
+  readonly skus: readonly { id: string; skuCode?: string; productId: string; colorId: string; fitId: string; sizeId: string;
     colorName: string; fitName: string; sizeName: string; mainBarcode: string | null; enabled: boolean }[];
   readonly barcodes: readonly { barcode: string; skuId: string; productId: string; kind: "MAIN" | "LEGACY"; enabled: boolean }[];
 }

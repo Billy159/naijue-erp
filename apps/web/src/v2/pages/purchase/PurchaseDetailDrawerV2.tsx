@@ -33,9 +33,8 @@ import {
 } from './model.ts';
 import { PurchaseDetailCategoryFooterV2 } from './PurchaseCategoryCellV2.tsx';
 import {
-  DocumentLabelModalHostV2,
-  type DocumentLabelLineInput as PurchaseLabelLineInput,
-  type DocumentLabelModalRequest as PurchaseLabelModalRequest,
+  DocumentLabelModalHostV2, type DocumentLabelLineInput as PurchaseLabelLineInput, type DocumentLabelModalRequest as
+  PurchaseLabelModalRequest,
 } from '../labels/DocumentLabelModalHostV2.tsx';
 import { PurchaseScanEditablePaneV2, PurchaseScanReadOnlyPaneV2, type PurchaseScanGuardState } from './PurchaseScanPaneV2.tsx';
 import { PurchaseSlipPrintModalV2 } from './PurchaseSlipPrintModalV2.tsx';
@@ -158,19 +157,11 @@ export function PurchaseDetailDrawerV2(p: {
   const [rowErrors, setRowErrors] = useState<Record<string, UiSizeMatrixRowError>>({});
   const [confirmAction, setConfirmAction] = useState<'APPROVE' | 'UNAPPROVE' | 'VOID' | null>(null);
   const [negativeStockModal, setNegativeStockModal] = useState<{
-    readonly allowNegativeStock: boolean;
-    readonly warehouseName: string;
-    readonly purchaseId: string;
-    readonly version: number;
-    readonly wasCreate: boolean;
+    readonly allowNegativeStock: boolean; readonly warehouseName: string; readonly purchaseId: string;
+    readonly version: number; readonly wasCreate: boolean;
     readonly items: readonly {
-      readonly skuId: string;
-      readonly code: string;
-      readonly name: string;
-      readonly spec: string;
-      readonly currentQuantity: string;
-      readonly outQuantity: string;
-      readonly afterQuantity: string;
+      readonly skuId: string; readonly code: string; readonly name: string; readonly spec: string;
+      readonly currentQuantity: string; readonly outQuantity: string; readonly afterQuantity: string;
     }[];
   } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);

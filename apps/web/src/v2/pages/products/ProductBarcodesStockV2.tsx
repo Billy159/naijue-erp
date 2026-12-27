@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BARCODE_SCHEMES } from '../../../../../../packages/application/src/barcode-generation.ts';
-import type {
-  ProductBarcodeDetails,
-  ProductBarcodeSkuPage,
-} from '../../../../../../packages/application/src/product-details-query-ports.ts';
+import type { ProductBarcodeDetails, ProductBarcodeSkuPage } from '../../../../../../packages/application/src/product-details-query-ports.ts';
 import { PRODUCT_MAINTENANCE_MAX_SKUS } from '../../../../../../packages/application/src/product-maintenance-validation.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { copyProductCode } from '../../../components/copy-product-code.ts';
@@ -16,19 +13,8 @@ import type { ProductBarcodeInput, ProductSkuInput } from '../../../products/pro
 import type { ProductFullPageReadOnlyReader } from '../../../products/product-page-contracts.ts';
 import type { HttpQueryError, HttpQueryOptions } from '../../../transport/http-query.ts';
 import {
-  UiAlertBar,
-  UiActionMenu,
-  UiCellLink,
-  UiCheckbox,
-  UiFilterSelect,
-  UiButton,
-  UiDataTable,
-  UiEmpty,
-  UiFilterInput,
-  UiModal,
-  UiPagination,
-  UiStatusTag,
-  type UiDataColumn,
+  UiAlertBar, UiActionMenu, UiCellLink, UiCheckbox, UiFilterSelect, UiButton, UiDataTable, UiEmpty, UiFilterInput, UiModal,
+  UiPagination, UiStatusTag, type UiDataColumn,
 } from '../../ui/index.ts';
 import { isAccessDeniedError, readProductsErrorMessage } from './adapters.ts';
 import { previewSkuBarcode, resolveColorSwatchHex, matchesBarcodeFilters, type BarcodeFilters } from './routes-core.ts';
@@ -59,24 +45,17 @@ const sameSpec = (a: ProductBarcodeInput, b: ProductSkuInput) =>
   a.colorId === b.colorId && a.fitId === b.fitId && a.sizeId === b.sizeId;
 
 interface DraftBarcodeAxes {
-  readonly colorIds: readonly string[];
-  readonly fitIds: readonly string[];
-  readonly sizeIds: readonly string[];
+  readonly colorIds: readonly string[]; readonly fitIds: readonly string[]; readonly sizeIds: readonly string[];
 }
 
 interface DraftBarcodePreviewConfig {
-  readonly schemeId: string | null;
-  readonly systemItemCode: string | null;
-  readonly colorCodes: ReadonlyMap<string, string | null>;
-  readonly fitCodes: ReadonlyMap<string, string | null>;
+  readonly schemeId: string | null; readonly systemItemCode: string | null;
+  readonly colorCodes: ReadonlyMap<string, string | null>; readonly fitCodes: ReadonlyMap<string, string | null>;
   readonly sizeCodes: ReadonlyMap<string, string | null>;
 }
 
 interface PreviewRow {
-  readonly key: string;
-  readonly colorId: string;
-  readonly fitId: string;
-  readonly sizeId: string;
+  readonly key: string; readonly colorId: string; readonly fitId: string; readonly sizeId: string;
 }
 
 export function ProductEditorBarcodesPanelV2(p: {

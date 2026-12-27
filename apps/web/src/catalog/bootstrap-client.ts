@@ -2,11 +2,9 @@ import { effectiveOperationalRole } from '../../../../packages/domain/src/roles.
 import { validateDictionaryPage, validateDictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-validation.ts';
 import type { DictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-ports.ts';
 import type { AuthenticationPrincipal } from '../authentication/contracts.ts';
-import { buildHotIndex, storedIndex, type HotIndex, type BarcodeIndex } from './hot-index.ts';
+import { buildHotIndex, storedIndex, type HotIndex } from './hot-index.ts';
 import type {
-  CatalogBootstrapProductRecord,
-  CatalogBootstrapResponse,
-  CatalogBootstrapWarehouseRecord,
+  CatalogBootstrapProductRecord, CatalogBootstrapResponse, CatalogBootstrapWarehouseRecord,
 } from '../../../../packages/application/src/catalog-bootstrap-ports.ts';
 import { entityId } from '../../../../packages/domain/src/values.ts';
 import type { ProductImageSummary } from '../inventory/product-contracts.ts';
@@ -14,30 +12,15 @@ import type { TransferWarehouse } from '../transfers/contracts.ts';
 import { HttpQueryError, createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-query.ts';
 
 export interface HydratedCatalogProduct {
-  readonly id: string;
-  readonly styleCode: string;
-  readonly name: string;
-  readonly systemCode: string;
-  readonly category: string;
-  readonly season: string;
-  readonly supplier: string;
-  readonly retailPrice: string;
-  readonly year: string;
-  readonly thickness: string;
-  readonly collarPantsType: string;
-  readonly colors: readonly string[];
-  readonly fitLabel: string;
-  readonly disabled: boolean;
-  readonly hasImages: boolean;
-  readonly searchLower: string;
-  readonly codeLower: string;
+  readonly id: string; readonly styleCode: string; readonly name: string; readonly systemCode: string;
+  readonly category: string; readonly season: string; readonly supplier: string; readonly retailPrice: string;
+  readonly year: string; readonly thickness: string; readonly collarPantsType: string;
+  readonly colors: readonly string[]; readonly fitLabel: string; readonly disabled: boolean;
+  readonly hasImages: boolean; readonly searchLower: string; readonly codeLower: string;
 }
 
 export interface HydratedCatalogSnapshot {
-  readonly hot?: HotIndex;
-  readonly accountId: string;
-  readonly stamp: string;
-  readonly canSeeSupplyChain: boolean;
+  readonly hot?: HotIndex; readonly accountId: string; readonly stamp: string; readonly canSeeSupplyChain: boolean;
   readonly products: readonly HydratedCatalogProduct[];
   readonly productById: ReadonlyMap<string, HydratedCatalogProduct>;
   readonly warehouses: readonly CatalogBootstrapWarehouseRecord[];
@@ -56,11 +39,8 @@ const imageCache = new Map<string, readonly ProductImageSummary[]>();
 const listeners = new Set<() => void>();
 
 interface CatalogAccess {
-  readonly key: string;
-  readonly http: HttpQueryOptions;
-  readonly accountId: string;
-  readonly controller: AbortController;
-  readonly role: ReturnType<typeof effectiveOperationalRole>;
+  readonly key: string; readonly http: HttpQueryOptions; readonly accountId: string;
+  readonly controller: AbortController; readonly role: ReturnType<typeof effectiveOperationalRole>;
   readonly hallId: string | null;
   restored?: ReturnType<typeof storedIndex>;
   barcodeStamp?: string;
@@ -115,7 +95,7 @@ async function warm(current: CatalogAccess, snapshot: HydratedCatalogSnapshot) {
     const stamp = current.barcodeStamp ?? previous?.stamp;
     const full = await client.post('/catalog-bootstrap/query',
       { includeBarcodeIndex: true, ...(stamp ? { ifNoneMatchStamp: stamp } : {}) }, signal,
-      v => v as CatalogBootstrapResponse & { barcodeIndex?: BarcodeIndex });
+      v => v as CatalogBootstrapResponse);
     if (!valid() || !full.stamp) return;
     if (full.unchanged && full.stamp === current.barcodeStamp && current.hot) return;
     const data = full.unchanged ? (previous?.stamp === full.stamp ? previous.data : undefined) : full.barcodeIndex;

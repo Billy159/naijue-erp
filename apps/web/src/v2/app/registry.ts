@@ -6,27 +6,13 @@ import { SETTINGS_V2_ROUTES } from '../pages/settings/index.ts';
 import { FINANCE_V2_ROUTES } from '../pages/finance/index.ts';
 import { createLazyV2Page } from './lazy-page.tsx';
 import {
-  canAccessRoute,
-  createDocumentRoutePrompts,
-  formatDocumentSubRouteHash,
-  parseDocumentSubRouteHash,
-  type DocumentSubRouteState,
-  type V2LeaveGuard,
-  type V2RouteDefinition,
+  canAccessRoute, createDocumentRoutePrompts, formatDocumentSubRouteHash, parseDocumentSubRouteHash,
+  type DocumentSubRouteState, type V2LeaveGuard, type V2RouteDefinition,
 } from './route-registry-core.ts';
 import {
-  formatDispatchRouteHash,
-  formatInventoryRouteHash,
-  formatLabelPrintingRouteHash,
-  formatSalesPerformanceRouteHash,
-  parseDispatchRouteHash,
-  parseInventoryRouteHash,
-  parseLabelPrintingRouteHash,
-  parsePurchaseSubRouteHash,
-  parseSalesPerformanceRouteHash,
-  type DispatchRouteState,
-  type InventoryRouteState,
-  type LabelPrintingRouteState,
+  formatDispatchRouteHash, formatInventoryRouteHash, formatLabelPrintingRouteHash, formatSalesPerformanceRouteHash,
+  parseDispatchRouteHash, parseInventoryRouteHash, parseLabelPrintingRouteHash, parsePurchaseSubRouteHash,
+  parseSalesPerformanceRouteHash, type DispatchRouteState, type InventoryRouteState, type LabelPrintingRouteState,
   type SalesPerformanceRouteState,
 } from './route-specs.ts';
 import type { V2Session } from './runtime.ts';
@@ -46,13 +32,9 @@ const ReplenishPageV2 = createLazyV2Page(() => import('./replenish-settings.ts')
 const SalesPerformancePageV2 = createLazyV2Page(() => import('./dispatch.ts').then(m => m.SalesPerformancePageV2));
 
 export interface V2RegisteredPageProps<TRouteState = unknown> {
-  readonly active?: boolean;
-  readonly session: V2Session;
-  readonly principal: AuthenticationPrincipal;
-  readonly configuration: ProductionHostConfiguration;
-  readonly initialRoute: TRouteState;
-  readonly registerLeaveGuard?: (fn: V2LeaveGuard) => void;
-  readonly onRouteChange: (next: TRouteState) => void;
+  readonly active?: boolean; readonly session: V2Session; readonly principal: AuthenticationPrincipal;
+  readonly configuration: ProductionHostConfiguration; readonly initialRoute: TRouteState;
+  readonly registerLeaveGuard?: (fn: V2LeaveGuard) => void; readonly onRouteChange: (next: TRouteState) => void;
 }
 
 export type V2RegisteredRoute<TRouteState = any> = V2RouteDefinition<

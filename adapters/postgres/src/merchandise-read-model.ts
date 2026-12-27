@@ -42,61 +42,33 @@ function resolveSeasons(raw: readonly string[], options: readonly Option[]): Set
 
 interface WhNode { readonly id: string; readonly admitted: boolean }
 interface HallTopology {
-  readonly hall: Hall;
-  readonly regWhs: readonly WhNode[];
-  readonly outWhs: readonly WhNode[];
+  readonly hall: Hall; readonly regWhs: readonly WhNode[]; readonly outWhs: readonly WhNode[];
   readonly regAllAdmitted: boolean;
 }
 interface Topology {
-  readonly src: Source;
-  readonly srcWh: WhNode | null;
-  readonly activeWhIds: readonly string[];
-  readonly halls: readonly Hall[];
-  readonly hallTopos: readonly HallTopology[];
-  readonly defaultZeroRegHalls: readonly string[];
-  readonly nonZeroAdmittedRegHalls: readonly HallTopology[];
-  readonly outletHalls: readonly HallTopology[];
-  readonly seasons: readonly Option[];
+  readonly src: Source; readonly srcWh: WhNode | null; readonly activeWhIds: readonly string[];
+  readonly halls: readonly Hall[]; readonly hallTopos: readonly HallTopology[];
+  readonly defaultZeroRegHalls: readonly string[]; readonly nonZeroAdmittedRegHalls: readonly HallTopology[];
+  readonly outletHalls: readonly HallTopology[]; readonly seasons: readonly Option[];
   readonly catMeta: ReadonlyMap<string, { readonly name: string; readonly group: CategoryGroup }>;
   readonly sizeColsByGroup: ReadonlyMap<string, readonly { readonly sizeId: string; readonly sizeName: string; readonly displayOrder: number }[]>;
 }
 interface CachedSku {
-  readonly spec: AnalysisSpec;
-  readonly colorName: string;
-  readonly fitName: string;
-  readonly enabled: boolean;
-  readonly admitted: boolean;
-  readonly inStockScope: boolean;
-  readonly hasOutletScope: boolean;
-  readonly whQty: number | null;
-  readonly regOverrides: ReadonlyMap<string, number | null>;
-  readonly outStock: ReadonlyMap<string, number | null>;
-  readonly negHalls: ReadonlySet<string>;
+  readonly spec: AnalysisSpec; readonly colorName: string; readonly fitName: string; readonly enabled: boolean;
+  readonly admitted: boolean; readonly inStockScope: boolean; readonly hasOutletScope: boolean;
+  readonly whQty: number | null; readonly regOverrides: ReadonlyMap<string, number | null>;
+  readonly outStock: ReadonlyMap<string, number | null>; readonly negHalls: ReadonlySet<string>;
 }
 interface DailySale {
-  readonly d: string;
-  readonly hallId: string;
-  readonly skuId: string;
-  readonly sold: bigint | null;
-  readonly rng: bigint | null;
-  readonly outSold: bigint;
-  readonly retSold: bigint;
-  readonly retCents: bigint;
-  readonly revCents: bigint;
-  readonly bfCents: bigint | null;
-  readonly fbQty: bigint;
-  readonly nf: boolean;
+  readonly d: string; readonly hallId: string; readonly skuId: string; readonly sold: bigint | null;
+  readonly rng: bigint | null; readonly outSold: bigint; readonly retSold: bigint; readonly retCents: bigint;
+  readonly revCents: bigint; readonly bfCents: bigint | null; readonly fbQty: bigint; readonly nf: boolean;
 }
 interface CachedProduct {
-  readonly base: ProductBase;
-  readonly codeLower: string;
-  readonly nameLower: string;
-  readonly seasonSet: ReadonlySet<string>;
-  readonly costCents: bigint | null;
-  readonly fallbackCostCents: bigint | null;
-  readonly skus: readonly CachedSku[];
-  readonly shelfConfirmedHalls: ReadonlySet<string>;
-  readonly shelfUncertainHalls: ReadonlySet<string>;
+  readonly base: ProductBase; readonly codeLower: string; readonly nameLower: string;
+  readonly seasonSet: ReadonlySet<string>; readonly costCents: bigint | null;
+  readonly fallbackCostCents: bigint | null; readonly skus: readonly CachedSku[];
+  readonly shelfConfirmedHalls: ReadonlySet<string>; readonly shelfUncertainHalls: ReadonlySet<string>;
   readonly arrivals: ReadonlyMap<string, { readonly first: string | null; readonly last: string | null; readonly everSold: boolean }>;
   readonly dailySales: readonly DailySale[];
 }
@@ -118,16 +90,13 @@ function productIndex(products: Map<string, CachedProduct>) {
   return groups;
 }
 interface ModelSnapshot {
-  readonly index: ReturnType<typeof productIndex>;
-  readonly lists: Map<string, ReturnType<typeof indexAnalysisList>>;
+  readonly index: ReturnType<typeof productIndex>; readonly lists: Map<string, ReturnType<typeof indexAnalysisList>>;
   readonly srcKey: string;
   snap: string;
   xminFloor: bigint;
   xmaxCeil: bigint;
   xipSet: ReadonlySet<string>;
-  readonly topology: Topology;
-  readonly products: Map<string, CachedProduct>;
-  readonly touchXids: Map<string, string>;
+  readonly topology: Topology; readonly products: Map<string, CachedProduct>; readonly touchXids: Map<string, string>;
   readonly windowCache: Map<string, WindowCacheEntry>;
 }
 

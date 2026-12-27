@@ -1,3 +1,12 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { execFileSync } from "node:child_process";
+import { createCatalogBootstrapHttpPlugin } from "../apps/api/src/catalog-bootstrap-http.ts";
+import { createDictionaryReadHttpPlugin } from "../apps/api/src/dictionary-read-http.ts";
+import { PostgresDictionaryReadReader } from "../adapters/postgres/src/dictionary-read-reader.ts";
+import { bindCatalog, catalogAccess, clearCatalogBootstrapMemory, ensureCatalogBootstrap } from "../apps/web/src/catalog/bootstrap-client.ts";
+import { createCurrentFormHttpReader } from "../apps/web/src/current-form/http-reader.ts";
+import { createDispatchReferenceHttpClient } from "../apps/web/src/dispatch/api.ts";
+import type { HttpQueryOptions } from "../apps/web/src/transport/http-query.ts";
 import { createProductColorPhotoHttpPlugin } from "../apps/api/src/product-color-photo-http.ts";
 import { PostgresPostingBalances } from "../adapters/postgres/src/inventory-posting-balances.ts";
 import { PostgresCatalogBootstrapReader } from "../adapters/postgres/src/catalog-bootstrap-reader.ts";
@@ -688,7 +697,7 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
 
     targetPool = new pg.Pool({ connectionString: targetUrl.toString(), max: 4 });
     targetPool.on("error", () => {});
-    const serverPort = Number((await targetPool.query("SELECT inet_server_port() AS port")).rows[0].port);
+    const serverPort = Number((await targetPool.query("SELECT COALESCE(inet_server_port(), current_setting($$port$$)::int) AS port")).rows[0].port);
 
     // Seed baseline import batches + receipt so standard_business_ready() === true under RLS
     const baseBatchId = randomUUID();
@@ -813,6 +822,8 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
            ($3::uuid, $5::uuid, 0, 1, now())`,
         [hqWhId, storeClearanceWhId, storeMainWhId, skuId, skuId2],
       );
+      await seedClient.query(`INSERT INTO naijue_erp.sku_barcode(id,barcode,sku_id,barcode_kind,enabled)
+        VALUES(gen_random_uuid(),'00123',$1,'MAIN',true),(gen_random_uuid(),'00987',$1,'CONFIRMED_OLD',true)`, [skuId]);
       await seedClient.query("COMMIT");
     } finally {
       seedClient.release();
@@ -1046,6 +1057,59 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     assert.equal(backfillSnap.cost_source, "PURCHASE_AVG");
 
     const dispatchStore = new PostgresDispatchReferenceStore(issuer.pool as unknown as PgPool, mvccCache);
+    await t.test("PG → Fastify → web: indexed main and legacy scans, combined dispatch metadata", async () => {
+      const app = Fastify();
+      const principal = { ...actor, staffId: entityId("staff", adminStaffId), loginName: "admin", authVersion: 1 };
+      const authenticate = async () => ({ accountId: actor.accountId, hallId: null });
+      const origin = "https://erp.example.test";
+      const calls: URL[] = [];
+      const http: HttpQueryOptions = { origin, basePath: "", async fetch(input, init) {
+        const url = new URL(input);
+        calls.push(url);
+        const res = await app.inject({
+          method: init.method === "POST" ? "POST" : "GET", url: url.pathname + url.search,
+          headers: { origin, cookie: "__Host-naijue_session=" + "A".repeat(43),
+            ...(init.body ? { "content-type": "application/json" } : {}) },
+          ...(init.body ? { payload: String(init.body) } : {}),
+        });
+        return new Response(res.body, { status: res.statusCode, headers: { "content-type": "application/json" } });
+      } };
+      try {
+        await app.register(createCatalogBootstrapHttpPlugin({ authenticate, reader: new PostgresCatalogBootstrapReader(issuer.pool, issuer.ordinaryRead, new MvccDomainCache()) }));
+        await app.register(createDictionaryReadHttpPlugin({ authenticate, dependencies: {
+          authorization: { async authorize(_, intent) { return { kind: intent.kind, targetId: null }; } },
+          reader: new PostgresDictionaryReadReader(issuer.pool),
+        } }));
+        await app.register(createDispatchReferenceHttpPlugin({
+          authentication: { trustedOrigin: origin, service: { async resolve() { return { ...principal, roles: ["ADMIN"] }; } } as never },
+          store: dispatchStore, now: () => "2026-12-15T12:00:00.000Z",
+        }));
+        bindCatalog(http, principal);
+        const reader = createCurrentFormHttpReader(http);
+        await ensureCatalogBootstrap(http, actor.accountId);
+        for (let i = 0; i < 200 && !catalogAccess(http)?.hot; i++) await delay(10);
+        assert.ok(catalogAccess(http)?.hot, calls.map(u => u.pathname).join(","));
+        const before = calls.length;
+        for (const [barcode, kind] of [["00123", "MAIN"], ["00987", "CONFIRMED_OLD"]] as const) {
+          const hit = await reader.readBarcode({ context: { kind: "TRANSFER_DRAFT" }, barcode }, signal);
+          assert.ok("product" in hit);
+          assert.equal(hit.sku.id, skuId);
+          assert.equal(hit.product.id, prodId);
+          assert.equal(hit.sku.sizeGroupId, sgId);
+          assert.equal(hit.binding.kind, kind);
+        }
+        assert.equal(calls.length, before);
+        const list = await createDispatchReferenceHttpClient(http).queryAnalysisList({
+          hallId: null, seasonIds: [], period: "30d", startDate: "", endDate: "", keyword: "EMP-002",
+          role: "all", tags: [], actions: [], catGroup: "all", sortCol: "sold", page: 1, pageSize: 50,
+        }, signal);
+        assert.equal(calls.length, before + 1);
+        assert.equal(calls.at(-1)?.searchParams.get("includeMeta"), "1");
+        assert.equal(list.meta.sourceWarehouseId, hqWhId);
+        assert.equal(list.meta.canViewProfit, true);
+        assert.ok(list.items.some(item => item.productId === prodId2));
+      } finally { clearCatalogBootstrapMemory(actor.accountId); await app.close(); }
+    });
     const analysisRes = await dispatchStore.queryAnalysisList({
       period: "custom",
       startDate: "2026-12-01",
@@ -1169,6 +1233,14 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       bytes: btwBuf,
     });
     assert.equal(tplCleared.careWidth, null);
+    // The fixture imports documents in replica mode, which bypasses incremental summary triggers.
+    await targetPool.query("SELECT naijue_erp.recompute_customer_product_last_deal($1,id) FROM naijue_erp.product", [customerId]);
+    await targetPool.query("SELECT naijue_erp.recompute_party_balance_pair('CUSTOMER',$1,'SUPPLIER',$2)", [customerId, supplierId]);
+    await targetPool.query("SELECT naijue_erp.rebuild_perf_100x_v2_summaries()");
+    await targetPool.query("SELECT naijue_erp.recompute_hall_daily_performance_summary(NULL, NULL)");
+    execFileSync(process.execPath, ["scripts/verify-perf-100x.mjs"], {
+      env: { ...process.env, NAIJUE_VERIFY_PG_URL: targetUrl.toString() }, stdio: "inherit",
+    });
   } finally {
     if (ownedRuntimePool) await ownedRuntimePool.dispose().catch(() => {});
     if (targetPool) await targetPool.end().catch(() => {});

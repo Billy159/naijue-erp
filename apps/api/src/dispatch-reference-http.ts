@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import {
-  DispatchReferenceError,
-  type DispatchDays,
-  type DispatchGlobalTab,
-  type DispatchReferenceStorePort,
-  type DispatchSortKey,
+  DispatchReferenceError, type DispatchDays, type DispatchGlobalTab, type DispatchReferenceStorePort, type DispatchSortKey,
   type DispatchStoreTab,
 } from "../../../packages/application/src/dispatch-reference-contracts.ts";
 import {
@@ -19,15 +15,11 @@ import { hasAnyStaffRole, type RoleSubject } from "../../../packages/domain/src/
 import { beijingDateIso, entityId } from "../../../packages/domain/src/values.ts";
 import { resolveSessionPrincipal, type AuthenticationHttpOptions } from "./authentication.ts";
 export interface DispatchTransferWarehouseCheck {
-  readonly hallId: string;
-  readonly fromWarehouseId: string;
-  readonly toWarehouseId: string;
-  readonly isRetry: boolean;
+  readonly hallId: string; readonly fromWarehouseId: string; readonly toWarehouseId: string; readonly isRetry: boolean;
   readonly qtyBySku: ReadonlyMap<string, number>;
 }
 interface DispatchReferenceHttpOptions {
-  readonly authentication: AuthenticationHttpOptions;
-  readonly store: DispatchReferenceStorePort;
+  readonly authentication: AuthenticationHttpOptions; readonly store: DispatchReferenceStorePort;
   readonly now: () => string;
   readonly executeTransferCommand?: (command: TransferCommand, warehouseCheck?: DispatchTransferWarehouseCheck) => Promise<TransferResult>;
 }

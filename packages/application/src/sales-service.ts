@@ -59,11 +59,8 @@ function mergeRetainedLines(previous: SalesDocument | undefined, incoming: reado
 }
 
 interface SalesReceiptView {
-  readonly requestKey: string;
-  readonly action: OperationReceiptRow["action"];
-  readonly status: OperationReceiptRow["status"];
-  readonly completedAt: string;
-  readonly result: SalesResult;
+  readonly requestKey: string; readonly action: OperationReceiptRow["action"];
+  readonly status: OperationReceiptRow["status"]; readonly completedAt: string; readonly result: SalesResult;
 }
 
 export function createSalesService(dependencies: SalesDependencies): {

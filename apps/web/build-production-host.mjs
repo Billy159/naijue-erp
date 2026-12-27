@@ -7,10 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build, transform } from 'esbuild';
 import {
-  parseProductionHostConfiguration,
-  BUILD_VALIDATION_ORIGIN,
-  serializeHostConfiguration,
-  releaseAssetReference,
+  parseProductionHostConfiguration, BUILD_VALIDATION_ORIGIN, serializeHostConfiguration, releaseAssetReference,
 } from './src/production-host/configuration.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

@@ -10,11 +10,7 @@ import { checkedProductGrant } from "../../../packages/application/src/product-q
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type {
-  ProductImageMime,
-  ProductMediaRead,
-  ProductMediaStage,
-  ProductMediaBatchInput,
-  ProductMediaUploadDto,
+  ProductImageMime, ProductMediaRead, ProductMediaStage, ProductMediaBatchInput, ProductMediaUploadDto,
   ProductMediaUploadInput,
 } from "../../../packages/application/src/product-query-ports.ts";
 export type { ProductMediaStage, ProductMediaUploadDto, ProductMediaUploadInput };

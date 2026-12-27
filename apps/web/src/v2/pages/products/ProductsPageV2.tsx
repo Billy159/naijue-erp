@@ -7,12 +7,8 @@ import { categoryTreeIndex } from '../../../product-categories/tree-model.ts';
 import type { CatalogueSettingsCategory } from '../../../product-settings/colors/contracts.ts';
 import { createCatalogueSettingsHttpReader } from '../../../product-settings/colors/http-reader.ts';
 import {
-  emptyProductFilter,
-  productFilterParameters,
-  type ProductFilterDraft,
-  type ProductManagementListPage,
-  type ProductManagementListQuery,
-  type ProductManagementPageSize,
+  emptyProductFilter, productFilterParameters, type ProductFilterDraft, type ProductManagementListPage,
+  type ProductManagementListQuery, type ProductManagementPageSize,
 } from '../../../products/contracts.ts';
 import { createProductManagementHttpReader } from '../../../products/http-reader.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
@@ -22,29 +18,12 @@ import { createProductHttpReader } from '../../../transport/product-http-reader.
 import { createLazyV2Page, useIdlePreload } from '../../app/lazy-page.tsx';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import {
-  UiAlertBar,
-  UiButton,
-  UiCellLink,
-  UiDataTable,
-  UiEmpty,
-  UiFilterBar,
-  UiFilterRegion,
-  UiFilterSelect,
-  UiListPage,
-  UiPageHeader,
-  UiPagination,
-  UiProductPicker,
-  type UiDataColumn,
-  type UiFilterBarField,
-  type UiFilterChoice,
+  UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterBar, UiFilterRegion, UiFilterSelect, UiListPage,
+  UiPageHeader, UiPagination, UiProductPicker, type UiDataColumn, type UiFilterBarField, type UiFilterChoice,
 } from '../../ui/index.ts';
 import {
-  isAccessDeniedError,
-  readProductsErrorMessage,
-  readProductsListSnapshot,
-  saveProductsListSnapshot,
-  useProductFilterCandidates,
-  useProductManagementPicker,
+  isAccessDeniedError, readProductsErrorMessage, readProductsListSnapshot, saveProductsListSnapshot,
+  useProductFilterCandidates, useProductManagementPicker,
 } from './adapters.ts';
 import type { DictModalTabKey } from './CataloguePanelsV2.tsx';
 import { ProductCategorySidebarV2 } from './ProductCategorySidebarV2.tsx';
@@ -58,13 +37,8 @@ const ProductWorkbenchDrawerV2 = createLazyV2Page(
   { fallback: null },
 );
 import {
-  SHAPE_LABEL_MAP,
-  allowedShapeCodesForCategories,
-  canMaintainProducts,
-  collectCategorySubtreeIds,
-  formatProductPrice,
-  isKnownShapeCode,
-  type ProductsRouteState,
+  SHAPE_LABEL_MAP, allowedShapeCodesForCategories, canMaintainProducts, collectCategorySubtreeIds, formatProductPrice,
+  isKnownShapeCode, type ProductsRouteState,
 } from './routes-core.ts';
 
 type ProductManagementListItem = ProductManagementListPage['items'][number];

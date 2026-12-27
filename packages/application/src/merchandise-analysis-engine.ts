@@ -108,8 +108,7 @@ export function assessCapacity(onShelfCount: number, sold30d: number, uncertainS
 }
 
 type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold60d" | "daysInHall" | "daysSinceArrival"> & {
-  readonly hasWarehouseNeg?: boolean;
-  readonly liveSold60d?: number;
+  readonly hasWarehouseNeg?: boolean; readonly liveSold60d?: number;
 };
 const specKey = (s: Spec) => [s.colorId, s.fitId, s.sizeId].join("/");
 export function addStock(a: number | null, b: number | null): number | null {
@@ -359,9 +358,7 @@ function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): 
 }
 
 interface AnalysisListEntry {
-  readonly item: AnalysisItem;
-  readonly revenueCents: bigint;
-  readonly capitalCents: bigint | null;
+  readonly item: AnalysisItem; readonly revenueCents: bigint; readonly capitalCents: bigint | null;
   readonly marginCents: bigint | null;
 }
 

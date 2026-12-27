@@ -46,7 +46,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   const handleDenied = useCallback((err: HttpQueryError) => { p.session.onAccessFailure(err); scope.dispose(); }, [p.session, scope]);
 
   const meta = metaState.data;
-  const effectiveFilters = useMemo(() => sanitizeFiltersForProfit(filters, meta ? meta.canViewProfit : false), [filters, meta]);
+  const effectiveFilters = useMemo(() => sanitizeFiltersForProfit(filters, meta?.canViewProfit ?? false), [filters, meta?.canViewProfit]);
   const requestKey = useMemo(() => JSON.stringify(effectiveFilters), [effectiveFilters]);
   const listData = listState.requestKey === requestKey ? listState.data : null;
   const listError = listState.requestKey === requestKey && listState.status === 'error' ? listState.error : '';

@@ -2,10 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import {
-  computeFinanceExportRows,
-  computePaymentSplits,
-  computeSeniorityHints,
-  resolveSettlementDateRange,
+  computeFinanceExportRows, computePaymentSplits, computeSeniorityHints, resolveSettlementDateRange,
 } from "../../../packages/domain/src/payroll.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { PayrollQuery, WarehouseHistory, WarehouseOptions, PayrollSheetInput, PayrollStorePort } from "../../../packages/application/src/payroll-ports.ts";

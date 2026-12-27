@@ -9,9 +9,7 @@ export { ForcedPasswordScreen } from './ForcedPasswordScreen.tsx';
 export { UiButton, UiCheckbox, UiModal, UiAlertBar } from '../ui/controls.tsx';
 export { UiAppShell, UiSidebar } from '../ui/shell.tsx';
 export function UnifiedAccountFooter(p: {
-  readonly name: string;
-  readonly roleText: string;
-  readonly onChangePassword: () => void;
+  readonly name: string; readonly roleText: string; readonly onChangePassword: () => void;
   readonly onLogout: () => void;
 }) {
   const displayName = p.name.trim();
@@ -79,19 +77,12 @@ export function UnifiedAccountFooter(p: {
 }
 /** Regular settings dialog retains current-password verification; first login uses its standalone boundary. */
 export interface UnifiedPasswordFields {
-  readonly currentPassword: string;
-  readonly newPassword: string;
-  readonly confirmation: string;
+  readonly currentPassword: string; readonly newPassword: string; readonly confirmation: string;
 }
 export function UnifiedPasswordModal(p: {
-  readonly visible: boolean;
-  readonly busy: boolean;
-  readonly fields: UnifiedPasswordFields;
-  readonly error: string;
-  readonly idPrefix?: string;
-  readonly onFieldChange: (key: keyof UnifiedPasswordFields, value: string) => void;
-  readonly onCancel: () => void;
-  readonly onSubmit: () => void;
+  readonly visible: boolean; readonly busy: boolean; readonly fields: UnifiedPasswordFields; readonly error: string;
+  readonly idPrefix?: string; readonly onFieldChange: (key: keyof UnifiedPasswordFields, value: string) => void;
+  readonly onCancel: () => void; readonly onSubmit: () => void;
 }) {
   const prefix = p.idPrefix ?? 'nj-pwd';
   return (

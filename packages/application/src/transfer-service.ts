@@ -33,11 +33,8 @@ function validateDraft(draft: TransferDraft, previous?: TransferDocument): void 
   planTransferEffects({ ...draft.header, status: "DRAFT", version: version(1) }, draft.lines);
 }
 interface TransferReceiptView {
-  readonly requestKey: string;
-  readonly action: TransferReceiptRow["action"];
-  readonly status: TransferReceiptRow["status"];
-  readonly completedAt: string;
-  readonly result: TransferResult;
+  readonly requestKey: string; readonly action: TransferReceiptRow["action"];
+  readonly status: TransferReceiptRow["status"]; readonly completedAt: string; readonly result: TransferResult;
 }
 
 export function createTransferService(dependencies: TransferDependencies): {

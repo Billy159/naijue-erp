@@ -2,10 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { PayrollStorePort } from "../../../packages/application/src/payroll-ports.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
-import {
-  installAuthenticatedPlugin,
-  type HttpAuthenticationInput,
-} from "./http-plugin-helpers.ts";
+import { installAuthenticatedPlugin, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { buildFinancePayrollXlsx, buildOriginalStructureXlsx } from "./payroll-xlsx.ts";
 
 export function createPayrollHttpPlugin(options: {

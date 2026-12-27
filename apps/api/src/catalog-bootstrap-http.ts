@@ -1,17 +1,11 @@
 import type { FastifyPluginAsync } from "fastify";
 import {
-  parseCatalogBootstrapQuery,
-  type CatalogBootstrapQueryInput, type CatalogBootstrapReader,
+  parseCatalogBootstrapQuery, type CatalogBootstrapQueryInput, type CatalogBootstrapReader,
 } from "../../../packages/application/src/catalog-bootstrap-ports.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
-  checkedActorContext,
-  exactJson,
-  hasUnexpectedQuery,
-  installAuthenticatedPlugin,
-  isJsonContentType,
-  replyUnsupportedMediaType,
-  type HttpAuthenticationInput,
+  checkedActorContext, exactJson, hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType,
+  replyUnsupportedMediaType, type HttpAuthenticationInput,
 } from "./http-plugin-helpers.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 

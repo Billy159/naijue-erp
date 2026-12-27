@@ -1,15 +1,12 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { BoundedPostgresPool } from '../adapters/postgres/src/bounded-pool.ts';
-import {
-  createDbRuntimeSession,
-  verifyDatabaseSchemaReady,
-  REQUIRED_NAIJUE_TABLES,
-} from '../adapters/postgres/src/db-runtime-session.ts';
+import { createDbRuntimeSession, verifyDatabaseSchemaReady, REQUIRED_NAIJUE_TABLES } from '../adapters/postgres/src/db-runtime-session.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATIONS_DIR = path.join(ROOT, 'adapters/postgres/migrations');
@@ -73,7 +70,7 @@ try {
 
     // Verify isolated ephemeral runtime login role + BoundedPostgresPool + createDbRuntimeSession reuse + startup readiness check
     const runtimeUrl = new URL(targetUrl.toString());
-    const serverPort = Number((await targetPool.query('SELECT inet_server_port() AS port')).rows[0].port);
+    const serverPort = Number((await targetPool.query('SELECT COALESCE(inet_server_port(), current_setting($$port$$)::int) AS port')).rows[0].port);
     let setupSqlCount = 0;
     const ownedPool = new BoundedPostgresPool({
       target: {
@@ -163,7 +160,12 @@ try {
       targetPool.query("UPDATE naijue_erp.sales_performance_wecom_config SET push_day_mode = 'INVALID' WHERE id = 'default'"),
       { code: '23514', constraint: 'sales_performance_wecom_push_day_mode_check' },
     );
-    console.log(JSON.stringify({ status: 'POSTGRES_SCHEMA_VERIFIED', migrations: files, ...counts }));
+    const reentry = '0043_perf_100x_set_ops_and_read_models.sql';
+    await targetPool.query(fs.readFileSync(path.join(MIGRATIONS_DIR, reentry), 'utf8'));
+    execFileSync(process.execPath, [path.join(ROOT, 'scripts/verify-perf-100x.mjs')], {
+      env: { ...process.env, NAIJUE_VERIFY_PG_URL: targetUrl.toString() }, stdio: 'inherit',
+    });
+    console.log(JSON.stringify({ status: 'POSTGRES_SCHEMA_VERIFIED', reentry, migrations: files, ...counts }));
   } finally {
     await targetPool.end();
   }

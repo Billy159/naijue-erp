@@ -10,72 +10,41 @@ import type { SalesDetailDto } from '../../../sales/contracts.ts';
 import { salesDraftCategories } from '../../../documents/sales-detail-summary.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
-  UiAlertBar,
-  playScanErrorBeep,
-  playScanSuccessBeep,
-  UiButton,
-  UiCellLink,
-  UiProductPicker,
-  UiStatusTag,
-  type ProductChoice,
-  type UiProductSearchPageResult,
+  UiAlertBar, playScanErrorBeep, playScanSuccessBeep, UiButton, UiCellLink, UiProductPicker, UiStatusTag,
+  type ProductChoice, type UiProductSearchPageResult,
 } from '../../ui/index.ts';
 import { groupSalesRetouchedImages } from './adapters.ts';
 import { readCatalogProductDetailFast, useCatalogBootstrapSnapshot } from '../../ui/use-catalog-bootstrap.ts';
 import { SalesEditableHeaderMetaV2, type SalesHeaderFieldErrors } from './SalesEditableHeaderMetaV2.tsx';
 import { SalesEditableRowModalsV2, type SalesSpecMergePrompt } from './SalesEditableRowModalsV2.tsx';
 import type {
-  DocumentLabelLineInput as SalesLabelLineInput,
-  DocumentLabelModalRequest as SalesLabelModalRequest,
+  DocumentLabelLineInput as SalesLabelLineInput, DocumentLabelModalRequest as SalesLabelModalRequest,
 } from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesMinPriceTd, SalesPriceInputWithPopover, SalesStockTd } from './SalesPriceInputV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesSpecMultiSelectV2 } from './SalesSpecMultiSelectV2.tsx';
 import type { SalesStockCellInfo } from './sales-drawer-helpers.ts';
 import {
-  computeSalesCreditStatus,
-  computeSalesMatrixLiveSummary,
-  findBelowMinimumMatrixRows,
-  formatBalanceText,
-  formatSalesTableMoney,
-  formatTenthsToDisplay,
-  hasNegativeSalesDealPriceMismatch,
-  isNonRetailCustomer,
-  parseYuanToMinor,
-  productReferencePrice,
-  resolveSalesRowPriceDisplay,
-  salesInputMoney,
-  salesRowNeedsZeroConfirmation,
-  type SalesLiveMoneySummary,
-  type SalesRoleCapabilities,
+  computeSalesCreditStatus, computeSalesMatrixLiveSummary, findBelowMinimumMatrixRows, formatBalanceText,
+  formatSalesTableMoney, formatTenthsToDisplay, hasNegativeSalesDealPriceMismatch, isNonRetailCustomer, parseYuanToMinor,
+  productReferencePrice, resolveSalesRowPriceDisplay, salesInputMoney, salesRowNeedsZeroConfirmation,
+  type SalesLiveMoneySummary, type SalesRoleCapabilities,
 } from './sales-v2-core.ts';
-import {
-  getSalesRowQuantity,
-  type SalesMatrixDraftRow,
-  type V2SalesSession,
-} from './session.ts';
+import { getSalesRowQuantity, type SalesMatrixDraftRow, type V2SalesSession } from './session.ts';
 
 export type { SalesHeaderFieldErrors };
 
 export interface SalesSkuRowError {
-  readonly color?: string;
-  readonly fit?: string;
-  readonly size?: string;
-  readonly qty?: string;
+  readonly color?: string; readonly fit?: string; readonly size?: string; readonly qty?: string;
   readonly dealPrice?: string;
 }
 
 export interface SalesEditableFooterStats {
-  readonly styles: number;
-  readonly money: SalesLiveMoneySummary;
+  readonly styles: number; readonly money: SalesLiveMoneySummary;
   readonly qtyTotals: {
-    readonly outgoingQty: bigint;
-    readonly incomingQty: bigint;
-    readonly giftQty: bigint;
-    readonly netQty: bigint;
+    readonly outgoingQty: bigint; readonly incomingQty: bigint; readonly giftQty: bigint; readonly netQty: bigint;
   };
-  readonly categorySummary?: SalesDetailDto['categorySummary'];
-  readonly sizeGroupBlocked: boolean;
+  readonly categorySummary?: SalesDetailDto['categorySummary']; readonly sizeGroupBlocked: boolean;
   readonly belowMinimumCount: number;
 }
 

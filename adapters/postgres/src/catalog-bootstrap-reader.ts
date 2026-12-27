@@ -1,11 +1,7 @@
 import { createHash } from "node:crypto";
 import type {
-  CatalogBarcodeIndex,
-  CatalogBootstrapProductRecord,
-  CatalogBootstrapQueryInput,
-  CatalogBootstrapReader,
-  CatalogBootstrapResponse,
-  CatalogBootstrapWarehouseRecord,
+  CatalogBarcodeIndex, CatalogBootstrapProductRecord, CatalogBootstrapQueryInput, CatalogBootstrapReader,
+  CatalogBootstrapResponse, CatalogBootstrapWarehouseRecord,
 } from "../../../packages/application/src/catalog-bootstrap-ports.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
@@ -16,11 +12,8 @@ import { runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-trans
 import { readActiveAccountIdentity, type CurrentIdentity } from "./source-confirmed-read-authorization.ts";
 
 interface CachedCatalogProjection {
-  readonly categories: readonly string[];
-  readonly seasons: readonly string[];
-  readonly suppliers: readonly string[];
-  readonly colors: readonly string[];
-  readonly fits: readonly string[];
+  readonly categories: readonly string[]; readonly seasons: readonly string[]; readonly suppliers: readonly string[];
+  readonly colors: readonly string[]; readonly fits: readonly string[];
   readonly products: readonly CatalogBootstrapProductRecord[];
   readonly allWarehouses: readonly CatalogBootstrapWarehouseRecord[];
 }

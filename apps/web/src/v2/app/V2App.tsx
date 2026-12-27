@@ -9,39 +9,21 @@ import { effectiveOperationalRole } from '../../../../../packages/domain/src/rol
 import { ReminderContext, useReminderFeed } from '../pages/replenish/reminders.ts';
 import { V2RouteWorkbenchSkeleton, preloadV2Component } from './lazy-page.tsx';
 import {
-  BRAND_MARK,
-  BRAND_NAME,
-  BRAND_SUBTITLE,
-  BRAND_TITLE,
-  ensureNavGroupExpanded,
-  filterNavGroupsForSubject,
-  formatRoleSummary,
-  readInitialExpandedNavGroups,
-  saveExpandedNavGroups,
+  BRAND_MARK, BRAND_NAME, BRAND_SUBTITLE, BRAND_TITLE, ensureNavGroupExpanded, filterNavGroupsForSubject, formatRoleSummary,
+  readInitialExpandedNavGroups, saveExpandedNavGroups,
 } from './navigation-config.tsx';
 import { V2_ROUTE_REGISTRY, type V2RegisteredRoute } from './registry.ts';
-import {
-  findV2RouteByKey,
-  resolveDefaultV2Entry,
-  resolveNavKeyForRoute,
-  resolveV2Hash,
-  type V2LeaveGuard,
-} from './route-registry-core.ts';
+import { findV2RouteByKey, resolveDefaultV2Entry, resolveNavKeyForRoute, resolveV2Hash, type V2LeaveGuard } from './route-registry-core.ts';
 import type { V2Session } from './runtime.ts';
 const DEFAULT_V2_ROUTE = resolveDefaultV2Entry(V2_ROUTE_REGISTRY) ?? V2_ROUTE_REGISTRY[0]!;
 const MAX_KEEP_ALIVE_PAGES = 6;
 interface ActiveV2Location {
-  readonly entry: V2RegisteredRoute;
-  readonly routeState: unknown;
-  readonly canonicalHash: string;
+  readonly entry: V2RegisteredRoute; readonly routeState: unknown; readonly canonicalHash: string;
   readonly fallbackCanonicalHash: string | null;
 }
 interface KeepAliveSlot {
-  readonly entry: V2RegisteredRoute;
-  readonly routeState: unknown;
-  readonly currentHash: string;
-  readonly mountRev: number;
-  readonly lastActiveSeq: number;
+  readonly entry: V2RegisteredRoute; readonly routeState: unknown; readonly currentHash: string;
+  readonly mountRev: number; readonly lastActiveSeq: number;
 }
 function hasVisibleOverlayPortal(): boolean {
   if (typeof document === 'undefined') return false;
