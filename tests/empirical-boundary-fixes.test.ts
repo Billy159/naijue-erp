@@ -1127,9 +1127,10 @@ test("Empirical PostgreSQL 0001..0044 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       const http: HttpQueryOptions = { origin, basePath: "", async fetch(input, init) {
         const url = new URL(input);
         calls.push(url);
+        const pricing = new Headers(init.headers).get("x-naijue-product-pricing");
         const res = await app.inject({
           method: init.method === "POST" ? "POST" : "GET", url: url.pathname + url.search,
-          headers: { "x-naijue-product-pricing": new Headers(init.headers).get("x-naijue-product-pricing") ?? undefined, origin, cookie: "__Host-naijue_session=" + "A".repeat(43),
+          headers: { ...(pricing ? { "x-naijue-product-pricing": pricing } : {}), origin, cookie: "__Host-naijue_session=" + "A".repeat(43),
             ...(init.body ? { "content-type": "application/json" } : {}) },
           ...(init.body ? { payload: String(init.body) } : {}),
         });
