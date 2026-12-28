@@ -223,7 +223,7 @@ button.payroll-acc-chip:enabled:hover { border-color: currentColor; }
 .payroll-acc-chip { display: inline-flex; align-items: center; box-sizing: border-box; height: 22px; font-size: var(--nj-font-size-small); border: 1px solid; border-radius: var(--nj-radius-control); padding: 0 6px; white-space: nowrap; }
 .payroll-acc-chip.is-info { color: var(--nj-color-primary); background: var(--nj-color-primary-tint); border-color: var(--nj-color-primary-border-soft); }
 .payroll-acc-chip.is-accent { color: var(--nj-color-accent); background: var(--nj-color-accent-bg); border-color: var(--nj-color-accent-border); }
-.payroll-acc-chip.is-success { color: var(--nj-color-success-text); background: var(--nj-color-success-bg); border-color: var(--nj-color-success-border); }
+.payroll-acc-chip.is-warning { color: var(--nj-color-warning-text); background: var(--nj-color-warning-bg); border-color: var(--nj-color-warning-border); }
 .payroll-acc-chip.is-neutral { color: var(--nj-color-text-secondary); background: var(--nj-color-surface-header); border-color: var(--nj-color-border); }
 .payroll-cap { display: inline-flex; height: 32px; box-sizing: border-box; align-items: center; gap: 4px; padding: 0 6px; font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); background: var(--nj-color-surface); border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); }
 .payroll-cap input { width: 52px; font: inherit; text-align: right; border: 0; outline: none; color: var(--nj-color-text); }

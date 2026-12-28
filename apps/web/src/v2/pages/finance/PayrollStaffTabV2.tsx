@@ -13,8 +13,8 @@ const KINDS = [ { label: '门店营业员', value: 'MALL' }, { label: '仓库正
 const PAY_ACCOUNTS = [
   { label: '工行奈爵对公 6385', short: '对公6385', value: 'PUBLIC_6385', tone: 'info', pub: true },
   { label: '工行狄兰对公 5733', short: '对公5733', value: 'PUBLIC_5733', tone: 'accent', pub: true },
-  { label: '工行陈春祥 4203', short: '工行4203', value: 'PRIVATE_4203', tone: 'success', pub: false },
-  { label: '工行陈春祥 4861', short: '工行4861', value: 'PRIVATE_4861', tone: 'success', pub: false },
+  { label: '工行陈春祥 4203', short: '工行4203', value: 'PRIVATE_4203', tone: 'warning', pub: false },
+  { label: '工行陈春祥 4861', short: '工行4861', value: 'PRIVATE_4861', tone: 'warning', pub: false },
   { label: '工行陈松桃 8547', short: '工行8547', value: 'PRIVATE_8547', tone: 'neutral', pub: false },
   { label: '农行 6877', short: '农行6877', value: 'PRIVATE_6877', tone: 'neutral', pub: false },
   { label: '其余对私', short: '其余对私', value: 'OTHER_PRIVATE', tone: 'neutral', pub: false },
