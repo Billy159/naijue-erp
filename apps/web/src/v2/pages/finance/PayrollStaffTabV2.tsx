@@ -53,7 +53,9 @@ export function CopyIconBtn({ onClick, title }: { onClick: () => void; title: st
     </button>
   );
 }
-export function PayrollStaffTabV2({ client, stores, cache, invalidate }: { cache: { staff: Map<string, EmployeeRow[]>; revision: number }; invalidate: () => void; client: PayrollHttpClient; stores: readonly { id: string; name: string }[] }) {
+export function PayrollStaffTabV2({ client, stores, cache, invalidate, globalCapMinor, onCapSaved }: {
+  globalCapMinor: number | undefined; onCapSaved: (config: { publicCapMinor: number }) => void;
+  cache: { staff: Map<string, EmployeeRow[]>; revision: number }; invalidate: () => void; client: PayrollHttpClient; stores: readonly { id: string; name: string }[] }) {
   const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(20), [loading, setLoading] = useState(false); const [rows, setRows] = useState<EmployeeRow[]>([]);
   const [keyword, setKeyword] = useState(''); const [storeFilter, setStoreFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'LEFT' | 'ALL'>('ACTIVE'); const [editing, setEditing] = useState<EmployeeRow | null>(null);
@@ -70,6 +72,27 @@ export function PayrollStaffTabV2({ client, stores, cache, invalidate }: { cache
     void load().then(x => { if (live && revision === cache.revision && Array.isArray(x)) { if (!keyword) cache.staff.set(key,x); setRows(x); } }).catch(e => { if (live) { setRows([]); Message.error(String(e)); } }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [load, cache, keyword, storeFilter, statusFilter, refresh]);
+  const [globalDraft, setGlobalDraft] = useState<string>();
+  const [savingCap, setSavingCap] = useState(false);
+  const saveGlobalCap = async () => {
+    if (globalDraft === undefined || globalCapMinor === undefined || savingCap) return;
+    const publicCapMinor = Number(globalDraft) * 100;
+    if (!/^\d+$/.test(globalDraft.trim()) || !Number.isSafeInteger(publicCapMinor)) {
+      setGlobalDraft(undefined);
+      Message.warning('请输入非负整数元');
+      return;
+    }
+    if (publicCapMinor === globalCapMinor) { setGlobalDraft(undefined); return; }
+    setSavingCap(true);
+    try {
+      const config = await client.post<{ publicCapMinor: number }>('global-config/save', { publicCapMinor });
+      onCapSaved(config);
+      invalidate();
+      setRefresh(n => n + 1);
+      Message.success('全局对公实发上限已更新');
+    } catch (e) { Message.error(String(e)); }
+    finally { setGlobalDraft(undefined); setSavingCap(false); }
+  };
   const [capDraft, setCapDraft] = useState('');
   const persist = async (emp: EmployeeRow, closeDrawer = false) => {
     const privateAcc = privateAccount(emp)?.value;
@@ -119,7 +142,16 @@ export function PayrollStaffTabV2({ client, stores, cache, invalidate }: { cache
           <UiFilterInput aria-label="搜索姓名、门店或卡号" placeholder="搜索姓名、门店或卡号" value={keyword} onChange={setKeyword} style={{ width: 210 }} />
           <span style={{ fontSize: 12, color: 'var(--nj-color-text-muted)' }}>共 {rows.length} 人</span>
         </div>
-        <UiButton type="secondary" onClick={() => window.open(`${window.location.origin}${window.location.pathname}#settings/staff`, '_blank', 'noopener,noreferrer')}>去员工与账号管理 ↗</UiButton>
+        <div className="payroll-staff-actions">
+          <label className="payroll-cap">全局对公上限
+            <input aria-label="全局对公上限" inputMode="numeric" disabled={globalCapMinor === undefined || savingCap}
+              value={globalDraft ?? (globalCapMinor === undefined ? '' : String(globalCapMinor / 100))}
+              onChange={e => setGlobalDraft(e.target.value)} onBlur={() => void saveGlobalCap()}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); }} />
+            元
+          </label>
+          <UiButton type="secondary" onClick={() => window.open(`${window.location.origin}${window.location.pathname}#settings/staff`, '_blank', 'noopener,noreferrer')}>去员工与账号管理 ↗</UiButton>
+        </div>
       </div>
       </UiFilterRegion>
       <UiDataTable<EmployeeRow> key={page} ariaLabel="发薪配置列表" loading={loading} rows={rows.slice((page - 1) * pageSize, page * pageSize)}
