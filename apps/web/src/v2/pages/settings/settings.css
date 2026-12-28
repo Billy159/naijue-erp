@@ -87,8 +87,8 @@ td:hover .nj-settings-copy-button, .nj-settings-copy-button:focus-visible, .nj-s
 .nj-payment-bank { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-nav); }
 .nj-payment-detail-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .nj-payment-detail-row .nj-filter-control { flex: 1; min-width: 0; }
-.nj-payment-detail-row .nj-payment-copy { flex: none; padding: 0 6px; height: 26px; font-size: var(--nj-font-size-small); }
+.nj-payment-detail-row .nj-payment-copy { flex: none; min-width: 56px; justify-content: center; padding: 0 6px; height: 26px; font-size: var(--nj-font-size-small); }
 .nj-payment-detail-row input.nj-payment-card, .nj-payment-card input { font-family: ui-monospace, Menlo, monospace; }
-.nj-payment-summary { max-width: 32ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nj-payment-summary { max-width: 22ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .nj-payment-note { display: block; box-sizing: border-box; width: 100%; padding: 6px 10px; resize: vertical; font: inherit; color: inherit; background: var(--nj-color-surface); border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-nav); }
 .nj-payment-note:disabled { background: var(--nj-color-row-hover); cursor: not-allowed; }
