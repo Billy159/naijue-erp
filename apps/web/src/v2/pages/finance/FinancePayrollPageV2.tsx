@@ -430,7 +430,9 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
               <>
                 <PayrollUniverSheet
                   highlightMonth={whMode === 'annual' && !isMall ? month : undefined} hideAddRow={!isMall && selectedId !== '__WAREHOUSE_FIXED__'}
-                  key={key + revision} ref={sheetRef} workbookJson={workbook} kind={isMall ? 'mall' : 'warehouse'} questions={sheetData.questions}
+                  key={key + revision} ref={sheetRef} workbookJson={workbook} kind={isMall ? 'mall' : 'warehouse'}
+                  includePositionAllowance={isMall && inferWarehouseCity(currentStore?.name ?? '') === '合肥'}
+                  questions={sheetData.questions}
                   seniorityHints={sheetData.seniorityHints} onCellSelected={handleCellSelected} onSheetChange={scheduleAutoSave} onAddQuestion={addQuestionForCell}
                   onResolveQuestion={resolveQuestionById}
                 />

@@ -506,7 +506,7 @@ export function payrollSnapshot(data: CellMatrix) {
   return { matrix, timesheet, fallback: warehouseHeaderMerges(header, timesheet && !top['1']?.v) };
 }
 
-const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外|报销|实发|实付|总工时|时薪|计时)/;
+const CORE_RE = /(姓名|营业员|月份|天数|底薪|其他薪资|岗位津贴|基本工资|社保|基础\+社保|薪资合计|实际销售|基础提成|加班|垫付|运费|活动|裤边|裤脚边|意外|报销|实发|实付|总工时|时薪|计时)/;
 
 export const fmtVal = (v: unknown, isNet: boolean): string =>
   v === undefined || v === null || v === '' ? '' : typeof v === 'number' ? (!Number.isFinite(v) ? '' : String(isNet ? Math.ceil(Math.round(v * 100) / 100) : Math.round(v * 100) / 100)) : String(v);
@@ -592,6 +592,58 @@ export function groupAccentClass(title: string): string {
   if (/销售|指标/.test(title)) return 'grp-sales';
   if (/考核|提成|加班|计时|工时|时薪|假日|全勤/.test(title)) return 'grp-comm';
   return /实发|实付/.test(title) ? 'grp-net' : 'grp-base';
+}
+
+const MALL_GROUPS: readonly (readonly [string, string, readonly string[]])[] = [
+  ['基本信息', '#F2F3F5', ['姓名', '上班天数']],
+  ['基础薪资', '#E8F3FF', ['底薪', '其他薪资']],
+  ['社保', '#F5E8FF', ['社保补贴/扣款']],
+  ['小计', '#EEF5FF', ['基础+社保']],
+  ['销售额', '#E5F7F6', ['销售指标', '实际销售收入']],
+  ['考核及提成栏', '#FFF2E0', ['基础提成', '超额提成', '法定假日', '高温补贴', '岗位补贴', '工龄奖']],
+  ['加班工资', '#FEFAE0', ['延时加班', '加班按班']],
+  ['报销费用', '#EAF4F4', ['垫付报销', '活动/裤脚边', '意外险']],
+  ['其他费用', '#FFECE8', ['奖励/补扣']],
+  ['实发工资', '#DCEBFF', ['实发工资']],
+];
+
+const WH_GROUPS: readonly (readonly [string, string, readonly string[]])[] = [
+  ['考勤', '#F2F3F5', ['月份', '出勤天数', '月休']],
+  ['薪资及福利', '#E8F3FF', ['基本工资', '无休补贴', '伙食补贴', '话费补贴', '社保补贴', '福利小计']],
+  ['加班/计时', '#FFF2E0', ['工时(小时)', '单价', '计时/加班金额']],
+  ['应付工资', '#E5F7F6', ['应付工资']],
+  ['其他款项', '#FFECE8', ['应扣社保', '应扣/应补']],
+  ['实付工资', '#DCEBFF', ['实付工资']],
+];
+
+export function makePayrollWorkbook(
+  kind: 'mall' | 'warehouse' = 'mall',
+  options?: { includePositionAllowance?: boolean },
+): Record<string, unknown> {
+  const groups =
+    kind === 'mall'
+      ? (options?.includePositionAllowance
+          ? MALL_GROUPS.map(([gName, bg, subs]) =>
+              gName === '基础薪资'
+                ? ([gName, bg, [...subs, '岗位津贴（店长补贴）']] as const)
+                : ([gName, bg, subs] as const),
+            )
+          : MALL_GROUPS)
+      : WH_GROUPS;
+  const cellData: CellMatrix = { '0': {}, '1': {} };
+  const mergeData: Merge[] = [];
+  let col = 0;
+  for (const [gName, bg, subs] of groups) {
+    const startCol = col;
+    for (const sub of subs) {
+      cellData['0']![String(col)] = { v: col === startCol ? gName : '', s: { bg: { rgb: bg }, bl: 1, ht: 2, vt: 2 } };
+      cellData['1']![String(col)] = { v: sub, s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } };
+      col++;
+    }
+    if (subs.length > 1) mergeData.push({ startRow: 0, endRow: 0, startColumn: startCol, endColumn: col - 1 });
+  }
+  const sheet = { id: 'payroll', name: kind === 'mall' ? '门店工资表' : '仓库个人工资表', rowCount: 20, columnCount: col, cellData, defaultColumnWidth: 88, defaultRowHeight: 28, freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 }, mergeData };
+  return { id: 'payroll-workbook', name: '工资表', sheetOrder: ['payroll'], appVersion: '0.1.0', locale: 'zhCN', sheets: { payroll: sheet } };
 }
 
 /** Shift column references in a formula when inserting (+1) or deleting (-1) a column at `atColIdx` (0-based). */
