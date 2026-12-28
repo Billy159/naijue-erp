@@ -154,11 +154,11 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
   const printSummary = () => {
     const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] ?? c));
     const breakdown = (values:number[]) => account ? '' : values.map(v=>`<td class="n">${esc(moneyBlankZero(v))}</td>`).join('');
-    const widths = account ? [17,10,8,12,14,39] : [13,7,6,8,7,7,8,8,11,25];
+    const widths = account ? [8,17,10,12,14,39] : [6,13,7,8,7,7,8,8,11,25];
     const tr = rows.map(r => {
-      return `<tr><td>${esc(r.storeNamesSummary)}</td><td>${esc(r.employeeName)}</td><td class="c">${esc(shortYm)}</td><td class="n">${esc(moneyYuan(r.payableMinor))}</td>${breakdown([r.public6385Minor,r.public5733Minor,r.private4203Minor,other(r)])}<td class="c">${esc(r.payAccountLabel)}</td><td class="l">${esc(r.bankRemark)}</td></tr>`;
+      return `<tr><td class="c">${esc(shortYm)}</td><td>${esc(r.storeNamesSummary)}</td><td>${esc(r.employeeName)}</td><td class="n">${esc(moneyYuan(r.payableMinor))}</td>${breakdown([r.public6385Minor,r.public5733Minor,r.private4203Minor,other(r)])}<td class="c">${esc(r.payAccountLabel)}</td><td class="l">${esc(r.bankRemark)}</td></tr>`;
     }).join('');
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(shortYm)}份工资表 · ${scope}</title><style>@page{size:A4 portrait;margin:8mm}body{margin:0;font:9pt/1.35 SimSun,"Songti SC",sans-serif;color:#000}h2{margin:0 0 6px;text-align:center;font-size:14pt;letter-spacing:1px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #000;padding:2px 4px;word-break:break-all}th{text-align:center;font-weight:700;background:#fff}td.c{text-align:center}td.n{text-align:right;font-variant-numeric:tabular-nums}td.l{text-align:left;font-size:8pt}tr.tot td{font-weight:700}</style></head><body><h2>${esc(shortYm)}份工资表 · ${scope}</h2><table><colgroup>${widths.map(w=>`<col style="width:${w}%">`).join('')}</colgroup><thead><tr><th>门店</th><th>姓名</th><th>月份</th><th>${account ? '转账金额' : '应付工资'}</th>${account ? '' : '<th>对公6385</th><th>对公5733</th><th>工行4203</th><th>其余对私付款</th>'}<th>付款账户</th><th>备注（对公付款不超过${esc((summary.config?.publicCapMinor ?? 446200) / 100)}）</th></tr></thead><tbody>${tr}<tr class="tot"><td class="c">合计</td><td class="c">${rows.length}人</td><td class="c">${esc(shortYm)}</td><td class="n">${esc(moneyYuan(visibleTotals.payableMinor))}</td>${breakdown([visibleTotals.public6385Minor,visibleTotals.public5733Minor,visibleTotals.private4203Minor,visibleTotals.otherPrivateCombinedMinor])}<td></td><td></td></tr></tbody></table></body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(shortYm)}份工资表 · ${scope}</title><style>@page{size:A4 portrait;margin:8mm}body{margin:0;font:9pt/1.35 SimSun,"Songti SC",sans-serif;color:#000}h2{margin:0 0 6px;text-align:center;font-size:14pt;letter-spacing:1px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #000;padding:2px 4px;word-break:break-all}th{text-align:center;font-weight:700;background:#fff}td.c{text-align:center}td.n{text-align:right;font-variant-numeric:tabular-nums}td.l{text-align:left;font-size:8pt}tr.tot td{font-weight:700}</style></head><body><h2>${esc(shortYm)}份工资表 · ${scope}</h2><table><colgroup>${widths.map(w=>`<col style="width:${w}%">`).join('')}</colgroup><thead><tr><th>月份</th><th>门店</th><th>姓名</th><th>${account ? '转账金额' : '应付工资'}</th>${account ? '' : '<th>对公6385</th><th>对公5733</th><th>工行4203</th><th>其余对私付款</th>'}<th>付款账户</th><th>备注（对公付款不超过${esc((summary.config?.publicCapMinor ?? 446200) / 100)}）</th></tr></thead><tbody>${tr}<tr class="tot"><td class="c">合计</td><td class="c">${esc(shortYm)}</td><td class="c">${rows.length}人</td><td class="n">${esc(moneyYuan(visibleTotals.payableMinor))}</td>${breakdown([visibleTotals.public6385Minor,visibleTotals.public5733Minor,visibleTotals.private4203Minor,visibleTotals.otherPrivateCombinedMinor])}<td></td><td></td></tr></tbody></table></body></html>`;
     const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
     const doc = f.contentDocument; if (!doc) { f.remove(); return; }
     doc.open(); doc.write(html); doc.close();
@@ -229,9 +229,9 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
         className="payroll-summary-table" size="small" border={{ wrapper: true, cell: true }} pagination={false} scroll={{ x: account ? 760 : 1030 }} data={rows} rowKey="employeeId"
         summary={() => (
           <Table.Summary.Row className="payroll-summary-total-row">
-            <Table.Summary.Cell>合计</Table.Summary.Cell>
+            <Table.Summary.Cell style={{ textAlign: 'center' }}>合计</Table.Summary.Cell>
+            <Table.Summary.Cell>{shortYm}</Table.Summary.Cell>
             <Table.Summary.Cell>{rows.length}人</Table.Summary.Cell>
-            <Table.Summary.Cell style={{ textAlign: 'center' }}>{shortYm}</Table.Summary.Cell>
             <Table.Summary.Cell className="payroll-amount-col">{moneyBlankZero(visibleTotals.payableMinor)}</Table.Summary.Cell>
             {(account ? [] : [visibleTotals.public6385Minor,visibleTotals.public5733Minor,visibleTotals.private4203Minor,visibleTotals.otherPrivateCombinedMinor]).map((v,i)=>
               <Table.Summary.Cell key={i} className="payroll-amount-col">{moneyBlankZero(v)}</Table.Summary.Cell>)}
@@ -240,9 +240,9 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
           </Table.Summary.Row>
         )}
         columns={[
+          { title: '月份', width: 60, align: 'center' as const, render: () => shortYm },
           { title: '门店', dataIndex: 'storeNamesSummary', width: 120 },
           { title: '姓名', dataIndex: 'employeeName', width: 84, render: (_, r) => nameCell(r) },
-          { title: '月份', width: 60, align: 'center' as const, render: () => shortYm },
           { title: account ? '转账金额' : '应付工资', width: 116, className: 'payroll-amount-col', align: 'right' as const, render: (_, r) => account
             ? amountCell(r, [account]) : payableCell(r) },
           ...(account ? [] : [
