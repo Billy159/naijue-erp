@@ -168,6 +168,8 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
         const result = await options.provider.deliver({ actor, productId, imageId, revision, variant, signal: controller.signal, ...(accel ? { internalAccel: true } : {}) });
         requireConnected();
         if (!Buffer.isBuffer(result.bytes) || result.bytes.length < 1 || result.bytes.length > 8388608 || !["image/png", "image/jpeg", "image/webp"].includes(result.mime)) throw Error("Invalid controlled media bytes");
+        reply.header("Cache-Control", "private, max-age=3600, immutable");
+        reply.removeHeader("Pragma");
         if (accel && result.internalPath &&
           /^\/_internal_media\/stages\/[a-f0-9-]{36}\/(original\.bin|thumbnail\.webp)$/.test(result.internalPath)) {
           return reply.type(result.mime).header("X-Accel-Redirect", result.internalPath).send();

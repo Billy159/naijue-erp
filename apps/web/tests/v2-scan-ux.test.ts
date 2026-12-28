@@ -22,10 +22,15 @@ for (const kind of ['purchase', 'purchase-return', 'transfer', 'sales']) test(`$
         const sku = { id: 'sku', productId: 'product', productCode: 'A01', productName: '夹克',
           sizeGroupId: 'g', colorId: 'c', fitId: 'f', sizeId: 'm', sizeName: 'M' };
         const scope = { identity: { role: "ADMIN", roles: ["ADMIN"] }, active: true, signal: new AbortController().signal };
+        export const barcodeQueries = [];
+        async function readBarcode(query) {
+          barcodeQueries.push(query);
+          return { state: 'FOUND', barcode: query.barcode, sku };
+        }
         function Harness() {
           const [rows, setRows] = useState(rowsRef.current);
           return <PurchaseScanEditablePaneV2 scope={scope} rowsRef={rowsRef} rows={rows}
-            currentForm={{ readBarcode: async () => ({ state: 'FOUND', sku }) }}
+            currentForm={{ readBarcode }}
             businessType={"${kind}" === "purchase-return" ? "RETURN" : "PURCHASE"} sizeGroups={new Map()} sizeNames={{}} netQtyText="0"
             onScanGuardChange={() => {}} onRememberSizeName={() => {}} onResolveProductDefault={async () => '10.00'}
             onApplyRows={next => { rowsRef.current = next; setRows(next); }} />;
@@ -34,10 +39,10 @@ for (const kind of ['purchase', 'purchase-return', 'transfer', 'sales']) test(`$
         export let reads = 0;
         export const session = new TransferProposalSession(scope, {
           readProductSkus: async () => { if (++reads > 1) throw Error('offline'); return { page: 1, pageSize: 20, exactTotal: 1n, items: [sku] }; },
-          readBarcode: async ({ barcode }) => ({ state: 'FOUND', barcode, sku }),
+          readBarcode,
         });
         export const sales = new V2SalesMatrixSession(scope, {
-          readBarcode: async ({ barcode }) => ({ state: 'FOUND', barcode, sku }),
+          readBarcode,
         });
         sales.setHeader({ orderDiscount: '2.00' });
         root.render('${kind}' === 'sales'
@@ -88,6 +93,8 @@ for (const kind of ['purchase', 'purchase-return', 'transfer', 'sales']) test(`$
     await waitFor(() => !!input());
     const first = kind === 'sales' || kind === 'purchase-return' ? '-1' : '1';
     await scan(first);
+    assert.equal(app.barcodeQueries.length, 1);
+    assert.equal(app.barcodeQueries[0].includeProductSkus, true);
     app.playScanErrorBeep();
     assert.deepEqual(tones, [880, 220]);
     assert.equal(contexts, 1);

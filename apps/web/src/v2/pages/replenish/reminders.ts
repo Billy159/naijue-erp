@@ -13,32 +13,32 @@ export function useReminderFeed(http: HttpQueryOptions, scope: string) {
     const client = createReplenishmentHttpClient(http);
     let request: AbortController | undefined;
     let timer: number | undefined;
+    let lastFetch = -Infinity;
     function refresh() {
       window.clearTimeout(timer);
       request?.abort();
-      if (document.hidden) return;
+      lastFetch = Date.now();
       request = new AbortController();
       const { signal } = request;
       void client.reminders(signal).then(counts => {
         if (signal.aborted) return;
         setSnapshot(old => old?.scope === scope && old.counts.pending === counts.pending && old.counts.unprinted === counts.unprinted ? old : { scope, counts });
       }).catch(() => { /* 网络中断时保留上次数字，避免误报清零。 */ });
-      timer = window.setTimeout(refresh, 30_000);
+      timer = window.setTimeout(() => { if (!document.hidden) refresh(); }, 120_000);
     }
-    const schedule = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(refresh, 150);
+    const foreground = () => {
+      if (!document.hidden && Date.now() - lastFetch >= 30_000) refresh();
     };
-    refresh();
-    window.addEventListener(replenishmentChanged, schedule);
-    window.addEventListener('focus', schedule);
-    document.addEventListener('visibilitychange', refresh);
+    foreground();
+    window.addEventListener(replenishmentChanged, refresh);
+    window.addEventListener('focus', foreground);
+    document.addEventListener('visibilitychange', foreground);
     return () => {
       window.clearTimeout(timer);
       request?.abort();
-      window.removeEventListener(replenishmentChanged, schedule);
-      window.removeEventListener('focus', schedule);
-      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener(replenishmentChanged, refresh);
+      window.removeEventListener('focus', foreground);
+      document.removeEventListener('visibilitychange', foreground);
     };
   }, [scope, http]);
   return scope && snapshot?.scope === scope ? snapshot.counts : null;

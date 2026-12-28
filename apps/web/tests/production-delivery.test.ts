@@ -132,8 +132,8 @@ test('release keeps retained build routes and reload recovery resets after a suc
   function Page({active}:{active:boolean}) { api.useReactivation(active,()=>refreshes++); return api.createElement('input'); }
   const render=(active:boolean)=>api.flushSync(()=>root.render(api.createElement(Page,{active})));
   render(true); const input=w.document.querySelector('input'); input.value='filter';
-  render(false); time+=2000; render(true); assert.equal(refreshes,0);
-  render(false); time+=3001; render(true); assert.equal(refreshes,1);
+  render(false); time+=59_999; render(true); assert.equal(refreshes,0);
+  render(false); time+=60_000; render(true); assert.equal(refreshes,1);
   w.dispatchEvent(new w.Event('nj-page-resume')); assert.equal(refreshes,2);
   assert.equal(w.document.querySelector('input'),input); assert.equal(input.value,'filter');
   const Loaded = api.createLazyV2Page(async () => Page);
@@ -142,4 +142,47 @@ test('release keeps retained build routes and reload recovery resets after a suc
   assert.equal(w.sessionStorage.getItem('nj.chunk.reload'), null);
   api.recoverChunk(); api.recoverChunk(); assert.equal(reloads, 2);
   root.unmount();
+});
+
+test('reminders poll every 120s, throttle foreground events for 30s and refresh immediately on edits', async t => {
+  const { build } = await import('esbuild');
+  const bundle = await build({ stdin: { contents: `
+    export { useReminderFeed } from './apps/web/src/v2/pages/replenish/reminders.ts';
+    export { replenishmentChanged } from './apps/web/src/replenishment/http-client.ts';
+    export { createRoot } from 'react-dom/client';
+    export { createElement } from 'react';
+    export { flushSync } from 'react-dom';
+  `, resolveDir: process.cwd() }, bundle:true, write:false, globalName:'feed',
+    define:{ 'process.env.NODE_ENV':'"production"' } });
+  const { JSDOM } = (await import('node:module')).createRequire(import.meta.url)('jsdom');
+  const w = new JSDOM('<main></main>', { url:'https://erp.invalid', runScripts:'outside-only', pretendToBeVisual:true }).window;
+  t.after(() => w.close());
+  let now = 0, calls = 0, hidden = false;
+  const timers = new Map<number, () => void>();
+  Object.assign(w, { AbortController, URL, Headers,
+    setTimeout(fn: () => void, ms: number) { if (ms > 0) timers.set(now + ms, fn); return now + ms; },
+    clearTimeout(id: number) { timers.delete(id); },
+  });
+  Object.defineProperty(w.document, 'hidden', { get: () => hidden });
+  w.Date.now = () => now;
+  const api = w.Function(bundle.outputFiles[0]!.text+';return feed')();
+  const http = { origin:w.location.origin, basePath:'/api', async fetch() {
+    calls++; return Response.json({ pending:1, unprinted:2 });
+  } };
+  function Feed() { api.useReminderFeed(http, 'admin'); return null; }
+  const root = api.createRoot(w.document.querySelector('main'));
+  api.flushSync(() => root.render(api.createElement(Feed)));
+  const focus = () => w.dispatchEvent(new w.Event('focus'));
+  const visibility = () => w.document.dispatchEvent(new w.Event('visibilitychange'));
+  assert.equal(calls, 1);
+  now = 29_999; hidden = true; visibility(); hidden = false; visibility(); focus();
+  assert.equal(calls, 1);
+  assert.deepEqual([...timers.keys()], [120_000]);
+  now = 120_000; timers.get(now)!();
+  assert.equal(calls, 2);
+  now += 30_000; focus(); visibility(); assert.equal(calls, 3);
+  now += 30_000; visibility(); focus(); assert.equal(calls, 4);
+  w.dispatchEvent(new w.Event(api.replenishmentChanged)); assert.equal(calls, 5);
+  root.unmount();
+  assert.equal(timers.size, 0);
 });
