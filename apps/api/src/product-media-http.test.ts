@@ -11,13 +11,22 @@ import { actor, sid } from "../../../tests/support/synthetic-fixtures.ts";
 import type { ProductMediaUploadInput } from "../../../adapters/media/src/product-media-stage.ts";
 import type { ProductImageMime } from "../../../packages/application/src/product-query-ports.ts";
 const url = `/products/media/${sid("product", 12001)}/${sid("product", 12002)}/${"a".repeat(64)}/thumbnail`;
-test("W15 media HTTP authenticates every byte request and emits bounded no-store/nosniff bytes only", async t => {
+function checkCache(response: { headers: Record<string, unknown> }, image = false) {
+  assert.equal(response.headers["cache-control"], image ? "private, max-age=3600, immutable" : "no-store");
+  assert.equal(response.headers.pragma, image ? undefined : "no-cache");
+  assert.equal(response.headers["x-content-type-options"], "nosniff");
+}
+test("W15 media HTTP authenticates every byte request and emits bounded private/nosniff bytes only", async t => {
   let auths = 0, deliveries = 0; const app = Fastify({ logger: false }); t.after(() => app.close());
   app.register(createProductMediaHttpPlugin({ authenticate: async () => { auths++; return actor; }, provider: { async deliver(input) { deliveries++; assert.equal(input.variant, "thumbnail"); assert.equal(input.actor.accountId, actor.accountId); return { bytes: Buffer.from([1, 2, 3]), mime: "image/png" }; } } }));
-  for (let i = 0; i < 2; i++) { const r = await app.inject(url); assert.equal(r.statusCode, 200); assert.equal(r.headers["content-type"], "image/png"); assert.equal(r.headers["cache-control"], "no-store"); assert.equal(r.headers["x-content-type-options"], "nosniff"); assert.deepEqual(r.rawPayload, Buffer.from([1, 2, 3])); }
+  for (let i = 0; i < 2; i++) { const r = await app.inject(url); assert.equal(r.statusCode, 200); assert.equal(r.headers["content-type"], "image/png"); checkCache(r, true); assert.deepEqual(r.rawPayload, Buffer.from([1, 2, 3])); }
   assert.equal(auths, 2); assert.equal(deliveries, 2);
-  assert.equal((await app.inject(url + "?path=PRIVATE")).statusCode, 400);
-  assert.equal((await app.inject(url.replace(/thumbnail$/, "originals"))).statusCode, 404); assert.equal(deliveries, 2);
+  for (const [path, status] of [[url + "?path=PRIVATE", 400], [url.replace("thumbnail", "originals"), 404], [url.replace("a".repeat(64), "bad"), 404]] as const) {
+    const response = await app.inject(path);
+    assert.equal(response.statusCode, status);
+    checkCache(response);
+  }
+  assert.equal(deliveries, 2);
   assert.equal((await app.inject({ method: "POST", url: "/products/media/uploads", headers: { "content-type": "image/png", "x-command-key": "original-command", "x-upload-key": "original-file" }, payload: Buffer.from([1]) })).statusCode, 503); assert.equal(app.server.listening, false);
 });
 test("W15 media HTTP null provider, denied/replaced/missing and internal failures are explicit sanitized failures", async t => {
@@ -27,7 +36,7 @@ test("W15 media HTTP null provider, denied/replaced/missing and internal failure
       deliveries++; if (mode === "forbidden") throw new DomainError("FORBIDDEN", "PRIVATE_ROOT"); if (mode === "removed") throw new DomainError("PRODUCT_IMAGE_NOT_FOUND", "PRIVATE_SQL"); throw Error("PRIVATE_FILE_REF");
     } } }));
     const r = await app.inject(url); assert.equal(r.statusCode, mode === "unauthenticated" ? 401 : mode === "unavailable" ? 503 : mode === "forbidden" ? 403 : mode === "removed" ? 404 : 500);
-    assert.doesNotMatch(r.body, /PRIVATE/); assert.equal(r.headers["cache-control"], "no-store"); if (mode === "unauthenticated" || mode === "unavailable") assert.equal(deliveries, 0);
+    assert.doesNotMatch(r.body, /PRIVATE/); checkCache(r); if (mode === "unauthenticated" || mode === "unavailable") assert.equal(deliveries, 0);
   }
 });
 
@@ -45,7 +54,7 @@ test("media GET disconnected while authentication waits does not start the contr
   raw.emit("aborted");
   allowAuth();
   const response = await request;
-  assert.equal(response.statusCode, 408);
+  checkCache(response); assert.equal(response.statusCode, 408);
   assert.equal(response.json().error.code, "PRODUCT_READ_ABORTED");
   assert.equal(reads, 0);
 });
@@ -65,7 +74,7 @@ test("media GET aborts in-flight provider and drops bytes returned after cancell
   assert.equal(signal.aborted, true);
   release();
   const response = await request;
-  assert.equal(response.statusCode, 408);
+  checkCache(response); assert.equal(response.statusCode, 408);
   assert.equal(response.json().error.code, "PRODUCT_READ_ABORTED");
 });
 
@@ -78,7 +87,7 @@ test('A02 media low-water rejection occurs before raw-body parsing or codec/stag
   app.register(createProductMediaHttpPlugin({authenticate:async()=>actor,provider:{async deliver(){return {bytes:Buffer.from([1]),mime:'image/png'};}},
     capacityAdmission:{async acquire(){admissions++;throw new CapacityAdmissionRejected('LOW_WATER',3);},close(){}},imageStage:{async stage(){staged++;return uploaded;}}}));
   const response=await app.inject({method:'POST',url:uploadUrl,headers:uploadHeaders,payload:Buffer.from([1])});
-  assert.equal(response.statusCode,503);assert.equal(response.headers['retry-after'],'3');assert.equal(response.json().error.code,'CAPACITY_ADMISSION_UNAVAILABLE');
+  checkCache(response); assert.equal(response.statusCode,503);assert.equal(response.headers['retry-after'],'3');assert.equal(response.json().error.code,'CAPACITY_ADMISSION_UNAVAILABLE');
   assert.equal(parsed,0);assert.equal(staged,0);assert.equal(admissions,1);assert.equal((await app.inject(url)).statusCode,200);assert.equal(admissions,1);
 });
 test('A02 upload admission is checked again after body parsing and parser rejection returns the lease once',async t=>{
@@ -89,7 +98,7 @@ test('A02 upload admission is checked again after body parsing and parser reject
       capacityAdmission:{async acquire(){return {assertValid(){if(!valid)throw new CapacityAdmissionRejected('PROBE_UNAVAILABLE',2);},release(){releases++;}};},close(){}},
       imageStage:{async stage(){staged++;return uploaded;}}}));
     const response=await app.inject({method:'POST',url:uploadUrl,headers:uploadHeaders,payload:Buffer.alloc(oversized?8388609:1)});
-    assert.equal(response.statusCode,oversized?413:503);assert.equal(staged,0);assert.equal(releases,1);
+    checkCache(response); assert.equal(response.statusCode,oversized?413:503);assert.equal(staged,0);assert.equal(releases,1);
   }
 });
 test('A02 premature reply close aborts upload but retains its capacity lease until the physical stage settles',async t=>{
@@ -128,7 +137,7 @@ test("media upload HTTP sends exact raw bytes and trusted actor/original keys fo
     const response = await app.inject({ method: "POST", url: uploadUrl, headers, payload: bytes });
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(response.json(), { ...uploaded, mime, byteSize: "5" });
-    assert.equal(response.headers["cache-control"], "no-store"); assert.equal(response.headers["x-content-type-options"], "nosniff");
+    checkCache(response);
     const input = inputs.at(-1)!; assert.equal(input.actor, actor); assert.deepEqual(input.bytes, bytes); assert.ok(Buffer.isBuffer(input.bytes));
     assert.equal(input.productId, mime === "image/webp" ? null : sid("product", 12001));
     assert.equal(input.commandKey, uploadHeaders["x-command-key"]); assert.equal(input.uploadKey, uploadHeaders["x-upload-key"]);
@@ -141,7 +150,7 @@ test("media upload HTTP enforces the original 8MiB raw-body boundary, MIME, head
   app.register(createProductMediaHttpPlugin({ authenticate: async () => current ? actor : null, provider: null, capacityAdmission:testCapacity(), imageStage: { async stage(input) { calls++; return { ...uploaded, byteSize: input.bytes.byteLength.toString() }; } } }));
   assert.equal((await app.inject({ method: "POST", url: uploadUrl, headers: uploadHeaders, payload: Buffer.alloc(8388608) })).statusCode, 200);
   const large = await app.inject({ method: "POST", url: uploadUrl, headers: uploadHeaders, payload: Buffer.alloc(8388609) });
-  assert.equal(large.statusCode, 413); assert.equal(large.json().error.code, "BODY_TOO_LARGE"); assert.equal(calls, 1);
+  checkCache(large); assert.equal(large.statusCode, 413); assert.equal(large.json().error.code, "BODY_TOO_LARGE"); assert.equal(calls, 1);
   for (const headers of [{ "content-type": "image/png", "x-upload-key": "file" }, { ...uploadHeaders, "x-upload-key": "" },
     { ...uploadHeaders, "x-product-id": "null" }, { ...uploadHeaders, "x-product-id": "" }])
     assert.equal((await app.inject({ method: "POST", url: uploadUrl, headers, payload: Buffer.from([1]) })).statusCode, 400);
@@ -159,7 +168,7 @@ test("media upload HTTP preserves stage refusal/conflict/cancellation errors and
       if (code === "UNEXPECTED") throw Error("PRIVATE_ROOT_OR_INTERNAL"); throw new DomainError(code, "PRIVATE_STAGE_FACTS");
     } } }));
     const response = await app.inject({ method: "POST", url: uploadUrl, headers: uploadHeaders, payload: Buffer.from([1]) });
-    assert.equal(response.statusCode, status); assert.equal(response.json().error.code, code === "UNEXPECTED" ? "INTERNAL_ERROR" : code); assert.doesNotMatch(response.body, /PRIVATE/);
+    checkCache(response); assert.equal(response.statusCode, status); assert.equal(response.json().error.code, code === "UNEXPECTED" ? "INTERNAL_ERROR" : code); assert.doesNotMatch(response.body, /PRIVATE/);
   }
   const unavailable = Fastify({ logger: false }); t.after(() => unavailable.close());
   unavailable.register(createProductMediaHttpPlugin({ authenticate: async () => actor, provider: null, imageStage: null }));
@@ -196,7 +205,7 @@ test("batch JSON uses the upload lease and internal acceleration is opt-in", asy
   const payload = { commandKey: "batch-command", productId: null, files: [{ contentSha256: sha, mimeType: "image/png", base64Data: "YWJj" }],
     items: [{ uploadKey: "batch-key-a", contentSha256: sha }] };
   const result = await app.inject({ method: "POST", url: "/products/media/upload-batches", payload });
-  assert.deepEqual(result.json(), { uploads });
+  checkCache(result); assert.deepEqual(result.json(), { uploads });
   assert.equal((await app.inject(url)).body, "abc");
   const forged = await app.inject({ url, headers: { "x-naijue-internal-accel": "1", "x-naijue-internal-accel-secret": "fake" } });
   assert.equal(forged.body, "abc"); assert.equal(forged.headers["x-accel-redirect"], undefined);
@@ -205,6 +214,7 @@ test("batch JSON uses the upload lease and internal acceleration is opt-in", asy
     provider: { async deliver(input) { return { mime: "image/webp", bytes: Buffer.from(input.internalAccel ? "proxy" : "abc"), internalPath }; } } }));
   assert.equal((await proxy.inject({ url, headers: { "x-naijue-internal-accel-secret": "fake" } })).body, "abc");
   const redirected = await proxy.inject({ url, headers: { "x-naijue-internal-accel-secret": "test" } });
+  assert.equal(redirected.statusCode, 200); checkCache(redirected, true);
   assert.equal(redirected.headers["x-accel-redirect"], internalPath);
   assert.equal(redirected.body, "");
 });

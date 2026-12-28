@@ -1,8 +1,6 @@
-import { setTimeout as delay } from "node:timers/promises";
+import { createCurrentFormHttpPlugin } from "../apps/api/src/current-form-http.ts";
 import { execFileSync } from "node:child_process";
 import { createCatalogBootstrapHttpPlugin } from "../apps/api/src/catalog-bootstrap-http.ts";
-import { createDictionaryReadHttpPlugin } from "../apps/api/src/dictionary-read-http.ts";
-import { PostgresDictionaryReadReader } from "../adapters/postgres/src/dictionary-read-reader.ts";
 import { setCatalogRoute, bindCatalog, catalogAccess, clearCatalogBootstrapMemory, ensureCatalogBootstrap } from "../apps/web/src/catalog/bootstrap-client.ts";
 import { createCurrentFormHttpReader } from "../apps/web/src/current-form/http-reader.ts";
 import { createDispatchReferenceHttpClient } from "../apps/web/src/dispatch/api.ts";
@@ -1120,7 +1118,7 @@ test("Empirical PostgreSQL 0001..0044 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     assert.equal(backfillSnap.cost_source, "PURCHASE_AVG");
 
     const dispatchStore = new PostgresDispatchReferenceStore(issuer.pool as unknown as PgPool, mvccCache);
-    await t.test("PG → Fastify → web: indexed main and legacy scans, combined dispatch metadata", async () => {
+    await t.test("PG → Fastify → web: combined main and legacy scans, combined dispatch metadata", async () => {
       const app = Fastify();
       const principal = { ...actor, staffId: entityId("staff", adminStaffId), loginName: "admin", authVersion: 1 };
       const authenticate = async () => ({ accountId: actor.accountId, hallId: null });
@@ -1129,9 +1127,10 @@ test("Empirical PostgreSQL 0001..0044 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       const http: HttpQueryOptions = { origin, basePath: "", async fetch(input, init) {
         const url = new URL(input);
         calls.push(url);
+        const pricing = new Headers(init.headers).get("x-naijue-product-pricing");
         const res = await app.inject({
           method: init.method === "POST" ? "POST" : "GET", url: url.pathname + url.search,
-          headers: { origin, cookie: "__Host-naijue_session=" + "A".repeat(43),
+          headers: { ...(pricing ? { "x-naijue-product-pricing": pricing } : {}), origin, cookie: "__Host-naijue_session=" + "A".repeat(43),
             ...(init.body ? { "content-type": "application/json" } : {}) },
           ...(init.body ? { payload: String(init.body) } : {}),
         });
@@ -1139,40 +1138,33 @@ test("Empirical PostgreSQL 0001..0044 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       } };
       try {
         await app.register(createCatalogBootstrapHttpPlugin({ authenticate, reader: new PostgresCatalogBootstrapReader(issuer.pool, issuer.ordinaryRead, new MvccDomainCache()) }));
-        await app.register(createDictionaryReadHttpPlugin({ authenticate, dependencies: {
-          authorization: { async authorize(_, intent) { return { kind: intent.kind, targetId: null }; } },
-          reader: new PostgresDictionaryReadReader(issuer.pool),
-        } }));
+        await app.register(createCurrentFormHttpPlugin({ authenticate, reader: forms }));
         await app.register(createDispatchReferenceHttpPlugin({
           authentication: { trustedOrigin: origin, service: { async resolve() { return { ...principal, roles: ["ADMIN"] }; } } as never },
           store: dispatchStore, now: () => "2026-12-15T12:00:00.000Z",
         }));
         bindCatalog(http, principal); setCatalogRoute(http, "transfer");
         const reader = createCurrentFormHttpReader(http);
-        await ensureCatalogBootstrap(http, actor.accountId);
-        for (let i = 0; i < 200 && !catalogAccess(http)?.hot; i++) await delay(10);
-        assert.ok(catalogAccess(http)?.hot, calls.map(u => u.pathname).join(","));
+        assert.ok(await ensureCatalogBootstrap(http, actor.accountId));
+        assert.equal(catalogAccess(http)?.hot, undefined);
         const before = calls.length;
         for (const [barcode, kind] of [["00123", "MAIN"], ["00987", "CONFIRMED_OLD"]] as const) {
-          const hit = await reader.readBarcode({ context: { kind: "TRANSFER_DRAFT" }, barcode }, signal);
+          const hit = await reader.readBarcode({ context: { kind: "TRANSFER_DRAFT" }, barcode, includeProductSkus: true }, signal);
           assert.ok("product" in hit);
           assert.equal(hit.sku.id, skuId);
           assert.equal(hit.product.id, prodId);
           assert.equal(hit.product.minimumPrice, "77.00");
           assert.deepEqual(hit.product.category, { id: catId, label: "男装夹克" });
-          assert.equal(hit.sku.standardFit, false); // The fixture uses code A, not 5.
+          assert.equal(hit.skus.find(s => s.id === skuId)?.standardFit, false); // The fixture uses code A, not 5.
           assert.equal(hit.sku.sizeGroupId, sgId);
           assert.equal(hit.binding.kind, kind);
         }
-        assert.equal(calls.length, before);
-        const bySku = await reader.readProducts({ context: { kind: "TRANSFER" }, search: "emp-001-a-1", page: 1, pageSize: 20 }, signal, true);
-        assert.deepEqual(bySku.items.map(item => item.id), [prodId]);
-        assert.equal(calls.length, before);
+        assert.deepEqual(calls.slice(before).map(u => u.pathname), ["/current-form/barcode/query", "/current-form/barcode/query"]);
         const list = await createDispatchReferenceHttpClient(http).queryAnalysisList({
           hallId: null, seasonIds: [], period: "30d", startDate: "", endDate: "", keyword: "EMP-002",
           role: "all", tags: [], actions: [], catGroup: "all", sortCol: "sold", page: 1, pageSize: 50,
         }, signal);
-        assert.equal(calls.length, before + 1);
+        assert.equal(calls.length, before + 3);
         assert.equal(calls.at(-1)?.searchParams.get("includeMeta"), "1");
         assert.equal(list.meta.sourceWarehouseId, hqWhId);
         assert.equal(list.meta.canViewProfit, true);
