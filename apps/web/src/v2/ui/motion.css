@@ -1,0 +1,130 @@
+:root {
+  --nj-motion-instant: 90ms; --nj-motion-fast: 140ms; --nj-motion-base: 170ms;
+  --nj-motion-exit: 120ms;
+  --nj-motion-mask-in: 140ms; --nj-motion-mask-out: 110ms;
+  --nj-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --nj-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --nj-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --nj-motion-shift-xs: 4px; --nj-motion-shift-sm: 8px; --nj-motion-shift-drawer: 36px;
+}
+
+/* The modal mask is a sibling of .nj-modal-wrap, outside the themed tree. */
+.nj-drawer-wrap .arco-drawer-mask:is(.fadeInStandard-appear, .fadeInStandard-enter),
+.arco-modal-mask:is(.fadeModal-appear, .fadeModal-enter) { opacity: 0; }
+.nj-drawer-wrap .arco-drawer-mask:is(.fadeInStandard-appear-active, .fadeInStandard-enter-active),
+.arco-modal-mask:is(.fadeModal-appear-active, .fadeModal-enter-active) { opacity: 1; transition: opacity var(--nj-motion-mask-in) ease-out; }
+.nj-drawer-wrap .arco-drawer-mask.fadeInStandard-exit,
+.arco-modal-mask.fadeModal-exit { opacity: 1; }
+.nj-drawer-wrap .arco-drawer-mask.fadeInStandard-exit-active,
+.arco-modal-mask.fadeModal-exit-active { opacity: 0; transition: opacity var(--nj-motion-mask-out) ease-in; }
+
+.nj-drawer-wrap .nj-drawer.arco-drawer:is(.slideRight-appear, .slideRight-enter) { opacity: 0; transform: translate3d(var(--nj-motion-shift-drawer), 0, 0); }
+.nj-drawer-wrap .nj-drawer.arco-drawer:is(.slideLeft-appear, .slideLeft-enter) { opacity: 0; transform: translate3d(calc(-1 * var(--nj-motion-shift-drawer)), 0, 0); }
+.nj-modal-wrap .nj-modal.arco-modal:is(.zoomModal-appear, .zoomModal-enter) { opacity: 0; transform: translate3d(0, var(--nj-motion-shift-sm), 0) scale(0.965); }
+
+.nj-drawer-wrap .nj-drawer.arco-drawer:is(.slideRight-appear-active, .slideRight-enter-active, .slideLeft-appear-active, .slideLeft-enter-active, .slideRight-exit, .slideLeft-exit) { opacity: 1; transform: translate3d(0, 0, 0); }
+.nj-modal-wrap .nj-modal.arco-modal:is(.zoomModal-appear-active, .zoomModal-enter-active, .zoomModal-exit) { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+.nj-drawer-wrap .nj-drawer.arco-drawer:is(.slideRight-appear-active, .slideRight-enter-active, .slideLeft-appear-active, .slideLeft-enter-active),
+.nj-modal-wrap .nj-modal.arco-modal:is(.zoomModal-appear-active, .zoomModal-enter-active) { transition: transform var(--nj-motion-base) var(--nj-ease-out), opacity var(--nj-motion-base) ease-out; will-change: transform, opacity; }
+
+.nj-drawer-wrap .nj-drawer.arco-drawer.slideRight-exit-active { transform: translate3d(24px, 0, 0); }
+.nj-drawer-wrap .nj-drawer.arco-drawer.slideLeft-exit-active { transform: translate3d(-24px, 0, 0); }
+.nj-modal-wrap .nj-modal.arco-modal.zoomModal-exit-active { transform: translate3d(0, var(--nj-motion-shift-xs), 0) scale(0.975); }
+.nj-drawer-wrap .nj-drawer.arco-drawer:is(.slideRight-exit-active, .slideLeft-exit-active),
+.nj-modal-wrap .nj-modal.arco-modal.zoomModal-exit-active { opacity: 0; transition: transform var(--nj-motion-exit) var(--nj-ease-in), opacity var(--nj-motion-exit) ease-in; will-change: transform, opacity; }
+
+@keyframes nj-slide-in-side {
+  from { opacity: 0; transform: translate3d(20px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.nj-drawer-split-side { animation: nj-slide-in-side 160ms var(--nj-ease-out); }
+
+@keyframes nj-reveal-down {
+  from { opacity: 0; transform: translate3d(0, -4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.td-prod-strip { animation: nj-reveal-down var(--nj-motion-fast) var(--nj-ease-out); }
+
+@keyframes nj-pop-in {
+  from { opacity: 0; transform: translate3d(0, calc(var(--nj-motion-shift-xs) * -1), 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+/* Suppress Arco's bouncy default Trigger transitions so nj-pop-in is the sole entrance. */
+:is(.zoomInFadeOut-appear, .zoomInFadeOut-enter, .zoomInFadeOut-appear-active, .zoomInFadeOut-enter-active, .zoomInFadeOut-exit, .zoomInFadeOut-exit-active, .slideDynamicOrigin-appear, .slideDynamicOrigin-enter, .slideDynamicOrigin-appear-active, .slideDynamicOrigin-enter-active, .slideDynamicOrigin-exit, .slideDynamicOrigin-exit-active) { animation: none; transition: none; transform: none; opacity: 1; }
+.nj-popup .nj-select-panel,
+.nj-popup .nj-select-panel--single,
+.nj-popup .nj-date-panel,
+.nj-action-menu.arco-dropdown-menu,
+.nj-action-menu.arco-menu,
+.nj-page-size-popup .arco-select-popup,
+.nj-photo-zoom-wrap,
+.arco-popover-content,
+.arco-tooltip-content { animation: nj-pop-in 110ms var(--nj-ease-out); transform-origin: top center; }
+
+/* Arco applies fadeMessage to the row around .arco-message and ends enter at 100ms. */
+.arco-message-wrapper > :is(.fadeMessage-appear, .fadeMessage-enter) { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.98); }
+.arco-message-wrapper > :is(.fadeMessage-appear-active, .fadeMessage-enter-active, .fadeMessage-appear-done, .fadeMessage-enter-done) { opacity: 1; transform: translate3d(0, 0, 0) scale(1); transition: transform var(--nj-motion-base) var(--nj-ease-out), opacity var(--nj-motion-base) var(--nj-ease-out); }
+.arco-message-wrapper > .fadeMessage-exit {
+  /* Keep the row visible despite Arco's inline height: 0 during exit. */
+  height: auto !important;
+  overflow: visible;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+.arco-message-wrapper > .fadeMessage-exit-active { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.98); transition: transform var(--nj-motion-exit) var(--nj-ease-in), opacity var(--nj-motion-exit) var(--nj-ease-in); }
+
+/* Interaction states. Keep table cells paint-only and the tab ink on Arco's native track. */
+:root {
+  --nj-motion-pill: 150ms; --nj-motion-nudge: 180ms;
+  --nj-state: var(--nj-motion-fast) var(--nj-ease-standard); --nj-press: var(--nj-motion-instant) var(--nj-ease-standard);
+}
+:is(.nj-button.arco-btn, .nj-modal .arco-btn, .nj-pager .arco-pagination-item, .nj-segmented-btn, .pu-label-kind-tab, .nj-close-btn, .nj-drawer .arco-drawer-close-icon) {
+  transition: background-color var(--nj-state), border-color var(--nj-state), color var(--nj-state), box-shadow var(--nj-state), opacity var(--nj-state), transform var(--nj-press);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.nj-button.arco-btn, .nj-modal .arco-btn, .nj-pager .arco-pagination-item, .nj-segmented-btn, .pu-label-kind-tab, .nj-close-btn, .nj-drawer .arco-drawer-close-icon):not(.arco-btn-disabled, .arco-btn-loading, .arco-pagination-item-disabled, :disabled, [aria-disabled="true"]):active { transform: scale(0.98); }
+}
+.nj-theme :is(.arco-input-inner-wrapper, .arco-input, .arco-select-view, .nj-date-trigger) { transition: background-color var(--nj-state), border-color var(--nj-state), box-shadow var(--nj-state), color var(--nj-state); }
+.nj-native-table td, .nj-table .arco-table-td { transition: background-color var(--nj-motion-instant) ease-out; }
+.nj-sidebar :is(.nj-nav-link, .nj-nav-group-title, .nj-account-settings-btn) { transition: background-color var(--nj-state), color var(--nj-state); }
+@keyframes nj-pill-in { from { opacity: 0; transform: scaleY(0.45); } to { opacity: 1; transform: scaleY(1); } }
+.nj-nav-current::before { animation: nj-pill-in var(--nj-motion-pill) var(--nj-ease-out); }
+.nj-nav-caret, .nj-original-caret, .arco-select-arrow-icon svg, .nj-action-menu__caret { transition: transform var(--nj-state), rotate var(--nj-state), opacity var(--nj-state); }
+/* Custom carets swap SVG paths; use independent CSS rotate so translateY(-50%) centering stays intact. */
+@supports (d: path("M0 0")) and (rotate: 180deg) {
+  .nj-original-caret.is-open > path { d: path("m6 9 6 6 6-6"); }
+  .nj-original-caret.is-open { rotate: 180deg; }
+}
+.nj-nav-items, .nj-advanced-fields:not([hidden]) > * { animation: nj-reveal-down var(--nj-motion-fast) var(--nj-ease-out); }
+.nj-switch.arco-switch, .nj-switch .arco-switch-dot { transition: background-color var(--nj-state), color var(--nj-state), transform var(--nj-state); }
+.nj-switch.arco-switch-checked .arco-switch-dot:only-child { left: 4px; transform: translateX(100%); }
+.nj-switch.arco-switch-small.arco-switch-checked .arco-switch-dot:only-child { left: 2px; }
+.nj-switch .arco-switch-text { transition: none; }
+:is(.nj-checkbox, .nj-check-cell) .arco-checkbox-mask { transition: background-color var(--nj-press), border-color var(--nj-press); }
+:is(.nj-settings-arco-tabs, .nj-theme) .arco-tabs-header-ink { transition: transform var(--nj-motion-base) var(--nj-ease-out), left var(--nj-motion-base) var(--nj-ease-out), width var(--nj-motion-base) var(--nj-ease-out); }
+.nj-status-tag { transition: background-color var(--nj-state), border-color var(--nj-state), color var(--nj-state); }
+.nj-batch-bar, .nj-alert-bar { animation: nj-reveal-down var(--nj-motion-pill) var(--nj-ease-out); }
+.nj-batch-bar, .nj-alert-bar, .td-scan-card { transition: background-color var(--nj-state), border-color var(--nj-state); }
+@keyframes nj-bubble-in { from { opacity: 0; transform: translate3d(0,-3px,0) scale(0.96); } to { opacity: 1; transform: translate3d(0,0,0) scale(1); } }
+.nj-err-bubble { animation: nj-bubble-in var(--nj-motion-fast) var(--nj-ease-out); }
+@keyframes nj-nudge-x { 0%,100% { transform: translate3d(0,0,0); } 30% { transform: translate3d(-3px,0,0); } 70% { transform: translate3d(3px,0,0); } }
+.td-scan-card.is-error { animation: nj-nudge-x var(--nj-motion-nudge) var(--nj-ease-standard); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --nj-motion-pill: 0ms; --nj-motion-nudge: 0ms;
+    --nj-motion-instant: 0ms; --nj-motion-fast: 0ms; --nj-motion-base: 0ms;
+    --nj-motion-exit: 0ms;
+    --nj-motion-mask-in: 0ms; --nj-motion-mask-out: 0ms;
+    --nj-motion-shift-xs: 0px; --nj-motion-shift-sm: 0px; --nj-motion-shift-drawer: 0px;
+  }
+
+  :is(.nj-theme, .nj-popup, .nj-drawer-wrap, .nj-modal-wrap, .arco-message-wrapper, .arco-trigger),
+  :is(.nj-theme, .nj-popup, .nj-drawer-wrap, .nj-modal-wrap, .arco-message-wrapper, .arco-trigger) *,
+  .nj-nav-current::before, .nj-batch-bar, .nj-alert-bar, .nj-err-bubble, .td-scan-card, .nj-nav-items, .nj-advanced-fields,
+  .arco-modal-mask, .nj-skel-bar, .nj-drawer-split-side, .td-prod-strip,
+  .nj-action-menu, .nj-page-size-popup .arco-select-popup, .nj-photo-zoom-wrap,
+  .arco-popover-content, .arco-tooltip-content { animation: none !important; transition: none !important; }
+
+  .nj-drawer-wrap .nj-drawer, .nj-modal-wrap .nj-modal, .arco-message-wrapper > div { transform: none !important; will-change: auto !important; }
+}
