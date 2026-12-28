@@ -189,24 +189,27 @@
 .payroll-cell { position: relative; min-height: 26px; display: flex; align-items: center; }
 .payroll-summary-table .arco-table-th.payroll-amount-col,
 .payroll-summary-table .arco-table-td.payroll-amount-col { padding-inline: 0 !important; text-align: right; }
-.payroll-summary-table .payroll-amount-col .arco-table-th-item { padding: 0 6px; }
-.payroll-summary-table .payroll-summary-total-row .arco-table-td.payroll-amount-col { padding-inline: 6px !important; }
-.payroll-cell.is-amount { justify-content: flex-end; gap: 6px; padding: 0 6px 0 2px; }
+.payroll-summary-table .payroll-amount-col .arco-table-th-item { padding: 0 26px 0 6px; }
+.payroll-summary-table .payroll-summary-total-row .arco-table-td.payroll-amount-col { padding: 6px 26px 6px 6px !important; }
+.payroll-cell.is-amount { justify-content: flex-end; gap: 6px; padding: 0 26px 0 6px; }
 .payroll-cell.is-amount .payroll-money { width: auto; padding: 0; }
+.payroll-paid-stat { padding-left: 10px; border-left: 1px solid var(--nj-color-border); line-height: 16px; }
 .payroll-money { display: block; width: 100%; box-sizing: border-box; font: inherit; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; padding: 0 6px; line-height: 26px; color: var(--nj-color-text); }
 .payroll-summary .payroll-money { user-select: text; cursor: text; }
 .payroll-money.is-manual { text-decoration: underline dotted var(--nj-color-border-control); text-underline-offset: 3px; }
 .payroll-paid-toggle { box-sizing: border-box; flex: 0 0 15px; height: 15px; width: 15px; padding: 0; border: 1px solid #b8bec8; border-radius: 50%; background: transparent; color: white; font: bold 11px/13px sans-serif; cursor: pointer; }
 .payroll-paid-toggle:hover { border-color: var(--nj-color-success-text); box-shadow: 0 0 0 3px var(--nj-color-success-bg); }
 .payroll-paid-toggle[aria-pressed=true] { background: var(--nj-color-success-text); border-color: var(--nj-color-success-text); }
-.payroll-cell.is-paid, .payroll-acc-chip.is-paid { background: var(--nj-color-success-bg); color: var(--nj-color-success-text); border-color: var(--nj-color-success-border); border-radius: 4px; }
+.payroll-summary-table .arco-table-td.payroll-amount-col:has(.payroll-cell.is-paid) { background: var(--nj-color-success-bg) !important; }
+.payroll-cell.is-paid { color: var(--nj-color-success-text); }
+.payroll-acc-chip.is-paid { background: var(--nj-color-success-bg); color: var(--nj-color-success-text); border-color: var(--nj-color-success-border); border-radius: 4px; }
 .payroll-cell.is-paid .payroll-money { color: inherit; }
 button.payroll-acc-chip:enabled { cursor: pointer; }
 button.payroll-acc-chip:enabled:hover { border-color: currentColor; }
 .payroll-remark > span, .payroll-name > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .payroll-remark-actions { position: absolute; right: 0; display: flex; opacity: 0; pointer-events: none; background: linear-gradient(90deg, transparent, var(--nj-color-surface) 28%); padding-left: 6px; }
 .payroll-summary-table .is-all-paid .payroll-remark-actions { background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--nj-color-success-bg) 35%, white) 28%); }
-.payroll-amount-actions { margin-right: auto; flex: none; display: flex; opacity: 0; pointer-events: none; }
+.payroll-amount-actions { position: absolute; right: 2px; display: flex; opacity: 0; pointer-events: none; }
 .payroll-cell:hover .payroll-remark-actions, .payroll-cell:focus-within .payroll-remark-actions,
 .payroll-cell:hover .payroll-amount-actions, .payroll-cell:focus-within .payroll-amount-actions { opacity: 1; pointer-events: auto; }
 .payroll-remark-actions .payroll-copy-btn, .payroll-amount-actions .payroll-copy-btn { width: 22px; height: 22px; padding: 0; border: none; background: transparent; }

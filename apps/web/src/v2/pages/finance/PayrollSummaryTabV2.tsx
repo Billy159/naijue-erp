@@ -184,16 +184,16 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
     if (field && editing?.id === row.employeeId && editing.field === field) return editor(row, field);
     const paid = allPaid(row, fields), minor = fields.reduce((n, k) => n + row[k]!, 0);
     return <div className={'payroll-cell is-amount' + (paid ? ' is-paid' : '')} onDoubleClick={field ? () => beginEdit(row, field) : undefined}>
-      {copyBtn(minor ? String(minor / 100) : '', '复制金额', 'payroll-amount-actions')}
       {valid && fields.length > 0 && <button type="button" className="payroll-paid-toggle" aria-pressed={paid}
         aria-label={row.employeeName + ' ' + fields.map(k => accounts[k]).join('、') + (paid ? ' 标为未付' : ' 标为已付')}
         onClick={() => toggle(row, fields)} onDoubleClick={e => e.stopPropagation()}>{paid && '✓'}</button>}
       <span className={'payroll-money' + (field && row.isManualOverride ? ' is-manual' : '')}>{moneyBlankZero(minor)}</span>
+      {copyBtn(minor ? String(minor / 100) : '', '复制金额', 'payroll-amount-actions')}
     </div>;
   };
   const payableCell = (row: SplitRow) => <div className="payroll-cell is-amount">
-    {copyBtn(row.payableMinor ? String(row.payableMinor / 100) : '', '复制金额', 'payroll-amount-actions')}
     <span className="payroll-money">{moneyBlankZero(row.payableMinor)}</span>
+    {copyBtn(row.payableMinor ? String(row.payableMinor / 100) : '', '复制金额', 'payroll-amount-actions')}
   </div>;
   const nameCell = (row: SplitRow) => <div className="payroll-cell payroll-name"><span>{row.employeeName ?? ''}</span>{copyBtn(row.employeeName ?? '', '复制姓名', 'payroll-remark-actions')}</div>;
   const remarkCell = (row: SplitRow) => {
@@ -210,8 +210,8 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
           <div style={{width:112}}><UiSelect ariaLabel="付款账户筛选" choices={choices} value={account || 'all'} placeholder="全部账户" showSearch={false} onChange={v=>setAccount(v === 'all' ? '' : v as Account)} /></div>
           <UiSwitch ariaLabel="只看未付" label="只看未付" size="small" checked={unpaidOnly} onChange={setUnpaidOnly} />
           {progressCounts.total > 0 && progressCounts.paid === progressCounts.total
-            ? <span className="is-done">✓ 全部已付</span>
-            : <span>已付 {progressCounts.paid}/{progressCounts.total} 笔 · 待付 ¥{moneyYuan(progressCounts.unpaidMinor)}</span>}
+            ? <span className="payroll-paid-stat is-done">✓ 全部已付</span>
+            : <span className="payroll-paid-stat">已付 {progressCounts.paid}/{progressCounts.total} 笔 · 待付 ¥{moneyYuan(progressCounts.unpaidMinor)}</span>}
         </div>
         <div className="payroll-summary-actions">
           {progress && <span className="payroll-verification">
