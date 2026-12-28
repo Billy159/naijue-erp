@@ -9,7 +9,7 @@ import { validCreditLimitInput, validName } from '../../../parties/response-vali
 import type { SettingsAuditTarget } from '../../../settings/audit/contracts.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, SettingsTabs, useDebouncedCallback, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { settingsSearchField, SettingsToggleFooter, SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, SettingsTabs, useDebouncedCallback, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { PartiesRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, formatCreditLimit, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, shouldIgnoreRowClick, toSettingsPageSize } from './settings-shared.ts';
 
@@ -101,51 +101,25 @@ function PartyTab(p: { readonly active: boolean | undefined; readonly controller
   const errMsg = readSettingsErrorMessage(query.error);
   return (
     <UiListPage>
-      <UiPageHeader
-        className="nj-settings-header-tabbed"
-        title="往来单位"
+      <UiPageHeader className="nj-settings-header-tabbed" title="往来单位"
         actions={<><UiButton disabled={!audit} onClick={() => setAuditModal({ open: true })}>操作记录</UiButton><UiButton type="primary" disabled={writeBlocked} onClick={() => controller.openCreate()}>+ 新增{label}</UiButton></>}
       />
       <SettingsTabs items={(['CUSTOMER', 'SUPPLIER'] as const).map(k => ({ key: k, label: partyLabels[k], active: k === kind, onSelect: () => p.onSelectKind(k) }))} />
       <UiFilterRegion aria-label={`${label}筛选`}>
-        <SettingsInstantFilterBar
-          compact
-          hasActiveFilter={hasActiveFilter}
-          onReset={handleReset}
-          fields={[
-            {
-              key: 'search', label: '名称 / 编码',
-              render: id => (
-                <UiFilterInput
-                  id={id} aria-label="搜索名称或编码" placeholder="搜索名称或编码"
-                  value={state.filterDraft.search}
-                  onChange={search => {
-                    const prevTrim = state.filterDraft.search.trim();
-                    controller.setFilterDraft({ ...state.filterDraft, search });
-                    if (!search.trim() && prevTrim) searchDebounce.flush('');
-                    else if (search.trim() !== prevTrim) searchDebounce.schedule(search);
-                  }}
-                  onPressEnter={() => searchDebounce.flush(state.filterDraft.search)}
-                />
-              ),
-            },
-            {
-              key: 'status', label: '状态',
-              render: id => (
-                <SettingsBinaryMultiFilter
-                  id={id} label="状态" value={state.filterDraft.enabled} onValue="ENABLED" offValue="DISABLED" allValue="ALL"
-                  choices={STATUS_MULTI_CHOICES} allLabel="全部状态" placeholder="全部状态" resetEpoch={resetEpoch}
-                  onChange={enabled => {
-                    searchDebounce.cancel();
-                    controller.setFilterDraft({ ...state.filterDraft, enabled });
-                    if (tableRef.current) tableRef.current.scrollTop = 0;
-                    void controller.queryList({ search: state.filterDraft.search.trim(), enabled, page: 1, pageSize: controller.executedQuery.pageSize });
-                  }}
-                />
-              ),
-            },
-          ]}
-        />
+        <SettingsInstantFilterBar compact hasActiveFilter={hasActiveFilter} onReset={handleReset} fields={[
+          settingsSearchField('名称 / 编码', '搜索名称或编码',
+            () => state.filterDraft.search, search => { controller.setFilterDraft({ ...state.filterDraft, search }); }, searchDebounce),
+          { key: 'status', label: '状态', render: id => (
+            <SettingsBinaryMultiFilter id={id} label="状态" value={state.filterDraft.enabled} onValue="ENABLED" offValue="DISABLED" allValue="ALL"
+              choices={STATUS_MULTI_CHOICES} allLabel="全部状态" placeholder="全部状态" resetEpoch={resetEpoch}
+              onChange={enabled => {
+                searchDebounce.cancel();
+                controller.setFilterDraft({ ...state.filterDraft, enabled });
+                if (tableRef.current) tableRef.current.scrollTop = 0;
+                void controller.queryList({ search: state.filterDraft.search.trim(), enabled, page: 1, pageSize: controller.executedQuery.pageSize });
+              }} />
+          ) },
+        ]} />
         {readOnly || notice || query.phase === 'error' ? (
           <div className="nj-settings-alerts">
             {readOnly ? <UiAlertBar tone="info" label="只读状态">当前为只读权限，维护保存未开放。</UiAlertBar> : null}
@@ -154,26 +128,17 @@ function PartyTab(p: { readonly active: boolean | undefined; readonly controller
           </div>
         ) : null}
       </UiFilterRegion>
-      <UiDataTable<PartyRecord>
-        scrollRef={tableRef} ariaLabel={`${label}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
+      <UiDataTable<PartyRecord> scrollRef={tableRef} ariaLabel={`${label}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
         onRowClick={r => { if (!controller.hasUnresolvedWrite && !loading && !shouldIgnoreRowClick()) void controller.openExisting(r.id, 'EDIT'); }}
         empty={<UiEmpty message={query.phase === 'error' ? '资料尚未读取' : `暂无符合条件的${label}`} actions={applied.search || applied.enabled !== 'ENABLED' ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />}
       />
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={page => { if (!loading) void controller.queryList({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) void controller.queryList({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
-      {state.editor && state.write.phase !== 'committed' ? (
-        <PartyEditor
-          controller={controller} readOnly={readOnly}
-          canViewAudit={Boolean(audit && audit.allowedModules.includes(kind))}
-          onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: kind, objectId: rec.id }, label: rec.name })}
-        />
-      ) : null}
-      {audit ? (
-        <SettingsAuditDrawerV2
-          visible={auditModal.open} scope={controller.scope} capability={audit} defaultModule={kind}
-          target={auditModal.target} targetLabel={auditModal.label}
-          onAccessFailure={p.onAccessFailure} onClose={() => setAuditModal({ open: false })}
-        />
-      ) : null}
+      {state.editor && state.write.phase !== 'committed' ? <PartyEditor controller={controller} readOnly={readOnly}
+        canViewAudit={Boolean(audit && audit.allowedModules.includes(kind))}
+        onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: kind, objectId: rec.id }, label: rec.name })} /> : null}
+      {audit ? <SettingsAuditDrawerV2 visible={auditModal.open} scope={controller.scope} capability={audit} defaultModule={kind}
+        target={auditModal.target} targetLabel={auditModal.label}
+        onAccessFailure={p.onAccessFailure} onClose={() => setAuditModal({ open: false })} /> : null}
     </UiListPage>
   );
 }
@@ -192,20 +157,10 @@ function PartyEditor({ controller, readOnly, canViewAudit, onOpenRecordAudit }: 
     const title = isDisable ? `要停用这个${label}吗？` : `要恢复这个${label}吗？`;
     const alreadyTarget = Boolean(ed.phase === 'ready' && ed.record && ed.record.enabled === !isDisable);
     return (
-      <UiModal
-        visible title={title} width={440} maskClosable={!pending} onCancel={() => controller.requestClose()}
-        footer={
-          alreadyTarget ? (
-            <UiButton type="primary" onClick={() => { void controller.queryList(controller.executedQuery); controller.discardEditor(); }}>刷新列表并关闭</UiButton>
-          ) : (
-            <>
-              <UiButton disabled={pending} onClick={() => controller.requestClose()}>取消</UiButton>
-              <UiButton type="primary" status={isDisable ? 'danger' : 'default'} loading={pending} disabled={locked || Boolean(ed.current) || alreadyTarget} onClick={() => void controller.submit()}>
-                {isDisable ? '确认停用' : '确认恢复'}
-              </UiButton>
-            </>
-          )
-        }
+      <UiModal visible title={title} width={440} maskClosable={!pending} onCancel={() => controller.requestClose()}
+        footer={<SettingsToggleFooter alreadyTarget={alreadyTarget} pending={pending} locked={locked || Boolean(ed.current) || alreadyTarget}
+          danger={isDisable} confirmLabel={isDisable ? '确认停用' : '确认恢复'} cancel={() => controller.requestClose()}
+          refresh={() => { void controller.queryList(controller.executedQuery); controller.discardEditor(); }} confirm={() => void controller.submit()} />}
       >
         <div className="td-modal-stack">
           {ed.phase === 'loading' ? <span className="nj-settings-field-help">{`正在读取当前${label}资料…`}</span>
@@ -231,19 +186,14 @@ function PartyEditor({ controller, readOnly, canViewAudit, onOpenRecordAudit }: 
     void controller.submit();
   };
   return (
-    <SettingsEditorDrawer
-      visible
-      title={ed.action === 'CREATE' ? `新增${label}` : `${readOnly ? '查看' : '编辑'}${label}`}
+    <SettingsEditorDrawer visible title={ed.action === 'CREATE' ? `新增${label}` : `${readOnly ? '查看' : '编辑'}${label}`}
       code={ed.record?.code}
       statusTag={ed.record ? <UiStatusTag tone={ed.record.enabled ? 'success' : 'neutral'} label={ed.record.enabled ? '正常' : '已停用'} /> : undefined}
       dirty={dirty}
-      loading={ed.phase === 'loading'}
-      loadingLabel={`正在读取当前${label}资料…`}
+      loading={ed.phase === 'loading'} loadingLabel={`正在读取当前${label}资料…`}
       autoFocusFirst={ed.action === 'CREATE'}
       onViewAudit={ed.record && canViewAudit ? () => onOpenRecordAudit(ed.record!) : undefined}
-      onCancel={() => controller.requestClose()}
-      onOk={readOnly ? undefined : handleOk}
-      okLabel="保存"
+      onCancel={() => controller.requestClose()} onOk={readOnly ? undefined : handleOk}
       okLoading={pending}
       okDisabled={locked || Boolean(ed.current) || (ed.action === 'EDIT' && unchanged)}
       okTitle={ed.action === 'EDIT' && unchanged ? '暂无未保存修改' : undefined}

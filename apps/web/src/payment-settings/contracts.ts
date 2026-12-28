@@ -1,10 +1,17 @@
 import type { QueryRead } from '../loading/latest-query.ts';
 import type { SettingsReference } from '../settings/stores/maintenance-contracts.ts';
+export function isBankDetailPaymentMethod(methodName: string | null | undefined): boolean {
+  return ['信用卡', '其他', '其它'].includes(methodName?.trim() ?? '');
+}
 export type PaymentSettingsKind = 'methods' | 'accounts';
 interface PaymentSettingsBase { readonly id: string; readonly name: string; readonly enabled: boolean; readonly version: number }
 interface PaymentMethodRecord extends PaymentSettingsBase { readonly kind: 'methods' }
 export interface PaymentAccountRecord extends PaymentSettingsBase {
   readonly kind: 'accounts'; readonly paymentMethod: SettingsReference;
+  readonly bankName: string | null;
+  readonly bankAccountName: string | null;
+  readonly bankCardNumber: string | null;
+  readonly note: string | null;
   readonly halls: readonly SettingsReference[];
 }
 export type PaymentSettingsRecord = PaymentMethodRecord | PaymentAccountRecord;
@@ -23,6 +30,10 @@ export interface PaymentSettingsReader {
 }
 export interface PaymentSettingsDraft {
   readonly name: string; readonly enabled: boolean; readonly method: SettingsReference | null;
+  readonly bankName: string;
+  readonly bankAccountName: string;
+  readonly bankCardNumber: string;
+  readonly note: string;
   readonly halls: readonly SettingsReference[];
 }
 export type PaymentCommand = import('../../../../packages/application/src/payment-maintenance-service.ts').PaymentMaintenanceCommand;

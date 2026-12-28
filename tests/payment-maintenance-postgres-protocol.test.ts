@@ -6,14 +6,14 @@ import { PostgresPaymentMaintenanceUnitOfWork } from "../adapters/postgres/src/p
 import { createPaymentMaintenanceService } from "../packages/application/src/payment-maintenance-service.ts";
 import { actor, sid } from "./support/synthetic-fixtures.ts";
 const id = (n: number) => sid("paymentAccount", n), target = id(10), methodId = id(1), nextMethodId = id(9), oldHall = id(2), retainedHall = id(3), newHall = id(4);
-function setup(options: { methodEnabled?: boolean; newHallEnabled?: boolean; methodReferenced?: boolean; receiptFault?: boolean; commitFault?: boolean; role?: string; retainedSource?: boolean } = {}) {
+function setup(options: { creating?: boolean; methodEnabled?: boolean; newHallEnabled?: boolean; methodReferenced?: boolean; receiptFault?: boolean; commitFault?: boolean; role?: string; retainedSource?: boolean } = {}) {
   const calls: { sql: string; values: unknown[] }[] = [], releases: unknown[] = []; let sequence = 500;
   const driver = new PostgresMaintenanceCommandUnitOfWork({ async connect() { return {
     async query(sql: string, values: unknown[] = []) {
       calls.push({ sql, values: structuredClone(values) });
       if (sql.includes("maintenance:identity")) return { rows: [{ account_id: actor.accountId, staff_id: id(99), login_enabled: true, employment_status: "在职", role: options.role ?? "ADMIN", hall_id: actor.hallId }], rowCount: 1 };
       if (sql.includes("maintenance:hall")) return { rows: [{ id: actor.hallId, enabled: true }], rowCount: 1 };
-      if (sql.startsWith("SELECT id,name,enabled,version")) return { rows: [{ id: target, name: "SOURCE ACCOUNT", enabled: true, version: 7, payment_method_id: methodId }], rowCount: 1 };
+      if (sql.startsWith("SELECT id,name,enabled,version")) return options.creating ? { rows: [], rowCount: 0 } : { rows: [{ id: target, name: "SOURCE ACCOUNT", enabled: true, version: 7, payment_method_id: methodId, bank_name: "分行", bank_account_name: "户名", bank_card_number: "001", note: null }], rowCount: 1 };
       if (sql.startsWith("SELECT hall_id")) return { rows: [{ hall_id: oldHall }, { hall_id: retainedHall }], rowCount: 2 };
       if (sql.startsWith("SELECT id,enabled FROM naijue_erp.payment_method")) return { rows: [{ id: values[0], enabled: options.methodEnabled ?? true }], rowCount: 1 };
       if (sql.startsWith("SELECT id,enabled FROM naijue_erp.hall")) {
@@ -35,7 +35,7 @@ const edit = { action: "EDIT", requestKey: "edit-account", id: target, expectedV
 test("payment PG protocol: locked root CAS, minimal link delta, real audit and strict receipt share original client", async () => {
   const f = setup(), result = await f.service.execute(actor, "PAYMENT_ACCOUNT", edit);
   assert.equal(result.version, 8); assert.equal(f.calls[0]!.sql, "BEGIN ISOLATION LEVEL READ COMMITTED"); assert.equal(f.calls.at(-1)!.sql, "COMMIT"); assert.deepEqual(f.releases, [undefined]);
-  const update = f.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.payment_account"))!; assert.match(update.sql, /payment_method_id=\$6::uuid WHERE id=\$1::uuid AND version=\$5/); assert.deepEqual(update.values, [target, "SOURCE ACCOUNT", true, 8, 7, methodId]);
+  const update = f.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.payment_account"))!; assert.match(update.sql, /payment_method_id=\$6::uuid,bank_name=\$7,bank_account_name=\$8,bank_card_number=\$9,note=\$10 WHERE id=\$1::uuid AND version=\$5/); assert.deepEqual(update.values, [target, "SOURCE ACCOUNT", true, 8, 7, methodId, "分行", "户名", "001", null]);
   assert.deepEqual(f.calls.find(c => c.sql.startsWith("DELETE FROM"))!.values, [target, [oldHall]]); assert.deepEqual(f.calls.find(c => c.sql.startsWith("INSERT INTO naijue_erp.payment_account_hall"))!.values, [target, [newHall]]);
   const audit = f.calls.find(c => c.sql.includes("maintenance:audit"))!; assert.ok(f.calls.indexOf(audit) < f.calls.indexOf(update)); assert.deepEqual(Object.keys(JSON.parse(audit.values[8] as string) as object).sort(), ["payment_halls", "version"]);
   assert.ok(f.calls.findIndex(c => c.sql.includes("maintenance:complete")) > f.calls.findIndex(c => c.sql.startsWith("DELETE FROM")));
@@ -56,10 +56,22 @@ test("payment PG protocol: account paymentMethodId update writes new method and 
   const f = setup(), changed = await f.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, requestKey: "edit-method", values: { ...edit.values, paymentMethodId: nextMethodId, hallIds: [oldHall, retainedHall] } });
   assert.equal(changed.version, 8);
   const update = f.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.payment_account"))!;
-  assert.deepEqual(update.values, [target, "SOURCE ACCOUNT", true, 8, 7, nextMethodId]);
+  assert.deepEqual(update.values, [target, "SOURCE ACCOUNT", true, 8, 7, nextMethodId, "分行", "户名", "001", null]);
   const audit = f.calls.find(c => c.sql.includes("maintenance:audit"))!;
   assert.deepEqual(Object.keys(JSON.parse(audit.values[8] as string) as object).sort(), ["payment_method_id", "version"]);
   const g = setup({ methodEnabled: false });
   await assert.rejects(g.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, requestKey: "edit-disabled-method", values: { ...edit.values, enabled: false, paymentMethodId: nextMethodId, hallIds: [oldHall, retainedHall] } }), { code: "PAYMENT_REFERENCE_UNAVAILABLE" });
   assert.equal(g.calls.at(-1)!.sql, "ROLLBACK");
+});
+
+test("payment PG protocol: insert and update bind bank details and note in column order", async () => {
+  const f = setup({ creating: true });
+  const created = await f.service.execute(actor, "PAYMENT_ACCOUNT", { action: "CREATE", requestKey: "bank-create",
+    values: { ...edit.values, hallIds: [], bankName: "分行", bankAccountName: "户名", bankCardNumber: "001" } });
+  const insert = f.calls.find(c => c.sql.startsWith("INSERT INTO naijue_erp.payment_account("))!;
+  assert.ok(insert.sql.includes("payment_method_id,bank_name,bank_account_name,bank_card_number,note) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)"));
+  assert.deepEqual(insert.values, [created.targetId, "SOURCE ACCOUNT", true, 1, methodId, "分行", "户名", "001", null]);
+  const g = setup();
+  await g.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, values: { ...edit.values, bankName: null, bankAccountName: null, bankCardNumber: null, note: "备注" } });
+  assert.deepEqual(g.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.payment_account"))!.values.slice(6), [null, null, null, "备注"]);
 });

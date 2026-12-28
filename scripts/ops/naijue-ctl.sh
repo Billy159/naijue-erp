@@ -54,6 +54,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0043_perf_100x_set_ops_and_read_models.sql"
   "adapters/postgres/migrations/0044_perf_v2_catalog_domain_and_indexes.sql"
   "adapters/postgres/migrations/0045_payroll_custom_cap_and_paid.sql"
+  "adapters/postgres/migrations/0046_payment_account_bank_details_and_note.sql"
 )
 
 remote() {

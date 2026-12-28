@@ -10,7 +10,10 @@ import type { ActorContext } from "./ports.ts";
 import type { MaintenanceEvidenceSession, MaintenanceJsonObject, MaintenanceResult } from "./maintenance-commit-ports.ts";
 function facts(row: PaymentRecord): MaintenanceJsonObject {
   return { id: row.id, name: row.name, enabled: row.enabled, version: row.version,
-    ...(row.kind === "PAYMENT_ACCOUNT" ? { payment_method_id: row.paymentMethodId, payment_halls: row.hallIds.map(hallId => ({ payment_account_id: row.id, hall_id: hallId })) } : {}) };
+    ...(row.kind === "PAYMENT_ACCOUNT" ? { payment_method_id: row.paymentMethodId,
+      bank_name: row.bankName ?? null, bank_account_name: row.bankAccountName ?? null,
+      bank_card_number: row.bankCardNumber ?? null, note: row.note ?? null,
+      payment_halls: row.hallIds.map(hallId => ({ payment_account_id: row.id, hall_id: hallId })) } : {}) };
 }
 export function createPaymentMaintenanceService(dependencies: PaymentMaintenanceDependencies): PaymentMaintenanceService {
   if (typeof dependencies?.unitOfWork?.transaction !== "function" || typeof dependencies?.newId !== "function" || typeof dependencies?.now !== "function")
@@ -36,7 +39,9 @@ export function createPaymentMaintenanceService(dependencies: PaymentMaintenance
           const base = { id, name: command.values.name, enabled: command.values.enabled, version: (previous?.version ?? 0) + 1 };
           if (kind === "PAYMENT_ACCOUNT") {
             const values = command.values as PaymentAccountValues;
-            next = { ...base, kind, paymentMethodId: values.paymentMethodId, hallIds: values.hallIds };
+            const prior = previous?.kind === "PAYMENT_ACCOUNT" ? previous : undefined;
+            next = { ...base, kind, bankName: prior?.bankName ?? null, bankAccountName: prior?.bankAccountName ?? null,
+              bankCardNumber: prior?.bankCardNumber ?? null, note: prior?.note ?? null, ...values };
           } else next = { ...base, kind };
         } else {
           requireDomain(command.action !== "DISABLE" || previous!.enabled, "INVALID_PAYMENT_STATE", "Payment record already disabled");

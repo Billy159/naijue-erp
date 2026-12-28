@@ -5,7 +5,18 @@ import { checkedNonBlankName, checkedRequestKey, plainRecord } from "./validatio
 export type PaymentMaintenanceKind = "PAYMENT_METHOD" | "PAYMENT_ACCOUNT";
 export type PaymentMaintenanceAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE";
 export type PaymentValues = { readonly name: string; readonly enabled: boolean };
-export interface PaymentAccountValues extends PaymentValues { readonly paymentMethodId: string; readonly hallIds: readonly string[] }
+export interface PaymentAccountValues extends PaymentValues {
+  readonly paymentMethodId: string; readonly hallIds: readonly string[];
+  readonly bankName?: string | null; readonly bankAccountName?: string | null; readonly bankCardNumber?: string | null; readonly note?: string | null;
+}
+const detailKeys = ["bankName", "bankAccountName", "bankCardNumber", "note"] as const;
+function detail(value: unknown, limit: number): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string" || value.includes("\0")) invalid();
+  const trimmed = value.trim();
+  if (trimmed.length > limit) invalid();
+  return trimmed || null;
+}
 export type PaymentMaintenanceCommand = { readonly requestKey: string } & (
   { readonly action: "CREATE"; readonly values: PaymentValues | PaymentAccountValues }
   | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: number; readonly values: PaymentValues | PaymentAccountValues }
@@ -32,7 +43,8 @@ export function parsePaymentCommand(kindInput: PaymentMaintenanceKind, input: un
   const r = object(input, ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values"] : [])]);
   const requestKey = checkedRequestKey(r.requestKey);
   if (!full) return { action: action as "DISABLE" | "RESTORE", requestKey, id: id(r.id), expectedVersion: paymentVersion(r.expectedVersion) };
-  const v = object(r.values, kind === "PAYMENT_METHOD" ? ["name", "enabled"] : ["name", "enabled", "paymentMethodId", "hallIds"]);
+  const supplied = detailKeys.filter(key => Object.hasOwn(r.values ?? {}, key));
+  const v = object(r.values, kind === "PAYMENT_METHOD" ? ["name", "enabled"] : ["name", "enabled", "paymentMethodId", "hallIds", ...supplied]);
   if (typeof v.enabled !== "boolean") invalid();
   let values: PaymentValues | PaymentAccountValues = { name: checkedNonBlankName(v.name), enabled: v.enabled };
   if (kind === "PAYMENT_ACCOUNT") {
@@ -40,7 +52,8 @@ export function parsePaymentCommand(kindInput: PaymentMaintenanceKind, input: un
     requireDomain(v.hallIds.length <= 5000, "PAYMENT_RELATION_TOO_LARGE", "Hall relation exceeds technical bound");
     const hallIds = v.hallIds.map(id);
     requireDomain(new Set(hallIds).size === hallIds.length, "INVALID_PAYMENT_COMMAND", "Duplicate hall association");
-    values = { ...values, paymentMethodId: id(v.paymentMethodId), hallIds: hallIds.sort() };
+    values = { ...values, paymentMethodId: id(v.paymentMethodId), hallIds: hallIds.sort(),
+      ...Object.fromEntries(supplied.map(key => [key, detail(v[key], key === "note" ? 500 : 200)])) };
   }
   return action === "CREATE" ? { action, requestKey, values } : { action: "EDIT", requestKey, id: id(r.id), expectedVersion: paymentVersion(r.expectedVersion), values };
 }

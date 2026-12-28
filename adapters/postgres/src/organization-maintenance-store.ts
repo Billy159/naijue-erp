@@ -158,9 +158,10 @@ function specification(kind: OrganizationMaintenanceKind): Specification {
     case "PAYMENT_METHOD": return { from: "naijue_erp.payment_method m", columns: named, display: "m.name", ...states, hallFilter: "false", record: object({ ...base, name: "m.name", enabled: "m.enabled" }) };
     case "PAYMENT_ACCOUNT": return {
       from: "naijue_erp.payment_account m JOIN naijue_erp.payment_method pm ON pm.id=m.payment_method_id",
-      columns: `${named},m.payment_method_id,pm.name AS method_name,pm.enabled AS method_enabled`, display: "m.name", ...states,
+      columns: `${named},m.payment_method_id,m.bank_name,m.bank_account_name,m.bank_card_number,m.note,pm.name AS method_name,pm.enabled AS method_enabled`, display: "m.name", ...states,
       hallFilter: "EXISTS(SELECT 1 FROM naijue_erp.payment_account_hall link WHERE link.payment_account_id=m.id AND link.hall_id=$3::uuid)",
-      record: object({ ...base, name: "m.name", enabled: "m.enabled", paymentMethod: reference("m.payment_method_id", "m.method_name", "m.method_enabled"),
+      record: object({ ...base, name: "m.name", enabled: "m.enabled", bankName: "m.bank_name", bankAccountName: "m.bank_account_name",
+        bankCardNumber: "m.bank_card_number", note: "m.note", paymentMethod: reference("m.payment_method_id", "m.method_name", "m.method_enabled"),
         halls: `COALESCE((SELECT jsonb_agg(${reference("h.id", "h.name", "h.enabled")} ORDER BY h.id) FROM
           (SELECT hh.id,hh.name,hh.enabled FROM naijue_erp.payment_account_hall link JOIN naijue_erp.hall hh ON hh.id=link.hall_id
           WHERE link.payment_account_id=m.id ORDER BY hh.id LIMIT 5001) h),'[]'::jsonb)` })
