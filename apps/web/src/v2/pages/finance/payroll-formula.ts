@@ -547,8 +547,8 @@ export function timeBand(row: CellMatrix[string], r: number) {
   if (b === '上班' || b === '下班' || /^\d+日$/.test(a)) return 'time-punch';
   return r === 0 || /计时出勤|考勤表/.test(a) ? 'time-title' : '';
 }
-type Merge = { startRow: number; endRow: number; startColumn: number; endColumn: number };
-export function gridSpans(matrix: CellMatrix, visible: number[], merges: Merge[], timesheet: boolean) {
+export type MergeRange = { startRow: number; endRow: number; startColumn: number; endColumn: number };
+export function gridSpans(matrix: CellMatrix, visible: number[], merges: MergeRange[], timesheet: boolean) {
   const hasSubHeader = visible.some(c => String(matrix[1]?.[c]?.v ?? '').trim());
   const mergeStart = new Map<string,{rowSpan:number; colSpan:number}>(), mergeCovered = new Set<string>(), groupStarts = new Set<number>();
   for (const m of merges) {
@@ -631,7 +631,7 @@ export function makePayrollWorkbook(
           : MALL_GROUPS)
       : WH_GROUPS;
   const cellData: CellMatrix = { '0': {}, '1': {} };
-  const mergeData: Merge[] = [];
+  const mergeData: MergeRange[] = [];
   let col = 0;
   for (const [gName, bg, subs] of groups) {
     const startCol = col;
@@ -658,4 +658,120 @@ export function shiftFormulaCol(formula: string, atColIdx: number, delta: 1 | -1
     }
     return m;
   });
+}
+
+export function insertPayrollColumn(
+  matrix: CellMatrix,
+  merges: readonly MergeRange[],
+  atCol: number,
+  label = '新增项',
+  anchorCol?: number,
+): { matrix: CellMatrix; merges: MergeRange[] } {
+  const next: CellMatrix = {};
+  for (const [rk, row] of Object.entries(matrix)) {
+    const outRow: Record<string, SheetCell> = {};
+    for (const [ck, cell] of Object.entries(row)) {
+      const ci = Number(ck);
+      const destC = ci >= atCol ? ci + 1 : ci;
+      const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
+      if (copied.f) copied.f = shiftFormulaCol(copied.f, atCol, 1);
+      outRow[String(destC)] = copied;
+    }
+    next[rk] = outRow;
+  }
+  if (!next['0']) next['0'] = {};
+  if (!next['1']) next['1'] = {};
+
+  const refCol = anchorCol ?? Math.max(0, atCol - 1);
+  const targetMergeIdx = merges.findIndex(
+    m => m.startRow === 0 && m.endRow === 0 && refCol >= m.startColumn && refCol <= m.endColumn,
+  );
+  const nextMerges: MergeRange[] = merges.map((m, idx) => {
+    if (idx === targetMergeIdx) {
+      return atCol <= m.startColumn
+        ? { ...m, startColumn: atCol, endColumn: m.endColumn + 1 }
+        : { ...m, endColumn: m.endColumn + 1 };
+    }
+    if (m.endColumn < atCol) return { ...m };
+    if (m.startColumn >= atCol) return { ...m, startColumn: m.startColumn + 1, endColumn: m.endColumn + 1 };
+    return { ...m, endColumn: m.endColumn + 1 };
+  });
+
+  if (targetMergeIdx >= 0) {
+    const origMerge = merges[targetMergeIdx]!;
+    const origHeaderCell = matrix['0']?.[String(origMerge.startColumn)];
+    const headerStyle = origHeaderCell?.s ? { ...origHeaderCell.s } : { bl: 1, ht: 2, vt: 2 };
+    if (atCol <= origMerge.startColumn) {
+      next['0'][String(atCol)] = { v: origHeaderCell?.v ?? '', s: headerStyle };
+      const shiftedStart = String(origMerge.startColumn + 1);
+      next['0'][shiftedStart] = { ...(next['0'][shiftedStart] ?? {}), v: '', s: headerStyle };
+    } else {
+      next['0'][String(atCol)] = { v: '', s: headerStyle };
+    }
+  } else if (refCol >= 0 && matrix['0']?.[String(refCol)]) {
+    const origHeaderCell = matrix['0']![String(refCol)]!;
+    const headerStyle = origHeaderCell.s ? { ...origHeaderCell.s } : { bl: 1, ht: 2, vt: 2 };
+    const shiftedRef = refCol >= atCol ? refCol + 1 : refCol;
+    const leftCol = Math.min(atCol, shiftedRef);
+    const rightCol = Math.max(atCol, shiftedRef);
+    if (atCol < shiftedRef) {
+      next['0'][String(atCol)] = { v: origHeaderCell.v ?? '', s: headerStyle };
+      next['0'][String(shiftedRef)] = { ...(next['0'][String(shiftedRef)] ?? {}), v: '', s: headerStyle };
+    } else {
+      next['0'][String(atCol)] = { v: '', s: headerStyle };
+    }
+    if (rightCol > leftCol) {
+      nextMerges.push({ startRow: 0, endRow: 0, startColumn: leftCol, endColumn: rightCol });
+      nextMerges.sort((a, b) => a.startRow - b.startRow || a.startColumn - b.startColumn);
+    }
+  } else {
+    next['0'][String(atCol)] = { v: '其他费用', s: { bl: 1, ht: 2, vt: 2 } };
+  }
+
+  next['1'][String(atCol)] = { v: label, s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } };
+  return { matrix: next, merges: nextMerges };
+}
+
+export function deletePayrollColumn(
+  matrix: CellMatrix,
+  merges: readonly MergeRange[],
+  atCol: number,
+): { matrix: CellMatrix; merges: MergeRange[] } {
+  const next: CellMatrix = {};
+  for (const [rk, row] of Object.entries(matrix)) {
+    const outRow: Record<string, SheetCell> = {};
+    for (const [ck, cell] of Object.entries(row)) {
+      const ci = Number(ck);
+      if (ci === atCol) continue;
+      const destC = ci > atCol ? ci - 1 : ci;
+      const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
+      if (copied.f) copied.f = shiftFormulaCol(copied.f, atCol, -1);
+      outRow[String(destC)] = copied;
+    }
+    next[rk] = outRow;
+  }
+
+  // If deleting the leftmost column of a multi-column header group, preserve its title on the next column.
+  for (const m of merges) {
+    if (m.startRow === 0 && m.endRow === 0 && m.startColumn === atCol && m.endColumn > atCol) {
+      const origTitle = matrix['0']?.[String(atCol)];
+      if (origTitle && next['0']) {
+        next['0'][String(atCol)] = {
+          ...(next['0'][String(atCol)] ?? {}),
+          v: origTitle.v ?? '',
+          ...(origTitle.s ? { s: { ...origTitle.s } } : {}),
+        };
+      }
+    }
+  }
+
+  const nextMerges = merges
+    .map(m => {
+      if (m.endColumn < atCol) return { ...m };
+      if (m.startColumn > atCol) return { ...m, startColumn: m.startColumn - 1, endColumn: m.endColumn - 1 };
+      return { ...m, endColumn: m.endColumn - 1 };
+    })
+    .filter(m => m.endColumn > m.startColumn || m.endRow > m.startRow);
+
+  return { matrix: next, merges: nextMerges };
 }

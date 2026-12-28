@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@arco-design/web-react';
 import { UiButton } from '../../ui/index.ts';
-import { colIndexToLetter, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, gridSpans, makePayrollWorkbook, timeBand, gridColumns, fmtVal as formatDisplayVal, payrollSnapshot, parseCellRef, recalculateMatrix, shiftFormulaCol, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type SheetCell } from './payroll-formula.ts';
+import { colIndexToLetter, deletePayrollColumn, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, gridSpans, insertPayrollColumn, makePayrollWorkbook, timeBand, gridColumns, fmtVal as formatDisplayVal, payrollSnapshot, parseCellRef, recalculateMatrix, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type MergeRange, type SheetCell } from './payroll-formula.ts';
 
 export interface PayrollEntry { employeeNameSnapshot: string; workDays: number | null; actualSalesMinor: number; netPayMinor: number; [key: string]: unknown; }
 export interface PayrollUniverSheetHandle { getSnapshotAndEntries(): { workbook: Record<string, unknown>; entries: PayrollEntry[] }; focusCell(cellRef: string): void; }
@@ -14,7 +14,6 @@ interface PayrollUniverSheetProps {
   onAddQuestion?: ((input: { cellRef: string; rowLabel: string; colLabel: string; note: string }) => Promise<void>) | undefined;
   onResolveQuestion?: ((questionId: string, resolutionNote: string) => Promise<void>) | undefined;
 }
-type MergeRange = { startRow: number; endRow: number; startColumn: number; endColumn: number };
 type SheetSnapshot = { id?: string; name?: string; rowCount?: number; columnCount?: number; cellData?: CellMatrix; mergeData?: MergeRange[]; defaultColumnWidth?: number; defaultRowHeight?: number; freeze?: Record<string, number>; rowData?: Record<string, unknown>; };
 
 function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehouse'): PayrollEntry[] {
@@ -86,8 +85,10 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const parsed = useMemo(() => parseInitialWorkbook(workbookJson, kind, includePositionAllowance), [workbookJson, kind, includePositionAllowance]);
     const [matrix, setMatrix] = useState<CellMatrix>(parsed.matrix);
     const [merges, setMerges] = useState<MergeRange[]>(parsed.merges);
-    const [, setUndoStack] = useState<CellMatrix[]>([]);
-    const [, setRedoStack] = useState<CellMatrix[]>([]);
+    const matrixRef = useRef<CellMatrix>(parsed.matrix);
+    const mergesRef = useRef<MergeRange[]>(parsed.merges);
+    const undoStackRef = useRef<Array<{ matrix: CellMatrix; merges: MergeRange[] }>>([]);
+    const redoStackRef = useRef<Array<{ matrix: CellMatrix; merges: MergeRange[] }>>([]);
     const [anchor, setAnchor] = useState<{ r: number; c: number }>({ r: 2, c: 0 });
     const [focus, setFocus] = useState<{ r: number; c: number }>({ r: 2, c: 0 });
     const [editing, setEditing] = useState(false);
@@ -120,7 +121,11 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const formulaInputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
-      setMatrix(parsed.matrix); setMerges(parsed.merges); setUndoStack([]); setRedoStack([]);
+      matrixRef.current = parsed.matrix;
+      mergesRef.current = parsed.merges;
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      setMatrix(parsed.matrix); setMerges(parsed.merges);
       setAnchor({ r: 2, c: 0 });
       setFocus({ r: 2, c: 0 });
       setEditing(false); setDraft(''); setQPop(null); setHoverS(null); setCtxMenu(null);
@@ -159,13 +164,15 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const onSheetChangeRef = useRef(onSheetChange);
     onSheetChangeRef.current = onSheetChange;
 
-    const pushMatrix = useCallback((nextRaw: CellMatrix) => {
+    const pushMatrix = useCallback((nextRaw: CellMatrix, nextMerges?: MergeRange[]) => {
       const next = recalculateMatrix(nextRaw);
-      setMatrix(prev => {
-        setUndoStack(st => [...st.slice(-49), prev]);
-        setRedoStack([]);
-        return next;
-      });
+      const resolvedMerges = nextMerges ?? mergesRef.current;
+      undoStackRef.current = [...undoStackRef.current.slice(-49), { matrix: matrixRef.current, merges: mergesRef.current }];
+      redoStackRef.current = [];
+      matrixRef.current = next;
+      mergesRef.current = resolvedMerges;
+      setMatrix(next);
+      if (nextMerges) setMerges(resolvedMerges);
       onSheetChangeRef.current?.();
     }, []);
 
@@ -358,60 +365,17 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       setFocus({ r: insertAt, c: 0 });
     };
 
-    const insertColAt = (atCol: number, label = '新增列') => {
+    const insertColAt = (atCol: number, label = '新增列', anchorCol?: number) => {
       if (readOnly || atCol <= 0) return;
-      const next: CellMatrix = {};
-      for (const [rk, row] of Object.entries(matrix)) {
-        const outRow: Record<string, SheetCell> = {};
-        for (const [ck, cell] of Object.entries(row)) {
-          const ci = Number(ck);
-          const destC = ci >= atCol ? ci + 1 : ci;
-          const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
-          if (copied.f) copied.f = shiftFormulaCol(copied.f, atCol, 1);
-          outRow[String(destC)] = copied;
-        }
-        next[rk] = outRow;
-      }
-      if (!next['0']) next['0'] = {};
-      if (!next['1']) next['1'] = {};
-      next['0'][String(atCol)] = { v: '其他费用', s: { bl: 1 } };
-      next['1'][String(atCol)] = { v: label, s: { bl: 1 } };
-      setMerges(prev =>
-        prev.map(m => {
-          if (m.endColumn < atCol) return m;
-          if (m.startColumn >= atCol) return { ...m, startColumn: m.startColumn + 1, endColumn: m.endColumn + 1 };
-          return { ...m, endColumn: m.endColumn + 1 };
-        }),
-      );
+      const { matrix: next, merges: nextMerges } = insertPayrollColumn(matrix, merges, atCol, label, anchorCol);
       setHideEmptyCols(false);
-      pushMatrix(next);
+      pushMatrix(next, nextMerges);
     };
 
     const deleteColAt = (atCol: number) => {
       if (readOnly || atCol <= 0 || atCol === netColIdx) return;
-      const next: CellMatrix = {};
-      for (const [rk, row] of Object.entries(matrix)) {
-        const outRow: Record<string, SheetCell> = {};
-        for (const [ck, cell] of Object.entries(row)) {
-          const ci = Number(ck);
-          if (ci === atCol) continue;
-          const destC = ci > atCol ? ci - 1 : ci;
-          const copied = { ...cell, ...(cell.s ? { s: { ...cell.s } } : {}) };
-          if (copied.f) copied.f = shiftFormulaCol(copied.f, atCol, -1);
-          outRow[String(destC)] = copied;
-        }
-        next[rk] = outRow;
-      }
-      setMerges(prev =>
-        prev
-          .map(m => {
-            if (m.endColumn < atCol) return m;
-            if (m.startColumn > atCol) return { ...m, startColumn: m.startColumn - 1, endColumn: m.endColumn - 1 };
-            return { ...m, endColumn: m.endColumn - 1 };
-          })
-          .filter(m => m.endColumn >= m.startColumn),
-      );
-      pushMatrix(next);
+      const { matrix: next, merges: nextMerges } = deletePayrollColumn(matrix, merges, atCol);
+      pushMatrix(next, nextMerges);
     };
 
     const renameColAt = (atCol: number, newName: string) => {
@@ -470,39 +434,38 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     };
 
     const undo = useCallback(() => {
-      setUndoStack(st => {
-        if (st.length === 0) return st;
-        const prev = st[st.length - 1]!;
-        setMatrix(cur => {
-          setRedoStack(rs => [...rs, cur]);
-          return prev;
-        });
-        return st.slice(0, -1);
-      });
+      const prev = undoStackRef.current.pop();
+      if (!prev) return;
+      redoStackRef.current.push({ matrix: matrixRef.current, merges: mergesRef.current });
+      matrixRef.current = prev.matrix;
+      mergesRef.current = prev.merges;
+      setMatrix(prev.matrix);
+      setMerges(prev.merges);
+      onSheetChangeRef.current?.();
     }, []);
 
     const redo = useCallback(() => {
-      setRedoStack(st => {
-        if (st.length === 0) return st;
-        const next = st[st.length - 1]!;
-        setMatrix(cur => {
-          setUndoStack(us => [...us, cur]);
-          return next;
-        });
-        return st.slice(0, -1);
-      });
+      const next = redoStackRef.current.pop();
+      if (!next) return;
+      undoStackRef.current.push({ matrix: matrixRef.current, merges: mergesRef.current });
+      matrixRef.current = next.matrix;
+      mergesRef.current = next.merges;
+      setMatrix(next.matrix);
+      setMerges(next.merges);
+      onSheetChangeRef.current?.();
     }, []);
 
-    // 全局 Ctrl+Z / Cmd+Z 撤销与重做，点击按钮或焦点移出表格后仍可直接撤销
+    // 全局 Ctrl+Z / Cmd+Z 撤销与重做（单一路径，避免表格 handleKeyDown + window 双重触发）
     useEffect(() => {
       if (readOnly) return;
       const onWinKey = (e: KeyboardEvent) => {
+        if (e.defaultPrevented) return;
         const meta = e.metaKey || e.ctrlKey;
         if (!meta) return;
         const k = e.key.toLowerCase();
         if (k !== 'z' && k !== 'y') return;
         const active = document.activeElement as HTMLElement | null;
-        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) { return; }
+        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) { return; }
         if (k === 'z' && !e.shiftKey) {
           e.preventDefault();
           undo();
@@ -518,16 +481,6 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (editing) return;
       const meta = e.metaKey || e.ctrlKey;
-      if (meta && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-        e.preventDefault();
-        undo();
-        return;
-      }
-      if (meta && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
-        e.preventDefault();
-        redo();
-        return;
-      }
       if (meta && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         setAnchor({ r: 2, c: 0 });
@@ -1313,8 +1266,8 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
               </div>
             ) : (
               <>
-                {ctxMenu.c > 0 && <button type="button" onClick={() => { insertColAt(ctxMenu.c, '新增项'); setCtxMenu(null); }}>在左侧插入一列</button>}
-                <button type="button" onClick={() => { insertColAt(ctxMenu.c + 1, '新增项'); setCtxMenu(null); }}>在右侧插入一列</button>
+                {ctxMenu.c > 0 && <button type="button" onClick={() => { insertColAt(ctxMenu.c, '新增项', ctxMenu.c); setCtxMenu(null); }}>在左侧插入一列</button>}
+                <button type="button" onClick={() => { insertColAt(ctxMenu.c + 1, '新增项', ctxMenu.c); setCtxMenu(null); }}>在右侧插入一列</button>
                 <button
                   type="button"
                   onClick={() => {
