@@ -200,7 +200,7 @@
 .payroll-paid-toggle { box-sizing: border-box; flex: 0 0 15px; height: 15px; width: 15px; padding: 0; border: 1px solid #b8bec8; border-radius: 50%; background: transparent; color: white; font: bold 11px/13px sans-serif; cursor: pointer; }
 .payroll-paid-toggle:hover { border-color: var(--nj-color-success-text); box-shadow: 0 0 0 3px var(--nj-color-success-bg); }
 .payroll-paid-toggle[aria-pressed=true] { background: var(--nj-color-success-text); border-color: var(--nj-color-success-text); }
-.payroll-summary-table .arco-table-td.payroll-amount-col:has(.payroll-cell.is-paid) { background: var(--nj-color-success-bg); }
+.payroll-summary-table .arco-table-td.payroll-amount-col:has(.payroll-cell.is-paid) { background: var(--nj-color-success-bg) !important; }
 .payroll-cell.is-paid { color: var(--nj-color-success-text); }
 .payroll-acc-chip.is-paid { background: var(--nj-color-success-bg); color: var(--nj-color-success-text); border-color: var(--nj-color-success-border); border-radius: 4px; }
 .payroll-cell.is-paid .payroll-money { color: inherit; }
