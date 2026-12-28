@@ -269,13 +269,13 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
           { title: '门店', dataIndex: 'storeNamesSummary', width: 120 },
           { title: '姓名', dataIndex: 'employeeName', width: 84, render: (_, r) => nameCell(r) },
           { title: '月份', width: 60, align: 'center' as const, render: () => shortYm },
-          { title: account ? '转账金额' : '应付工资', width: 104, className: 'payroll-amount-col', align: 'right' as const, render: (_, r) => account
+          { title: account ? '转账金额' : '应付工资', width: 116, className: 'payroll-amount-col', align: 'right' as const, render: (_, r) => account
             ? amountCell(r, [account]) : payableCell(r) },
           ...(account ? [] : [
-            { title: '对公6385', width: 114, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public6385Minor']) },
-            { title: '对公5733', width: 114, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public5733Minor']) },
-            { title: '工行4203', width: 104, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['private4203Minor']) },
-            { title: '其余对私', width: 104, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,remaining) },
+            { title: '对公6385', width: 116, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public6385Minor']) },
+            { title: '对公5733', width: 116, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public5733Minor']) },
+            { title: '工行4203', width: 116, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['private4203Minor']) },
+            { title: '其余对私', width: 116, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,remaining) },
           ]),
           { title: '付款账户', width: 148, render: (_, row) => {
             const parts = active(row, account ? [account] : keys);
