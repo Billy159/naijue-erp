@@ -184,12 +184,36 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
     const field = valid && (first === 'public6385Minor' || first === 'public5733Minor') ? first : undefined;
     if (field && editing?.id === row.employeeId && editing.field === field) return editor(row, field);
     const paid = allPaid(row, fields);
-    const text = moneyBlankZero(fields.reduce((n, k) => n + row[k]!, 0));
+    const minor = fields.reduce((n, k) => n + row[k]!, 0);
+    const text = moneyBlankZero(minor);
+    const copyVal = minor ? String(minor / 100) : '';
     return <div className={'payroll-cell is-amount' + (paid ? ' is-paid' : '')} onDoubleClick={field ? () => beginEdit(row, field) : undefined}>
+      {copyVal && <div className="payroll-amount-actions" onDoubleClick={e => e.stopPropagation()}>
+        <CopyIconBtn title="复制金额" onClick={() => copyText(copyVal, `已复制 ${copyVal}`)} />
+      </div>}
       {valid && fields.length > 0 && <button type="button" className="payroll-paid-toggle" aria-pressed={paid}
         aria-label={row.employeeName + ' ' + fields.map(k => accounts[k]).join('、') + (paid ? ' 标为未付' : ' 标为已付')}
         onClick={() => toggle(row, fields)} onDoubleClick={e => e.stopPropagation()}>{paid && '✓'}</button>}
       <span className={'payroll-money' + (field && row.isManualOverride ? ' is-manual' : '')}>{text}</span>
+    </div>;
+  };
+  const payableCell = (row: SplitRow) => {
+    const text = moneyBlankZero(row.payableMinor);
+    const copyVal = row.payableMinor ? String(row.payableMinor / 100) : '';
+    return <div className="payroll-cell is-amount">
+      {copyVal && <div className="payroll-amount-actions">
+        <CopyIconBtn title="复制金额" onClick={() => copyText(copyVal, `已复制 ${copyVal}`)} />
+      </div>}
+      <span className="payroll-money">{text}</span>
+    </div>;
+  };
+  const nameCell = (row: SplitRow) => {
+    const name = row.employeeName ?? '';
+    return <div className="payroll-cell payroll-name">
+      <span>{name}</span>
+      {name && <div className="payroll-remark-actions">
+        <CopyIconBtn title="复制姓名" onClick={() => copyText(name, `已复制 ${name}`)} />
+      </div>}
     </div>;
   };
   const remarkCell = (row: SplitRow) => {
@@ -243,10 +267,10 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
         )}
         columns={[
           { title: '门店', dataIndex: 'storeNamesSummary', width: 120 },
-          { title: '姓名', dataIndex: 'employeeName', width: 76 },
+          { title: '姓名', dataIndex: 'employeeName', width: 84, render: (_, r) => nameCell(r) },
           { title: '月份', width: 60, align: 'center' as const, render: () => shortYm },
           { title: account ? '转账金额' : '应付工资', width: 104, className: 'payroll-amount-col', align: 'right' as const, render: (_, r) => account
-            ? amountCell(r, [account]) : <span className="payroll-money">{moneyBlankZero(r.payableMinor)}</span> },
+            ? amountCell(r, [account]) : payableCell(r) },
           ...(account ? [] : [
             { title: '对公6385', width: 114, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public6385Minor']) },
             { title: '对公5733', width: 114, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public5733Minor']) },

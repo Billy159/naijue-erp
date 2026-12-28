@@ -75,7 +75,9 @@ test('payroll separates payment from edit and scopes progress to store and accou
     el('.payroll-inline-inp').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wait(() => !el('.payroll-inline-inp'));
     assert.equal(calls.length, 0);
-    double(el('.payroll-cell'));
+    assert.ok(el('.payroll-name .payroll-copy-btn'));
+    assert.ok(el('.payroll-amount-actions .payroll-copy-btn'));
+    double(w.document.querySelectorAll('.payroll-cell.is-amount')[1]);
     await wait(() => !!el('.payroll-inline-inp'));
     el('.payroll-inline-inp').value = '100';
     el('.payroll-inline-inp').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
