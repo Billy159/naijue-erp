@@ -97,7 +97,6 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const [salesOpen, setSalesOpen] = useState(false); const [salesDetail, setSalesDetail] = useState<SalesDetailRes | null>(null);
   // 疑问与已解决留痕
   const [questionOpen, setQuestionOpen] = useState(false); const [questionNote, setQuestionNote] = useState('');
-  const [resolvingId, setResolvingId] = useState<string | null>(null); const [resolutionNote, setResolutionNote] = useState('');
   // 门店设置受控表单
   const [settingOpen, setSettingOpen] = useState(false); const [cfgCycleType, setCfgCycleType] = useState<'NATURAL_MONTH' | 'CUSTOM_DAY_RANGE'>('NATURAL_MONTH');
   const [cfgStartDay, setCfgStartDay] = useState('26'); const [cfgEndDay, setCfgEndDay] = useState('25');
@@ -193,19 +192,22 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
         setVersion(result.version); setSheetData(prev => {
           const nextVerifiedMonths = new Set(prev.verifiedMonths ?? []);
           if (isVerifiedOverride === true) nextVerifiedMonths.add(month); else if (isVerifiedOverride === false) nextVerifiedMonths.delete(month);
+          const nextQuestions = isVerifiedOverride === true && !attendance ? (prev.questions ?? []).map(q => q.status === 'OPEN' && (isMall || fixed || !q.period_month || q.period_month === month) ? { ...q, status: 'RESOLVED' as const, resolution_note: q.resolution_note || '核对完成自动解决' } : q) : prev.questions;
           return {
             ...prev, sheet: { ...prev.sheet, id: result.sheetId, version: result.version },
             ...(isVerifiedOverride !== undefined ? { isVerified: isVerifiedOverride, verifiedMonths: [...nextVerifiedMonths] } : {}),
-            ...(prev.salesCheck ? { salesCheck: { ...prev.salesCheck, tableSalesMinor: totalSalesMinor, diffMinor: totalSalesMinor - prev.salesCheck.erpSalesMinor, }, } : {}),
+            ...(nextQuestions !== prev.questions ? { questions: nextQuestions } : {}),
+            ...(prev.salesCheck ? { salesCheck: { ...prev.salesCheck, tableSalesMinor: totalSalesMinor, diffMinor: totalSalesMinor - prev.salesCheck.erpSalesMinor } } : {}),
           };
         });
         setSaveState('saved');
       }
       if (isStillCurrent && !attendance) {
-        const patch = { paid_minor: totalNetMinor, ...(isVerifiedOverride !== undefined ? { is_verified: isVerifiedOverride } : {}) };
+        const patch = { paid_minor: totalNetMinor, ...(isVerifiedOverride !== undefined ? { is_verified: isVerifiedOverride } : {}), ...(isVerifiedOverride === true && (isMall || fixed) ? { open_questions: 0 } : {}) };
         setBoot(prev => ({ ...prev, ...(isMall ? { stores: prev.stores?.map(s => s.id === selectedId ? { ...s, ...patch } : s) ?? [] }
           : fixed && prev.warehouseFixed ? { warehouseFixed: { ...prev.warehouseFixed, ...patch } }
           : { warehouse: prev.warehouse?.map(w => w.id === selectedId ? { ...w, ...patch } : w) ?? [] }) }));
+        if (isVerifiedOverride === true && !isMall && !fixed) void reloadBoot().catch(e => Message.error(String(e)));
       }
       if (!silent) {
         if (saveAsTemplate) Message.success('已保存并更新门店模板');
@@ -270,7 +272,6 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     try {
       if (!await canSwitch()) return;
       await client.post(PAYROLL_ENDPOINTS.questionResolve, { questionId, resolutionNote: note.trim(), });
-      setResolvingId(null); setResolutionNote('');
       invalidate();
       Message.success('疑问已标记解决并留痕');
     } catch (e) { Message.error(String(e)); }
@@ -280,7 +281,6 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     await addQuestionForCell({ cellRef, rowLabel: '', colLabel: '', note: questionNote.trim() });
     setQuestionNote('');
   };
-  const submitResolve = async () => { if (!resolvingId) return; await resolveQuestionById(resolvingId, resolutionNote); };
   const loadHistory = async (targetYm: string, mode: 'recent' | 'yoy' = historyMode, append = false, view = historyWh) => {
     if (!selectedId || (isMall && !/^20\d{2}-(0[1-9]|1[0-2])$/.test(targetYm))) return;
     const request = ++historyRequest.current;
@@ -539,7 +539,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           </div>
         )}
       </Drawer>
-      <Drawer title="疑问列表与处理留痕（右键单元格可快捷标疑问）" visible={questionOpen} onCancel={() => { setQuestionOpen(false); setResolvingId(null); }} footer={null} width={420} >
+      <Drawer title="疑问列表与处理留痕（右键单元格可快捷标疑问）" visible={questionOpen} onCancel={() => setQuestionOpen(false)} footer={null} width={420} >
         <div style={{ marginBottom: 12, padding: 10, background: 'var(--nj-color-surface-header)', borderRadius: 6 }}>
           <div style={{ marginBottom: 6, fontSize: 12, color: 'var(--nj-color-text-secondary)' }}>给当前选中格 <strong>{cellRef}</strong> 记一条疑问（也可以直接在表格里右键任意单元格标记）</div>
           <Input.TextArea rows={2} placeholder="写下拿不准的原因或核对备注..." value={questionNote} onChange={setQuestionNote} style={{ marginBottom: 8 }} />
@@ -556,16 +556,9 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                 <div style={{ marginTop: 4 }}>{q.question_note}</div>
                 {q.resolution_note && <div style={{ fontSize: 12, color: 'var(--nj-color-text-muted)', marginTop: 2 }}>解决说明：{q.resolution_note}</div>}
               </div>
-              {q.status === 'OPEN' && ( <UiButton type="default" onClick={() => { setResolvingId(q.id); setResolutionNote(''); }}>标记已解决</UiButton> )}
+              {q.status === 'OPEN' && ( <UiButton type="default" onClick={() => void resolveQuestionById(q.id, '')}>标记已解决</UiButton> )}
             </div>
           ))
-        )}
-        {resolvingId && (
-          <div style={{ marginTop: 10, padding: 10, background: 'var(--nj-color-surface-header)', borderRadius: 6 }}>
-            <Input placeholder="可选填写解决说明（如：已核对排班）" value={resolutionNote} onChange={setResolutionNote} style={{ marginBottom: 8 }} />
-            <UiButton type="primary" onClick={() => void submitResolve()}>确认已解决</UiButton>{' '}
-            <UiButton type="default" onClick={() => setResolvingId(null)}>取消</UiButton>
-          </div>
         )}
       </Drawer>
       <Modal title={`${currentStore?.name ?? '门店'} · 工资设置`} visible={settingOpen} onCancel={() => setSettingOpen(false)} onOk={() => void saveSettings()}>

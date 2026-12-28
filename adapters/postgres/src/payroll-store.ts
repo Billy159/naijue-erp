@@ -437,6 +437,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
       if (!storeId && !Array.isArray(input.entries)) throw new DomainError("INVALID_INPUT","缺少工资明细");
       const annual = entityType === "WAREHOUSE_PERSON";
       if (legacy) await q("UPDATE naijue_erp.payroll_cell_question SET sheet_id=$1 WHERE sheet_id=$2 AND left(period_month,4)=$3",[sheetId,legacy.id,periodMonth]);
+      if (input.isVerified === true && targetYm) await q(`UPDATE naijue_erp.payroll_cell_question SET status='RESOLVED', resolution_note=CASE WHEN COALESCE(resolution_note,'')='' THEN '核对完成自动解决' ELSE resolution_note END, resolved_by_account_id=$2::uuid, resolved_at=now() WHERE sheet_id=$1::uuid AND status='OPEN' AND ($3::text IS NULL OR period_month IS NULL OR period_month=$3)`, [sheetId, accountId, annual ? targetYm : null]);
       if (!storeId) await q(`DELETE FROM naijue_erp.payroll_entry en USING naijue_erp.payroll_sheet s
         WHERE en.sheet_id=s.id AND s.entity_type='WAREHOUSE_PERSON' AND s.period_month='ALL'
         AND (($1::uuid IS NOT NULL AND s.employee_id=$1 AND left(en.period_month,4)=$2)
