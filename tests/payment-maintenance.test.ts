@@ -68,3 +68,36 @@ test("payment save: method/account lifecycle, empty explicit halls, current deni
   await assert.rejects(f.service.execute(actor, "PAYMENT_METHOD", { action: "DISABLE", requestKey: "fault", id: method.targetId, expectedVersion: 1 })); assert.deepEqual(f.rows, before); assert.ok(!f.receipts.has("fault"));
   f.revoke(); await assert.rejects(f.service.execute(actor, "PAYMENT_ACCOUNT", c), { code: "FORBIDDEN" }); await assert.rejects(f.service.receipt(actor, "PAYMENT_ACCOUNT", c.requestKey), { code: "FORBIDDEN" });
 });
+
+test("payment account details normalize on create, survive legacy edits and clear explicitly", async () => {
+  const f = fixture(), c = account();
+  const { targetId } = await f.service.execute(actor, "PAYMENT_ACCOUNT", { ...c, values: {
+    ...c.values, bankName: " 测试行 ", bankAccountName: " 户名 ", bankCardNumber: " 00123 ", note: "  "
+  } });
+  const created = f.audit[0]!.afterValues;
+  assert.deepEqual([created.bank_name, created.bank_account_name, created.bank_card_number, created.note], ["测试行", "户名", "00123", null]);
+  const edit = { action: "EDIT", id: targetId, expectedVersion: 1, requestKey: "legacy-edit", values: { ...c.values, name: "改名" } };
+  await f.service.execute(actor, "PAYMENT_ACCOUNT", edit);
+  assert.deepEqual(f.audit[1]!.afterValues, { name: "改名", version: 2 });
+  await f.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, expectedVersion: 2, requestKey: "clear-bank",
+    values: { ...edit.values, bankName: null, bankAccountName: " ", bankCardNumber: null, note: " 第一行\n第二行 " } });
+  assert.deepEqual(f.audit[2]!.afterValues, { version: 3, bank_name: null, bank_account_name: null, bank_card_number: null, note: "第一行\n第二行" });
+  await f.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, expectedVersion: 3, requestKey: "partial", values: { ...edit.values, bankName: "新行" } });
+  const row = f.rows.get(targetId);
+  assert.ok(row?.kind === "PAYMENT_ACCOUNT");
+  assert.equal(row.note, "第一行\n第二行");
+  assert.equal(row.bankName, "新行");
+});
+
+test("legacy account CREATE audits four nulls and invalid details never reach persistence", async () => {
+  const f = fixture(), c = account();
+  for (const key of ["bankName", "bankAccountName", "bankCardNumber", "note"]) {
+    for (const value of [undefined, 123, {}, "a\0b", "字".repeat(key === "note" ? 501 : 201)]) {
+      await assert.rejects(f.service.execute(actor, "PAYMENT_ACCOUNT", { ...c, values: { ...c.values, [key]: value } }), { code: "INVALID_PAYMENT_COMMAND" });
+    }
+  }
+  assert.equal(f.rows.size, 0);
+  await f.service.execute(actor, "PAYMENT_ACCOUNT", c);
+  const a = f.audit[0]!.afterValues;
+  assert.deepEqual([a.bank_name, a.bank_account_name, a.bank_card_number, a.note], [null, null, null, null]);
+});

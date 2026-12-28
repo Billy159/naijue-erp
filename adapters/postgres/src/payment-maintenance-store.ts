@@ -2,7 +2,7 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { PaymentMaintenanceKind, PaymentMaintenanceTransaction, PaymentMaintenanceUnitOfWork, PaymentRecord } from "../../../packages/application/src/payment-maintenance-service.ts";
 import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
-import { booleanValue, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
 const table = (kind: PaymentMaintenanceKind): "payment_method" | "payment_account" => kind === "PAYMENT_METHOD" ? "payment_method" : "payment_account";
 const uuid = (value: unknown): string => entityId("paymentAccount", stringValue(value));
 export class PostgresPaymentMaintenanceUnitOfWork implements PaymentMaintenanceUnitOfWork {
@@ -23,14 +23,16 @@ class PaymentTransaction implements PaymentMaintenanceTransaction {
   async load(kind: PaymentMaintenanceKind, id: string): Promise<PaymentRecord | undefined> {
     requireDomain(this.loaded === undefined, "TRANSACTION_SCOPE", "Load exactly one payment root"); entityId("paymentAccount", id); this.loaded = { kind, id };
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`naijue:${table(kind)}:${id}`]);
-    const rows = (await this.query(`SELECT id,name,enabled,version${kind === "PAYMENT_ACCOUNT" ? ",payment_method_id" : ""} FROM naijue_erp.${table(kind)} WHERE id=$1::uuid FOR UPDATE`, [id])).rows;
+    const rows = (await this.query(`SELECT id,name,enabled,version${kind === "PAYMENT_ACCOUNT" ? ",payment_method_id,bank_name,bank_account_name,bank_card_number,note" : ""} FROM naijue_erp.${table(kind)} WHERE id=$1::uuid FOR UPDATE`, [id])).rows;
     requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Nonunique payment identity"); if (!rows[0]) return undefined;
     const r = rows[0], base = { id: uuid(r.id), name: stringValue(r.name), enabled: booleanValue(r.enabled), version: versionFromSql(r.version) };
     requireDomain(base.id === id, "INVALID_DATABASE_VALUE", "Payment identity mismatch"); if (kind === "PAYMENT_METHOD") return { ...base, kind };
     const links = (await this.query("SELECT hall_id FROM naijue_erp.payment_account_hall WHERE payment_account_id=$1::uuid ORDER BY hall_id LIMIT 5001 FOR UPDATE", [id])).rows;
     requireDomain(links.length <= 5000, "PAYMENT_RELATION_TOO_LARGE", "Stored hall associations exceed edit bound"); const hallIds = links.map(r => uuid(r.hall_id));
     requireDomain(new Set(hallIds).size === hallIds.length, "INVALID_DATABASE_VALUE", "Duplicate native hall relation");
-    return { ...base, kind, paymentMethodId: uuid(r.payment_method_id), hallIds };
+    return { ...base, kind, paymentMethodId: uuid(r.payment_method_id), hallIds,
+      bankName: nullableString(r.bank_name), bankAccountName: nullableString(r.bank_account_name),
+      bankCardNumber: nullableString(r.bank_card_number), note: nullableString(r.note) };
   }
   private assertRoot(next: PaymentRecord) {
     requireDomain(this.loaded?.id === next.id && this.loaded.kind === next.kind, "TRANSACTION_SCOPE", "Change only the locked payment root");
@@ -56,11 +58,13 @@ class PaymentTransaction implements PaymentMaintenanceTransaction {
   async put(previous: PaymentRecord | undefined, next: PaymentRecord): Promise<void> {
     this.assertRoot(next); requireDomain(next.version === (previous?.version ?? 0) + 1, "TRANSACTION_SCOPE", "Payment version must advance once");
     try {
+      const accountValues = next.kind === "PAYMENT_ACCOUNT"
+        ? [next.paymentMethodId, next.bankName ?? null, next.bankAccountName ?? null, next.bankCardNumber ?? null, next.note ?? null] : [];
       const root = previous
-        ? await this.query(`UPDATE naijue_erp.${table(next.kind)} SET name=$2,enabled=$3,version=$4${next.kind === "PAYMENT_ACCOUNT" ? ",payment_method_id=$6::uuid" : ""} WHERE id=$1::uuid AND version=$5`,
-          [next.id, next.name, next.enabled, next.version, previous.version, ...(next.kind === "PAYMENT_ACCOUNT" ? [next.paymentMethodId] : [])])
-        : await this.query(`INSERT INTO naijue_erp.${table(next.kind)}(id,name,enabled,version${next.kind === "PAYMENT_ACCOUNT" ? ",payment_method_id" : ""}) VALUES($1,$2,$3,$4${next.kind === "PAYMENT_ACCOUNT" ? ",$5" : ""})`,
-          [next.id, next.name, next.enabled, next.version, ...(next.kind === "PAYMENT_ACCOUNT" ? [next.paymentMethodId] : [])]);
+        ? await this.query(`UPDATE naijue_erp.${table(next.kind)} SET name=$2,enabled=$3,version=$4${next.kind === "PAYMENT_ACCOUNT" ? ",payment_method_id=$6::uuid,bank_name=$7,bank_account_name=$8,bank_card_number=$9,note=$10" : ""} WHERE id=$1::uuid AND version=$5`,
+          [next.id, next.name, next.enabled, next.version, previous.version, ...accountValues])
+        : await this.query(`INSERT INTO naijue_erp.${table(next.kind)}(id,name,enabled,version${next.kind === "PAYMENT_ACCOUNT" ? ",payment_method_id,bank_name,bank_account_name,bank_card_number,note" : ""}) VALUES($1,$2,$3,$4${next.kind === "PAYMENT_ACCOUNT" ? ",$5,$6,$7,$8,$9" : ""})`,
+          [next.id, next.name, next.enabled, next.version, ...accountValues]);
       requireDomain(root.rowCount === 1, "VERSION_CONFLICT", "Payment write did not match exact root version");
       if (next.kind === "PAYMENT_ACCOUNT") {
         const before = new Set(previous?.kind === "PAYMENT_ACCOUNT" ? previous.hallIds : []), after = new Set(next.hallIds);

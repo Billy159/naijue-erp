@@ -25,6 +25,7 @@ export type OrganizationMaintenanceRecord =
     readonly staff: { readonly id: string; readonly name: string; readonly role: string; readonly roles?: readonly string[]; readonly employmentStatus: string; readonly hallId: string | null } })
   | (Base & { readonly kind: "PAYMENT_METHOD"; readonly name: string; readonly enabled: boolean })
   | (Base & { readonly kind: "PAYMENT_ACCOUNT"; readonly name: string; readonly enabled: boolean; readonly paymentMethod: OrganizationReference;
+    readonly bankName?: string | null; readonly bankAccountName?: string | null; readonly bankCardNumber?: string | null; readonly note?: string | null;
     readonly halls: readonly OrganizationReference[] });
 export interface OrganizationMaintenancePage { readonly kind: OrganizationMaintenanceKind; readonly page: number; readonly pageSize: 20 | 50 | 100; readonly total: number; readonly items: readonly OrganizationMaintenanceRecord[] }
 export interface OrganizationReadTransaction {

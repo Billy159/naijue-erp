@@ -10,7 +10,7 @@ import { createStoreMaintenanceWorkspace, createStoreSettingsViewState, StoreMai
 import { createOrganizationSettingsDirectory, createOrganizationStoreSettingsReader, createStoreSettingsCommandClient } from '../../../settings/stores/maintenance-http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, UiSwitch, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, SettingsTabs, toDirectoryChoices, useDebouncedCallback, useDetailLoader, useSettingsDirectory, useSettingsDirectoryState, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { settingsSearchField, SettingsToggleFooter, SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, SettingsTabs, toDirectoryChoices, useDebouncedCallback, useDetailLoader, useSettingsDirectory, useSettingsDirectoryState, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StoresRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, shouldIgnoreRowClick, toSettingsPageSize } from './settings-shared.ts';
 
@@ -114,61 +114,32 @@ function StoresTab(p: { readonly active: boolean | undefined; readonly kind: Sto
   ];
   return (
     <UiListPage>
-      <UiPageHeader
-        className="nj-settings-header-tabbed"
-        title="营业厅与仓库"
+      <UiPageHeader className="nj-settings-header-tabbed" title="营业厅与仓库"
         actions={<><UiButton disabled={!audit} onClick={() => setAuditModal({ open: true })}>操作记录</UiButton><UiButton type="primary" disabled={!canWrite} onClick={() => openTarget(null, 'edit')}>+ 新增{LABELS[kind]}</UiButton></>}
       />
       <SettingsTabs items={(['stores', 'warehouses'] as const).map(k => ({ key: k, label: LABELS[k], active: k === kind, onSelect: () => p.onSelectTab(k) }))} />
       <UiFilterRegion aria-label={`${LABELS[kind]}筛选`}>
-        <SettingsInstantFilterBar
-          compact
-          hasActiveFilter={hasActiveFilter}
-          onReset={handleReset}
-          fields={[
-            {
-              key: 'search', label: kind === 'stores' ? '营业厅名称' : '仓库名称',
-              render: id => (
-                <UiFilterInput
-                  id={id} aria-label={`搜索${LABELS[kind]}名称`} placeholder={`搜索${LABELS[kind]}名称`}
-                  value={ui.draft.search}
-                  onChange={search => {
-                    const prevTrim = ui.draft.search.trim();
-                    ui.draft = { ...ui.draft, search };
-                    redraw();
-                    if (!search.trim() && prevTrim) searchDebounce.flush('');
-                    else if (search.trim() !== prevTrim) searchDebounce.schedule(search);
-                  }}
-                  onPressEnter={() => searchDebounce.flush(ui.draft.search)}
-                />
-              ),
-            },
-            ...(kind === 'warehouses' ? [{
-              key: 'hall', label: '所属营业厅',
-              render: (id: string) => (
-                <UiSelect
-                  id={id} ariaLabel="所属营业厅" placeholder="全部营业厅" allowClear
-                  value={ui.draft.hallId ?? ''} choices={hallChoices}
-                  onChange={v => {
-                    const hit = v ? (p.halls.find(h => h.id === v) ?? null) : null;
-                    ui.hallSelection = hit ? { id: hit.id, name: hit.name ?? '名称未提供' } : null;
-                    applyInstant({ hallId: hit?.id ?? null });
-                  }}
-                />
-              ),
-            }] : []),
-            {
-              key: 'status', label: '状态',
-              render: id => (
-                <SettingsBinaryMultiFilter
-                  id={id} label="状态" value={ui.draft.status} onValue="normal" offValue="disabled" allValue="all"
-                  choices={STATUS_MULTI_CHOICES} allLabel="全部状态" placeholder="全部状态" resetEpoch={resetEpoch}
-                  onChange={status => applyInstant({ status })}
-                />
-              ),
-            },
-          ]}
-        />
+        <SettingsInstantFilterBar compact hasActiveFilter={hasActiveFilter} onReset={handleReset} fields={[
+          settingsSearchField(kind === 'stores' ? '营业厅名称' : '仓库名称', `搜索${LABELS[kind]}名称`,
+            () => ui.draft.search, search => { ui.draft = { ...ui.draft, search }; redraw(); }, searchDebounce),
+          ...(kind === 'warehouses' ? [{
+            key: 'hall', label: '所属营业厅',
+            render: (id: string) => (
+              <UiSelect id={id} ariaLabel="所属营业厅" placeholder="全部营业厅" allowClear
+                value={ui.draft.hallId ?? ''} choices={hallChoices}
+                onChange={v => {
+                  const hit = v ? (p.halls.find(h => h.id === v) ?? null) : null;
+                  ui.hallSelection = hit ? { id: hit.id, name: hit.name ?? '名称未提供' } : null;
+                  applyInstant({ hallId: hit?.id ?? null });
+                }} />
+            ),
+          }] : []),
+          { key: 'status', label: '状态', render: id => (
+            <SettingsBinaryMultiFilter id={id} label="状态" value={ui.draft.status} onValue="normal" offValue="disabled" allValue="all"
+              choices={STATUS_MULTI_CHOICES} allLabel="全部状态" placeholder="全部状态" resetEpoch={resetEpoch}
+              onChange={status => applyInstant({ status })} />
+          ) },
+        ]} />
         {!canWrite || notice || state.phase === 'error' ? (
           <div className="nj-settings-alerts">
             {!canWrite ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看资料，保存修改未开放。</UiAlertBar> : null}
@@ -177,30 +148,20 @@ function StoresTab(p: { readonly active: boolean | undefined; readonly kind: Sto
           </div>
         ) : null}
       </UiFilterRegion>
-      <UiDataTable<StoreSettingsEntry>
-        scrollRef={tableRef} ariaLabel={`${LABELS[kind]}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
+      <UiDataTable<StoreSettingsEntry> scrollRef={tableRef} ariaLabel={`${LABELS[kind]}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
         onRowClick={r => { if (!loading && !shouldIgnoreRowClick()) openTarget(r.id, 'edit'); }}
         empty={<UiEmpty message={state.phase === 'error' ? '资料尚未读取' : `暂无符合条件的${LABELS[kind]}`} actions={ui.applied.search || ui.applied.status !== 'normal' || ui.applied.hallId ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />}
       />
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={page => { if (!loading) run({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) run({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
-      {editor || detail ? (
-        <StoreDrawerHost
-          scope={scope} kind={kind} intent={intent} editor={editor} detail={detail} halls={p.halls} currentHallId={p.currentHallId} directory={directory} canWrite={canWrite}
-          canViewAudit={Boolean(audit && audit.allowedModules.includes(auditMod))}
-          onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: auditMod, objectId: rec.id }, label: rec.name })}
-          onLoaded={openEditor}
-          onRefreshList={() => run()}
-          onSaved={msg => { if (kind === 'stores') p.onHallsChanged(); showNotice(msg); run(); }}
-          onClose={closeEditor}
-        />
-      ) : null}
-      {audit ? (
-        <SettingsAuditDrawerV2
-          visible={auditModal.open} scope={scope} capability={audit} defaultModule={auditMod}
-          target={auditModal.target} targetLabel={auditModal.label}
-          onAccessFailure={p.onAccessFailure} onClose={() => setAuditModal({ open: false })}
-        />
-      ) : null}
+      {editor || detail ? <StoreDrawerHost
+        scope={scope} kind={kind} intent={intent} editor={editor} detail={detail} halls={p.halls} currentHallId={p.currentHallId} directory={directory} canWrite={canWrite}
+        canViewAudit={Boolean(audit && audit.allowedModules.includes(auditMod))}
+        onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: auditMod, objectId: rec.id }, label: rec.name })}
+        onLoaded={openEditor} onRefreshList={() => run()} onClose={closeEditor}
+        onSaved={msg => { if (kind === 'stores') p.onHallsChanged(); showNotice(msg); run(); }} /> : null}
+      {audit ? <SettingsAuditDrawerV2 visible={auditModal.open} scope={scope} capability={audit} defaultModule={auditMod}
+        target={auditModal.target} targetLabel={auditModal.label}
+        onAccessFailure={p.onAccessFailure} onClose={() => setAuditModal({ open: false })} /> : null}
     </UiListPage>
   );
 }
@@ -245,20 +206,10 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
     const submitting = state.write.phase === 'submitting' || state.write.phase === 'recovering', locked = editor.locked || !editor.writesEnabled, alreadyTarget = editor.record.enabled === !isDisable;
     const cancelToggle = () => { if (!editor.hasUnresolvedWrite) { editor.discard(); p.onClose(); } };
     return (
-      <UiModal
-        visible title={title} width={440} maskClosable={!submitting} onCancel={cancelToggle}
-        footer={
-          alreadyTarget ? (
-            <UiButton type="primary" onClick={() => { p.onRefreshList(); cancelToggle(); }}>刷新列表并关闭</UiButton>
-          ) : (
-            <>
-              <UiButton disabled={submitting} onClick={cancelToggle}>取消</UiButton>
-              <UiButton type="primary" status={isDisable ? 'danger' : 'default'} loading={submitting} disabled={locked} onClick={() => { editor.update({ enabled: !isDisable }); void editor.submit(); }}>
-                {isDisable ? '确认停用' : '确认恢复'}
-              </UiButton>
-            </>
-          )
-        }
+      <UiModal visible title={title} width={440} maskClosable={!submitting} onCancel={cancelToggle}
+        footer={<SettingsToggleFooter alreadyTarget={alreadyTarget} pending={submitting} locked={locked}
+          danger={isDisable} confirmLabel={isDisable ? '确认停用' : '确认恢复'} cancel={cancelToggle}
+          refresh={() => { p.onRefreshList(); cancelToggle(); }} confirm={() => { editor.update({ enabled: !isDisable }); void editor.submit(); }} />}
       >
         <div className="td-modal-stack">
           {alreadyTarget ? (
@@ -285,18 +236,13 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
   if (!state || state.disposed || !state.draft) return null;
   const d = state.draft, rec = editor.record, editing = rec !== null, canWrite = editor.writesEnabled, locked = editor.locked || !canWrite, submitting = state.write.phase === 'submitting' || state.write.phase === 'recovering';
   return (
-    <SettingsEditorDrawer
-      visible
-      title={`${editing ? (canWrite ? '编辑' : '查看') : '新增'}${LABELS[kind]}`}
+    <SettingsEditorDrawer visible title={`${editing ? (canWrite ? '编辑' : '查看') : '新增'}${LABELS[kind]}`}
       statusTag={editing ? <UiStatusTag tone={rec.enabled ? 'success' : 'neutral'} label={rec.enabled ? '正常' : '已停用'} /> : undefined}
-      dirty={state.dirty}
-      autoFocusFirst={!editing}
+      dirty={state.dirty} autoFocusFirst={!editing}
       onViewAudit={editing && p.canViewAudit ? () => p.onOpenRecordAudit(rec) : undefined}
       onCancel={() => { if (editor.requestClose()) p.onClose(); }}
       onOk={canWrite ? () => void editor.submit() : undefined}
-      okLabel="保存"
-      okLoading={submitting}
-      okDisabled={!canWrite || locked || (editing && !state.dirty)}
+      okLoading={submitting} okDisabled={!canWrite || locked || (editing && !state.dirty)}
       okTitle={editing && !state.dirty ? '暂无未保存修改' : undefined}
       alerts={<>{!canWrite ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}{state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{storeRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}{state.write.phase === 'uncertain' || state.write.phase === 'recovering' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" loading={state.write.phase === 'recovering'} disabled={state.write.phase === 'recovering'} onClick={() => void editor.recover()}>查一下结果</UiButton>}>{state.write.phase === 'recovering' ? '网络响应较慢，正在自动核对是否已保存…' : '网络响应较慢，暂未确认是否已保存；请点「查一下结果」核实，避免重复提交。'}</UiAlertBar> : null}</>}
       discardPrompt={{ visible: state.closePrompt, onKeepEditing: () => editor.keepEditing(), onDiscard: () => { if (editor.discard()) p.onClose(); } }}

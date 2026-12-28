@@ -109,6 +109,31 @@ export function useDebouncedCallback<T>(fn: (arg: T) => void, delayMs = 250) {
   return { schedule, flush, cancel };
 }
 
+export function settingsSearchField(label: string, placeholder: string, getValue: () => string,
+  update: (search: string) => void, debounce: ReturnType<typeof useDebouncedCallback<string>>): UiFilterBarField {
+  function change(search: string) {
+    const previous = getValue().trim(), next = search.trim();
+    update(search);
+    if (!next && previous) debounce.flush('');
+    else if (next !== previous) debounce.schedule(search);
+  }
+  return { key: 'search', label, render: id => (
+    <UiFilterInput id={id} aria-label={placeholder} placeholder={placeholder} value={getValue()}
+      onChange={change} onPressEnter={() => debounce.flush(getValue())} />
+  ) };
+}
+
+export function SettingsToggleFooter(p: {
+  alreadyTarget: boolean; pending: boolean; locked: boolean; danger: boolean; confirmLabel: string;
+  refresh: () => void; cancel: () => void; confirm: () => void;
+}) {
+  if (p.alreadyTarget) return <UiButton type="primary" onClick={p.refresh}>刷新列表并关闭</UiButton>;
+  return <>
+    <UiButton disabled={p.pending} onClick={p.cancel}>取消</UiButton>
+    <UiButton type="primary" status={p.danger ? 'danger' : 'default'} loading={p.pending} disabled={p.locked} onClick={p.confirm}>{p.confirmLabel}</UiButton>
+  </>;
+}
+
 export function SettingsInstantFilterBar(p: {
   readonly fields: readonly UiFilterBarField[];
   readonly hasActiveFilter: boolean;

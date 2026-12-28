@@ -1,6 +1,6 @@
 import type { ReadScope } from '../loading/read-scope.ts';
 import type { SettingsReference } from '../settings/stores/maintenance-contracts.ts';
-import { initialPaymentSettingsQuery, PaymentClientError, type PaymentCommand, type PaymentCommandClient, type PaymentCommandResult, type PaymentSettingsDraft, type PaymentSettingsKind, type PaymentSettingsRecord, type PaymentSettingsQuery } from './contracts.ts';
+import { initialPaymentSettingsQuery, isBankDetailPaymentMethod, PaymentClientError, type PaymentCommand, type PaymentCommandClient, type PaymentCommandResult, type PaymentSettingsDraft, type PaymentSettingsKind, type PaymentSettingsRecord, type PaymentSettingsQuery } from './contracts.ts';
 import { validatePaymentCommand, validatePaymentResult, validatePaymentReceipt, validatePaymentSettingsDraft } from './response-validation.ts';
 
 import { KindedMaintenanceEditorController, createKindedMaintenanceWorkspace, type MaintenanceOptions } from '../settings/maintenance-editor-core.ts';
@@ -17,12 +17,22 @@ export class PaymentSettingsController extends KindedMaintenanceEditorController
         name: record?.name ?? '',
         enabled: record?.enabled ?? true,
         method: record?.kind === 'accounts' ? record.paymentMethod : null,
+        bankName: record?.kind === 'accounts' ? record.bankName ?? '' : '',
+        bankAccountName: record?.kind === 'accounts' ? record.bankAccountName ?? '' : '',
+        bankCardNumber: record?.kind === 'accounts' ? record.bankCardNumber ?? '' : '',
+        note: record?.kind === 'accounts' ? record.note ?? '' : '',
         halls: record?.kind === 'accounts' ? record.halls : [],
       }),
       validate: validatePaymentSettingsDraft,
       command(kind, draft, record, newRequestKey) {
+        const bank = isBankDetailPaymentMethod(draft.method?.name);
         const values = kind === 'methods' ? { name: draft.name, enabled: draft.enabled }
-          : { name: draft.name, enabled: draft.enabled, paymentMethodId: draft.method?.id, hallIds: record?.kind === 'accounts' ? record.halls.map(hall => hall.id) : [] };
+          : { name: draft.name, enabled: draft.enabled, paymentMethodId: draft.method?.id,
+              hallIds: record?.kind === 'accounts' ? record.halls.map(hall => hall.id) : [],
+              bankName: bank ? draft.bankName.trim() || null : null,
+              bankAccountName: bank ? draft.bankAccountName.trim() || null : null,
+              bankCardNumber: bank ? draft.bankCardNumber.trim() || null : null,
+              note: bank ? null : draft.note.trim() || null };
         return validatePaymentCommand(kind, record
           ? { action: 'EDIT', requestKey: newRequestKey(), id: record.id, expectedVersion: record.version, values }
           : { action: 'CREATE', requestKey: newRequestKey(), values });

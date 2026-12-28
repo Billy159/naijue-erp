@@ -305,7 +305,7 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     assertOrdered('StoresPageV2.tsx', ["header: '名称'", "header: '默认零售客户'", "header: '默认出库仓'", "header: '状态'", "header: '操作'"]);
     assertOrdered('PartiesPageV2.tsx', ["header: '名称'", "header: '编码'", "header: '客户价格等级'", "header: '销售信用额度'", "header: '状态'", "header: '操作'"]);
     assertOrdered('StaffPageV2.tsx', ["header: '姓名'", "header: '登录账号'", "header: '登录密码'", "header: '角色'", "header: '所属营业厅'", "header: '员工状态'", "header: '登录权限'", "header: '操作'"]);
-    assertOrdered('PaymentsPageV2.tsx', ["header: '所属收款方式'", "header: '状态'", "header: '操作'"]);
+    assertOrdered('PaymentsPageV2.tsx', ["header: '所属收款方式'", "header: '账户信息 / 备注'", "header: '状态'", "header: '操作'"]);
     assertOrdered('FinanceCategoriesPageV2.tsx', ["header: '编码'", "header: '项目名称'", "header: '状态'", "header: '说明'", "header: '操作'"]);
   });
 });
@@ -349,5 +349,17 @@ describe('首次改密边界与员工复制交互', () => {
       keys.forEach((key, i) => { const descriptor = previous[i]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
       dom.window.close();
     }
+  });
+});
+
+describe('资金账户附加信息', () => {
+  it('按方式展示银行信息或多行备注，只读时保留复制，列表复制阻止冒泡', () => {
+    const src = readFileSync(new URL('../src/v2/pages/settings/PaymentsPageV2.tsx', import.meta.url), 'utf8');
+    assert.ok(src.includes("kind === 'accounts' && d.method ? isBankDetailPaymentMethod(d.method.name)"));
+    for (const field of ["key: 'bankName'", "key: 'bankAccountName'", "key: 'bankCardNumber'", '请输入银行户名 / 账户名称', '银行账户信息', '复制全部', '已复制']) assert.ok(src.includes(field));
+    assert.match(src, /<textarea[^>]+rows=\{3\} maxLength=\{500\}[^>]+disabled=\{locked\}/);
+    assert.ok(src.includes('<PaymentCopyButton text={d[key].trim()}'));
+    assert.ok(src.includes('disabled={!text.trim()}') && src.includes('e.stopPropagation();') && src.includes('await copyStaffText(text)'));
+    assert.ok(src.includes('<AccountDetailsCell record={r}') && src.includes('text={bankCopyText(record)}') && src.includes('title={summary}'));
   });
 });

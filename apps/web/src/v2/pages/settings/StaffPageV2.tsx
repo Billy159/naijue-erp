@@ -11,7 +11,7 @@ import { createStaffSettingsViewState, createStaffSettingsWorkspace, staffReject
 import { createStaffSettingsCommandClient, createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDescriptions, UiEmpty, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, toDirectoryChoices, useDebouncedCallback, useDetailLoader, useSettingsDirectory, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { settingsSearchField, SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, toDirectoryChoices, useDebouncedCallback, useDetailLoader, useSettingsDirectory, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StaffRouteState } from './routes-core.ts';
 import { buildRolePermissionPreview, canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, SETTINGS_ROLES, shouldIgnoreRowClick, toSettingsPageSize } from './settings-shared.ts';
 const ROLE_FILTER_OPTS = SETTINGS_ROLES.map(r => ({ value: r.value, label: r.label }));
@@ -111,33 +111,14 @@ export function StaffPageV2({ active, session, principal, registerLeaveGuard }: 
     <UiListPage>
       <UiPageHeader title="员工与账号" actions={<><UiButton disabled={!audit} onClick={() => setAuditModal({ open: true })}>操作记录</UiButton><UiButton type="primary" disabled={!canWrite} onClick={() => openTarget(null)}>+ 新增员工</UiButton></>} />
       <UiFilterRegion aria-label="员工与账号筛选">
-        <SettingsInstantFilterBar
-          hasActiveFilter={hasActiveFilter}
-          onReset={handleReset}
-          fields={[
-            {
-              key: 'search', label: '姓名 / 账号',
-              render: id => (
-                <UiFilterInput
-                  id={id} aria-label="搜索姓名或登录账号" placeholder="搜索姓名或登录账号"
-                  value={draft.search}
-                  onChange={search => {
-                    const prevTrim = draft.search.trim();
-                    view.draft = { ...view.draft, search };
-                    redraw();
-                    if (!search.trim() && prevTrim) searchDebounce.flush('');
-                    else if (search.trim() !== prevTrim) searchDebounce.schedule(search);
-                  }}
-                  onPressEnter={() => searchDebounce.flush(draft.search)}
-                />
-              ),
-            },
-            { key: 'role', label: '角色', render: id => <UiSelect id={id} ariaLabel="角色" placeholder="全部角色" allowClear showSearch={false} value={draft.role} choices={ROLE_FILTER_OPTS} onChange={role => applyInstant({ role })} /> },
-            { key: 'hall', label: '所属营业厅', render: id => <UiSelect id={id} ariaLabel="所属营业厅" placeholder="全部营业厅" allowClear value={draft.hallId ?? ''} choices={hallChoices} onChange={v => { const hit = v ? (halls.find(h => h.id === v) ?? null) : null; view.hall = hit; applyInstant({ hallId: hit?.id ?? null }); }} /> },
-            { key: 'emp', label: '员工状态', render: id => <SettingsBinaryMultiFilter id={id} label="员工状态" value={draft.employmentStatus} onValue="在职" offValue="离职" allValue="all" choices={EMP_MULTI_CHOICES} allLabel="全部状态" placeholder="全部状态" resetEpoch={resetEpoch} onChange={employmentStatus => applyInstant({ employmentStatus })} /> },
-            { key: 'login', label: '登录权限', render: id => <SettingsBinaryMultiFilter id={id} label="登录权限" value={draft.loginStatus} onValue="open" offValue="closed" allValue="" choices={LOGIN_MULTI_CHOICES} allLabel="全部登录权限" placeholder="全部登录权限" resetEpoch={resetEpoch} onChange={loginStatus => applyInstant({ loginStatus })} /> },
-          ]}
-        />
+        <SettingsInstantFilterBar hasActiveFilter={hasActiveFilter} onReset={handleReset} fields={[
+          settingsSearchField('姓名 / 账号', '搜索姓名或登录账号',
+            () => draft.search, search => { view.draft = { ...view.draft, search }; redraw(); }, searchDebounce),
+          { key: 'role', label: '角色', render: id => <UiSelect id={id} ariaLabel="角色" placeholder="全部角色" allowClear showSearch={false} value={draft.role} choices={ROLE_FILTER_OPTS} onChange={role => applyInstant({ role })} /> },
+          { key: 'hall', label: '所属营业厅', render: id => <UiSelect id={id} ariaLabel="所属营业厅" placeholder="全部营业厅" allowClear value={draft.hallId ?? ''} choices={hallChoices} onChange={v => { const hit = v ? (halls.find(h => h.id === v) ?? null) : null; view.hall = hit; applyInstant({ hallId: hit?.id ?? null }); }} /> },
+          { key: 'emp', label: '员工状态', render: id => <SettingsBinaryMultiFilter id={id} label="员工状态" value={draft.employmentStatus} onValue="在职" offValue="离职" allValue="all" choices={EMP_MULTI_CHOICES} allLabel="全部状态" placeholder="全部状态" resetEpoch={resetEpoch} onChange={employmentStatus => applyInstant({ employmentStatus })} /> },
+          { key: 'login', label: '登录权限', render: id => <SettingsBinaryMultiFilter id={id} label="登录权限" value={draft.loginStatus} onValue="open" offValue="closed" allValue="" choices={LOGIN_MULTI_CHOICES} allLabel="全部登录权限" placeholder="全部登录权限" resetEpoch={resetEpoch} onChange={loginStatus => applyInstant({ loginStatus })} /> },
+        ]} />
         {!canWrite || notice || list.phase === 'error' ? (
           <div className="nj-settings-alerts">
             {!canWrite ? <UiAlertBar tone="info" label="只读状态">当前为只读：员工维护未启用或当前账号无维护权限。</UiAlertBar> : null}
@@ -146,27 +127,19 @@ export function StaffPageV2({ active, session, principal, registerLeaveGuard }: 
           </div>
         ) : null}
       </UiFilterRegion>
-      <UiDataTable<StaffSettingsRecord>
-        scrollRef={tableRef} ariaLabel="员工与账号列表" rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
+      <UiDataTable<StaffSettingsRecord> scrollRef={tableRef} ariaLabel="员工与账号列表" rows={rows} columns={columns} rowKey={r => r.id} loading={loading && !data}
         onRowClick={r => { if (!loading && !shouldIgnoreRowClick()) openTarget(r.id, 'edit'); }}
         empty={<UiEmpty message={list.phase === 'error' ? '资料尚未读取' : '暂无符合条件的员工'} actions={applied.search || applied.role || applied.hallId || applied.employmentStatus !== '在职' || applied.loginStatus ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />}
       />
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="人" onPageChange={page => { if (!loading) run({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) run({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
-      {editor || (selected && queries) ? (
-        <StaffDrawerHost
-          editor={editor} detail={queries?.detail ?? null} selected={selected} halls={halls} currentHallId={principal.hallId} canWrite={canWrite}
-          canViewAudit={Boolean(audit && audit.allowedModules.includes('STAFF'))}
-          onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: 'STAFF', objectId: rec.id }, label: rec.name })}
-          onLoaded={onLoaded} onClose={closeEditor}
-        />
-      ) : null}
-      {audit ? (
-        <SettingsAuditDrawerV2
-          visible={auditModal.open} scope={scope} capability={audit} defaultModule="STAFF"
-          target={auditModal.target} targetLabel={auditModal.label}
-          onAccessFailure={onAccessFailure} onClose={() => setAuditModal({ open: false })}
-        />
-      ) : null}
+      {editor || (selected && queries) ? <StaffDrawerHost
+        editor={editor} detail={queries?.detail ?? null} selected={selected} halls={halls} currentHallId={principal.hallId} canWrite={canWrite}
+        canViewAudit={Boolean(audit && audit.allowedModules.includes('STAFF'))}
+        onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: 'STAFF', objectId: rec.id }, label: rec.name })}
+        onLoaded={onLoaded} onClose={closeEditor} /> : null}
+      {audit ? <SettingsAuditDrawerV2 visible={auditModal.open} scope={scope} capability={audit} defaultModule="STAFF"
+        target={auditModal.target} targetLabel={auditModal.label}
+        onAccessFailure={onAccessFailure} onClose={() => setAuditModal({ open: false })} /> : null}
     </UiListPage>
   );
 }
@@ -239,19 +212,12 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
     void editor.submit(nextPwd);
   };
   return (
-    <SettingsEditorDrawer
-      visible
-      variant="staff"
-      title={rec ? `${writable ? '编辑' : '查看'}员工` : '新增员工'}
+    <SettingsEditorDrawer visible variant="staff" title={rec ? `${writable ? '编辑' : '查看'}员工` : '新增员工'}
       statusTag={rec ? <UiStatusTag tone={rec.employmentStatus === '在职' ? 'success' : 'neutral'} label={rec.employmentStatus} /> : undefined}
-      dirty={state.dirty}
-      autoFocusFirst={!rec}
+      dirty={state.dirty} autoFocusFirst={!rec}
       onViewAudit={rec && p.canViewAudit ? () => p.onOpenRecordAudit(rec) : undefined}
-      onCancel={cancel}
-      onOk={writable ? submit : undefined}
-      okLabel="保存"
-      okLoading={submitting}
-      okDisabled={!writable || locked || (Boolean(rec) && !state.dirty)}
+      onCancel={cancel} onOk={writable ? submit : undefined}
+      okLoading={submitting} okDisabled={!writable || locked || (Boolean(rec) && !state.dirty)}
       okTitle={Boolean(rec) && !state.dirty ? '暂无未保存修改' : undefined}
       alerts={<>
         {forceRelogin ? <UiAlertBar tone="warning" label="需重新登录">保存后该员工需重新登录，新权限或新密码才会生效。</UiAlertBar> : null}

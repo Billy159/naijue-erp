@@ -133,7 +133,14 @@ export function projectOrganizationRecord(input: unknown, kind: OrganizationMain
     case "PAYMENT_ACCOUNT": {
       requireDomain(Array.isArray(r.halls) && r.halls.length <= 5000, "INVALID_DATABASE_VALUE", "Invalid bounded account hall references");
       const halls = r.halls.map(ref), ids = new Set(halls.map(h => h.id)); requireDomain(ids.size === halls.length, "INVALID_DATABASE_VALUE", "Duplicate account/hall relation");
-      return { ...base, kind, name: text(r.name), enabled: bool(r.enabled), paymentMethod: ref(r.paymentMethod), halls };
+      const details: Record<string, string | null> = {};
+      for (const key of ["bankName", "bankAccountName", "bankCardNumber", "note"]) {
+        if (!Object.hasOwn(r, key)) continue;
+        const value = r[key];
+        requireDomain(value === null || typeof value === "string", "INVALID_DATABASE_VALUE", "Invalid payment account detail");
+        details[key] = value;
+      }
+      return { ...base, kind, name: text(r.name), enabled: bool(r.enabled), paymentMethod: ref(r.paymentMethod), halls, ...details };
     }
   }
 }
