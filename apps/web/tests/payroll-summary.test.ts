@@ -26,7 +26,7 @@ test('payroll separates payment from edit and scopes progress to store and accou
   const calls: string[] = [];
   let fail = false;
   w.client = { post: async (path: string, body: { employeeId: string; accounts: string[]; paid: boolean; public6385Minor: number }) => {
-    if (path === 'monthly-summary/query') return { splits, printRows: splits };
+    if (path === 'monthly-summary/query') return { splits, printRows: splits, config: { publicCapMinor: 510000 } };
     calls.push(path);
     if (fail) throw Error('模拟失败');
     if (path === 'payment-override/save') { assert.equal(body.public6385Minor, 10000); return {}; }
@@ -43,7 +43,7 @@ test('payroll separates payment from edit and scopes progress to store and accou
   };
   const double = (item: HTMLElement) => item.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true, detail: 2 }));
   const select = async (index: number, label: string) => {
-    const control = w.document.querySelectorAll('.payroll-summary-actions .arco-select')[index];
+    const control = w.document.querySelectorAll('.payroll-summary-progress .arco-select')[index];
     control.click();
     const option = () => [...w.document.querySelectorAll('.arco-select-option')].find(o => o.textContent.trim() === label);
     await wait(() => !!option());
@@ -53,6 +53,17 @@ test('payroll separates payment from edit and scopes progress to store and accou
   const total = () => text('.payroll-summary-total-row');
   try {
     await wait(() => progress().includes('0/15'));
+    assert.equal(el('.payroll-cap'), null);
+    const print = [...w.document.querySelectorAll('button')].find(b => b.textContent === '打印工资表');
+    const createElement = w.document.createElement.bind(w.document);
+    w.document.createElement = (tag: string, options?: ElementCreationOptions) => {
+      const element = createElement(tag, options);
+      if (tag === 'iframe') Object.defineProperty(element, 'contentWindow', { value: { focus() {}, print() {} } });
+      return element;
+    };
+    print.click();
+    assert.ok(el('iframe').contentDocument.body.textContent.includes('对公付款不超过5100'));
+    w.document.createElement = createElement;
     await select(0, '仓库');
     await wait(() => total().includes('3人') && progress().includes('27,000'));
     await select(0, 'B店');
@@ -83,5 +94,69 @@ test('payroll separates payment from edit and scopes progress to store and accou
     await wait(() => text('.payroll-summary-table').includes('已全部付清'));
     assert.equal(calls.at(-1), 'payment-paid/toggle');
     assert.ok(progress().includes('全部已付'));
+  } finally { app.root.unmount(); w.close(); }
+});
+
+test('payroll staff saves the global cap in minor units and invalidates cached summaries only on success', async () => {
+  const { JSDOM } = createRequire(import.meta.url)('jsdom');
+  const bundle = await build({
+    stdin: { resolveDir: import.meta.dirname, loader: 'tsx', contents: `
+      import '@arco-design/web-react/es/_util/react-19-adapter';
+      import { createRoot } from 'react-dom/client';
+      import { useState } from 'react';
+      import { PayrollStaffTabV2 } from '../src/v2/pages/finance/PayrollStaffTabV2.tsx';
+      export const root = createRoot(document.getElementById('root'));
+      const cache = {staff:new Map(),revision:0};
+      function Staff() {
+        const [config, setConfig] = useState({ publicCapMinor: 480000 });
+        return <PayrollStaffTabV2 client={window.client} stores={[]} cache={cache} invalidate={window.invalidate}
+          globalCapMinor={config.publicCapMinor} onCapSaved={setConfig} />;
+      }
+      root.render(<Staff />);
+    ` },
+    bundle: true, write: false, format: 'iife', globalName: 'payrollTest', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.css': 'empty' },
+  });
+  const w = new JSDOM('<div id="root"></div>', { url: 'https://erp.invalid/', pretendToBeVisual: true, runScripts: 'outside-only' }).window;
+  w.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} };
+  const calls: number[] = [];
+  let invalidations = 0;
+  w.invalidate = () => { invalidations++; };
+  w.client = { post: async (path: string, body: { publicCapMinor: number }) => {
+    if (path === 'employees/query') return [];
+    assert.equal(path, 'global-config/save');
+    calls.push(body.publicCapMinor);
+    if (body.publicCapMinor === 500000) throw Error('保存失败');
+    return body;
+  }};
+  const app = w.eval(bundle.outputFiles[0]!.text + '\npayrollTest');
+  const input = () => w.document.querySelector('.payroll-staff-bar [aria-label="全局对公上限"]');
+  const waitValue = async (value: string) => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    for (let i = 0; i < 200 && (input()?.value !== value || input().disabled); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(input()?.value, value);
+    assert.equal(input().disabled, false);
+  };
+  const edit = (value: string, enter = false) => {
+    const el = input();
+    el.focus();
+    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new w.Event('input', { bubbles: true }));
+    if (enter) el.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    else el.blur();
+  };
+  try {
+    await waitValue('4800');
+    edit('4.5');
+    await waitValue('4800');
+    edit('5000');
+    await waitValue('4800');
+    assert.equal(invalidations, 0);
+    edit('4462', true);
+    await waitValue('4462');
+    edit('0');
+    await waitValue('0');
+    assert.deepEqual(calls, [500000, 446200, 0]);
+    assert.equal(invalidations, 2);
   } finally { app.root.unmount(); w.close(); }
 });

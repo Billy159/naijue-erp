@@ -20,7 +20,7 @@ interface WhRow {
   id: string; name: string; count?: number; is_fixed_group?: boolean; kind?: 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; paid_minor?: string | number; open_questions?: number;
   is_verified?: boolean;
 }
-interface BootstrapRes { periodMonth: string; latestPeriodMonth?: string; stores?: StoreRow[]; warehouseFixed?: WhRow; warehouse?: WhRow[]; }
+interface BootstrapRes { config?: { publicCapMinor: number }; periodMonth: string; latestPeriodMonth?: string; stores?: StoreRow[]; warehouseFixed?: WhRow; warehouse?: WhRow[]; }
 interface SalesCheck { startDate: string; endDate: string; erpSalesMinor: number; tableSalesMinor: number; diffMinor: number; }
 interface QuestionRow { period_month?: string; id: string; cell_ref: string; row_label?: string; col_label?: string; question_note: string; status: 'OPEN' | 'RESOLVED'; resolution_note?: string; }
 interface SheetRes {
@@ -453,8 +453,9 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           </section>
         </div>
       )}
-      {tab === 'summary' && <PayrollSummaryTabV2 key={month} cache={tabs} invalidate={invalidate} client={client} month={month} />}
-      {tab === 'staff' && <PayrollStaffTabV2 cache={tabs} invalidate={invalidate} client={client} stores={openStores} />}
+      {tab === 'summary' && <PayrollSummaryTabV2 key={`${month}:${boot.config?.publicCapMinor}`} cache={tabs} invalidate={invalidate} client={client} month={month} />}
+      {tab === 'staff' && <PayrollStaffTabV2 cache={tabs} invalidate={invalidate} client={client} stores={openStores}
+        globalCapMinor={boot.config?.publicCapMinor} onCapSaved={config => setBoot(prev => ({ ...prev, config }))} />}
       <UiModal unmountOnExit visible={pasteOpen} width={580} title={`粘贴导入 · ${currentWh?.name} ${month} 计时出勤表`} onCancel={closePaste}
         footer={<><UiButton disabled={busy} onClick={closePaste}>取消</UiButton><UiButton type="primary" loading={busy} disabled={parsed.daysCount === 0} onClick={confirmPaste}>确认填入出勤表</UiButton></>}>
         <div className="payroll-paste">

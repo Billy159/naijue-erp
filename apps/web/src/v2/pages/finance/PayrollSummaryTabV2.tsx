@@ -50,9 +50,7 @@ function accountTone(label: string) {
   return 'neutral';
 }
 export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cache: { summaries: Map<string, SummaryRes>; revision: number }; invalidate: () => void; client: PayrollHttpClient; month: string }) {
-  const [cached] = useState(() => cache.summaries.get(month)), initialCap = String(Math.floor((cached?.config?.publicCapMinor ?? 446200) / 100));
-  const [summary, setSummary] = useState<SummaryRes>(cached ?? { periodMonth: month, splits: [], totals: {} }); const [limitYuan, setLimitYuan] = useState(initialCap);
-  const [loadedLimitYuan, setLoadedLimitYuan] = useState(initialCap);
+  const [summary, setSummary] = useState<SummaryRes>(() => cache.summaries.get(month) ?? { periodMonth: month, splits: [], totals: {} });
   const [editing, setEditing] = useState<{ id: string; field: EditField } | null>(null);
   const [changes, setChanges] = useState<Change[]>([]);
   const queues = useRef(new Map<string, Promise<void>>());
@@ -64,8 +62,7 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
     if (revision !== cache.revision) return;
     if (before !== paidRevision.current) return load();
     cache.summaries.set(month, v); setSummary(v);
-    if (v.config?.publicCapMinor !== undefined) { const capStr = String(Math.floor(v.config.publicCapMinor / 100)); setLimitYuan(prev => prev === initialCap ? capStr : prev); setLoadedLimitYuan(capStr); }
-  }, [client, month, cache, initialCap]);
+  }, [client, month, cache]);
   useEffect(() => { void load().catch(e => Message.error(String(e))); }, [load]);
   const [account, setAccount] = useState<Account | ''>('');
   const scope = account ? accounts[account] : '全部账户';
@@ -112,16 +109,6 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
     const rest = totals.otherPrivateCombinedMinor - totals.private4861Minor;
     add('otherPriv',rest && rest === totals.private8547Minor ? '工行陈松桃 8547' : '其余对私',rest);
   }
-  const saveGlobalCap = async () => {
-    if (limitYuan === loadedLimitYuan) return;
-    if (!/^\d+$/.test(limitYuan.trim())) { setLimitYuan(loadedLimitYuan); Message.warning('请输入非负整数元'); return; }
-    try {
-      await client.post('global-config/save', { publicCapMinor: Math.round((Number(limitYuan) || 0) * 100) });
-      setLoadedLimitYuan(limitYuan);
-      invalidate(); await load();
-      Message.success('全局对公实发上限已更新');
-    } catch (e) { Message.error(String(e)); }
-  };
   const toggle = (row: SplitRow, fields: Account[]) => {
     const id = row.employeeId;
     const change = { employeeId: id, accounts: fields.map(k => codes[k]), paid: !allPaid(row, fields) };
@@ -171,7 +158,7 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
     const tr = rows.map(r => {
       return `<tr><td>${esc(r.storeNamesSummary)}</td><td>${esc(r.employeeName)}</td><td class="c">${esc(shortYm)}</td><td class="n">${esc(moneyYuan(r.payableMinor))}</td>${breakdown([r.public6385Minor,r.public5733Minor,r.private4203Minor,other(r)])}<td class="c">${esc(r.payAccountLabel)}</td><td class="l">${esc(r.bankRemark)}</td></tr>`;
     }).join('');
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(shortYm)}份工资表 · ${scope}</title><style>@page{size:A4 portrait;margin:8mm}body{margin:0;font:9pt/1.35 SimSun,"Songti SC",sans-serif;color:#000}h2{margin:0 0 6px;text-align:center;font-size:14pt;letter-spacing:1px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #000;padding:2px 4px;word-break:break-all}th{text-align:center;font-weight:700;background:#fff}td.c{text-align:center}td.n{text-align:right;font-variant-numeric:tabular-nums}td.l{text-align:left;font-size:8pt}tr.tot td{font-weight:700}</style></head><body><h2>${esc(shortYm)}份工资表 · ${scope}</h2><table><colgroup>${widths.map(w=>`<col style="width:${w}%">`).join('')}</colgroup><thead><tr><th>门店</th><th>姓名</th><th>月份</th><th>${account ? '转账金额' : '应付工资'}</th>${account ? '' : '<th>对公6385</th><th>对公5733</th><th>工行4203</th><th>其余对私付款</th>'}<th>付款账户</th><th>备注（对公付款不超过${esc(limitYuan)}）</th></tr></thead><tbody>${tr}<tr class="tot"><td class="c">合计</td><td class="c">${rows.length}人</td><td class="c">${esc(shortYm)}</td><td class="n">${esc(moneyYuan(visibleTotals.payableMinor))}</td>${breakdown([visibleTotals.public6385Minor,visibleTotals.public5733Minor,visibleTotals.private4203Minor,visibleTotals.otherPrivateCombinedMinor])}<td></td><td></td></tr></tbody></table></body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(shortYm)}份工资表 · ${scope}</title><style>@page{size:A4 portrait;margin:8mm}body{margin:0;font:9pt/1.35 SimSun,"Songti SC",sans-serif;color:#000}h2{margin:0 0 6px;text-align:center;font-size:14pt;letter-spacing:1px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #000;padding:2px 4px;word-break:break-all}th{text-align:center;font-weight:700;background:#fff}td.c{text-align:center}td.n{text-align:right;font-variant-numeric:tabular-nums}td.l{text-align:left;font-size:8pt}tr.tot td{font-weight:700}</style></head><body><h2>${esc(shortYm)}份工资表 · ${scope}</h2><table><colgroup>${widths.map(w=>`<col style="width:${w}%">`).join('')}</colgroup><thead><tr><th>门店</th><th>姓名</th><th>月份</th><th>${account ? '转账金额' : '应付工资'}</th>${account ? '' : '<th>对公6385</th><th>对公5733</th><th>工行4203</th><th>其余对私付款</th>'}<th>付款账户</th><th>备注（对公付款不超过${esc((summary.config?.publicCapMinor ?? 446200) / 100)}）</th></tr></thead><tbody>${tr}<tr class="tot"><td class="c">合计</td><td class="c">${rows.length}人</td><td class="c">${esc(shortYm)}</td><td class="n">${esc(moneyYuan(visibleTotals.payableMinor))}</td>${breakdown([visibleTotals.public6385Minor,visibleTotals.public5733Minor,visibleTotals.private4203Minor,visibleTotals.otherPrivateCombinedMinor])}<td></td><td></td></tr></tbody></table></body></html>`;
     const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
     const doc = f.contentDocument; if (!doc) { f.remove(); return; }
     doc.open(); doc.write(html); doc.close();
@@ -198,7 +185,7 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
     if (field && editing?.id === row.employeeId && editing.field === field) return editor(row, field);
     const paid = allPaid(row, fields);
     const text = moneyBlankZero(fields.reduce((n, k) => n + row[k]!, 0));
-    return <div className={'payroll-cell' + (paid ? ' is-paid' : '')} onDoubleClick={field ? () => beginEdit(row, field) : undefined}>
+    return <div className={'payroll-cell is-amount' + (paid ? ' is-paid' : '')} onDoubleClick={field ? () => beginEdit(row, field) : undefined}>
       {valid && fields.length > 0 && <button type="button" className="payroll-paid-toggle" aria-pressed={paid}
         aria-label={row.employeeName + ' ' + fields.map(k => accounts[k]).join('、') + (paid ? ' 标为未付' : ' 标为已付')}
         onClick={() => toggle(row, fields)} onDoubleClick={e => e.stopPropagation()}>{paid && '✓'}</button>}
@@ -221,20 +208,19 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
       <FinanceKpiStrip columns={5} items={kpiItems} />
       <div className="payroll-summary-bar">
         <div className="payroll-summary-progress">
-          {progress && <span className="payroll-verification">
-            <span>门店 {progress.verifiedMallCount}/{progress.totalOpenMallCount} · 仓库 {progress.verifiedWhCount}/{progress.totalActiveWhCount}</span>
-            {pending ? <span className="is-pending">（差 {pending}）</span> : <span className="is-done">✓ 全部已核完</span>}
-          </span>}
+          <div style={{width:152}}><UiSelect ariaLabel="门店筛选" allowClear popupMatchWidth={false} choices={stores} value={store} placeholder="全部门店/仓库" onChange={setStore} /></div>
+          <div style={{width:112}}><UiSelect ariaLabel="付款账户筛选" choices={choices} value={account || 'all'} placeholder="全部账户" showSearch={false} onChange={v=>setAccount(v === 'all' ? '' : v as Account)} /></div>
+          <UiSwitch ariaLabel="只看未付" label="只看未付" size="small" checked={unpaidOnly} onChange={setUnpaidOnly} />
           {progressCounts.total > 0 && progressCounts.paid === progressCounts.total
             ? <span className="is-done">✓ 全部已付</span>
             : <span>已付 {progressCounts.paid}/{progressCounts.total} 笔 · 待付 ¥{moneyYuan(progressCounts.unpaidMinor)}</span>}
         </div>
         <div className="payroll-summary-actions">
-          <div style={{width:144}}><UiSelect ariaLabel="门店筛选" allowClear popupMatchWidth={false} choices={stores} value={store} placeholder="全部门店/仓库" onChange={setStore} /></div>
-          <div style={{width:112}}><UiSelect ariaLabel="付款账户筛选" choices={choices} value={account || 'all'} placeholder="全部账户" showSearch={false} onChange={v=>setAccount(v === 'all' ? '' : v as Account)} /></div>
-          <UiSwitch ariaLabel="只看未付" label="只看未付" size="small" checked={unpaidOnly} onChange={setUnpaidOnly} />
-          <label className="payroll-cap">对公上限<input inputMode="decimal" value={limitYuan} onChange={e => setLimitYuan(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={() => void saveGlobalCap()} />元</label>
-          <UiButton type="default" onClick={printSummary}>打印</UiButton>
+          {progress && <span className="payroll-verification">
+            <span>门店 {progress.verifiedMallCount}/{progress.totalOpenMallCount} · 仓库 {progress.verifiedWhCount}/{progress.totalActiveWhCount}</span>
+            {pending ? <span className="is-pending">（差 {pending}）</span> : <span className="is-done">✓ 全部已核完</span>}
+          </span>}
+          <UiButton type="default" onClick={printSummary}>打印工资表</UiButton>
           <UiButton type="primary" onClick={() => void client.download('finance', { periodMonth: month }).catch(e => Message.error(String(e)))}>导出整月工资表</UiButton>
         </div>
       </div>
@@ -242,32 +228,32 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
       <Table<SplitRow>
         noDataElement={unpaidOnly && progressCounts.total > 0 ? '✓ 当前范围已全部付清' : '暂无发薪记录'}
         rowClassName={row => allPaid(row, active(row)) ? 'is-all-paid' : ''}
-        className="payroll-summary-table" size="small" border={{ wrapper: true, cell: true }} pagination={false} scroll={{ x: 'max-content' }} data={rows} rowKey="employeeId"
+        className="payroll-summary-table" size="small" border={{ wrapper: true, cell: true }} pagination={false} scroll={{ x: account ? 760 : 1030 }} data={rows} rowKey="employeeId"
         summary={() => (
           <Table.Summary.Row className="payroll-summary-total-row">
             <Table.Summary.Cell>合计</Table.Summary.Cell>
             <Table.Summary.Cell>{rows.length}人</Table.Summary.Cell>
             <Table.Summary.Cell style={{ textAlign: 'center' }}>{shortYm}</Table.Summary.Cell>
-            <Table.Summary.Cell style={{ textAlign: 'right' }}>{moneyBlankZero(visibleTotals.payableMinor)}</Table.Summary.Cell>
+            <Table.Summary.Cell className="payroll-amount-col">{moneyBlankZero(visibleTotals.payableMinor)}</Table.Summary.Cell>
             {(account ? [] : [visibleTotals.public6385Minor,visibleTotals.public5733Minor,visibleTotals.private4203Minor,visibleTotals.otherPrivateCombinedMinor]).map((v,i)=>
-              <Table.Summary.Cell key={i} style={{textAlign:'right'}}>{moneyBlankZero(v)}</Table.Summary.Cell>)}
+              <Table.Summary.Cell key={i} className="payroll-amount-col">{moneyBlankZero(v)}</Table.Summary.Cell>)}
             <Table.Summary.Cell />
             <Table.Summary.Cell />
           </Table.Summary.Row>
         )}
         columns={[
-          { title: '门店', dataIndex: 'storeNamesSummary', width: 136 },
+          { title: '门店', dataIndex: 'storeNamesSummary', width: 120 },
           { title: '姓名', dataIndex: 'employeeName', width: 76 },
-          { title: '月份', width: 64, align: 'center' as const, render: () => shortYm },
-          { title: account ? '转账金额' : '应付工资', width: 104, align: 'right' as const, render: (_, r) => account
+          { title: '月份', width: 60, align: 'center' as const, render: () => shortYm },
+          { title: account ? '转账金额' : '应付工资', width: 104, className: 'payroll-amount-col', align: 'right' as const, render: (_, r) => account
             ? amountCell(r, [account]) : <span className="payroll-money">{moneyBlankZero(r.payableMinor)}</span> },
           ...(account ? [] : [
-            { title: '对公6385', width: 114, align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public6385Minor']) },
-            { title: '对公5733', width: 114, align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public5733Minor']) },
-            { title: '工行4203', width: 104, align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['private4203Minor']) },
-            { title: '其余对私', width: 104, align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,remaining) },
+            { title: '对公6385', width: 114, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public6385Minor']) },
+            { title: '对公5733', width: 114, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['public5733Minor']) },
+            { title: '工行4203', width: 104, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,['private4203Minor']) },
+            { title: '其余对私', width: 104, className: 'payroll-amount-col', align: 'right' as const, render: (_:unknown,r:SplitRow) => amountCell(r,remaining) },
           ]),
-          { title: '付款账户', width: 176, render: (_, row) => {
+          { title: '付款账户', width: 148, render: (_, row) => {
             const parts = active(row, account ? [account] : keys);
             return <div className="payroll-acc-tags">{parts.length ? parts.map(k => {
               const paid = isPaid(row, k);
@@ -276,7 +262,7 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
                 {paid && '✓ '}{accounts[k]}</button>;
             }) : row.payAccountLabel}</div>;
           } },
-          { title: '备注', width: 220, render: (_,r) => remarkCell(r) },
+          { title: '备注', render: (_,r) => remarkCell(r) },
         ]}
       />
       </div>
