@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { computePaymentSplits, computeFinanceExportRows, computeSeniorityHints, parseSeniorityRule, resolveSettlementDateRange } from "../packages/domain/src/payroll.ts";
 import { buildFinancePayrollXlsx, buildOriginalStructureXlsx } from "../apps/api/src/payroll-xlsx.ts";
+import { PostgresPayrollStore } from "../adapters/postgres/src/payroll-store.ts";
+import type { ActorContext } from "../packages/application/src/ports.ts";
 test("payroll aggregates across stores and caps public payment without negative remainder",()=>{const out=computePaymentSplits([{employeeId:"e",payableMinor:100000},{employeeId:"e",payableMinor:500000}],[{id:"e",name:"A",defaultPayAccount:"PUBLIC_6385"}]);assert.equal(out[0]?.payableMinor,600000);assert.equal(out[0]?.public6385Minor,446200);assert.equal(out[0]?.private4203Minor,153800);});
 test("manual split and retired public-card employee finance inclusion",()=>{const s=computePaymentSplits([{employeeId:"e",payableMinor:500000}],[{id:"e",name:"Retired",defaultPayAccount:"PUBLIC_6385",isRetired:true} ],{},[{employeeId:"e",public6385Minor:400000}]);assert.equal(s[0]?.private4203Minor,100000);const r=computeFinanceExportRows(s,[{id:"e",name:"Retired",isRetired:true,defaultPensionMinor:999}]);assert.equal(r.length,1);assert.equal(r[0]?.pensionMinor,0);});
 test("custom cross-month settlement",()=>{assert.deepEqual(resolveSettlementDateRange("2024-03","CUSTOM_DAY_RANGE",26,25),{startDate:"2024-02-26",endDate:"2024-03-25"});});
@@ -46,4 +48,51 @@ test('whole yuan splits respect fractional caps and do not leave cents on overfl
   assert.deepEqual([capped.payableMinor,capped.public6385Minor,capped.private8547Minor],[50100,40000,10100]);
   const manual=computePaymentSplits(rows,staff,{},[{employeeId:'e',public6385Minor:40063}])[0]!;
   assert.deepEqual([manual.public6385Minor,manual.private8547Minor],[40100,10000]);
+});
+
+test("marking a payroll sheet verified auto-resolves open questions for that sheet/month", async () => {
+  const actor = { accountId: "00000000-0000-0000-0000-000000000001", actorId: "admin", hallId: null, role: "ADMIN", roles: ["ADMIN"] } as unknown as ActorContext;
+  const runCase = async (run: (store: PostgresPayrollStore) => Promise<unknown>) => {
+    const calls: Array<{ sql: string; params: readonly unknown[] }> = [];
+    const client = {
+      async query(sql: string, params: readonly unknown[] = []) {
+        calls.push({ sql, params });
+        if (sql.includes("FROM naijue_erp.user_account")) {
+          return { rows: [{ account_id: actor.accountId, login_enabled: true, employment_status: "在职", role: "ADMIN", roles: ["ADMIN"] }] };
+        }
+        if (sql.includes("FROM naijue_erp.payroll_employee WHERE id=")) {
+          return { rows: [{ id: "00000000-0000-0000-0000-000000000022", name: "测试仓管", kind: "WAREHOUSE_FULLTIME" }] };
+        }
+        if (sql.includes("FROM naijue_erp.payroll_sheet WHERE entity_type=")) {
+          return { rows: [{ id: "00000000-0000-0000-0000-000000000011", version: 2, verified_months: [] }] };
+        }
+        if (sql.includes("FROM naijue_erp.payroll_store_profile WHERE id =")) {
+          return { rows: [{ name: "金华之心AMJ" }] };
+        }
+        return { rows: [] };
+      },
+      release() {},
+    };
+    const store = new PostgresPayrollStore({ async connect() { return client; } } as never);
+    await run(store);
+    return calls.filter(c => c.sql.includes("UPDATE naijue_erp.payroll_cell_question") && c.sql.includes("status='RESOLVED'"));
+  };
+
+  const mallVerified = await runCase(s => s.saveMallSheet(actor, "00000000-0000-0000-0000-000000000010", "2026-11", {
+    version: 2, workbookJson: {}, entries: [], isVerified: true, verifiedMonth: "2026-11",
+  }));
+  assert.equal(mallVerified.length, 1);
+  assert.deepEqual(mallVerified[0]?.params, ["00000000-0000-0000-0000-000000000011", actor.accountId, null]);
+
+  const mallUnverified = await runCase(s => s.saveMallSheet(actor, "00000000-0000-0000-0000-000000000010", "2026-11", {
+    version: 2, workbookJson: {}, entries: [], isVerified: false, verifiedMonth: "2026-11",
+  }));
+  assert.equal(mallUnverified.length, 0);
+
+  const whAnnualVerified = await runCase(s => s.saveWarehouseSheet(actor, "00000000-0000-0000-0000-000000000022", {
+    mode: "annual", year: "2026", version: 2, workbookJson: {}, entries: [], isVerified: true, verifiedMonth: "2026-11",
+  }));
+  assert.equal(whAnnualVerified.length, 1);
+  assert.match(whAnnualVerified[0]!.sql, /\$3::text IS NULL OR period_month IS NULL OR period_month=\$3/);
+  assert.deepEqual(whAnnualVerified[0]?.params, ["00000000-0000-0000-0000-000000000011", actor.accountId, "2026-11"]);
 });
