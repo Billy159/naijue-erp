@@ -160,7 +160,7 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
           <Table.Summary.Row className="payroll-summary-total-row">
             <Table.Summary.Cell>合计</Table.Summary.Cell>
             <Table.Summary.Cell>{rows.length}人</Table.Summary.Cell>
-            <Table.Summary.Cell>{shortYm}</Table.Summary.Cell>
+            <Table.Summary.Cell style={{ textAlign: 'center' }}>{shortYm}</Table.Summary.Cell>
             <Table.Summary.Cell style={{ textAlign: 'right' }}>{moneyBlankZero(totals.payableMinor)}</Table.Summary.Cell>
             {(account ? [] : [totals.public6385Minor,totals.public5733Minor,totals.private4203Minor,totals.otherPrivateCombinedMinor]).map((v,i)=>
               <Table.Summary.Cell key={i} style={{textAlign:'right'}}>{moneyBlankZero(v)}</Table.Summary.Cell>)}
