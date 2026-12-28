@@ -1,14 +1,14 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@arco-design/web-react';
 import { UiButton } from '../../ui/index.ts';
-import { colIndexToLetter, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, gridSpans, timeBand, gridColumns, fmtVal as formatDisplayVal, payrollSnapshot, parseCellRef, recalculateMatrix, shiftFormulaCol, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type SheetCell } from './payroll-formula.ts';
+import { colIndexToLetter, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, gridSpans, makePayrollWorkbook, timeBand, gridColumns, fmtVal as formatDisplayVal, payrollSnapshot, parseCellRef, recalculateMatrix, shiftFormulaCol, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type SheetCell } from './payroll-formula.ts';
 
 export interface PayrollEntry { employeeNameSnapshot: string; workDays: number | null; actualSalesMinor: number; netPayMinor: number; [key: string]: unknown; }
 export interface PayrollUniverSheetHandle { getSnapshotAndEntries(): { workbook: Record<string, unknown>; entries: PayrollEntry[] }; focusCell(cellRef: string): void; }
 interface SheetQuestionItem { id: string; cell_ref: string; question_note: string; status: 'OPEN' | 'RESOLVED'; resolution_note?: string; }
 export interface SeniorityHintItem { employeeName: string; currentAmount: number; monthsAtCurrent: number; currentSince: string; stepYuan: number; capYuan: number; suggestedAmount: number | null; segments: Array<{ amount: number; from: string; to: string; months: number }>; }
 interface PayrollUniverSheetProps {
-  highlightMonth?: string | undefined; hideAddRow?: boolean; workbookJson?: unknown; readOnly?: boolean; kind?: 'mall' | 'warehouse'; questions?: SheetQuestionItem[] | undefined;
+  highlightMonth?: string | undefined; hideAddRow?: boolean; workbookJson?: unknown; readOnly?: boolean; kind?: 'mall' | 'warehouse'; includePositionAllowance?: boolean; questions?: SheetQuestionItem[] | undefined;
   seniorityHints?: SeniorityHintItem[] | undefined;
   onCellSelected?: ((cellRef: string) => void) | undefined; onSheetChange?: (() => void) | undefined;
   onAddQuestion?: ((input: { cellRef: string; rowLabel: string; colLabel: string; note: string }) => Promise<void>) | undefined;
@@ -16,45 +16,6 @@ interface PayrollUniverSheetProps {
 }
 type MergeRange = { startRow: number; endRow: number; startColumn: number; endColumn: number };
 type SheetSnapshot = { id?: string; name?: string; rowCount?: number; columnCount?: number; cellData?: CellMatrix; mergeData?: MergeRange[]; defaultColumnWidth?: number; defaultRowHeight?: number; freeze?: Record<string, number>; rowData?: Record<string, unknown>; };
-
-const MALL_GROUPS: readonly [string, string, readonly string[]][] = [
-  ['基本信息', '#F2F3F5', ['姓名', '上班天数']],
-  ['基础薪资', '#E8F3FF', ['底薪', '其他薪资']],
-  ['社保', '#F5E8FF', ['社保补贴/扣款']],
-  ['小计', '#EEF5FF', ['基础+社保']],
-  ['销售额', '#E5F7F6', ['销售指标', '实际销售收入']],
-  ['考核及提成栏', '#FFF2E0', ['基础提成', '超额提成', '法定假日', '高温补贴', '岗位补贴', '工龄奖']],
-  ['加班工资', '#FEFAE0', ['延时加班', '加班按班']],
-  ['报销费用', '#EAF4F4', ['垫付报销', '活动/裤脚边', '意外险']],
-  ['其他费用', '#FFECE8', ['奖励/补扣']],
-  ['实发工资', '#DCEBFF', ['实发工资']],
-];
-
-const WH_GROUPS: readonly [string, string, readonly string[]][] = [
-  ['考勤', '#F2F3F5', ['月份', '出勤天数', '月休']],
-  ['薪资及福利', '#E8F3FF', ['基本工资', '无休补贴', '伙食补贴', '话费补贴', '社保补贴', '福利小计']],
-  ['加班/计时', '#FFF2E0', ['工时(小时)', '单价', '计时/加班金额']],
-  ['应付工资', '#E5F7F6', ['应付工资']],
-  ['其他款项', '#FFECE8', ['应扣社保', '应扣/应补']],
-  ['实付工资', '#DCEBFF', ['实付工资']],
-];
-
-function makePayrollWorkbook(kind: 'mall' | 'warehouse' = 'mall'): Record<string, unknown> {
-  const groups = kind === 'mall' ? MALL_GROUPS : WH_GROUPS;
-  const cellData: CellMatrix = { '0': {}, '1': {} }, mergeData: MergeRange[] = [];
-  let col = 0;
-  for (const [gName, bg, subs] of groups) {
-    const startCol = col;
-    for (const sub of subs) {
-      cellData['0']![String(col)] = { v: col === startCol ? gName : '', s: { bg: { rgb: bg }, bl: 1, ht: 2, vt: 2 } };
-      cellData['1']![String(col)] = { v: sub, s: { bg: { rgb: '#FAFBFD' }, bl: 1, ht: 2, vt: 2 } };
-      col++;
-    }
-    if (subs.length > 1) mergeData.push({ startRow: 0, endRow: 0, startColumn: startCol, endColumn: col - 1 });
-  }
-  const sheet: SheetSnapshot = { id: 'payroll', name: kind === 'mall' ? '门店工资表' : '仓库个人工资表', rowCount: 20, columnCount: col, cellData, defaultColumnWidth: 88, defaultRowHeight: 28, freeze: { xSplit: 1, ySplit: 2, startRow: 2, startColumn: 1 }, mergeData };
-  return { id: 'payroll-workbook', name: '工资表', sheetOrder: ['payroll'], appVersion: '0.1.0', locale: 'zhCN', sheets: { payroll: sheet } };
-}
 
 function extractEntriesFromMatrix(cellData: CellMatrix, kind: 'mall' | 'warehouse'): PayrollEntry[] {
   const headerRow1 = cellData['1'] ?? {}, headerRow0 = cellData['0'] ?? {};
@@ -105,14 +66,15 @@ function parseInputCell(raw: string, prevStyle?: SheetCell['s']): SheetCell | nu
   return { v: raw, ...(prevStyle ? { s: prevStyle } : {}) };
 }
 
-function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse') {
+function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse', includePositionAllowance = false) {
+  const fallbackBook = makePayrollWorkbook(kind, { includePositionAllowance });
   const base =
     workbookJson && typeof workbookJson === 'object' && Object.keys(workbookJson as object).length > 0
       ? (workbookJson as Record<string, unknown>)
-      : makePayrollWorkbook(kind);
+      : fallbackBook;
   const sheets = (base.sheets ?? {}) as Record<string, SheetSnapshot>;
   const sheetKey = Object.keys(sheets)[0] ?? 'payroll';
-  const sheet = sheets[sheetKey] ?? (makePayrollWorkbook(kind).sheets as Record<string, SheetSnapshot>).payroll!;
+  const sheet = sheets[sheetKey] ?? (fallbackBook.sheets as Record<string, SheetSnapshot>).payroll!;
   const rawMatrix = sheet.cellData ? cloneMatrix(sheet.cellData) : {};
   const { matrix, timesheet, fallback } = payrollSnapshot(rawMatrix);
   const merges = Array.isArray(sheet.mergeData) && sheet.mergeData.length ? sheet.mergeData : fallback;
@@ -120,8 +82,8 @@ function parseInitialWorkbook(workbookJson: unknown, kind: 'mall' | 'warehouse')
 }
 
 export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUniverSheetProps>(
-  ({ workbookJson, highlightMonth, hideAddRow, readOnly = false, kind = 'mall', questions = [], seniorityHints = [], onCellSelected, onSheetChange, onAddQuestion, onResolveQuestion }, ref) => {
-    const parsed = useMemo(() => parseInitialWorkbook(workbookJson, kind), [workbookJson, kind]);
+  ({ workbookJson, highlightMonth, hideAddRow, readOnly = false, kind = 'mall', includePositionAllowance = false, questions = [], seniorityHints = [], onCellSelected, onSheetChange, onAddQuestion, onResolveQuestion }, ref) => {
+    const parsed = useMemo(() => parseInitialWorkbook(workbookJson, kind, includePositionAllowance), [workbookJson, kind, includePositionAllowance]);
     const [matrix, setMatrix] = useState<CellMatrix>(parsed.matrix);
     const [merges, setMerges] = useState<MergeRange[]>(parsed.merges);
     const [, setUndoStack] = useState<CellMatrix[]>([]);

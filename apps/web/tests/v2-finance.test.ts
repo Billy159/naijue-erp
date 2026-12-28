@@ -684,6 +684,36 @@ test("timesheet long note rows span full width and redundant Excel day-fraction 
   assert.ok(roSrc.includes('c === 0 && !timesheet && !(span?.colSpan && span.colSpan > 1)'), 'Read-only timesheet grid must not freeze column 0 over subsequent columns');
 });
 
+test('Hefei mall payroll template includes 岗位津贴（店长补贴） under 基础薪资 and stays visible when hiding empty cols', async () => {
+  const { makePayrollWorkbook } = await import('../src/v2/pages/finance/payroll-formula.ts');
+  const hefeiBook = makePayrollWorkbook('mall', { includePositionAllowance: true }) as {
+    sheets: { payroll: { columnCount: number; cellData: Record<string, Record<string, { v?: unknown }>>; mergeData: Array<{ startColumn: number; endColumn: number }> } };
+  };
+  const defaultBook = makePayrollWorkbook('mall') as {
+    sheets: { payroll: { columnCount: number; cellData: Record<string, Record<string, { v?: unknown }>>; mergeData: Array<{ startColumn: number; endColumn: number }> } };
+  };
+
+  const hf = hefeiBook.sheets.payroll;
+  const def = defaultBook.sheets.payroll;
+  assert.equal(hf.columnCount, def.columnCount + 1);
+  assert.equal(hf.cellData['0']?.['2']?.v, '基础薪资');
+  assert.equal(hf.cellData['1']?.['2']?.v, '底薪');
+  assert.equal(hf.cellData['1']?.['3']?.v, '其他薪资');
+  assert.equal(hf.cellData['1']?.['4']?.v, '岗位津贴（店长补贴）');
+  assert.equal(hf.cellData['1']?.['5']?.v, '社保补贴/扣款');
+  assert.deepEqual(hf.mergeData[1], { startRow: 0, endRow: 0, startColumn: 2, endColumn: 4 });
+  assert.equal(def.cellData['1']?.['4']?.v, '社保补贴/扣款');
+  assert.deepEqual(def.mergeData[1], { startRow: 0, endRow: 0, startColumn: 2, endColumn: 3 });
+
+  const matrix = { ...hf.cellData, '2': { '0': { v: '刘淑玲' }, '1': { v: 8 }, '2': { v: 560 }, '3': { v: 240 }, '21': { v: 1361 } } };
+  const { visibleCols } = gridColumns(matrix, [0, 1, 2], false, true, false);
+  assert.ok(visibleCols.includes(4), '岗位津贴（店长补贴） column must stay visible even when empty under hideEmptyCols');
+  assert.ok(!visibleCols.includes(12), 'Empty non-core column 高温补贴 remains hidden');
+
+  const pageSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/pages/finance/FinancePayrollPageV2.tsx'), 'utf8');
+  assert.match(pageSrc, /includePositionAllowance=\{isMall && inferWarehouseCity\(currentStore\?\.name \?\? ''\) === '合肥'\}/);
+});
+
 test('finance exports use the accepted response filters and are disabled during each list or detail request', () => {
   const page = (name: string) => fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/pages/finance', 'Finance' + name + 'PageV2.tsx'), 'utf8');
   for (const name of ['Bookkeeping', 'Accounts', 'Reconciliation', 'Profit']) {
