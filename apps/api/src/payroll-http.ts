@@ -46,6 +46,7 @@ export function createPayrollHttpPlugin(options: {
     post("/payroll/questions/save", (a, b) => options.store.upsertQuestion(a, b));
     post("/payroll/questions/resolve", (a, b) => options.store.resolveQuestion(a, b.questionId, b.resolutionNote));
     post("/payroll/monthly-summary/query", (a, b) => options.store.getMonthlySummary(a, b.periodMonth));
+    post("/payroll/payment-paid/toggle", (a, b) => options.store.togglePaymentPaid(a, b.periodMonth, b));
     post("/payroll/payment-override/save", (a, b) => options.store.savePaymentOverride(a, b.periodMonth, b));
     post("/payroll/global-config/save", (a, b) => options.store.updateGlobalConfig(a, b));
     post("/payroll/finance-export/preview", (a, b) => options.store.getFinanceExportPreview(a, b.periodMonth));

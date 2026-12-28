@@ -3,6 +3,7 @@ import { Drawer, Input, Message } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
 import { UiSegmented, UiDataTable, UiFilterInput, UiFilterRegion, UiPagination, UiEmpty, UiButton, UiCellLink, UiSelect, UiSwitch, UiStatusTag } from '../../ui/index.ts';
 export interface EmployeeRow {
+  custom_public_cap_minor?: number | null;
   id: string; name: string; kind: 'MALL' | 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; current_store_id?: string | null;
   store_name?: string | null; default_pay_account?: string; overflow_pay_account?: string; bank_account_no?: string; bank_name?: string; id_card?: string; phone?: string;
   is_retired?: boolean; default_comm_minor?: number; default_pension_minor?: number; default_medical_minor?: number; default_unemployment_minor?: number;
@@ -26,7 +27,7 @@ function privateAccount(e: EmployeeRow) {
   return PRIVATE_ACCOUNTS.find(a => a.value === code);
 }
 function accountTag(account?: typeof PAY_ACCOUNTS[number]) { return account ? <span className={`payroll-acc-chip is-${account.tone}`}>{account.short}</span> : null; }
-function copyText(text: string, label = '已复制') {
+export function copyText(text: string, label = '已复制') {
   const val = text.trim();
   if (!val) { Message.warning('暂无可复制内容'); return; }
   if (navigator.clipboard?.writeText) { void navigator.clipboard.writeText(val).then(() => Message.success(label)).catch(() => fallbackCopy(val, label)); } else { fallbackCopy(val, label); }
@@ -42,7 +43,7 @@ function fallbackCopy(val: string, label: string) {
   document.body.removeChild(ta);
   Message.success(label);
 }
-function CopyIconBtn({ onClick, title }: { onClick: () => void; title: string }) {
+export function CopyIconBtn({ onClick, title }: { onClick: () => void; title: string }) {
   return (
     <button type="button" className="payroll-copy-btn" title={title} aria-label={title} onClick={onClick}>
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
@@ -69,11 +70,21 @@ export function PayrollStaffTabV2({ client, stores, cache, invalidate }: { cache
     void load().then(x => { if (live && revision === cache.revision && Array.isArray(x)) { if (!keyword) cache.staff.set(key,x); setRows(x); } }).catch(e => { if (live) { setRows([]); Message.error(String(e)); } }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [load, cache, keyword, storeFilter, statusFilter, refresh]);
+  const [capDraft, setCapDraft] = useState('');
   const persist = async (emp: EmployeeRow, closeDrawer = false) => {
     const privateAcc = privateAccount(emp)?.value;
     if (!privateAcc) { Message.warning('请选择对私账户'); return; }
+    const cap = capDraft.trim();
+    const useDraft = closeDrawer && publicAccount(emp) && cap !== '';
+    if (useDraft && (!/^\d+$/.test(cap) || !Number.isSafeInteger(Number(cap) * 100))) {
+      Message.warning('个人对公上限请输入非负整数元');
+      return;
+    }
+    const customPublicCapMinor = !publicAccount(emp) ? null : !closeDrawer ? emp.custom_public_cap_minor ?? null
+      : cap ? Math.round(Number(cap) * 100) : null;
     try {
       await client.post('employees/save', {
+        customPublicCapMinor,
         id: emp.id, name: emp.name, kind: emp.kind, employmentStatus: emp.employment_status ?? 'ACTIVE', currentStoreId: emp.current_store_id ?? null,
         defaultPayAccount: publicAccount(emp)?.value ?? privateAcc, overflowPayAccount: privateAcc, bankAccountNo: emp.bank_account_no ?? '', bankName: emp.bank_name ?? '',
         idCard: emp.id_card ?? '', phone: emp.phone ?? '', isRetired: Boolean(emp.is_retired), defaultCommMinor: Number(emp.default_comm_minor ?? 30000),
@@ -116,14 +127,18 @@ export function PayrollStaffTabV2({ client, stores, cache, invalidate }: { cache
           { key: 'name', header: '姓名', render: e => <strong>{e.name}</strong> },
           { key: 'store', header: '当前归属', render: e => e.store_name || (e.kind !== 'MALL' ? '仓库' : '') },
           { key: 'kind', header: '核算方式', render: e => KINDS.find(k => k.value === e.kind)?.label },
-          { key: 'public', header: '对公账户', render: e => accountTag(publicAccount(e)) },
+          { key: 'public', header: '对公账户', render: e => <>{accountTag(publicAccount(e))}
+            {e.custom_public_cap_minor != null && <small className="payroll-personal-cap">上限 ¥{(e.custom_public_cap_minor / 100).toLocaleString('zh-CN')}</small>}</> },
           { key: 'private', header: '对私账户', render: e => accountTag(privateAccount(e)) },
           { key: 'finance', header: '财务表 / 社保', render: e => publicAccount(e) ?
             <UiStatusTag tone={e.is_retired ? 'accent' : 'success'} label={e.is_retired ? '进财务表 · 退休免社保' : '进财务表 · 交社保'} /> : null },
           { key: 'retired', header: '退休', render: e => <UiSwitch size="small" checked={Boolean(e.is_retired)} onChange={v => void persist({ ...e, is_retired: v })} /> },
           { key: 'note', header: '备注', render: ({ note: v }) => <span className="payroll-note" title={v}>{v}</span> },
           { key: 'actions', header: '操作', render: e => <div style={{ display: 'flex', gap: 12 }}>
-            <UiCellLink onClick={() => setEditing({ ...e })}>银行卡信息</UiCellLink><UiCellLink onClick={() => void openHistory(e)}>历史工资</UiCellLink></div> },
+            <UiCellLink onClick={() => {
+              setCapDraft(e.custom_public_cap_minor == null ? '' : String(Math.floor(e.custom_public_cap_minor / 100)));
+              setEditing({ ...e });
+            }}>银行卡信息</UiCellLink><UiCellLink onClick={() => void openHistory(e)}>历史工资</UiCellLink></div> },
         ]} />
       <UiPagination total={rows.length} current={page} pageSize={pageSize} pageSizes={[20, 50, 100]} unit="人" onPageChange={setPage} onPageSizeChange={n => { setPage(1); setPageSize(n); }} />
       <Drawer
@@ -151,6 +166,10 @@ export function PayrollStaffTabV2({ client, stores, cache, invalidate }: { cache
                 <label className="payroll-v2-label">对公账户（选填，填后自动进财务表）</label>
                 <UiSelect popupMatchWidth={false} allowClear value={publicAcc ?? ''} choices={PUBLIC_ACCOUNTS} onChange={v => setAccounts(v, privateAcc)} />
               </div>
+              {publicAcc && <div className="payroll-v2-field">
+                <label className="payroll-v2-label" htmlFor="personal-payroll-cap">个人对公上限（元，留空按全局上限）</label>
+                <Input id="personal-payroll-cap" inputMode="numeric" value={capDraft} onChange={setCapDraft} placeholder="留空按全局上限" />
+              </div>}
               <div className="payroll-v2-field">
                 <label className="payroll-v2-label">对私账户（未走对公或超对公上限时使用）</label>
                 <UiSelect popupMatchWidth={false} value={privateAcc ?? ''} choices={PRIVATE_ACCOUNTS} onChange={v => setAccounts(publicAcc, v)} />

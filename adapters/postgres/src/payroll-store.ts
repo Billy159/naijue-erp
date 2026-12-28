@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import {
-  computeFinanceExportRows, computePaymentSplits, computeSeniorityHints, resolveSettlementDateRange,
+  computeFinanceExportRows, computePaymentSplits, normalizePaidAccounts, computeSeniorityHints, resolveSettlementDateRange,
 } from "../../../packages/domain/src/payroll.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { PayrollQuery, WarehouseHistory, WarehouseOptions, PayrollSheetInput, PayrollStorePort } from "../../../packages/application/src/payroll-ports.ts";
@@ -567,14 +567,16 @@ export class PostgresPayrollStore implements PayrollStorePort {
            AND employee_name_snapshot !~ '^(底薪|养老社保|社保|销售奖励|福利费|加班工资|其他工资|垫付费用|其他奖励|活动/裤边|合计|小计|备注|说明|招聘)'
          ORDER BY store_name_snapshot, row_order`, [periodMonth])).rows;
     const employees = (await q(`SELECT * FROM naijue_erp.payroll_employee`)).rows;
-    const rawOverrides = (
-      await q(`SELECT employee_id, public_6385_minor, public_5733_minor, bank_remark FROM naijue_erp.payroll_payment_split WHERE period_month = $1 AND is_legacy_summary = false AND is_manual_override = true`, [periodMonth])
-    ).rows;
+    const rawOverrides = (await q(`SELECT employee_id, public_6385_minor, public_5733_minor, bank_remark, is_manual_override, paid_accounts
+               FROM naijue_erp.payroll_payment_split WHERE period_month = $1 AND is_legacy_summary = false`, [periodMonth])).rows;
     const overrides = rawOverrides.map(o => ({
       employeeId: String(o.employee_id),
-      public6385Minor: toIntMinor(o.public_6385_minor),
-      public5733Minor: toIntMinor(o.public_5733_minor),
-      bankRemark: String(o.bank_remark ?? ""),
+      paidAccounts: normalizePaidAccounts(o.paid_accounts),
+      ...(o.is_manual_override === true ? {
+        public6385Minor: toIntMinor(o.public_6385_minor),
+        public5733Minor: toIntMinor(o.public_5733_minor),
+        bankRemark: String(o.bank_remark ?? ""),
+      } : {}),
     }));
     const splits = computePaymentSplits(entries as never, employees as never, config, overrides);
     return { config, entries, employees, splits };
@@ -598,11 +600,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
         UNION ALL SELECT EXISTS(SELECT FROM naijue_erp.payroll_sheet WHERE entity_type='WAREHOUSE_FIXED' AND period_month=$1 AND verified_months ? $1)
       ) active`,[periodMonth,WAREHOUSE_FIXED_NAMES])).rows[0];
       return {
-        periodMonth,
-        config,
-        splits,
-        totals,
-        printRows: splits,
+        periodMonth, config, splits, totals, printRows: splits,
         progress: {
           verifiedMallCount: Number(mallProg?.verified_open ?? 0),
           totalOpenMallCount: Number(mallProg?.total_open ?? 0),
@@ -610,6 +608,34 @@ export class PostgresPayrollStore implements PayrollStorePort {
           totalActiveWhCount: Number(whProg?.total_active ?? 0),
         },
       };
+    });
+  }
+
+  togglePaymentPaid(actor: ActorContext, periodMonth: string, input: PayrollQuery) {
+    return this.#run(actor, async (q, accountId) => {
+      const empId = typeof input.employeeId === "string" ? input.employeeId : "";
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(empId) || !PERIOD_RE.test(periodMonth))
+        throw new DomainError("INVALID_INPUT", "员工或工资月份无效");
+      const accounts = normalizePaidAccounts(input.accounts ?? [input.account]);
+      if (!accounts.length) throw new DomainError("INVALID_INPUT", "请选择有效付款账户");
+      // Serialize even the first two toggles when no split row exists yet.
+      const emp = (await q("SELECT name FROM naijue_erp.payroll_employee WHERE id = $1::uuid FOR NO KEY UPDATE", [empId])).rows[0];
+      if (!emp) throw new DomainError("PAYROLL_NOT_FOUND", "未找到员工");
+      const current = (await q(`SELECT paid_accounts FROM naijue_erp.payroll_payment_split
+        WHERE period_month = $1 AND employee_id = $2::uuid AND is_legacy_summary = false`, [periodMonth, empId])).rows[0];
+      const paid = new Set(normalizePaidAccounts(current?.paid_accounts));
+      for (const account of accounts) {
+        if (Boolean(input.paid)) paid.add(account);
+        else paid.delete(account);
+      }
+      const nextPaidAccounts = [...paid];
+      await q(`INSERT INTO naijue_erp.payroll_payment_split
+        (id, period_month, employee_id, employee_name_snapshot, paid_accounts, is_manual_override, is_legacy_summary, updated_by_account_id)
+        VALUES ($1::uuid, $2, $3::uuid, $4, $5::jsonb, false, false, $6::uuid)
+        ON CONFLICT (period_month, employee_id) WHERE is_legacy_summary = false AND employee_id IS NOT NULL
+        DO UPDATE SET paid_accounts = EXCLUDED.paid_accounts, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`,
+        [randomUUID(), periodMonth, empId, emp.name, JSON.stringify(nextPaidAccounts), accountId]);
+      return { ok: true, employeeId: empId, paidAccounts: nextPaidAccounts };
     });
   }
 
@@ -711,18 +737,19 @@ export class PostgresPayrollStore implements PayrollStorePort {
     return this.#run(actor, async (q, accountId) => {
       const id = typeof input.id === "string" && input.id ? input.id : randomUUID();
       await q(`INSERT INTO naijue_erp.payroll_employee
-         (id, name, current_store_id, kind, employment_status, default_pay_account, overflow_pay_account, bank_account_no, bank_name, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note, updated_by_account_id)
-         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::uuid)
+         (id, name, current_store_id, kind, employment_status, default_pay_account, overflow_pay_account, bank_account_no, bank_name, id_card, phone, is_retired, default_comm_minor, default_pension_minor, default_medical_minor, default_unemployment_minor, default_extra_social_minor, default_tax_minor, note, updated_by_account_id, custom_public_cap_minor)
+         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::uuid, $21)
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name, current_store_id = EXCLUDED.current_store_id, kind = EXCLUDED.kind,
            employment_status = EXCLUDED.employment_status, default_pay_account = EXCLUDED.default_pay_account,
-           overflow_pay_account = EXCLUDED.overflow_pay_account,
+           overflow_pay_account = EXCLUDED.overflow_pay_account, custom_public_cap_minor = EXCLUDED.custom_public_cap_minor,
            bank_account_no = EXCLUDED.bank_account_no, bank_name = EXCLUDED.bank_name, id_card = EXCLUDED.id_card,
            phone = EXCLUDED.phone, is_retired = EXCLUDED.is_retired, default_comm_minor = EXCLUDED.default_comm_minor,
            default_pension_minor = EXCLUDED.default_pension_minor, default_medical_minor = EXCLUDED.default_medical_minor,
            default_unemployment_minor = EXCLUDED.default_unemployment_minor, default_extra_social_minor = EXCLUDED.default_extra_social_minor,
            default_tax_minor = EXCLUDED.default_tax_minor, note = EXCLUDED.note, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`,
-          [id, String(input.name ?? "").trim(), input.currentStoreId || null, String(input.kind ?? "MALL"), String(input.employmentStatus ?? "ACTIVE"), String(input.defaultPayAccount ?? "PRIVATE_4203"), String(input.overflowPayAccount ?? "PRIVATE_4203"), String(input.bankAccountNo ?? ""), String(input.bankName ?? ""), String(input.idCard ?? ""), String(input.phone ?? ""), Boolean(input.isRetired), toIntMinor(input.defaultCommMinor ?? 30000), toIntMinor(input.defaultPensionMinor), toIntMinor(input.defaultMedicalMinor), toIntMinor(input.defaultUnemploymentMinor), toIntMinor(input.defaultExtraSocialMinor), toIntMinor(input.defaultTaxMinor), String(input.note ?? ""), accountId]);
+          [id, String(input.name ?? "").trim(), input.currentStoreId || null, String(input.kind ?? "MALL"), String(input.employmentStatus ?? "ACTIVE"), String(input.defaultPayAccount ?? "PRIVATE_4203"), String(input.overflowPayAccount ?? "PRIVATE_4203"), String(input.bankAccountNo ?? ""), String(input.bankName ?? ""), String(input.idCard ?? ""), String(input.phone ?? ""), Boolean(input.isRetired), toIntMinor(input.defaultCommMinor ?? 30000), toIntMinor(input.defaultPensionMinor), toIntMinor(input.defaultMedicalMinor), toIntMinor(input.defaultUnemploymentMinor), toIntMinor(input.defaultExtraSocialMinor), toIntMinor(input.defaultTaxMinor), String(input.note ?? ""), accountId,
+           input.customPublicCapMinor === null || input.customPublicCapMinor === undefined || input.customPublicCapMinor === "" ? null : toIntMinor(input.customPublicCapMinor)]);
       return { id };
     });
   }

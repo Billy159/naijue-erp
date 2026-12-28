@@ -96,3 +96,58 @@ test("marking a payroll sheet verified auto-resolves open questions for that she
   assert.match(whAnnualVerified[0]!.sql, /\$3::text IS NULL OR period_month IS NULL OR period_month=\$3/);
   assert.deepEqual(whAnnualVerified[0]?.params, ["00000000-0000-0000-0000-000000000011", actor.accountId, "2026-11"]);
 });
+
+test("personal public caps override the global cap including zero and fall back on null", () => {
+  const split = (payableMinor: number, customPublicCapMinor: number | null) => computePaymentSplits(
+    [{ employeeId: "e", payableMinor }], [{ id: "e", defaultPayAccount: "PUBLIC_5733", customPublicCapMinor }],
+    { publicCapMinor: 446200 },
+  )[0]!;
+  for (const [amount, cap, expected] of [[800000,800000,800000],[900000,800000,800000],[900000,null,446200],[900000,0,0]] as const) {
+    const row = split(amount, cap);
+    assert.deepEqual([row.public5733Minor, row.private4203Minor], [expected, amount - expected]);
+  }
+  const row = computePaymentSplits([{ employeeId: "e", payableMinor: 900000 }],
+    [{ id: "e", default_pay_account: "PUBLIC_6385", custom_public_cap_minor: 800099 }])[0]!;
+  assert.equal(row.public6385Minor, 800000);
+});
+
+test("paid flags are normalized independently of manual overrides", () => {
+  const row = computePaymentSplits([{ employeeId: "e", payableMinor: 500000 }],
+    [{ id: "e", defaultPayAccount: "PUBLIC_6385" }], {},
+    [{ employeeId: "e", paidAccounts: ["PRIVATE_4203", "bad", "PRIVATE_4203"] }])[0]!;
+  assert.deepEqual(row.paidAccounts, ["PRIVATE_4203"]);
+  assert.equal(row.isManualOverride, false);
+  assert.deepEqual([row.public6385Minor, row.private4203Minor], [446200, 53800]);
+});
+
+test("paid toggles merge and remove accounts without updating manual split fields", async () => {
+  const actor = { accountId: "00000000-0000-0000-0000-000000000001" } as ActorContext;
+  const employeeId = "00000000-0000-0000-0000-000000000002";
+  let paid: unknown[] = ["PUBLIC_5733", "invalid", 1];
+  const client = {
+    async query(sql: string, params: readonly unknown[] = []) {
+      if (sql.includes("FROM naijue_erp.user_account")) return { rows: [
+        { account_id: actor.accountId, login_enabled: true, employment_status: "在职", role: "ADMIN", roles: ["ADMIN"] },
+      ] };
+      if (sql.includes("FROM naijue_erp.payroll_employee")) return { rows: [{ name: "测试" }] };
+      if (sql.includes("SELECT paid_accounts")) return { rows: [{ paid_accounts: paid }] };
+      if (sql.includes("INSERT INTO naijue_erp.payroll_payment_split")) {
+        const update = sql.split(/DO UPDATE SET/i)[1]!;
+        assert.match(update, /paid_accounts = EXCLUDED.paid_accounts/);
+        assert.doesNotMatch(update, /is_manual_override|_minor|bank_remark/i);
+        paid = JSON.parse(String(params[4]));
+      }
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const store = new PostgresPayrollStore({ async connect() { return client; } } as never);
+  const toggle = (input: Record<string, unknown>) => store.togglePaymentPaid(actor, "2026-11", { employeeId, ...input });
+  const added = await toggle({ accounts: ["PRIVATE_4861", "PRIVATE_4861", "PRIVATE_6877", "bad"], paid: true });
+  assert.deepEqual(paid, ["PUBLIC_5733", "PRIVATE_4861", "PRIVATE_6877"]);
+  assert.deepEqual(added, { ok: true, employeeId, paidAccounts: paid });
+  await toggle({ account: "PRIVATE_4861", paid: false });
+  assert.deepEqual(paid, ["PUBLIC_5733", "PRIVATE_6877"]);
+  await assert.rejects(toggle({ accounts: ["bad"] }), { code: "INVALID_INPUT" });
+  await assert.rejects(toggle({ employeeId: "bad", account: "PRIVATE_4861" }), { code: "INVALID_INPUT" });
+});

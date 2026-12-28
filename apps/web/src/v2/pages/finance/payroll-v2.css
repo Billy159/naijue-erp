@@ -170,12 +170,33 @@
 .payroll-summary .fin-v2-kpi-strip { margin: 0 0 12px; }
 .payroll-summary-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 0 10px; white-space: nowrap; overflow-x: auto; }
 .payroll-summary-actions { display: flex; align-items: center; flex: none; gap: 8px; }
+@media screen and (max-width: 1440px) {
+  .payroll-verification .is-pending, .payroll-verification .is-done { display: none; }
+  .payroll-summary-actions, .payroll-summary-bar { gap: 6px; }
+  .payroll-summary-actions .arco-btn { padding-inline: 8px; }
+}
 .payroll-summary-table .arco-table-th { white-space: nowrap !important; padding: 7px 10px !important; font-size: var(--nj-font-size-small); font-weight: 500; color: #4e5969 !important; background: #f7f8fa !important; border-color: #e5e6eb !important; }
 .payroll-summary-table .arco-table-td { padding: 6px 10px !important; font-size: var(--nj-font-size-body); color: #1d2129; border-color: #e5e6eb !important; }
 .payroll-summary-total-row td { position: sticky; bottom: 0; z-index: 2; box-sizing: border-box; height: var(--nj-footer-height); background: #f7f8fa !important; font-weight: 700; color: #1d2129; border-top: 1px solid var(--nj-color-border) !important; }
 .payroll-acc-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.payroll-personal-cap { margin-left: 6px; color: var(--nj-color-text-secondary); white-space: nowrap; }
+.payroll-summary-table .is-all-paid .arco-table-td { background: color-mix(in srgb, var(--nj-color-success-bg) 35%, white); }
+.payroll-cell { position: relative; min-height: 26px; display: flex; align-items: center; }
+.payroll-money { display: block; width: 100%; box-sizing: border-box; font: inherit; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; padding: 0 4px; line-height: 26px; color: var(--nj-color-text); }
+.payroll-summary .payroll-money { user-select: text; cursor: text; }
+.payroll-money.is-manual { text-decoration: underline dotted var(--nj-color-border-control); text-underline-offset: 3px; }
+.payroll-paid-toggle { box-sizing: border-box; flex: 0 0 15px; height: 15px; width: 15px; padding: 0; margin-left: 3px; border: 1px solid #b8bec8; border-radius: 50%; background: transparent; color: white; font: bold 11px/13px sans-serif; cursor: pointer; }
+.payroll-paid-toggle:hover { border-color: var(--nj-color-success-text); box-shadow: 0 0 0 3px var(--nj-color-success-bg); }
+.payroll-paid-toggle[aria-pressed=true] { background: var(--nj-color-success-text); border-color: var(--nj-color-success-text); }
+.payroll-cell.is-paid, .payroll-acc-chip.is-paid { background: var(--nj-color-success-bg); color: var(--nj-color-success-text); border-color: var(--nj-color-success-border); border-radius: 4px; }
+.payroll-cell.is-paid .payroll-money { color: inherit; }
+button.payroll-acc-chip:enabled { cursor: pointer; }
+button.payroll-acc-chip:enabled:hover { border-color: currentColor; }
+.payroll-remark > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.payroll-remark-actions { position: absolute; right: 0; display: flex; opacity: 0; pointer-events: none; }
+.payroll-cell:hover .payroll-remark-actions, .payroll-cell:focus-within .payroll-remark-actions { opacity: 1; pointer-events: auto; }
+.payroll-remark-actions .payroll-copy-btn { width: 24px; height: 24px; padding: 0; border: none; }
 .payroll-inline-inp { width: 100%; height: 26px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; font: inherit; font-variant-numeric: tabular-nums; color: var(--nj-color-text); outline: none; box-sizing: border-box; }
-.payroll-inline-inp:hover { border-color: var(--nj-color-border-control); background: var(--nj-color-surface-header); }
 .payroll-inline-inp:focus { border-color: var(--nj-color-primary); background: #fff; box-shadow: var(--nj-focus-ring); }
 .payroll-inline-inp.is-num { text-align: right; color: var(--nj-color-primary); font-weight: 500; }
 
@@ -187,8 +208,8 @@
 .payroll-acc-chip.is-accent { color: var(--nj-color-accent); background: var(--nj-color-accent-bg); border-color: var(--nj-color-accent-border); }
 .payroll-acc-chip.is-success { color: var(--nj-color-success-text); background: var(--nj-color-success-bg); border-color: var(--nj-color-success-border); }
 .payroll-acc-chip.is-neutral { color: var(--nj-color-text-secondary); background: var(--nj-color-surface-header); border-color: var(--nj-color-border); }
-.payroll-cap { display: inline-flex; height: 32px; box-sizing: border-box; align-items: center; gap: 8px; padding: 0 10px; font-size: var(--nj-font-size-body); color: var(--nj-color-text-secondary); background: var(--nj-color-surface); border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); }
-.payroll-cap input { width: 66px; font: inherit; text-align: right; border: 0; outline: none; color: var(--nj-color-text); }
+.payroll-cap { display: inline-flex; height: 32px; box-sizing: border-box; align-items: center; gap: 4px; padding: 0 6px; font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); background: var(--nj-color-surface); border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); }
+.payroll-cap input { width: 52px; font: inherit; text-align: right; border: 0; outline: none; color: var(--nj-color-text); }
 .payroll-cap:focus-within { border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); }
 .payroll-staff-bar .nj-filter-control { width: 210px; }
 .payroll-staff-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
