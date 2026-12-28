@@ -177,55 +177,29 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
         if (e.key === 'Enter') e.currentTarget.blur();
       }} />;
   };
+  const copyBtn = (val: string, title: string, cls: string) => val ? <div className={cls} onDoubleClick={e => e.stopPropagation()}><CopyIconBtn title={title} onClick={() => copyText(val, `已复制 ${val}`)} /></div> : null;
   const amountCell = (row: SplitRow, columns: Account[]) => {
-    const fields = active(row, columns);
-    const valid = UUID_RE.test(row.employeeId);
-    const first = columns[0];
+    const fields = active(row, columns), valid = UUID_RE.test(row.employeeId), first = columns[0];
     const field = valid && (first === 'public6385Minor' || first === 'public5733Minor') ? first : undefined;
     if (field && editing?.id === row.employeeId && editing.field === field) return editor(row, field);
-    const paid = allPaid(row, fields);
-    const minor = fields.reduce((n, k) => n + row[k]!, 0);
-    const text = moneyBlankZero(minor);
-    const copyVal = minor ? String(minor / 100) : '';
+    const paid = allPaid(row, fields), minor = fields.reduce((n, k) => n + row[k]!, 0);
     return <div className={'payroll-cell is-amount' + (paid ? ' is-paid' : '')} onDoubleClick={field ? () => beginEdit(row, field) : undefined}>
-      {copyVal && <div className="payroll-amount-actions" onDoubleClick={e => e.stopPropagation()}>
-        <CopyIconBtn title="复制金额" onClick={() => copyText(copyVal, `已复制 ${copyVal}`)} />
-      </div>}
+      {copyBtn(minor ? String(minor / 100) : '', '复制金额', 'payroll-amount-actions')}
       {valid && fields.length > 0 && <button type="button" className="payroll-paid-toggle" aria-pressed={paid}
         aria-label={row.employeeName + ' ' + fields.map(k => accounts[k]).join('、') + (paid ? ' 标为未付' : ' 标为已付')}
         onClick={() => toggle(row, fields)} onDoubleClick={e => e.stopPropagation()}>{paid && '✓'}</button>}
-      <span className={'payroll-money' + (field && row.isManualOverride ? ' is-manual' : '')}>{text}</span>
+      <span className={'payroll-money' + (field && row.isManualOverride ? ' is-manual' : '')}>{moneyBlankZero(minor)}</span>
     </div>;
   };
-  const payableCell = (row: SplitRow) => {
-    const text = moneyBlankZero(row.payableMinor);
-    const copyVal = row.payableMinor ? String(row.payableMinor / 100) : '';
-    return <div className="payroll-cell is-amount">
-      {copyVal && <div className="payroll-amount-actions">
-        <CopyIconBtn title="复制金额" onClick={() => copyText(copyVal, `已复制 ${copyVal}`)} />
-      </div>}
-      <span className="payroll-money">{text}</span>
-    </div>;
-  };
-  const nameCell = (row: SplitRow) => {
-    const name = row.employeeName ?? '';
-    return <div className="payroll-cell payroll-name">
-      <span>{name}</span>
-      {name && <div className="payroll-remark-actions">
-        <CopyIconBtn title="复制姓名" onClick={() => copyText(name, `已复制 ${name}`)} />
-      </div>}
-    </div>;
-  };
+  const payableCell = (row: SplitRow) => <div className="payroll-cell is-amount">
+    {copyBtn(row.payableMinor ? String(row.payableMinor / 100) : '', '复制金额', 'payroll-amount-actions')}
+    <span className="payroll-money">{moneyBlankZero(row.payableMinor)}</span>
+  </div>;
+  const nameCell = (row: SplitRow) => <div className="payroll-cell payroll-name"><span>{row.employeeName ?? ''}</span>{copyBtn(row.employeeName ?? '', '复制姓名', 'payroll-remark-actions')}</div>;
   const remarkCell = (row: SplitRow) => {
-    const valid = UUID_RE.test(row.employeeId);
+    const valid = UUID_RE.test(row.employeeId), text = row.bankRemark ?? '';
     if (editing?.id === row.employeeId && editing.field === 'bankRemark') return editor(row, 'bankRemark');
-    const text = row.bankRemark ?? '';
-    return <div className="payroll-cell payroll-remark" onDoubleClick={valid ? () => beginEdit(row, 'bankRemark') : undefined}>
-      <span>{text}</span>
-      {text && <div className="payroll-remark-actions" onDoubleClick={e => e.stopPropagation()}>
-        <CopyIconBtn title="复制备注" onClick={() => copyText(text)} />
-      </div>}
-    </div>;
+    return <div className="payroll-cell payroll-remark" onDoubleClick={valid ? () => beginEdit(row, 'bankRemark') : undefined}><span>{text}</span>{text && <div className="payroll-remark-actions" onDoubleClick={e => e.stopPropagation()}><CopyIconBtn title="复制备注" onClick={() => copyText(text)} /></div>}</div>;
   };
   return (
     <section className="payroll-summary">
