@@ -312,3 +312,33 @@ test('only active barcode routes warm a verified base, including after delayed n
     assert.equal(indexed, before + 1);
   }
 });
+
+test('cold sales scan uses one combined lookup or falls back to product and all SKUs for old replies', async () => {
+  const { createSalesSessionScanner } = await import('../src/v2/pages/sales/session-scanner.ts');
+  for (const combined of [true, false]) {
+    const calls: string[] = [];
+    const product = { id: productId, code: 'ABC', sizeGroupId: id(4), retailPrice: '89.00', minimumPrice: '70.00', lastDealPrice: '77.00' };
+    const sku = { ...data.skus[0], productCode: 'ABC', sizeGroupId: id(4) };
+    let rows: { dealPrice: string; skus: unknown[] }[] = [];
+    const scanner = createSalesSessionScanner({
+      scope: { active: true, signal }, canScan: () => true, revision: () => 0, nextRow: () => 1,
+      catalogueContext: () => ({ kind: 'SALES_DRAFT' }), isOperationalSalesperson: () => false,
+      draft: () => ({ rows, customer: { id: id(13), isHallDefaultCustomer: false }, orderDiscount: '' }),
+      edit: (draft: { rows: typeof rows }) => { rows = draft.rows; return true; },
+      async readProductSkusComplete() { calls.push('skus'); return data.skus; },
+      reader: {
+        async readBarcode(query: { includeProductSkus: boolean; customerId: string }) {
+          calls.push('barcode');
+          assert.equal(query.includeProductSkus, true);
+          assert.equal(query.customerId, id(13));
+          return { state: 'FOUND', barcode: '005', binding: { id: id(11), kind: 'MAIN' }, sku, ...(combined ? { product, skus: data.skus } : {}) };
+        },
+        async readProducts() { calls.push('products'); return { items: [product] }; },
+      },
+    } as never, 'OUT');
+    assert.ok(await scanner.scan('005'));
+    assert.deepEqual(calls, combined ? ['barcode'] : ['barcode', 'products', 'skus']);
+    assert.equal(rows[0]?.dealPrice, '77.00');
+    assert.equal(rows[0]?.skus.length, 2);
+  }
+});

@@ -72,6 +72,7 @@ function freeze<T>(value: T): T {
 const candidateReadFailure = '候选读取失败，未改变草稿。可明确重试。';
 
 export class TransferProposalSession {
+  readonly #scanSkus = new Map<string, readonly CurrentFormSku[]>();
   readonly #skuPool=new BoundedReadPool();
   readonly #scope: ReadScope; readonly #reader: TransferProposalReader; readonly #onAccessFailure: ((error: HttpQueryError) => void) | undefined;
   readonly #listeners = new Set<() => void>();
@@ -141,6 +142,10 @@ export class TransferProposalSession {
   }
   #publish(patch: Partial<TransferProposalSnapshot>): void {
     if (patch.draft || patch.pendingRows || patch.matrixQuantities) this.#lastScan = null;
+    if (patch.draft && this.#scanSkus.size) {
+      const products = new Set<string>(patch.draft.lines.map(line => transferProposalLineIdentity(line).productId));
+      for (const id of this.#scanSkus.keys()) if (!products.has(id)) this.#scanSkus.delete(id);
+    }
     this.#state = freeze({ ...this.#state, ...patch });
     for (const listener of [...this.#listeners]) { try { listener(); } catch { /* Other subscribers still receive invalidation. */ } }
   }
@@ -336,21 +341,14 @@ export class TransferProposalSession {
   async readProductSkusComplete(productId: string, sizeGroupId: string, signal: AbortSignal): Promise<readonly CurrentFormSku[]> {
     if (this.#state.disposed || !this.#scope.active) return [];
     const merged = AbortSignal.any([signal, this.#scope.signal]);
+    merged.throwIfAborted();
+    const scanned = this.#scanSkus.get(productId);
+    this.#scanSkus.delete(productId);
+    if (scanned?.[0]?.sizeGroupId === sizeGroupId) return scanned;
     const typedProductId = entityId('product', productId);
-    const complete = await readCompleteSkuPages(
-      this.#skuPool,
-      merged,
-      (nextPage, operationSignal) => this.#reader.readProductSkus({ context: { kind: 'TRANSFER' }, productId: typedProductId, page: nextPage, pageSize: 20 }, operationSignal),
-      1,
-      typedProductId,
-      sizeGroupId,
-    );
-    const known = new Map<string, CurrentFormSku>();
-    for (const sku of complete.items) {
-      if (sku.productId !== productId) throw new TypeError('Foreign product SKU.');
-      known.set(sku.id, sku);
-    }
-    return [...known.values()];
+    const complete = await readCompleteSkuPages(this.#skuPool, merged, (page, operationSignal) =>
+      this.#reader.readProductSkus({ context: { kind: 'TRANSFER' }, productId: typedProductId, page, pageSize: 20 }, operationSignal), 1, typedProductId, sizeGroupId);
+    return complete.items;
   }
   async replacePendingRowProduct(rowId: string, product: CurrentFormProduct): Promise<{ readonly ok: boolean; readonly rowId: string | null; readonly readyForQty: boolean; readonly clearedQuantities: boolean }> {
     const existing = this.#state.pendingRows.find(item => item.id === rowId);
@@ -813,35 +811,23 @@ export class TransferProposalSession {
       const productId = product.id, sizeGroupId = product.sizeGroupId; if (!sizeGroupId) throw new Error('CURRENT_PRODUCT_SIZE_GROUP_MISSING');
       const complete = await readCompleteSkuPages(this.#skuPool, signal, (nextPage, operationSignal) => this.#reader.readProductSkus({ context: { kind: 'TRANSFER' }, productId, page: nextPage, pageSize: 20 }, operationSignal), 1, productId, sizeGroupId);
       if (!isCurrent()) return;
-      const all = complete.items, known = new Map<string, CurrentFormSku>();
-      for (const sku of all) { if (sku.productId !== product.id) throw new TypeError('Foreign product SKU.'); known.set(sku.id, sku); }
+      const all = complete.items;
       const now = this.#state.pendingRows.find(item => item.id === rowId); if (!now) return;
-      if (known.size === 0) {
+      if (all.length === 0) {
         const notice = `「${product.code} ${product.name}」暂无可用规格，请先在商品信息中维护规格后再录入。`;
         if (!rollback && Object.values(now.sizeQuantities).some(raw => raw.trim() && raw.trim() !== '0')) {
           this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, phase: 'error' as const } : item), notice });
         } else if (rollback?.kind === 'pending') {
-          this.#publish({
-            pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? rollback.row : item),
-            notice,
-          });
-        } else if (rollback?.kind === 'committed') {
-          this.#publish({
-            draft: { ...this.#state.draft, lines: [...this.#state.draft.lines, ...rollback.lines] },
-            matrixQuantities: { ...this.#state.matrixQuantities, ...Object.fromEntries(rollback.matrixEntries) },
-            pendingRows: this.#state.pendingRows.filter(item => item.id !== rowId),
-            notice,
-          });
+          this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? rollback.row : item), notice });
         } else {
-          this.#publish({
-            pendingRows: this.#state.pendingRows.filter(item => item.id !== rowId),
-            notice,
-          });
+          const pendingRows = this.#state.pendingRows.filter(item => item.id !== rowId);
+          this.#publish(rollback ? { pendingRows, notice, draft: { ...this.#state.draft, lines: [...this.#state.draft.lines, ...rollback.lines] },
+            matrixQuantities: { ...this.#state.matrixQuantities, ...Object.fromEntries(rollback.matrixEntries) } } : { pendingRows, notice });
         }
         return;
       }
       const refreshDefault = !now.fit || !!now.defaultFit, defaultFitSkus = refreshDefault ? standardDocumentFitSkus(all) : (now.defaultFitSkus ?? []), defaultFit = refreshDefault ? defaultDocumentFit(defaultFitSkus, now.color?.id) : (now.defaultFit ?? null);
-      this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, product, ...(refreshDefault ? { fit: defaultFit, defaultFit, defaultFitSkus } : {}), phase: 'ready' as const, skus: [...known.values()] } : item) });
+      this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, product, ...(refreshDefault ? { fit: defaultFit, defaultFit, defaultFitSkus } : {}), phase: 'ready' as const, skus: all } : item) });
     } catch (error) {
       if (!isCurrent()) return;
       if (error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* cleared first */ } return; }
@@ -1121,10 +1107,13 @@ export class TransferProposalSession {
         const { from, to } = this.#state.draft;
         return this.canScan ? { key: String(this.#revision), context: from && to ? { kind: 'TRANSFER', fromWarehouseId: from.id, toWarehouseId: to.id } : { kind: 'TRANSFER_DRAFT' } } : null;
       },
-      resolve: (query, signal) => this.#reader.readBarcode!(query, signal),
+      resolve: (query, signal) => this.#reader.readBarcode!({ ...query, includeProductSkus: true }, signal),
       apply: result => {
         const prior = this.#state, { draft, matrixQuantities: matrix, pendingRows } = prior, sku = result.sku;
-        const remember = () => { this.#lastScan = { prior, expected: this.#state, skuId: sku.id }; };
+        const remember = () => {
+          if ('skus' in result) this.#scanSkus.set(sku.productId, result.skus);
+          this.#lastScan = { prior, expected: this.#state, skuId: sku.id };
+        };
         const matchingPending = pendingRows.filter(row => row.product.id === sku.productId && row.color?.id === sku.colorId && row.fit?.id === sku.fitId);
         if (matchingPending.length > 1) return { ok: false, message: '同规格存在多条待录入行，请先合并或删除重复行后再扫码。' };
         if (matchingPending.length === 1) {

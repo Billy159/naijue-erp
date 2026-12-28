@@ -9,20 +9,14 @@ import { DomainError, requireDomain } from "../../../packages/domain/src/errors.
 import { effectiveOperationalRole, hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 import type { MvccDomainCache } from "./mvcc-domain-cache.ts";
-import { runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQuery } from "./pg-transactions.ts";
 import { readActiveAccountIdentity, type CurrentIdentity } from "./source-confirmed-read-authorization.ts";
 
-interface CachedCatalogProjection {
-  readonly categories: readonly string[]; readonly seasons: readonly string[]; readonly suppliers: readonly string[];
-  readonly colors: readonly string[]; readonly fits: readonly string[];
-  readonly products: readonly CatalogBootstrapProductRecord[];
-  readonly allWarehouses: readonly CatalogBootstrapWarehouseRecord[];
-}
 type CatalogPayloadBody = Omit<Extract<CatalogBootstrapResponse, { readonly unchanged: false }>, "unchanged" | "stamp">;
 interface CachedCatalogEnvelope { readonly stamp: string; readonly payload: CatalogPayloadBody }
 
-export function computeCatalogContentStamp(cacheKey: string, payload: CatalogPayloadBody): string {
-  const hash16 = createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 16);
+export function computeCatalogContentStamp(cacheKey: string, payload: unknown): string {
+  const hash16 = createHash("sha256").update(JSON.stringify([cacheKey, payload])).digest("hex").slice(0, 16);
   return `h:${hash16}|${cacheKey}`;
 }
 
@@ -31,12 +25,10 @@ function intern(dict: string[], map: Map<string, number>, raw: unknown): number 
   if (!s) return -1;
   const hit = map.get(s);
   if (hit !== undefined) return hit;
-  const idx = dict.length;
-  dict.push(s);
+  const idx = dict.push(s) - 1;
   map.set(s, idx);
   return idx;
 }
-
 export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
   readonly #pool: PgPool;
   readonly #runtime27: OrdinaryDocumentRuntime27Capability | undefined;
@@ -49,21 +41,7 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
     this.#mvccCache = mvccCache;
   }
 
-  async #resolveIdentityFast(actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity | null> {
-    if (!this.#mvccCache) return null;
-    const active = () => { if (signal.aborted) throw new DomainError("CATALOG_BOOTSTRAP_ABORTED", "Catalog bootstrap read aborted"); };
-    active();
-    const key = `authz:id:${actor.accountId}:${actor.hallId ?? ""}`;
-    return this.#mvccCache.memoizeEphemeral(key, () =>
-      runRepeatableReadSnapshot(this.#pool, {
-        assertActive: active,
-        label: "CatalogBootstrapIdentity",
-        ...(this.#runtime27 ? { beforeWork: client => this.#runtime27!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
-      }, query => readActiveAccountIdentity(query, actor, "catalog-bootstrap:identity")),
-    );
-  }
-
-  async #buildCatalogProjection(query: PgQuery, canSeeSupplyChain: boolean): Promise<CachedCatalogProjection> {
+  async #buildCatalogProjection(query: PgQuery, canSeeSupplyChain: boolean, canSeeMinimumPrice: boolean) {
     const prodRes = await query(`/* catalog-bootstrap:products */
       WITH sku_specs AS (
         SELECT s.product_id,
@@ -74,9 +52,7 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
         JOIN naijue_erp.fit f ON f.id = s.fit_id
         GROUP BY s.product_id
       ),
-      img_products AS (
-        SELECT DISTINCT i.product_id FROM naijue_erp.product_image i
-      )
+      img_products AS (SELECT DISTINCT i.product_id FROM naijue_erp.product_image i)
       SELECT p.id, p.product_code, p.name, COALESCE(p.system_item_code, '') AS system_code,
         p.enabled, p.year, p.size_group_id, p.minimum_price::text AS minimum_price, p.retail_price::text AS retail_price,
         p.thickness, p.collar_pants_type,
@@ -101,11 +77,8 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
 
     const whRes = await query(`/* catalog-bootstrap:warehouses */
       SELECT w.id, w.name, w.hall_id, h.name AS hall_name, h.enabled AS hall_enabled
-      FROM naijue_erp.warehouse w
-      JOIN naijue_erp.hall h ON h.id = w.hall_id
-      WHERE w.enabled = true
-      ORDER BY w.name ASC, w.id ASC
-      LIMIT 1000`);
+      FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id
+      WHERE w.enabled = true ORDER BY w.name ASC, w.id ASC LIMIT 1000`);
 
     const categories: string[] = [], seasons: string[] = [], suppliers: string[] = [], colors: string[] = [], fits: string[] = [];
     const catMap = new Map<string, number>(), seaMap = new Map<string, number>(), supMap = new Map<string, number>(), colMap = new Map<string, number>(), fitMap = new Map<string, number>();
@@ -120,34 +93,22 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
       const thickness = typeof r.thickness === "string" ? r.thickness.trim() : "";
       const collar = typeof r.collar_pants_type === "string" ? r.collar_pants_type.trim() : "";
       return {
-        id: String(r.id),
-        code: String(r.product_code),
-        name: String(r.name),
+        id: String(r.id), code: String(r.product_code), name: String(r.name),
         systemCode: typeof r.system_code === "string" ? r.system_code : "",
-        categoryId: String(r.category_id), categoryIdx,
-        seasonIdx,
-        supplierIdx,
-        sizeGroupId: String(r.size_group_id), minimumPrice: typeof r.minimum_price === "string" ? r.minimum_price : null,
-        retailPrice: typeof r.retail_price === "string" ? r.retail_price : "",
-        ...(yearText ? { year: yearText } : {}),
-        ...(thickness ? { thickness } : {}),
-        ...(collar ? { collarPantsType: collar } : {}),
-        colorIdxs,
-        fitIdxs,
+        categoryId: String(r.category_id), categoryIdx, seasonIdx, supplierIdx, colorIdxs, fitIdxs,
+        sizeGroupId: String(r.size_group_id), retailPrice: typeof r.retail_price === "string" ? r.retail_price : "",
+        ...(canSeeMinimumPrice ? { minimumPrice: typeof r.minimum_price === "string" ? r.minimum_price : null } : {}),
+        ...(yearText ? { year: yearText } : {}), ...(thickness ? { thickness } : {}), ...(collar ? { collarPantsType: collar } : {}),
         ...(r.enabled === false ? { disabled: true as const } : {}),
         ...(r.has_images === true ? { hasImages: true as const } : {}),
       };
     });
 
-    const allWarehouses: CatalogBootstrapWarehouseRecord[] = whRes.rows.map(w => ({
-      id: String(w.id),
-      name: String(w.name),
-      hallId: String(w.hall_id),
-      hallName: String(w.hall_name),
-      hallEnabled: Boolean(w.hall_enabled),
+    const warehouses: CatalogBootstrapWarehouseRecord[] = whRes.rows.map(w => ({
+      id: String(w.id), name: String(w.name), hallId: String(w.hall_id), hallName: String(w.hall_name), hallEnabled: Boolean(w.hall_enabled),
     }));
-
-    return { categories, seasons, suppliers, colors, fits, products, allWarehouses };
+    const data = { canSeeSupplyChain, categories, seasons, suppliers, colors, fits, products, warehouses };
+    return { data, stamp: computeCatalogContentStamp("base", data) };
   }
 
   async #readSalespersonTransferWarehouseIds(query: PgQuery, hallId: string): Promise<readonly string[]> {
@@ -169,13 +130,11 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
       );
       return res.rows.map(r => String(r.id));
     };
-    return this.#mvccCache
-      ? this.#mvccCache.getOrCompute(query, ["CATALOG", "TRANSFERS"], "cb:sp-wh", hallId, run, 64)
-      : run();
+    return this.#mvccCache?.getOrCompute(query, ["CATALOG", "TRANSFERS"], "cb:sp-wh", hallId, run, 64) ?? run();
   }
 
-  private async barcodeIndex(query: PgQuery, products: readonly CatalogBootstrapProductRecord[]): Promise<CatalogBarcodeIndex> {
-    const load = async (): Promise<CatalogBarcodeIndex> => {
+  private async barcodeIndex(query: PgQuery, products: readonly CatalogBootstrapProductRecord[]) {
+    const load = async () => {
       const { rows } = await query(`/* catalog-bootstrap:barcode-index */
         SELECT s.id, s.sku_code, s.product_id, s.color_id, s.fit_id, s.size_id, s.enabled,
           (s.enabled AND p.enabled AND c.enabled AND f.enabled AND c.deleted_at IS NULL AND f.deleted_at IS NULL
@@ -201,7 +160,8 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
         if (kind === "MAIN" && r.barcode_enabled === true) skus.get(id)!.mainBarcode = r.barcode;
         barcodes.push({ barcode: r.barcode, skuId: id, productId, kind, enabled: r.barcode_enabled === true });
       }
-      return { skus: [...skus.values()], barcodes };
+      const data: CatalogBarcodeIndex = { skus: [...skus.values()], barcodes };
+      return { data, stamp: computeCatalogContentStamp("barcodes", data) };
     };
     return this.#mvccCache ? this.#mvccCache.getOrCompute(query, ["CATALOG"], "cb:barcodes", "all", load, 2) : load();
   }
@@ -210,70 +170,45 @@ export class PostgresCatalogBootstrapReader implements CatalogBootstrapReader {
     const active = () => { if (signal.aborted) throw new DomainError("CATALOG_BOOTSTRAP_ABORTED", "Catalog bootstrap read aborted"); };
     active();
 
+    const scope = (identity: CurrentIdentity) => {
+      const role = effectiveOperationalRole(identity), isSp = role === "SALESPERSON";
+      const canSeeSupplyChain = hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE");
+      const canSeeMinimumPrice = role === "ADMIN" || role === "WAREHOUSE" || isSp;
+      const baseKey = `sc:${+canSeeSupplyChain}:mp:${+canSeeMinimumPrice}`;
+      const plainKey = isSp ? `${baseKey}:sp:${identity.hallId ?? ""}` : `${baseKey}:all`;
+      const domains = isSp ? ["CATALOG", "TRANSFERS"] as const : ["CATALOG"] as const;
+      return { isSp, canSeeSupplyChain, canSeeMinimumPrice, domains, baseKey, plainKey, cacheKey: plainKey + (input.includeBarcodeIndex ? ":barcodes" : "") };
+    };
+    const respond = ({ stamp, payload }: CachedCatalogEnvelope): CatalogBootstrapResponse =>
+      input.ifNoneMatchStamp === stamp ? { unchanged: true, stamp } : { unchanged: false, stamp, ...payload };
+    const options = { assertActive: active, ...(this.#runtime27 ? { beforeWork: (client: PgClient) => this.#runtime27!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}) };
     if (this.#mvccCache) {
-      const fastIdentity = await this.#resolveIdentityFast(actor, signal);
-      if (fastIdentity) {
-        const opRole = effectiveOperationalRole(fastIdentity);
-        const canSeeSupplyChain = hasAnyStaffRole(fastIdentity, "ADMIN", "WAREHOUSE");
-        const isSp = opRole === "SALESPERSON";
-        const domains = isSp ? (["CATALOG", "TRANSFERS"] as const) : (["CATALOG"] as const);
-        const cacheKey = (isSp ? `sc:${canSeeSupplyChain ? 1 : 0}:sp:${fastIdentity.hallId ?? ""}` : `sc:${canSeeSupplyChain ? 1 : 0}:all`) + (input.includeBarcodeIndex ? ":barcodes" : "");
-        const fastHit = this.#mvccCache.tryGetFast<CachedCatalogEnvelope>(domains, "cb:payload", cacheKey);
-        if (fastHit) {
-          if (input.ifNoneMatchStamp === fastHit.value.stamp) return { unchanged: true, stamp: fastHit.value.stamp };
-          return { unchanged: false, stamp: fastHit.value.stamp, ...fastHit.value.payload };
-        }
-      }
+      const identity = await this.#mvccCache.memoizeEphemeral(`authz:id:${actor.accountId}:${actor.hallId ?? ""}`, () =>
+        runRepeatableReadSnapshot(this.#pool, { ...options, label: "CatalogBootstrapIdentity" }, query => readActiveAccountIdentity(query, actor, "catalog-bootstrap:identity")));
+      const { domains, cacheKey } = scope(identity);
+      const hit = this.#mvccCache.tryGetFast<CachedCatalogEnvelope>(domains, "cb:payload", cacheKey);
+      if (hit) return respond(hit.value);
     }
-
-    return runRepeatableReadSnapshot(this.#pool, {
-      assertActive: active,
-      label: "CatalogBootstrap",
-      checkAfterCommit: false,
-      ...(this.#runtime27 ? { beforeWork: client => this.#runtime27!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
-    }, async query => {
+    return runRepeatableReadSnapshot(this.#pool, { ...options, label: "CatalogBootstrap", checkAfterCommit: false }, async query => {
       const identity = await readActiveAccountIdentity(query, actor, "catalog-bootstrap:identity");
       active();
       const readyRow = (await query("/* catalog-bootstrap:ready */ SELECT naijue_erp.standard_business_ready() AS ready")).rows[0];
       requireDomain(readyRow?.ready === true, "ORDINARY_DOCUMENTS_NOT_READY", "Catalog bootstrap is not published");
 
-      const opRole = effectiveOperationalRole(identity);
-      const canSeeSupplyChain = hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE");
-      const isSp = opRole === "SALESPERSON";
-      const domains = isSp ? (["CATALOG", "TRANSFERS"] as const) : (["CATALOG"] as const);
-      const cacheKey = (isSp ? `sc:${canSeeSupplyChain ? 1 : 0}:sp:${identity.hallId ?? ""}` : `sc:${canSeeSupplyChain ? 1 : 0}:all`) + (input.includeBarcodeIndex ? ":barcodes" : "");
-
+      const { isSp, canSeeSupplyChain, canSeeMinimumPrice, domains, baseKey, plainKey, cacheKey } = scope(identity);
       const computeEnvelope = async (): Promise<CachedCatalogEnvelope> => {
-        const baseKey = `sc:${canSeeSupplyChain ? 1 : 0}`;
-        const base = this.#mvccCache
-          ? await this.#mvccCache.getOrCompute(query, ["CATALOG"], "cb:base", baseKey, () => this.#buildCatalogProjection(query, canSeeSupplyChain), 4)
-          : await this.#buildCatalogProjection(query, canSeeSupplyChain);
-        const transferWarehouseIds = isSp
-          ? (identity.hallId ? await this.#readSalespersonTransferWarehouseIds(query, identity.hallId) : [])
-          : undefined;
-        const payload: CatalogPayloadBody = {
-          canSeeSupplyChain,
-          categories: base.categories,
-          seasons: base.seasons,
-          suppliers: base.suppliers,
-          colors: base.colors,
-          fits: base.fits,
-          products: opRole === "ADMIN" || opRole === "WAREHOUSE" || isSp ? base.products : base.products.map(({ minimumPrice: _, ...item }) => item),
-          warehouses: base.allWarehouses,
-          ...(transferWarehouseIds !== undefined ? { transferWarehouseIds } : {}),
-        };
-        const result = input.includeBarcodeIndex ? {
-          ...payload, baseStamp: computeCatalogContentStamp(cacheKey.slice(0, -":barcodes".length), payload),
-          barcodeIndex: await this.barcodeIndex(query, base.products),
-        } : payload;
-        return { stamp: computeCatalogContentStamp(cacheKey, result), payload: result };
+        const load = () => this.#buildCatalogProjection(query, canSeeSupplyChain, canSeeMinimumPrice);
+        const { data: base, stamp: projectionStamp } = this.#mvccCache
+          ? await this.#mvccCache.getOrCompute(query, ["CATALOG"], "cb:base", baseKey, load, 4)
+          : await load();
+        const transferWarehouseIds = !isSp ? undefined : identity.hallId ? await this.#readSalespersonTransferWarehouseIds(query, identity.hallId) : [];
+        const payload = transferWarehouseIds ? { ...base, transferWarehouseIds } : base;
+        const baseStamp = computeCatalogContentStamp(plainKey, [projectionStamp, transferWarehouseIds]);
+        if (!input.includeBarcodeIndex) return { stamp: baseStamp, payload };
+        const index = await this.barcodeIndex(query, base.products);
+        return { stamp: computeCatalogContentStamp(cacheKey, [baseStamp, index.stamp]), payload: { ...payload, baseStamp, barcodeIndex: index.data } };
       };
-
-      const envelope = this.#mvccCache
-        ? await this.#mvccCache.getOrCompute(query, domains, "cb:payload", cacheKey, computeEnvelope, 32)
-        : await computeEnvelope();
-      if (input.ifNoneMatchStamp === envelope.stamp) return { unchanged: true, stamp: envelope.stamp };
-      return { unchanged: false, stamp: envelope.stamp, ...envelope.payload };
+      return respond(await (this.#mvccCache?.getOrCompute(query, domains, "cb:payload", cacheKey, computeEnvelope, 32) ?? computeEnvelope()));
     });
   }
 }

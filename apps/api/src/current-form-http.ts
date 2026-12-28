@@ -101,7 +101,7 @@ export function createCurrentFormHttpPlugin(options: CurrentFormHttpOptions): Fa
     }],
     ["/current-form/barcode/query", (a, b, s) => {
       const query = parseCurrentFormBarcodeQuery(b);
-      if (barcodeOnly && (query.context.kind === "SALES_DRAFT" || query.context.kind === "TRANSFER_DRAFT"))
+      if (barcodeOnly && (query.includeProductSkus || query.context.kind === "SALES_DRAFT" || query.context.kind === "TRANSFER_DRAFT"))
         throw new DomainError("INVALID_CURRENT_FORM_QUERY", "This host requires complete warehouse scope");
       if (!barcode) throw new DomainError("CURRENT_FORM_READ_UNAVAILABLE", "Explicit current barcode reader unavailable");
       return barcode(a, query, s);
@@ -141,6 +141,11 @@ export function createCurrentFormHttpPlugin(options: CurrentFormHttpOptions): Fa
           ? await sales(actor, parseCurrentSalesReferenceQuery(request.body), controller.signal, "AUTHENTICATED_SELF")
           : await read(actor, request.body, controller.signal);
         activeCurrentFormRead(controller.signal);
+        if (url === "/current-form/barcode/query" && result && typeof result === "object" && "product" in result
+          && request.headers["x-naijue-product-pricing"] !== "product-pricing-v2") {
+          const { items } = currentProductPricingWire({ items: [result.product] }, undefined) as { items: unknown[] };
+          return reply.type("application/json").send(exactJson({ ...result, product: items[0] }));
+        }
         return reply.type("application/json").send(exactJson(
           url === "/current-form/sales-references/query" ? currentCustomerRecommendationWire(result, (request.body as { kind?: unknown })?.kind, request.headers["x-naijue-current-form-recommendation"])
           : url === "/current-form/products/query" ? currentProductPricingWire(result, request.headers["x-naijue-product-pricing"])

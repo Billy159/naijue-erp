@@ -117,3 +117,25 @@ test('warehouse-v1 rejects wrong-hall, invalid/missing/ambiguous hints and prese
  for(const response of [page([{...warehouse,hallId:uuid(91)}],{recommendationAvailability:'AVAILABLE'}),page([{...warehouse,isRecommended:'true'}],{recommendationAvailability:'AVAILABLE'}),page([warehouse],{recommendationAvailability:'UNAVAILABLE'}),page([warehouse],{recommendationAvailability:'UNKNOWN'}),page([{...item,id:uuid(80)}],{recommendationAvailability:'AVAILABLE'}),page([warehouse,{...warehouse,id:uuid(81)}],{recommendationAvailability:'AVAILABLE'})])await assert.rejects(()=>setup(response).reader.readSalesReferences(query,signal()),{kind:'malformed-response'});
  await assert.rejects(()=>setup({error:{code:'FORBIDDEN'}},403).reader.readSalesReferences(query,signal()),{kind:'forbidden'});
 });
+
+test('combined barcode accepts one complete response, supports old wire and never retries forbidden', async () => {
+ const query = { context: { kind: 'TRANSFER_DRAFT' as const }, barcode: '0001', includeProductSkus: true };
+ const base = { state: 'FOUND', barcode: query.barcode, binding: { id: uuid(10), kind: 'MAIN' }, sku };
+ const body = { ...base, product: { ...product, sizeGroupId: sku.sizeGroupId }, skus: [sku] };
+ const fast = setup(body);
+ assert.deepEqual(await fast.reader.readBarcode(query, signal()), body);
+ assert.equal(fast.requests.length, 1);
+ assert.deepEqual(JSON.parse(String(fast.requests[0]!.init.body)), query);
+ assert.deepEqual(await setup(base).reader.readBarcode(query, signal()), base);
+ await assert.rejects(setup({ ...body, skus: [sku, sku] }).reader.readBarcode(query, signal()));
+ const denied = setup({}, 403);
+ await assert.rejects(denied.reader.readBarcode(query, signal()), { kind: 'forbidden' });
+ assert.equal(denied.requests.length, 1);
+ const requests: unknown[] = [];
+ const old = createCurrentFormHttpReader({ origin: 'https://erp.example', basePath: '/api', fetch: async (_, init) => {
+   requests.push(JSON.parse(String(init.body)));
+   return Response.json(requests.length === 1 ? {} : base, { status: requests.length === 1 ? 400 : 200 });
+ } });
+ assert.deepEqual(await old.readBarcode(query, signal()), base);
+ assert.deepEqual(requests, [query, { context: query.context, barcode: query.barcode }]);
+});

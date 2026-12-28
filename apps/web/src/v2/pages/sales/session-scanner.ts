@@ -24,7 +24,7 @@ interface ScannerSession {
 
 export function createSalesSessionScanner(session: ScannerSession, direction: 'IN' | 'OUT'): DocumentScanController {
   type Pricing = { product: CurrentFormProduct; customerId: string | null; skus: readonly CurrentFormSku[] };
-  const controller = new DocumentScanController({
+  return new DocumentScanController({
     timeoutMs: 3_000,
     scope: session.scope,
     ...(session.onAccessFailure ? { onAccessFailure: session.onAccessFailure } : {}),
@@ -41,10 +41,14 @@ export function createSalesSessionScanner(session: ScannerSession, direction: 'I
     },
     resolve: async (query, signal) => {
       const startedAt = Date.now();
-      const result = await session.reader.readBarcode!(query, signal);
+      const scanCustomer = session.draft().customer;
+      const result = await session.reader.readBarcode!({ ...query, includeProductSkus: true,
+        ...(scanCustomer ? { customerId: entityId('customer', scanCustomer.id) } : {}) }, signal);
       if (result.state !== 'FOUND' || signal.aborted) return result;
       const customer = session.draft().customer;
-      if ('product' in result && !isNonRetailCustomer(customer) && result.product.minimumPrice !== undefined) {
+      if ('product' in result && (typeof result.binding?.id === 'string'
+        ? scanCustomer?.id === customer?.id
+        : !isNonRetailCustomer(customer) && result.product.minimumPrice !== undefined)) {
         return { ...result, pricing: { product: result.product, skus: result.skus, customerId: customer?.id ?? null } };
       }
       const remainingMs = 2_500 - (Date.now() - startedAt);
@@ -52,91 +56,55 @@ export function createSalesSessionScanner(session: ScannerSession, direction: 'I
       const lookupBudgetMs = Math.min(1_200, remainingMs);
       const expectedCustomerId = session.draft().customer?.id ?? null;
       const customerId = expectedCustomerId ? entityId('customer', expectedCustomerId) : undefined;
-      const local = new AbortController();
-      const onOuterAbort = () => local.abort();
-      signal.addEventListener('abort', onOuterAbort, { once: true });
-      const timer = setTimeout(() => local.abort(), lookupBudgetMs);
+      const local = AbortSignal.any([signal, AbortSignal.timeout(lookupBudgetMs)]);
       try {
-        const res = await session.reader.readProducts({
-          context: session.catalogueContext(),
-          search: result.sku.productCode,
-          page: 1,
-          pageSize: 20,
-          ...(customerId ? { customerId } : {}),
-        }, local.signal);
+        const res = await session.reader.readProducts({ context: session.catalogueContext(), search: result.sku.productCode,
+          page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, local);
         const found = res.items.find(item => item.id === result.sku.productId);
         if (found) {
           let skus: readonly CurrentFormSku[] = [result.sku];
           if ('skus' in result && result.product.sizeGroupId === found.sizeGroupId) skus = result.skus;
           else if (found.sizeGroupId) {
             try {
-              skus = await session.readProductSkusComplete(found.id, found.sizeGroupId, local.signal);
+              skus = await session.readProductSkusComplete(found.id, found.sizeGroupId, local);
             } catch { /* fallback to single scanned SKU */ }
           }
-          if (!local.signal.aborted) return { ...result, pricing: { product: found, customerId: expectedCustomerId, skus } };
+          if (!local.aborted) return { ...result, pricing: { product: found, customerId: expectedCustomerId, skus } };
         }
-      } catch {
-        // Non-fatal: barcode still inserts
-      } finally {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', onOuterAbort);
-      }
+      } catch { /* Legacy pricing is optional. The scanned SKU remains usable. */ }
       return result;
     },
     apply: result => {
       const draft = session.draft();
       const rowDir: 'POS' | 'NEG' = direction === 'IN' ? 'NEG' : 'POS';
       const delta = direction === 'IN' ? -1n : 1n;
-      const matches = draft.rows.filter(r =>
-        r.product.id === result.sku.productId
-        && r.color?.id === result.sku.colorId
-        && r.fit?.id === result.sku.fitId
-        && r.size?.id === result.sku.sizeId
-        && r.direction === rowDir,
-      );
-      if (matches.length > 1) {
-        return { ok: false, message: '同规格存在多条不同价格明细，请在原行明确修改数量。' };
-      }
+      const { sku } = result;
+      const matches = draft.rows.filter(r => r.product.id === sku.productId && r.color?.id === sku.colorId
+        && r.fit?.id === sku.fitId && r.size?.id === sku.sizeId && r.direction === rowDir);
+      if (matches.length > 1) return { ok: false, message: '同规格存在多条不同价格明细，请在原行明确修改数量。' };
+      const editRows = (rows: SalesMatrixDraftRow[]) => {
+        const discount = draft.orderDiscount.trim(), reset = direction === 'IN' && !draft.historicalSaleOrigin;
+        const clear = reset && discount !== '' && parseYuanToMinor(discount) !== 0n;
+        return session.edit({ ...draft, ...(reset && (!discount || clear) ? { orderDiscount: '0.00' } : {}), rows }, clear ? mixedSalesDiscountNotice : null);
+      };
       const existing = matches[0];
       if (existing) {
         const prevRaw = (existing.sizeQuantities[result.sku.sizeId] ?? '').trim();
-        if (prevRaw && !/^-?[1-9]\d{0,18}$/.test(prevRaw)) {
-          return { ok: false, message: '原行数量格式无效，请先修正原行。' };
-        }
-        const prevQ = prevRaw ? BigInt(prevRaw) : 0n;
-        const nextQ = prevQ + delta;
-        if (nextQ === 0n) {
-          return { ok: false, message: '累加后数量为 0，请直接在明细行调整。' };
-        }
+        if (prevRaw && !/^-?[1-9]\d{0,18}$/.test(prevRaw)) return { ok: false, message: '原行数量格式无效，请先修正原行。' };
+        const nextQ = BigInt(prevRaw || '0') + delta;
+        if (nextQ === 0n) return { ok: false, message: '累加后数量为 0，请直接在明细行调整。' };
         const nextSkus = existing.skus.some(s => s.id === result.sku.id) ? existing.skus : [...existing.skus, result.sku];
-        const rawDisc = draft.orderDiscount.trim();
-        const parsedDisc = rawDisc === '' ? 0n : parseYuanToMinor(rawDisc);
-        const hasNonZeroOrInvalidDisc = parsedDisc === null || parsedDisc !== 0n;
-        const resetDiscount = direction === 'IN' && !draft.historicalSaleOrigin && (rawDisc === '' || hasNonZeroOrInvalidDisc);
-        const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && hasNonZeroOrInvalidDisc;
-        const ok = session.edit({
-          ...draft,
-          ...(resetDiscount ? { orderDiscount: '0.00' } : {}),
-          rows: draft.rows.map(r => (r.id === existing.id
-            ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { ...r.sizeQuantities, [result.sku.sizeId]: nextQ.toString() } }
-            : r)),
-        }, clearDiscount ? mixedSalesDiscountNotice : null);
+        const ok = editRows(draft.rows.map(r => r.id === existing.id
+          ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { ...r.sizeQuantities, [sku.sizeId]: nextQ.toString() } } : r));
         return { ok, message: ok ? `已录入 ${result.sku.skuCode || result.sku.productCode}，数量 ${nextQ.toString()}。` : '当前草稿已关闭，未录入。' };
       }
 
-      const totalLines = draft.rows.length;
-      if (totalLines >= 200) {
-        return { ok: false, message: '本单明细已达 200 行上限，未新增明细。' };
-      }
+      if (draft.rows.length >= 200) return { ok: false, message: '本单明细已达 200 行上限，未新增明细。' };
       const hydrated = (result as typeof result & { pricing?: Pricing }).pricing;
       const sameCustomerHydrated = hydrated && hydrated.customerId === (draft.customer?.id ?? null) ? hydrated : null;
       const product: CurrentFormProduct = {
-        id: result.sku.productId,
-        code: result.sku.productCode,
-        name: result.sku.productName,
-        sizeGroupId: hydrated?.product.sizeGroupId ?? result.sku.sizeGroupId,
-        retailPrice: hydrated?.product.retailPrice ?? null,
-        minimumPriceAvailability: 'UNAVAILABLE',
+        id: sku.productId, code: sku.productCode, name: sku.productName, sizeGroupId: hydrated?.product.sizeGroupId ?? sku.sizeGroupId,
+        retailPrice: hydrated?.product.retailPrice ?? null, minimumPriceAvailability: 'UNAVAILABLE',
         ...(hydrated?.product.minimumPrice !== undefined ? { minimumPrice: hydrated.product.minimumPrice } : {}),
         ...(sameCustomerHydrated?.product.customerPrice !== undefined ? { customerPrice: sameCustomerHydrated.product.customerPrice } : {}),
         ...(sameCustomerHydrated?.product.priceFallbackToRetail !== undefined ? { priceFallbackToRetail: sameCustomerHydrated.product.priceFallbackToRetail } : {}),
@@ -147,33 +115,12 @@ export function createSalesSessionScanner(session: ScannerSession, direction: 'I
       };
       const autoDeal = defaultDealPriceForProduct(product, draft.customer, session.isOperationalSalesperson());
       const newRow: SalesMatrixDraftRow = {
-        id: `sales-row-${session.nextRow()}`,
-        product,
-        phase: 'ready',
-        skus: hydrated?.skus?.length ? hydrated.skus : [result.sku],
-        color: { id: result.sku.colorId, name: result.sku.colorName },
-        fit: { id: result.sku.fitId, name: result.sku.fitName },
-        size: { id: result.sku.sizeId, name: result.sku.sizeName },
-        pendingQty: '',
-        direction: rowDir,
-        pricingRule: 'UNIT_PRICE',
-        dealPrice: autoDeal,
-        discount: '',
-        isGift: false,
-        zeroConfirmed: false,
-        sizeQuantities: { [result.sku.sizeId]: delta.toString() },
-        sourceLineBySize: {},
+        id: `sales-row-${session.nextRow()}`, product, phase: 'ready', skus: hydrated?.skus?.length ? hydrated.skus : [sku],
+        color: { id: sku.colorId, name: sku.colorName }, fit: { id: sku.fitId, name: sku.fitName }, size: { id: sku.sizeId, name: sku.sizeName },
+        pendingQty: '', direction: rowDir, pricingRule: 'UNIT_PRICE', dealPrice: autoDeal, discount: '', isGift: false,
+        zeroConfirmed: false, sizeQuantities: { [sku.sizeId]: delta.toString() }, sourceLineBySize: {},
       };
-      const rawDisc = draft.orderDiscount.trim();
-      const parsedDisc = rawDisc === '' ? 0n : parseYuanToMinor(rawDisc);
-      const hasNonZeroOrInvalidDisc = parsedDisc === null || parsedDisc !== 0n;
-      const resetDiscount = direction === 'IN' && !draft.historicalSaleOrigin && (rawDisc === '' || hasNonZeroOrInvalidDisc);
-      const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && hasNonZeroOrInvalidDisc;
-      const ok = session.edit({
-        ...draft,
-        ...(resetDiscount ? { orderDiscount: '0.00' } : {}),
-        rows: [...draft.rows, newRow],
-      }, clearDiscount ? mixedSalesDiscountNotice : null);
+      const ok = editRows([...draft.rows, newRow]);
       return {
         ok,
         message: ok
@@ -182,5 +129,4 @@ export function createSalesSessionScanner(session: ScannerSession, direction: 'I
       };
     },
   });
-  return controller;
 }

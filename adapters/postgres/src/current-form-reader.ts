@@ -15,10 +15,9 @@ import { DomainError, requireDomain } from "../../../packages/domain/src/errors.
 import { isSalespersonOnly, type StaffRole } from "../../../packages/domain/src/roles.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
-import { runRepeatableReadSnapshot, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
+import { runRepeatableReadSnapshot, type PgPool, type PgQuery as Query } from "./pg-transactions.ts";
 import { booleanValue, entityIdFromSql as id } from "./codec.ts";
 
-type Query = (sql: string, values?: unknown[]) => Promise<PgQueryResult>;
 function denied(): never { throw new DomainError("FORBIDDEN", "Current form is not available to this account"); }
 function text(value: unknown): string {
   requireDomain(typeof value === "string" && value.trim().length > 0 && !/[\x00-\x1f\x7f]/.test(value), "INVALID_DATABASE_VALUE", "Expected full native reference text");
@@ -42,52 +41,27 @@ function product(row: Record<string, unknown>, tier?: CustomerPriceTier, include
   requireDomain(row.enabled === true, "INVALID_DATABASE_VALUE", "Ineligible current product");
   const retailPrice = price(row.retail_price);
   const minimumPrice = row.minimum_price === undefined ? undefined : price(row.minimum_price);
-  let pricingExtras: {
-    readonly customerPrice?: string | null;
-    readonly priceFallbackToRetail?: boolean;
-    readonly wholesalePrices?: readonly CurrentFormWholesalePrice[];
-    readonly lastDealPrice?: string | null;
-    readonly lastDealDate?: string | null;
-  } = {};
+  let pricingExtras: Pick<CurrentFormProduct, "customerPrice" | "priceFallbackToRetail" | "wholesalePrices" | "lastDealPrice" | "lastDealDate"> = {};
   if (tier !== undefined) {
-    if (tier === "retail_price") {
-      pricingExtras = { customerPrice: retailPrice, priceFallbackToRetail: false };
-    } else {
-      const tierPrice = price(row.tier_price);
-      pricingExtras = tierPrice !== null
-        ? { customerPrice: tierPrice, priceFallbackToRetail: false }
-        : { customerPrice: null, priceFallbackToRetail: true };
-    }
+    const customerPrice = tier === "retail_price" ? retailPrice : price(row.tier_price);
+    pricingExtras = { customerPrice, priceFallbackToRetail: tier !== "retail_price" && customerPrice === null };
   }
   if (includeWholesale) {
     const options: CurrentFormWholesalePrice[] = [];
     for (const wt of WHOLESALE_PRICE_TIERS) {
       const val = row[wt] === undefined ? null : price(row[wt]);
-      if (val !== null) {
-        options.push(Object.freeze({ tier: wt, label: customerPriceTierShortLabel(wt), price: val }));
-      }
+      if (val !== null) options.push(Object.freeze({ tier: wt, label: customerPriceTierShortLabel(wt), price: val }));
     }
+    const minor = (value: string) => BigInt(value.replace(".", ""));
     options.sort((a, b) => {
-      const [aw, af = "00"] = a.price.split("."), [bw, bf = "00"] = b.price.split(".");
-      const diff = (BigInt(bw!) * 100n + BigInt(bf)) - (BigInt(aw!) * 100n + BigInt(af));
+      const diff = minor(b.price) - minor(a.price);
       return diff > 0n ? 1 : diff < 0n ? -1 : 0;
     });
-    let lastDealPrice: string | null = null;
-    let lastDealDate: string | null = null;
-    if (typeof row.last_deal_info === "string" && row.last_deal_info.includes("|")) {
-      const [rawP, rawD] = row.last_deal_info.split("|");
-      const parsedP = price(rawP ?? null);
-      if (parsedP !== null && rawD && /^\d{4}-\d{2}-\d{2}$/.test(rawD)) {
-        lastDealPrice = parsedP;
-        lastDealDate = rawD;
-      }
-    }
-    pricingExtras = {
-      ...pricingExtras,
-      wholesalePrices: Object.freeze(options),
-      lastDealPrice,
-      lastDealDate,
-    };
+    const info = row.last_deal_info;
+    const [rawPrice, date] = typeof info === "string" && info.includes("|") ? info.split("|") : [];
+    const deal = price(rawPrice ?? null);
+    const valid = deal !== null && date && /^\d{4}-\d{2}-\d{2}$/.test(date);
+    pricingExtras = { ...pricingExtras, wholesalePrices: Object.freeze(options), lastDealPrice: valid ? deal : null, lastDealDate: valid ? date : null };
   }
   return Object.freeze({ id: id("product", row.id), code: text(row.product_code), name: text(row.name), retailPrice, minimumPriceAvailability: "UNAVAILABLE",
     ...(minimumPrice !== undefined ? { minimumPrice } : {}),
@@ -489,6 +463,34 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG", "INVENTORY"], "cf:tw", JSON.stringify([grant, parameters]), runTw) : runTw();
     });
   }
+  private async productProjection(query: Query, parameters: CurrentFormProductQuery, identity: CurrentFormIdentity, grant: CurrentFormReadGrant) {
+    let customerTier: CustomerPriceTier | undefined;
+    let includeWholesale = false;
+    const productOrderValues: unknown[] = [];
+    let historyHallScopeSql = "";
+    if (parameters.customerId && (parameters.context.kind === "SALES" || parameters.context.kind === "SALES_DRAFT") && identity.role !== "SALESPERSON") {
+      const cRows = (await query("/* current-form:customer-tier */ SELECT c.price_tier, EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = c.id) AS is_hall_default FROM naijue_erp.customer c WHERE c.id = $1::uuid AND c.enabled LIMIT 1", [parameters.customerId])).rows;
+      const rawTier = cRows[0]?.price_tier;
+      customerTier = isCustomerPriceTier(rawTier) ? rawTier : DEFAULT_CUSTOMER_PRICE_TIER;
+      if (cRows.length === 1 && cRows[0]?.is_hall_default !== true) {
+        includeWholesale = true;
+        productOrderValues.push(parameters.customerId);
+        if (grant.kind === "halls") {
+          productOrderValues.push(grant.hallIds);
+          historyHallScopeSql = ` AND sh.hall_id = ANY($${1 + productOrderValues.length}::uuid[])`;
+        }
+      }
+    }
+    const tierColSql = customerTier && customerTier !== "retail_price" ? `, p.${customerTier}::text AS tier_price` : "";
+    const lastDealExprSql = historyHallScopeSql === ""
+      ? `(SELECT cpld.deal_price::text || '|' || to_char(cpld.business_date, 'YYYY-MM-DD') FROM naijue_erp.customer_product_last_deal cpld WHERE cpld.customer_id = $2::uuid AND cpld.product_id = p.id)`
+      : `(SELECT l.deal_price::text || '|' || to_char(sh.business_date, 'YYYY-MM-DD') FROM naijue_erp.sales_header sh JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE sh.customer_id = $2::uuid AND sh.status = 'APPROVED'${historyHallScopeSql} AND ls.product_id = p.id AND l.is_gift IS NOT TRUE AND l.quantity > 0 AND l.deal_price > 0 ORDER BY sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC, sh.id DESC, l.id DESC LIMIT 1)`;
+    const wholesaleColsSql = includeWholesale
+      ? `, p.wholesale5_price::text, p.wholesale6_price::text, p.wholesale7_price::text, p.wholesale8_price::text, p.wholesale9_price::text, p.wholesale10_price::text, ${lastDealExprSql} AS last_deal_info`
+      : "";
+    return { columns: `p.id, p.product_code, p.name, p.retail_price::text, p.minimum_price::text AS minimum_price${tierColSql}${wholesaleColsSql}, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name`,
+      decode: (row: Record<string, unknown>) => product(row, customerTier, includeWholesale), productOrderValues };
+  }
   readProducts(actor: ActorContext, input: CurrentFormProductQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentFormProduct>> {
     const parameters = parseCurrentFormProductQuery(input);
     return this.snapshot(actor, { kind: "products", parameters }, signal, async (query, identity, grant) => {
@@ -514,34 +516,11 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           AND (strpos(lower(s.sku_code), lower($1::text)) > 0 OR EXISTS (
             SELECT 1 FROM naijue_erp.sku_barcode b WHERE b.sku_id=s.id AND b.enabled AND b.barcode_kind IN ('MAIN','CONFIRMED_OLD')
               AND strpos(lower(b.barcode), lower($1::text)) > 0)))`;
-      let customerTier: CustomerPriceTier | undefined;
-      let includeWholesale = false;
-      const productOrderValues: unknown[] = [];
-      let historyHallScopeSql = "";
-      if (parameters.customerId && (parameters.context.kind === "SALES" || parameters.context.kind === "SALES_DRAFT") && identity.role !== "SALESPERSON") {
-        const cRows = (await query("/* current-form:customer-tier */ SELECT c.price_tier, EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = c.id) AS is_hall_default FROM naijue_erp.customer c WHERE c.id = $1::uuid AND c.enabled LIMIT 1", [parameters.customerId])).rows;
-        const rawTier = cRows[0]?.price_tier;
-        customerTier = isCustomerPriceTier(rawTier) ? rawTier : DEFAULT_CUSTOMER_PRICE_TIER;
-        if (cRows.length === 1 && cRows[0]?.is_hall_default !== true) {
-          includeWholesale = true;
-          productOrderValues.push(parameters.customerId);
-          if (grant.kind === "halls") {
-            productOrderValues.push(grant.hallIds);
-            historyHallScopeSql = ` AND sh.hall_id = ANY($${1 + productOrderValues.length}::uuid[])`;
-          }
-        }
-      }
-      const tierColSql = customerTier && customerTier !== "retail_price" ? `, p.${customerTier}::text AS tier_price` : "";
-      const lastDealExprSql = historyHallScopeSql === ""
-        ? `(SELECT cpld.deal_price::text || '|' || to_char(cpld.business_date, 'YYYY-MM-DD') FROM naijue_erp.customer_product_last_deal cpld WHERE cpld.customer_id = $2::uuid AND cpld.product_id = p.id)`
-        : `(SELECT l.deal_price::text || '|' || to_char(sh.business_date, 'YYYY-MM-DD') FROM naijue_erp.sales_header sh JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE sh.customer_id = $2::uuid AND sh.status = 'APPROVED'${historyHallScopeSql} AND ls.product_id = p.id AND l.is_gift IS NOT TRUE AND l.quantity > 0 AND l.deal_price > 0 ORDER BY sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC, sh.id DESC, l.id DESC LIMIT 1)`;
-      const wholesaleColsSql = includeWholesale
-        ? `, p.wholesale5_price::text, p.wholesale6_price::text, p.wholesale7_price::text, p.wholesale8_price::text, p.wholesale9_price::text, p.wholesale10_price::text, ${lastDealExprSql} AS last_deal_info`
-        : "";
+      const projection = await this.productProjection(query, parameters, identity, grant);
       return this.page(query, parameters, "FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id", `p.enabled AND
         ${PRODUCT_RETAINED27} AND
         (strpos(lower(p.product_code), lower($1::text)) > 0 OR strpos(lower(p.name), lower($1::text)) > 0${codes})`,
-        `p.id, p.product_code, p.name, p.retail_price::text, p.minimum_price::text AS minimum_price${tierColSql}${wholesaleColsSql}, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name`, `(lower(p.product_code) = lower($1::text)) DESC, p.product_code COLLATE "C", p.id`, [parameters.search], row => product(row, customerTier, includeWholesale), productOrderValues);
+        projection.columns, `(lower(p.product_code) = lower($1::text)) DESC, p.product_code COLLATE "C", p.id`, [parameters.search], projection.decode, projection.productOrderValues);
       };
       return this.mvccCache
         ? this.mvccCache.getOrCompute(query, ["CATALOG", "SALES"], "cf:products", JSON.stringify([identity.role, grant, parameters.context.kind, parameters.customerId ?? null, parameters.search, parameters.page]), computeProducts)
@@ -602,8 +581,8 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     });
   }
   readBarcode(actor: ActorContext, input: CurrentFormBarcodeQuery, signal: AbortSignal): Promise<CurrentFormBarcodeResult> {
-    const parameters = parseCurrentFormBarcodeQuery(input);
-    return this.snapshot(actor, { kind: "barcode", parameters }, signal, async (query, identity, grant) => {
+    const parameters = parseCurrentFormBarcodeQuery(input), trusted = checkedCurrentFormActor(actor);
+    return this.snapshot(trusted, { kind: "barcode", parameters }, signal, async (query, identity, grant) => {
       const context = parameters.context;
       if (context.kind === "SALES_DRAFT") await this.formContext(query, identity, grant, context);
       // The header-free variants authorize catalogue identity only. Never look up
@@ -643,7 +622,35 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           || row.member_size_id !== row.size_id) return empty("UNAVAILABLE");
         return Object.freeze({ state: "FOUND", barcode: parameters.barcode, binding: Object.freeze({ id: bindingId, kind: row.barcode_kind }), sku: sku(row) });
       };
-      return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG"], "cf:barcode", parameters.barcode, lookupBarcode, 512) : lookupBarcode();
+      // A combined read cannot mix a fast cache hit from another snapshot with live pricing.
+      if (!parameters.includeProductSkus) return this.mvccCache
+        ? this.mvccCache.getOrCompute(query, ["CATALOG"], "cf:barcode", parameters.barcode, lookupBarcode, 512) : lookupBarcode();
+      const hit = await lookupBarcode();
+      if (hit.state !== "FOUND") return hit;
+      const line: CurrentFormLineContext = context.kind === "SALES" ? { kind: "SALES", hallId: context.hallId }
+        : context.kind === "SALES_DRAFT" ? context : { kind: "TRANSFER" };
+      const products = parseCurrentFormProductQuery({ context: line, search: hit.sku.productCode, page: 1, pageSize: 20,
+        ...(parameters.customerId ? { customerId: parameters.customerId } : {}) });
+      const specs = parseCurrentFormProductSkuQuery({ context: line, productId: hit.sku.productId, page: 1, pageSize: 20 });
+      const authorize = async (intent: CurrentFormIntent) => {
+        const scope = checkedCurrentFormGrant(await this.authorize(Object.freeze({ actor: trusted, identity }), Object.freeze(intent), signal));
+        activeCurrentFormRead(signal);
+        await this.formContext(query, identity, scope, line);
+        return scope;
+      };
+      const productGrant = await authorize({ kind: "products", parameters: products });
+      await authorize({ kind: "product-skus", parameters: specs });
+      const projection = await this.productProjection(query, products, identity, productGrant);
+      const row = (await query(`/* current-form:scan-product */ SELECT ${projection.columns}
+        FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id
+        WHERE p.id=$1::uuid AND p.enabled AND ${PRODUCT_RETAINED27}`, [specs.productId, ...projection.productOrderValues])).rows[0];
+      requireDomain(row && row.id === specs.productId, "INVALID_DATABASE_VALUE", "Barcode product mismatch");
+      const item = projection.decode(row);
+      const skus = (await query(`/* current-form:scan-skus */ SELECT ${SKU_COLUMNS}, (f.code = '5') IS TRUE AS standard_fit ${SKU_JOINS}
+        WHERE ${SKU_ENABLED} AND ${SKU_RETAINED27} AND s.product_id=$1::uuid ORDER BY ${SKU_ORDER}`, [specs.productId])).rows.map(r => ({ ...sku(r), standardFit: r.standard_fit === true }));
+      requireDomain(skus.some(s => s.id === hit.sku.id) && skus.every(s => s.productId === item.id && s.sizeGroupId === item.sizeGroupId),
+        "INVALID_DATABASE_VALUE", "Inconsistent barcode SKU set");
+      return Object.freeze({ ...hit, product: item, skus: Object.freeze(skus) });
     });
   }
   readWarehouseStock(actor: ActorContext, input: CurrentFormWarehouseStockQuery, signal: AbortSignal): Promise<CurrentFormWarehouseStockResult> {

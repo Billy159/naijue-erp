@@ -75,7 +75,9 @@ export function parseCurrentFormSkuBatchQuery(value: unknown): CurrentFormSkuBat
   return Object.freeze({ context: context(row.context), skuIds: Object.freeze(skuIds) });
 }
 export function parseCurrentFormBarcodeQuery(value: unknown): CurrentFormBarcodeQuery {
-  const row = record(value, ["context", "barcode"]);
+  const has = (key: string) => !!value && typeof value === "object" && Object.hasOwn(value, key);
+  const row = record(value, ["context", "barcode", ...["includeProductSkus", "customerId"].filter(has)]);
+  if (has("includeProductSkus") && typeof row.includeProductSkus !== "boolean") invalid();
   if (typeof row.barcode !== "string" || row.barcode.length < 1 || row.barcode.length > 512 || /[\x00-\x1f\x7f]/.test(row.barcode)) invalid();
   let target: CurrentFormBarcodeContext;
   if (row.context && typeof row.context === "object" && "kind" in row.context && (row.context.kind === "SALES_DRAFT" || row.context.kind === "TRANSFER_DRAFT")) {
@@ -89,7 +91,10 @@ export function parseCurrentFormBarcodeQuery(value: unknown): CurrentFormBarcode
     const c = record(row.context, ["kind", "hallId", "warehouseId"]); if (c.kind !== "SALES") invalid();
     target = Object.freeze({ kind: "SALES", hallId: id("hall", c.hallId), warehouseId: id("warehouse", c.warehouseId) });
   }
-  return Object.freeze({ context: target, barcode: row.barcode });
+  if (has("customerId") && (!row.includeProductSkus || (target.kind !== "SALES" && target.kind !== "SALES_DRAFT"))) invalid();
+  return Object.freeze({ context: target, barcode: row.barcode,
+    ...(typeof row.includeProductSkus === "boolean" ? { includeProductSkus: row.includeProductSkus } : {}),
+    ...(has("customerId") ? { customerId: id("customer", row.customerId) } : {}) });
 }
 export function parseCurrentFormWarehouseStockQuery(value: unknown): CurrentFormWarehouseStockQuery {
   const row = record(value, ["warehouseId", "skuIds"]);

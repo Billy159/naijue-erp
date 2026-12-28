@@ -80,7 +80,7 @@ export function PurchaseScanEditablePaneV2(p: {
             lockError(code, delta, '条码格式不对，请检查键盘输入法是否切到了英文状态后再扫。');
             return;
           }
-          const res = await cur.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code }, cur.scope.signal);
+          const res = await cur.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code, includeProductSkus: true }, cur.scope.signal);
           if (!mountedRef.current || cur.scope.signal.aborted) return;
           if (res.state !== 'FOUND' || !res.sku) { lockError(code, delta, res.state === 'UNAVAILABLE' ? '该条码对应的商品或规格已停用，未录入明细。' : '系统里没查到这个条码，请确认吊牌是否建档，或先搜款号手录。'); return; }
           const sku = res.sku, defaultPrice = await cur.onResolveProductDefault(sku.productId);

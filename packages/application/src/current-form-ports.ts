@@ -21,12 +21,8 @@ export interface CurrentSalesReferenceItem {
   readonly id: string; readonly name: string; readonly code: string | null;
   readonly hallId: EntityId<"hall"> | null; readonly hallName: string | null;
   readonly paymentMethodId: EntityId<"paymentMethod"> | null; readonly paymentMethodName: string | null;
-  readonly isRecommended?: boolean;
-  readonly isHallDefaultCustomer?: boolean;
-  readonly priceTier?: CustomerPriceTier;
-  readonly creditLimit?: string | null;
-  readonly balance?: string;
-  readonly balanceScoped?: boolean;
+  readonly isRecommended?: boolean; readonly isHallDefaultCustomer?: boolean; readonly priceTier?: CustomerPriceTier;
+  readonly creditLimit?: string | null; readonly balance?: string; readonly balanceScoped?: boolean;
   readonly cashierMode?: "MALL" | "SELF";
   readonly allowNegativeStock?: boolean;
 }
@@ -38,20 +34,14 @@ export interface CurrentTransferWarehouse {
 }
 export interface CurrentFormProductQuery extends CurrentFormSearch { readonly context: CurrentFormLineContext; readonly customerId?: EntityId<"customer"> }
 export interface CurrentFormWholesalePrice {
-  readonly tier: CustomerPriceTier;
-  readonly label: string;
-  readonly price: string;
+  readonly tier: CustomerPriceTier; readonly label: string; readonly price: string;
 }
 export interface CurrentFormProduct {
   readonly id: EntityId<"product">; readonly code: string; readonly name: string;
   readonly sizeGroupId?: EntityId<"sizeGroup">;
   readonly retailPrice: string | null; readonly minimumPriceAvailability: "UNAVAILABLE";
-  readonly minimumPrice?: string | null;
-  readonly customerPrice?: string | null;
-  readonly priceFallbackToRetail?: boolean;
-  readonly wholesalePrices?: readonly CurrentFormWholesalePrice[];
-  readonly lastDealPrice?: string | null;
-  readonly lastDealDate?: string | null;
+  readonly minimumPrice?: string | null; readonly customerPrice?: string | null; readonly priceFallbackToRetail?: boolean;
+  readonly wholesalePrices?: readonly CurrentFormWholesalePrice[]; readonly lastDealPrice?: string | null; readonly lastDealDate?: string | null;
   readonly category?: { readonly id: EntityId<"category">; readonly label: string | null };
 }
 export interface CurrentFormProductSkuQuery {
@@ -87,9 +77,13 @@ export interface CurrentFormSavedEditSkuBatchWireV2 {
 export type CurrentFormBarcodeContext = { readonly kind: "SALES"; readonly hallId: EntityId<"hall">; readonly warehouseId: EntityId<"warehouse"> }
   | { readonly kind: "TRANSFER"; readonly fromWarehouseId: EntityId<"warehouse">; readonly toWarehouseId: EntityId<"warehouse"> }
   | { readonly kind: "SALES_DRAFT" } | { readonly kind: "TRANSFER_DRAFT" };
-export interface CurrentFormBarcodeQuery { readonly context: CurrentFormBarcodeContext; readonly barcode: string }
-export type CurrentFormBarcodeResult = { readonly state: "FOUND"; readonly barcode: string;
-  readonly binding: { readonly id: string; readonly kind: "MAIN" | "CONFIRMED_OLD" }; readonly sku: CurrentFormSku }
+export interface CurrentFormBarcodeQuery { readonly context: CurrentFormBarcodeContext; readonly barcode: string;
+  readonly includeProductSkus?: boolean; readonly customerId?: EntityId<"customer">;
+}
+type BarcodeHit = { readonly state: "FOUND"; readonly barcode: string;
+  readonly binding: { readonly id: string; readonly kind: "MAIN" | "CONFIRMED_OLD" }; readonly sku: CurrentFormSku };
+export type CurrentFormBarcodeResult = BarcodeHit
+  | (BarcodeHit & { readonly product: CurrentFormProduct; readonly skus: readonly CurrentFormSku[] })
   | { readonly state: "NOT_FOUND" | "UNAVAILABLE"; readonly barcode: string; readonly binding: null; readonly sku: null };
 export interface CurrentFormIdentity {
   readonly accountId: EntityId<"account">; readonly staffId: EntityId<"staff">;

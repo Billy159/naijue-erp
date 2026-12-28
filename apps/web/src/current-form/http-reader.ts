@@ -12,7 +12,7 @@ import { parseCurrentSalesReferenceQuery, parseCurrentTransferWarehouseQuery, pa
   parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from '../../../../packages/application/src/current-form-validation.ts';
 import { entityId } from '../../../../packages/domain/src/values.ts';
 import type { EntityKind, EntityId } from '../../../../packages/domain/src/values.ts';
-import { createHttpJsonQuery } from '../transport/http-query.ts';
+import { createHttpJsonQuery, HttpQueryError } from '../transport/http-query.ts';
 import type { HttpQueryOptions } from '../transport/http-query.ts';
 
 function invalid(): never { throw new TypeError('Invalid current form response.'); }
@@ -65,10 +65,6 @@ function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, 
   const hasCustomerFields = Object.hasOwn(row, 'priceTier') || Object.hasOwn(row, 'creditLimit') || Object.hasOwn(row, 'balance') || Object.hasOwn(row, 'isHallDefaultCustomer');
   if (hasCustomerFields && parameters.kind !== 'customer') invalid();
   if (Object.hasOwn(row, 'priceTier') && !isCustomerPriceTier(row.priceTier)) invalid();
-  const creditLimit = Object.hasOwn(row, 'creditLimit') ? price(row.creditLimit) : undefined;
-  const balance = Object.hasOwn(row, 'balance') ? signedPrice(row.balance) : undefined;
-  const balanceScoped = Object.hasOwn(row, 'balanceScoped') ? boolean(row.balanceScoped) : undefined;
-  const isHallDefaultCustomer = Object.hasOwn(row, 'isHallDefaultCustomer') ? boolean(row.isHallDefaultCustomer) : undefined;
   const hasCashierMode = Object.hasOwn(row, 'cashierMode');
   if (hasCashierMode && (parameters.kind !== 'hall' || (row.cashierMode !== 'MALL' && row.cashierMode !== 'SELF'))) invalid();
   const hasAllowNeg = Object.hasOwn(row, 'allowNegativeStock');
@@ -77,10 +73,10 @@ function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, 
   return Object.freeze({
     ...(Object.hasOwn(row, 'isRecommended') ? { isRecommended: boolean(row.isRecommended) } : {}),
     ...(Object.hasOwn(row, 'priceTier') ? { priceTier: row.priceTier as CustomerPriceTier } : {}),
-    ...(creditLimit !== undefined ? { creditLimit } : {}),
-    ...(balance !== undefined ? { balance } : {}),
-    ...(balanceScoped !== undefined ? { balanceScoped } : {}),
-    ...(isHallDefaultCustomer !== undefined ? { isHallDefaultCustomer } : {}),
+    ...(Object.hasOwn(row, 'creditLimit') ? { creditLimit: price(row.creditLimit) } : {}),
+    ...(Object.hasOwn(row, 'balance') ? { balance: signedPrice(row.balance) } : {}),
+    ...(Object.hasOwn(row, 'balanceScoped') ? { balanceScoped: boolean(row.balanceScoped) } : {}),
+    ...(Object.hasOwn(row, 'isHallDefaultCustomer') ? { isHallDefaultCustomer: boolean(row.isHallDefaultCustomer) } : {}),
     ...(hasCashierMode ? { cashierMode: row.cashierMode as 'MALL' | 'SELF' } : {}),
     ...(allowNegativeStock !== undefined ? { allowNegativeStock } : {}),
     id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName
@@ -99,9 +95,6 @@ function product(value: unknown): CurrentFormProduct {
   if (row.minimumPriceAvailability !== 'UNAVAILABLE') invalid();
   const category = Object.hasOwn(row, 'category') ? object(row.category, ['id', 'label']) : null;
   const sizeGroupId = Object.hasOwn(row, 'sizeGroupId') ? id('sizeGroup', row.sizeGroupId) : undefined;
-  const minimumPrice = Object.hasOwn(row, 'minimumPrice') ? price(row.minimumPrice) : undefined;
-  const customerPrice = Object.hasOwn(row, 'customerPrice') ? price(row.customerPrice) : undefined;
-  const priceFallbackToRetail = Object.hasOwn(row, 'priceFallbackToRetail') ? boolean(row.priceFallbackToRetail) : undefined;
   let wholesalePrices: readonly { readonly tier: CustomerPriceTier; readonly label: string; readonly price: string }[] | undefined;
   if (Object.hasOwn(row, 'wholesalePrices')) {
     const items = array(row.wholesalePrices);
@@ -114,17 +107,16 @@ function product(value: unknown): CurrentFormProduct {
       return Object.freeze({ tier: e.tier, label: text(e.label), price: p });
     }));
   }
-  const lastDealPrice = Object.hasOwn(row, 'lastDealPrice') ? price(row.lastDealPrice) : undefined;
   const lastDealDate = Object.hasOwn(row, 'lastDealDate')
     ? (row.lastDealDate === null ? null : (typeof row.lastDealDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.lastDealDate) ? row.lastDealDate : invalid()))
     : undefined;
   return Object.freeze({ id: id('product', row.id), code: text(row.code), name: text(row.name), retailPrice: price(row.retailPrice), minimumPriceAvailability: 'UNAVAILABLE',
     ...(sizeGroupId !== undefined ? { sizeGroupId } : {}),
-    ...(minimumPrice !== undefined ? { minimumPrice } : {}),
-    ...(customerPrice !== undefined ? { customerPrice } : {}),
-    ...(priceFallbackToRetail !== undefined ? { priceFallbackToRetail } : {}),
+    ...(Object.hasOwn(row, 'minimumPrice') ? { minimumPrice: price(row.minimumPrice) } : {}),
+    ...(Object.hasOwn(row, 'customerPrice') ? { customerPrice: price(row.customerPrice) } : {}),
+    ...(Object.hasOwn(row, 'priceFallbackToRetail') ? { priceFallbackToRetail: boolean(row.priceFallbackToRetail) } : {}),
     ...(wholesalePrices !== undefined ? { wholesalePrices } : {}),
-    ...(lastDealPrice !== undefined ? { lastDealPrice } : {}),
+    ...(Object.hasOwn(row, 'lastDealPrice') ? { lastDealPrice: price(row.lastDealPrice) } : {}),
     ...(lastDealDate !== undefined ? { lastDealDate } : {}),
     ...(category ? { category: Object.freeze({ id: id('category', category.id), label: nullableText(category.label) }) } : {}) });
 }
@@ -196,17 +188,40 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
       const parsed = parseCurrentFormBarcodeQuery(parameters);
       const hit = !signal.aborted && index(parsed.context)?.scan(parsed.barcode);
       if (hit) return Promise.resolve(hit);
-      return http.post('/current-form/barcode/query', parsed, signal, value => {
-        const row = object(value, ['state', 'barcode', 'binding', 'sku']);
-        if (row.barcode !== parsed.barcode) invalid();
-        if (row.state === 'FOUND') {
-          const binding = object(row.binding, ['id', 'kind']);
-          if (binding.kind !== 'MAIN' && binding.kind !== 'CONFIRMED_OLD') invalid();
-          return Object.freeze({ state: 'FOUND', barcode: parsed.barcode,
-            binding: Object.freeze({ id: id('barcode', binding.id), kind: binding.kind }), sku: sku(row.sku) });
-        }
-        if ((row.state !== 'NOT_FOUND' && row.state !== 'UNAVAILABLE') || row.binding !== null || row.sku !== null) invalid();
-        return Object.freeze({ state: row.state, barcode: parsed.barcode, binding: null, sku: null });
+      const request = (body: CurrentFormBarcodeQuery) => (body.includeProductSkus ? productHttp : http)
+        .post<CurrentFormBarcodeResult>('/current-form/barcode/query', body, signal, value => {
+          const row = object(value, ['state', 'barcode', 'binding', 'sku'], body.includeProductSkus ? ['product', 'skus'] : []);
+          if (row.barcode !== parsed.barcode) invalid();
+          if (row.state === 'FOUND') {
+            const binding = object(row.binding, ['id', 'kind']);
+            if (binding.kind !== 'MAIN' && binding.kind !== 'CONFIRMED_OLD') invalid();
+            const found = Object.freeze({ state: 'FOUND' as const, barcode: parsed.barcode,
+              binding: Object.freeze({ id: id('barcode', binding.id), kind: binding.kind }), sku: sku(row.sku) });
+            if (!('product' in row) && !('skus' in row)) return found;
+            const item = product(row.product), skus = Object.freeze(array(row.skus).map(entry => {
+              if (!entry || typeof entry !== 'object' || !('standardFit' in entry)) return sku(entry);
+              const { standardFit, ...fields } = entry;
+              return Object.freeze({ ...sku(fields), standardFit: boolean(standardFit) });
+            }));
+            const ids = new Set<string>(), coordinates = new Set<string>();
+            for (const entry of skus) {
+              const key = JSON.stringify([entry.colorId, entry.fitId, entry.sizeId]);
+              if (entry.productId !== item.id || entry.sizeGroupId !== item.sizeGroupId || ids.has(entry.id) || coordinates.has(key)) invalid();
+              ids.add(entry.id);
+              coordinates.add(key);
+            }
+            const match = skus.find(entry => entry.id === found.sku.id);
+            if (!match || CURRENT_FORM_SAVED_EDIT_SKU_WIRE_FIELDS.some(key => match[key] !== found.sku[key])) invalid();
+            return Object.freeze({ ...found, product: item, skus });
+          }
+          if ((row.state !== 'NOT_FOUND' && row.state !== 'UNAVAILABLE') || row.binding !== null || row.sku !== null
+            || 'product' in row || 'skus' in row) invalid();
+          return Object.freeze({ state: row.state, barcode: parsed.barcode, binding: null, sku: null });
+        });
+      return request(parsed).catch(error => {
+        // Strict legacy servers reject unknown request keys before lookup.
+        if (!parsed.includeProductSkus || signal.aborted || !(error instanceof HttpQueryError) || error.status !== 400) throw error;
+        return request({ context: parsed.context, barcode: parsed.barcode });
       });
     },
     readWarehouseStock(parameters: CurrentFormWarehouseStockQuery, signal: AbortSignal): Promise<CurrentFormWarehouseStockResult> {
