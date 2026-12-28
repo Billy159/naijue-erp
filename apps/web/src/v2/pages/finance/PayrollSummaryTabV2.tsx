@@ -46,7 +46,7 @@ const moneyYuan = (v: unknown): string => ((Number(v) || 0) / 100).toLocaleStrin
 function accountTone(label: string) {
   if (label.includes('6385')) return 'info';
   if (label.includes('5733')) return 'accent';
-  if (label.includes('4203') || label.includes('4861')) return 'success';
+  if (label.includes('4203') || label.includes('4861')) return 'warning';
   return 'neutral';
 }
 export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cache: { summaries: Map<string, SummaryRes>; revision: number }; invalidate: () => void; client: PayrollHttpClient; month: string }) {
