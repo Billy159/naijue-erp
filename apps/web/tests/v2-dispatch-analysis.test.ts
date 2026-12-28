@@ -255,6 +255,7 @@ test('v2 DispatchPageV2 DOM integration: V3 single-row table, profit isolation, 
       const queryButton = buttons.find(button => button.textContent?.trim() === '查询');
       const resetButton = buttons.find(button => button.textContent?.trim() === '重置');
       assert.ok(queryButton && !queryButton.disabled);
+      assert.match(queryButton.className, /arco-btn-primary/);
       assert.ok(resetButton && !resetButton.disabled);
       const lists = calls.filter(url => url.pathname.endsWith('/analysis/list'));
       assert.equal(lists.length, 1);
