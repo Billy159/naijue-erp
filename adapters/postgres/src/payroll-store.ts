@@ -71,6 +71,28 @@ export class PostgresPayrollStore implements PayrollStorePort {
       WHERE (p.name,p.status) IS DISTINCT FROM (EXCLUDED.name,EXCLUDED.status)`);
   }
 
+  async #syncMallStaff(q: PgQuery): Promise<void> {
+    const source = "FROM naijue_erp.staff s JOIN naijue_erp.payroll_store_profile psp ON psp.hall_id = s.hall_id";
+    const salesperson = "(s.role = 'SALESPERSON' OR 'SALESPERSON' = ANY(s.roles))";
+    const matching = `SELECT 1 ${source} WHERE ${salesperson} AND (s.id = pe.staff_id OR btrim(s.name) = btrim(pe.name))`;
+    const phone = "CASE WHEN btrim(COALESCE(pe.phone, '')) = '' AND EXCLUDED.phone <> '' THEN EXCLUDED.phone ELSE pe.phone END";
+    await q(`WITH canonical_active AS (
+      SELECT DISTINCT ON (btrim(s.name)) s.id AS staff_id, btrim(s.name) AS name, psp.id AS store_id, COALESCE(NULLIF(btrim(s.contact), ''), '') AS phone
+      ${source} WHERE s.employment_status = '在职' AND btrim(s.name) <> '' AND btrim(s.name) <> '姓名' AND ${salesperson}
+      ORDER BY btrim(s.name), CASE WHEN psp.status = 'OPEN' THEN 0 ELSE 1 END, s.version DESC, s.id DESC)
+      INSERT INTO naijue_erp.payroll_employee AS pe (id, staff_id, name, current_store_id, kind, employment_status, default_pay_account, overflow_pay_account, phone)
+      SELECT gen_random_uuid(), c.staff_id, c.name, c.store_id, 'MALL', 'ACTIVE', 'PRIVATE_4203', 'PRIVATE_4203', c.phone FROM canonical_active c
+      ON CONFLICT (name, kind) DO UPDATE SET staff_id = EXCLUDED.staff_id, current_store_id = EXCLUDED.current_store_id,
+        employment_status = 'ACTIVE', phone = ${phone}, updated_at = now()
+      WHERE (pe.staff_id, pe.current_store_id, pe.employment_status, pe.phone)
+        IS DISTINCT FROM (EXCLUDED.staff_id, EXCLUDED.current_store_id, EXCLUDED.employment_status, ${phone})`);
+    await q(`UPDATE naijue_erp.payroll_employee pe SET employment_status = 'LEFT', updated_at = now()
+      WHERE pe.kind = 'MALL' AND pe.employment_status = 'ACTIVE'
+        AND EXISTS (${matching}) AND NOT EXISTS (${matching} AND s.employment_status = '在职')`);
+    await q(`UPDATE naijue_erp.payroll_entry en SET employee_id = pe.id, updated_at = now() FROM naijue_erp.payroll_employee pe
+      WHERE en.employee_id IS NULL AND en.store_id IS NOT NULL AND pe.kind = 'MALL' AND btrim(pe.name) = btrim(en.employee_name_snapshot)`);
+  }
+
   async #getConfig(q: PgQuery): Promise<{ publicCapMinor: number }> {
     const row = (await q(`SELECT public_cap_minor FROM naijue_erp.payroll_config WHERE id = 1`)).rows[0];
     return {
@@ -88,7 +110,7 @@ export class PostgresPayrollStore implements PayrollStorePort {
         [periodMonth, autoLatest])).rows[0];
       const latestPeriodMonth = String(row?.latest_month ?? periodMonth);
       if (row?.fallback) periodMonth = latestPeriodMonth;
-      if (sync) await this.#syncHalls(q);
+      if (sync) { await this.#syncHalls(q); await this.#syncMallStaff(q); }
       const config = await this.#getConfig(q);
       const stores = (await q(`SELECT p.id, p.hall_id, p.store_code, p.name, p.status, p.cycle_type, p.cycle_start_day, p.cycle_end_day, p.days_mode, p.sort_order,
                   COALESCE(pe.paid_minor, 0)::bigint AS paid_minor,
@@ -450,16 +472,23 @@ export class PostgresPayrollStore implements PayrollStorePort {
         const st = (await q(`SELECT name FROM naijue_erp.payroll_store_profile WHERE id = $1::uuid`, [storeId])).rows[0];
         storeNameSnap = String(st?.name ?? "");
       }
-      const empRows = annual ? [] : (await q(`SELECT id,name FROM naijue_erp.payroll_employee WHERE (kind='MALL')=$1`,[!!storeId])).rows;
-      const empByName = new Map(empRows.map(e => [String(e.name).trim(), String(e.id)])), seen = new Set<string>();
+      const readEmployees = async () => (await q(`SELECT id,name FROM naijue_erp.payroll_employee WHERE (kind='MALL')=$1`, [!!storeId])).rows;
+      const empRows = annual ? [] : await readEmployees();
+      const byName = (rows: typeof empRows) => new Map(rows.map(e => [String(e.name).trim(), String(e.id)]));
+      const entryName = (e: typeof entries[number]) => String(e.employeeNameSnapshot ?? e.employeeName ?? "").trim();
+      let empByName = byName(empRows);
+      if (storeId && entries.map(entryName).some(name => name && !empByName.has(name))) {
+        await this.#syncHalls(q);
+        await this.#syncMallStaff(q);
+        empByName = byName(await readEmployees());
+      }
+      const seen = new Set<string>();
       let savedEntries = 0;
       for (let i = 0; i < entries.length; i++) {
         const e = entries[i]!;
         const entryPeriod = entityType === "WAREHOUSE_PERSON" ? String(e.periodMonth ?? "").trim() : periodMonth;
         if (!PERIOD_RE.test(entryPeriod) || (annual && !entryPeriod.startsWith(periodMonth))) throw new DomainError("INVALID_INPUT","工资月份与所选年份不符");
-        const empName = entityType === "WAREHOUSE_PERSON"
-          ? String(emp?.name)
-          : String(e.employeeNameSnapshot ?? e.employeeName ?? "").trim();
+        const empName = entityType === "WAREHOUSE_PERSON" ? String(emp?.name) : entryName(e);
         if (!empName) continue;
         const resolvedEmpId = entityType === "WAREHOUSE_PERSON" ? employeeId : (empByName.get(empName) ?? null);
         if (!storeId && !Number.isSafeInteger(e.netPayMinor)) throw new DomainError("INVALID_INPUT","实付金额无效");
@@ -715,6 +744,8 @@ export class PostgresPayrollStore implements PayrollStorePort {
 
   listEmployees(actor: ActorContext, filter: PayrollQuery) {
     return this.#run(actor, async q => {
+      await this.#syncHalls(q);
+      await this.#syncMallStaff(q);
       const storeId = typeof filter.storeId === "string" && filter.storeId && filter.storeId !== "__WAREHOUSE__" ? filter.storeId : null;
       const warehouseOnly = filter.storeId === "__WAREHOUSE__";
       const status = filter.status === "ACTIVE" || filter.status === "LEFT" ? filter.status : null;

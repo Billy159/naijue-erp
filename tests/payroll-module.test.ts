@@ -151,3 +151,85 @@ test("paid toggles merge and remove accounts without updating manual split field
   await assert.rejects(toggle({ accounts: ["bad"] }), { code: "INVALID_INPUT" });
   await assert.rejects(toggle({ employeeId: "bad", account: "PRIVATE_4861" }), { code: "INVALID_INPUT" });
 });
+
+function mallSyncFixture() {
+  const actor = { accountId: "00000000-0000-0000-0000-000000000001" } as ActorContext;
+  const sqls: string[] = [];
+  const inserted: unknown[][] = [];
+  let synced = false;
+  const client = {
+    async query(raw: string, params: readonly unknown[] = []) {
+      const sql = raw.replace(/\s+/g, " ").trim();
+      sqls.push(sql);
+      if (sql.includes("payroll:identity")) {
+        return { rows: [{ account_id: actor.accountId, login_enabled: true, employment_status: "在职", role: "ADMIN", roles: ["ADMIN"] }] };
+      }
+      if (sql.includes("FROM naijue_erp.payroll_sheet WHERE entity_type=")) {
+        return { rows: [{ id: "sheet", version: 1, verified_months: [] }] };
+      }
+      if (sql.startsWith("WITH canonical_active")) synced = true;
+      if (sql.startsWith("SELECT id,name FROM naijue_erp.payroll_employee")) {
+        assert.deepEqual(params, [true]);
+        const rows = [{ id: "existing", name: "甲" }];
+        if (synced) rows.push({ id: "new", name: "乙" });
+        return { rows };
+      }
+      if (sql.startsWith("INSERT INTO naijue_erp.payroll_entry")) inserted.push(params.slice(4, 6));
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const store = new PostgresPayrollStore({ async connect() { return client; } } as never);
+  return { actor, store, sqls, inserted };
+}
+
+test("listEmployees immediately syncs mall salespeople while preserving finance settings and linked entries", async () => {
+  const { actor, store, sqls } = mallSyncFixture();
+  await store.listEmployees(actor, {});
+  await store.listEmployees(actor, {});
+  const lists = sqls.flatMap((sql, i) => sql.startsWith("SELECT e.*, p.name") ? [i] : []);
+  assert.equal(lists.length, 2);
+  for (const i of lists) {
+    const [halls, active, left, link] = sqls.slice(i - 4, i) as [string, string, string, string];
+    assert.match(halls, /^INSERT INTO naijue_erp.payroll_store_profile/);
+    assert.match(active, /SELECT DISTINCT ON \(btrim\(s.name\)\)/);
+    assert.match(active, /s.employment_status = '在职' AND btrim\(s.name\) <> '' AND btrim\(s.name\) <> '姓名'/);
+    assert.ok(active.includes("ORDER BY btrim(s.name), CASE WHEN psp.status = 'OPEN' THEN 0 ELSE 1 END, s.version DESC, s.id DESC"));
+    assert.ok(active.includes("'MALL', 'ACTIVE', 'PRIVATE_4203', 'PRIVATE_4203'"));
+    const update = active.split("ON CONFLICT (name, kind) DO UPDATE SET ")[1]!;
+    assert.match(update, /phone = CASE WHEN btrim\(COALESCE\(pe.phone, ''\)\) = '' AND EXCLUDED.phone <> '' THEN EXCLUDED.phone ELSE pe.phone END/);
+    assert.match(update, /WHERE .* IS DISTINCT FROM /);
+    assert.doesNotMatch(update + left, /default_|overflow_pay_account|custom_public_cap_minor|bank_account_no|bank_name|id_card|is_retired|note/);
+    assert.match(left, /^UPDATE naijue_erp.payroll_employee pe SET employment_status = 'LEFT', updated_at = now\(\) WHERE pe.kind = 'MALL' AND pe.employment_status = 'ACTIVE' AND EXISTS/);
+    const [history, current] = left.split("AND NOT EXISTS");
+    assert.ok(history && current);
+    assert.ok(current.includes("s.employment_status = '在职'"));
+    for (const clause of [history, current]) {
+      assert.ok(clause.includes("(s.id = pe.staff_id OR btrim(s.name) = btrim(pe.name))"));
+    }
+    for (const clause of [active, history, current]) {
+      assert.ok(clause.includes("JOIN naijue_erp.payroll_store_profile psp ON psp.hall_id = s.hall_id"));
+      assert.ok(clause.includes("(s.role = 'SALESPERSON' OR 'SALESPERSON' = ANY(s.roles))"));
+    }
+    assert.match(link, /^UPDATE naijue_erp.payroll_entry en SET employee_id = pe.id/);
+    assert.ok(link.includes("WHERE en.employee_id IS NULL AND en.store_id IS NOT NULL AND pe.kind = 'MALL' AND btrim(pe.name) = btrim(en.employee_name_snapshot)"));
+  }
+});
+
+test("saveMallSheet refreshes missing names once before inserting entries and skips sync for known or blank names", async () => {
+  for (const missing of [true, false]) {
+    const { actor, store, sqls, inserted } = mallSyncFixture();
+    const entries = [{ employeeNameSnapshot: " 甲 " }, { employeeNameSnapshot: " " }];
+    if (missing) entries.push({ employeeNameSnapshot: " 乙 " }, { employeeNameSnapshot: "丙" });
+    await store.saveMallSheet(actor, "00000000-0000-0000-0000-000000000010", "2026-11", { version: 1, workbookJson: {}, entries });
+    const steps = sqls.flatMap(sql => {
+      if (sql.startsWith("SELECT id,name FROM naijue_erp.payroll_employee")) return ["read"];
+      if (sql.startsWith("INSERT INTO naijue_erp.payroll_store_profile")) return ["halls"];
+      if (sql.startsWith("WITH canonical_active")) return ["staff"];
+      if (sql.startsWith("INSERT INTO naijue_erp.payroll_entry")) return ["write"];
+      return [];
+    });
+    assert.deepEqual(steps, missing ? ["read", "halls", "staff", "read", "write", "write", "write"] : ["read", "write"]);
+    assert.deepEqual(inserted, missing ? [["existing", "甲"], ["new", "乙"], [null, "丙"]] : [["existing", "甲"]]);
+  }
+});
