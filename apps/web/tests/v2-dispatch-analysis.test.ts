@@ -252,13 +252,18 @@ test('v2 DispatchPageV2 DOM integration: V3 single-row table, profit isolation, 
     try {
       await wait(() => doc.querySelector('button[aria-label="查看 XY33001"]'));
       const buttons = Array.from(doc.querySelectorAll('button'));
-      assert.ok(!buttons.some(button => button.textContent?.trim() === '查询'));
-      assert.ok(buttons.find(button => button.textContent?.trim() === '重置')?.disabled);
+      const queryButton = buttons.find(button => button.textContent?.trim() === '查询');
+      const resetButton = buttons.find(button => button.textContent?.trim() === '重置');
+      assert.ok(queryButton && !queryButton.disabled);
+      assert.match(queryButton.className, /arco-btn-primary/);
+      assert.ok(resetButton && !resetButton.disabled);
       const lists = calls.filter(url => url.pathname.endsWith('/analysis/list'));
       assert.equal(lists.length, 1);
       assert.equal(lists.at(-1)?.searchParams.get('period'), '30d');
       assert.equal(lists[0]?.searchParams.get('includeMeta'), '1');
       assert.equal(calls.filter(url => url.pathname.endsWith('/analysis/meta')).length, 1);
+      queryButton.click();
+      await wait(() => calls.filter(url => url.pathname.endsWith('/analysis/list')).length === 2);
       assert.match(doc.body.textContent!, /比前30天/);
       assert.match(doc.body.textContent!, /比去年/);
 
