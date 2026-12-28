@@ -1,6 +1,7 @@
 @import './arco-v2.css';
 @import './tokens.css';
 @import './foundation.css';
+@import './motion.css';
 @import './shell.css';
 @import './controls.css';
 @import './filters.css';

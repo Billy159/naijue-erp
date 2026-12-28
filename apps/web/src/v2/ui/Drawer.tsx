@@ -76,6 +76,12 @@ export function UiDrawer({
   afterClose,
 }: UiDrawerProps) {
   useDrawerFocusReturn(visible);
+  // Arco Drawer keeps isRendered=false after unmountOnExit, skipping exit transitions on subsequent closes.
+  const prevVisibleRef = useRef(visible);
+  const openCycleRef = useRef(0);
+  if (visible && !prevVisibleRef.current && unmountOnExit) openCycleRef.current += 1;
+  prevVisibleRef.current = visible;
+  const drawerKey = unmountOnExit ? openCycleRef.current : undefined;
   const headerNode = title || extra ? (
     <div className="nj-drawer-head">
       <div className="nj-drawer-title">{title}</div>
@@ -86,6 +92,7 @@ export function UiDrawer({
   if (sidePanel) {
     return (
       <Drawer
+        key={drawerKey}
         visible={visible}
         placement={placement}
         width={width}
@@ -131,6 +138,7 @@ export function UiDrawer({
 
   return (
     <Drawer
+      key={drawerKey}
       visible={visible}
       placement={placement}
       width={width}
