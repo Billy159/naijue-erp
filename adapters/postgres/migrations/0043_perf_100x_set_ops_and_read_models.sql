@@ -116,10 +116,6 @@ ALTER FUNCTION naijue_erp.purchase_product_lock_batch(uuid[],uuid[]) OWNER TO er
 REVOKE ALL ON FUNCTION naijue_erp.purchase_product_lock_batch(uuid[],uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.purchase_product_lock_batch(uuid[],uuid[]) TO erp_unified27_runtime_2393dbc6db9581c2;
 
--- Serialize bootstrap with source writers. Rebuild only the derived projections.
-LOCK TABLE naijue_erp.import_batch, naijue_erp.purchase_header, naijue_erp.purchase_line,
-  naijue_erp.product_color_photo, naijue_erp.audit_change IN SHARE ROW EXCLUSIVE MODE;
-
 CREATE TABLE IF NOT EXISTS naijue_erp.product_audit_meter (
   product_id uuid PRIMARY KEY, audit_count integer NOT NULL CHECK (audit_count >= 0), total_bytes bigint NOT NULL CHECK (total_bytes >= 0)
 );
@@ -129,9 +125,6 @@ DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.product_audit_met
 CREATE POLICY standard_published_runtime ON naijue_erp.product_audit_meter FOR SELECT TO erp_unified27_runtime_2393dbc6db9581c2
   USING ((SELECT naijue_erp.standard_business_ready()));
 GRANT SELECT ON naijue_erp.product_audit_meter TO erp_unified27_runtime_2393dbc6db9581c2;
-DELETE FROM naijue_erp.product_audit_meter;
-INSERT INTO naijue_erp.product_audit_meter
-SELECT object_id,count(*)::int,sum(octet_length('[' || coalesce(before_values::text, 'null') || ',' || coalesce(after_values::text, 'null') || ']')) FROM naijue_erp.audit_change WHERE object_type='PRODUCT' GROUP BY object_id;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.sku_latest_approved_purchase (
   sku_id uuid PRIMARY KEY, last_date date NOT NULL
@@ -142,12 +135,6 @@ DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.sku_latest_approv
 CREATE POLICY standard_published_runtime ON naijue_erp.sku_latest_approved_purchase FOR SELECT TO erp_unified27_runtime_2393dbc6db9581c2
   USING ((SELECT naijue_erp.standard_business_ready()));
 GRANT SELECT ON naijue_erp.sku_latest_approved_purchase TO erp_unified27_runtime_2393dbc6db9581c2;
-DELETE FROM naijue_erp.sku_latest_approved_purchase;
-INSERT INTO naijue_erp.sku_latest_approved_purchase
-SELECT l.sku_id,max(h.business_date)
-FROM naijue_erp.purchase_line l JOIN naijue_erp.purchase_header h ON h.id=l.purchase_id
-WHERE l.is_current AND h.status='APPROVED' AND h.business_type='PURCHASE'
-  AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch b WHERE b.id=h.import_batch_id AND b.status='IMPORTED')) GROUP BY l.sku_id;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.product_color_photo_slot_summary (
   product_id uuid, color_id uuid, has_front boolean NOT NULL, has_back boolean NOT NULL,
@@ -160,11 +147,40 @@ DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.product_color_pho
 CREATE POLICY standard_published_runtime ON naijue_erp.product_color_photo_slot_summary FOR SELECT TO erp_unified27_runtime_2393dbc6db9581c2
   USING ((SELECT naijue_erp.standard_business_ready()));
 GRANT SELECT ON naijue_erp.product_color_photo_slot_summary TO erp_unified27_runtime_2393dbc6db9581c2;
-DELETE FROM naijue_erp.product_color_photo_slot_summary;
-INSERT INTO naijue_erp.product_color_photo_slot_summary
-SELECT product_id,color_id,bool_or(slot='FRONT'),bool_or(slot='BACK'),bool_or(slot='HANG_TAG'),
-       count(*) FILTER (WHERE slot='DETAIL')::int,count(*)::int
-FROM naijue_erp.product_color_photo GROUP BY product_id,color_id;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM (VALUES
+      ('audit_change', 'sync_product_audit_meter'), ('product_color_photo', 'sync_photo_slots'),
+      ('purchase_line', 'sync_latest_purchase'), ('purchase_header', 'sync_latest_purchase'), ('import_batch', 'sync_latest_purchase')
+    ) AS required(src, name) WHERE NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger t
+      WHERE t.tgrelid = ('naijue_erp.' || required.src)::regclass AND t.tgname = required.name
+        AND NOT t.tgisinternal AND t.tgenabled IN ('O','A')
+    )) THEN
+    -- Serialize bootstrap with source writers. Rebuild only the derived projections.
+    LOCK TABLE naijue_erp.import_batch, naijue_erp.purchase_header, naijue_erp.purchase_line,
+      naijue_erp.product_color_photo, naijue_erp.audit_change IN SHARE ROW EXCLUSIVE MODE;
+
+    DELETE FROM naijue_erp.product_audit_meter;
+    INSERT INTO naijue_erp.product_audit_meter
+    SELECT object_id,count(*)::int,sum(octet_length('[' || coalesce(before_values::text, 'null') || ',' || coalesce(after_values::text, 'null') || ']')) FROM naijue_erp.audit_change WHERE object_type='PRODUCT' GROUP BY object_id;
+
+    DELETE FROM naijue_erp.sku_latest_approved_purchase;
+    INSERT INTO naijue_erp.sku_latest_approved_purchase
+    SELECT l.sku_id,max(h.business_date)
+    FROM naijue_erp.purchase_line l JOIN naijue_erp.purchase_header h ON h.id=l.purchase_id
+    WHERE l.is_current AND h.status='APPROVED' AND h.business_type='PURCHASE'
+      AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch b WHERE b.id=h.import_batch_id AND b.status='IMPORTED')) GROUP BY l.sku_id;
+
+    DELETE FROM naijue_erp.product_color_photo_slot_summary;
+    INSERT INTO naijue_erp.product_color_photo_slot_summary
+    SELECT product_id,color_id,bool_or(slot='FRONT'),bool_or(slot='BACK'),bool_or(slot='HANG_TAG'),
+           count(*) FILTER (WHERE slot='DETAIL')::int,count(*)::int
+    FROM naijue_erp.product_color_photo GROUP BY product_id,color_id;
+  END IF;
+END $$;
 
 CREATE OR REPLACE FUNCTION naijue_erp.sync_product_audit_meter() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, naijue_erp, pg_temp AS $$

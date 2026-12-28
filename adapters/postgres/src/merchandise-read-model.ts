@@ -501,9 +501,15 @@ export class MerchandiseIncrementalReadModel {
           if (np) nextProducts.set(pid, np);
           else nextProducts.delete(pid);
         }
+        const nextWindowCache = new Map<string, WindowCacheEntry>();
+        for (const [wKey, entry] of cur.windowCache) {
+          const nextMap = new Map(entry.listEntryByProduct);
+          for (const pid of pids) nextMap.delete(pid);
+          nextWindowCache.set(wKey, { listEntryByProduct: nextMap });
+        }
         const nextState: ModelSnapshot = {
           srcKey, snap, xminFloor, xmaxCeil, xipSet: curXip,
-          topology: cur.topology, products: nextProducts, index: productIndex(nextProducts), lists: new Map(), touchXids: nextTouches, windowCache: new Map(),
+          topology: cur.topology, products: nextProducts, index: productIndex(nextProducts), lists: new Map(), touchXids: nextTouches, windowCache: nextWindowCache,
         };
         this.state = nextState;
         return nextState;

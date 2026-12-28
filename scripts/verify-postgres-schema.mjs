@@ -160,8 +160,8 @@ try {
       targetPool.query("UPDATE naijue_erp.sales_performance_wecom_config SET push_day_mode = 'INVALID' WHERE id = 'default'"),
       { code: '23514', constraint: 'sales_performance_wecom_push_day_mode_check' },
     );
-    const reentry = '0043_perf_100x_set_ops_and_read_models.sql';
-    await targetPool.query(fs.readFileSync(path.join(MIGRATIONS_DIR, reentry), 'utf8'));
+    const reentry = ['0043_perf_100x_set_ops_and_read_models.sql', '0044_perf_v2_catalog_domain_and_indexes.sql'];
+    for (const migration of reentry) await targetPool.query(fs.readFileSync(path.join(MIGRATIONS_DIR, migration), 'utf8'));
     execFileSync(process.execPath, [path.join(ROOT, 'scripts/verify-perf-100x.mjs')], {
       env: { ...process.env, NAIJUE_VERIFY_PG_URL: targetUrl.toString() }, stdio: 'inherit',
     });

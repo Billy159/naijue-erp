@@ -546,3 +546,13 @@ test('committed color change keeps original line until the new fit is unambiguou
     assert.equal(change([choices[0]!, { ...choices[1]!, standardFit: true }]).status, 'updated');
     assert.equal(session.getSnapshot().draft.lines[0]?.sku?.id, choices[1]!.id);
 });
+
+test('combined transfer scan supplies committed row specifications without another request', async () => {
+    const { session, scope, calls } = setup({ async readBarcode(query) {
+        assert.equal(query.includeProductSkus, true);
+        return { state: 'FOUND', barcode: query.barcode, binding: { id: uuid(89), kind: 'MAIN' }, sku, product, skus: [sku] };
+    } });
+    assert.equal(await session.createScanner().scan('TEST-BARCODE'), true);
+    assert.deepEqual(await session.readProductSkusComplete(product.id, sku.sizeGroupId, scope.signal), [sku]);
+    assert.deepEqual(calls, []);
+});

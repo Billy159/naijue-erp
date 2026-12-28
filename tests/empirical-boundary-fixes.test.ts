@@ -647,7 +647,7 @@ test("Bug 9, Bug 10 & Bug 11: merchandise analysis protects live recent donors o
   await app.close();
 });
 
-test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 14 against real schema + RLS runtime role", async t => {
+test("Empirical PostgreSQL 0001..0044 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 14 against real schema + RLS runtime role", async t => {
   const adminPgUrl = process.env.NAIJUE_TEST_PG_URL;
   if (!adminPgUrl) {
     t.skip("NAIJUE_TEST_PG_URL not set");
@@ -861,6 +861,14 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     // 0043: real RLS, root lock contention, derived reads and receipt domain routing.
     const cb = new PostgresCatalogBootstrapReader(issuer.pool, issuer.ordinaryRead, mvccCache);
     const signal = new AbortController().signal;
+    const { PostgresCurrentFormReader } = await import("../adapters/postgres/src/current-form-reader.ts");
+    const { createSourceConfirmedCurrentFormAuthorization } = await import("../packages/application/src/source-confirmed-current-form-authorization.ts");
+    const forms = new PostgresCurrentFormReader(issuer.pool, createSourceConfirmedCurrentFormAuthorization(), { runtime27Ordinary: issuer.ordinaryRead, mvccCache });
+    const scan = await forms.readBarcode(actor, { barcode: "00123", context: { kind: "TRANSFER_DRAFT" }, includeProductSkus: true }, signal);
+    assert.ok(scan.state === "FOUND" && "product" in scan);
+    assert.equal(scan.product.id, prodId);
+    const original = await forms.readProductSkus(actor, { context: { kind: "TRANSFER" }, productId: scan.product.id, page: 1, pageSize: 20 }, signal, true);
+    assert.deepEqual(scan.skus, original.items);
     const plain = await cb.readBootstrap(actor, {}, signal);
     const indexed = await cb.readBootstrap(actor, { includeBarcodeIndex: true, ifNoneMatchStamp: plain.stamp }, signal);
     assert.ok(!plain.unchanged && !plain.barcodeIndex && !indexed.unchanged);
@@ -888,8 +896,32 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       await probe.query(`INSERT INTO audit_sample VALUES('PRODUCT',$1,NULL,'{"note":"夹克"}'),('PRODUCT',$1,'{}',NULL)`, [prodId]);
       const meter = await probe.query(`SELECT audit_count,total_bytes::int AS bytes FROM naijue_erp.product_audit_meter WHERE product_id=$1`, [prodId]);
       assert.deepEqual(meter.rows, [{ audit_count: 2, bytes: Buffer.byteLength('[null,{"note": "夹克"}][{},null]') }]);
+      // Isolate domain routing from maintenance receipts in this rolled-back synthetic transaction.
+      await probe.query("ALTER TABLE naijue_erp.product_image DISABLE TRIGGER image_maintenance_write");
+      const resetDomains = () => probe.query("SELECT set_config('naijue.perf_v3_q','{}',true)");
+      const checkDomains = async (catalog: boolean) => {
+        const queue = (await probe.query("SELECT current_setting('naijue.perf_v3_q')::jsonb AS q")).rows[0].q;
+        assert.deepEqual(Object.keys(queue).sort(), catalog ? ["DOM:CATALOG:", "DOM:PHOTOS:"] : ["DOM:PHOTOS:"]);
+        await resetDomains();
+      };
+      await resetDomains();
+      const addImage = "INSERT INTO naijue_erp.product_image(id,product_id,file_ref,mime,byte_size,display_order,created_at,version) VALUES($1,$2,'sample','image/jpeg',1,1,now(),1)";
+      const firstImage = randomUUID(), otherImage = randomUUID(), thirdImage = randomUUID();
+      await probe.query(addImage, [firstImage, prodId]); await checkDomains(true);
+      await probe.query(addImage, [otherImage, prodId]); await checkDomains(false);
+      await probe.query("UPDATE naijue_erp.product_image SET display_order=2 WHERE id=$1", [firstImage]); await checkDomains(false);
+      const move = "UPDATE naijue_erp.product_image SET product_id=$2 WHERE id=$1";
+      await probe.query(move, [otherImage, prodId2]); await checkDomains(true);
+      await probe.query(addImage, [thirdImage, prodId]); await checkDomains(false);
+      await probe.query(move, [thirdImage, prodId2]); await checkDomains(false);
+      await probe.query(move, [firstImage, prodId2]); await checkDomains(true);
+      const remove = "DELETE FROM naijue_erp.product_image WHERE id=$1";
+      await probe.query(remove, [firstImage]); await checkDomains(false);
+      await probe.query(remove, [otherImage]); await checkDomains(false);
+      await probe.query(remove, [thirdImage]); await checkDomains(true);
       await probe.query(`INSERT INTO naijue_erp.product_color_photo(id,product_id,color_id,slot,file_path,thumb_path,mime,byte_size)
         SELECT gen_random_uuid(),$1,$2,slot,'photo','thumb','image/jpeg',10 FROM unnest(ARRAY['FRONT','BACK','HANG_TAG','DETAIL','DETAIL','DETAIL']) slot`, [prodId,colorId]);
+      await checkDomains(false);
       assert.equal((await probe.query("SELECT detail_count FROM naijue_erp.product_color_photo_slot_summary WHERE product_id=$1",[prodId])).rows[0].detail_count,3);
       await probe.query("SET CONSTRAINTS ALL IMMEDIATE; TRUNCATE naijue_erp.product_color_photo");
       assert.equal((await probe.query("TABLE naijue_erp.product_color_photo_slot_summary")).rowCount, 0);
@@ -1025,7 +1057,16 @@ test("Empirical PostgreSQL 0001..0043 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       );
     });
     const migration = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/migrations/0043_perf_100x_set_ops_and_read_models.sql"), "utf8");
+    const purchaseVersion = async () => (await targetPool!.query("SELECT xmin::text AS version FROM naijue_erp.sku_latest_approved_purchase WHERE sku_id=$1", [skuId2])).rows[0]?.version;
+    // Replica seeding bypassed maintenance. Simulate one missing trigger to exercise recovery.
+    assert.equal(await purchaseVersion(), undefined);
+    await targetPool.query("DROP TRIGGER sync_latest_purchase ON naijue_erp.purchase_line");
     await targetPool.query(migration);
+    const priorVersion = await purchaseVersion();
+    assert.ok(priorVersion);
+    await targetPool.query(migration);
+    assert.equal(await purchaseVersion(), priorVersion);
+    await targetPool.query(fs.readFileSync(path.join(migrationsDir, "0044_perf_v2_catalog_domain_and_indexes.sql"), "utf8"));
     const latest = await targetPool.connect();
     try {
       await latest.query("BEGIN");

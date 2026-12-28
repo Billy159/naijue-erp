@@ -32,6 +32,12 @@ function protocol(options: Options = {}) {
     else if (sql.includes("current-form:barcode-warehouses")) rows = (values[0] as string[]).map((w, i) => ({ id: w,
       hall_id: options.foreignWarehouse || i > 0 ? id(12) : actor.hallId, native_hall_id: options.foreignWarehouse || i > 0 ? id(12) : actor.hallId,
       enabled: i === 0 ? !options.disabledFrom : !options.disabledTo, has_nonzero_inventory: options.nonzero === true }));
+    else if (sql.includes("current-form:scan-product")) rows = [{ id: id(6), product_code: "EXACT-PRODUCT", name: "SYNTHETIC",
+      enabled: true, retail_price: "20.00", minimum_price: "10.00", size_group_id: id(10), category_id: id(12), category_name: null }];
+    else if (sql.includes("current-form:scan-skus")) {
+      assert.match(sql, /ORDER BY p.product_code COLLATE "C".*m.display_order, s.size_id, s.id/);
+      rows = [nativeBarcode(), { ...nativeBarcode(), id: id(15), size_id: id(16), member_size_id: id(16) }];
+    }
     else if (sql.includes("current-form:barcode */")) {
       assert.match(sql, /b\.barcode_kind/); assert.match(sql, /b\.barcode COLLATE "C"=\$1::text COLLATE "C" LIMIT 2/);
       assert.doesNotMatch(sql, /import_source_row|schema_migration/); rows = options.rows ?? [nativeBarcode(values[0] as string)];
@@ -166,4 +172,46 @@ test("exact2 current forms: verified missing predicate is fatal and rolls back i
   await assert.rejects(reader.readSalesReferences(actor, { kind: "customer", hallId: actor.hallId, search: "", page: 1, pageSize: 20 }, signal()), { code: "42883" });
   assert.equal(calls.at(-1), "ROLLBACK"); assert.equal(released, 1); assert.equal(calls.filter(sql => sql.includes("current-form:count")).length, 1);
   assert.ok(!calls.some(sql => sql.includes("current-form:page")));
+});
+
+test("combined scan reads one snapshot, enforces barcode scope and omits customer history for salesperson", async () => {
+  const query = { ...input(), includeProductSkus: true, customerId: entityId("customer", id(14)) };
+  const p = protocol();
+  const hit = await p.reader.readBarcode(actor, query, signal());
+  assert.ok(hit.state === "FOUND" && "product" in hit);
+  assert.equal(hit.product.minimumPrice, "10.00");
+  assert.equal(hit.product.wholesalePrices, undefined);
+  assert.deepEqual(hit.skus.map(s => s.id), [id(5), id(15)]);
+  assert.equal(p.connects(), 1);
+  assert.equal(p.calls[0]?.sql, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  assert.equal(p.calls.at(-1)?.sql, "COMMIT");
+  for (const rows of [[], [{ ...nativeBarcode(), binding_enabled: false }]]) {
+    const miss = protocol({ rows });
+    assert.deepEqual(await miss.reader.readBarcode(actor, query, signal()),
+      { state: rows.length ? "UNAVAILABLE" : "NOT_FOUND", barcode: query.barcode, binding: null, sku: null });
+  }
+  await assert.rejects(protocol({ foreignWarehouse: true }).reader.readBarcode(actor, query, signal()), { code: "FORBIDDEN" });
+  assert.throws(() => parseCurrentFormBarcodeQuery({ ...query, includeProductSkus: 1 }));
+  assert.throws(() => parseCurrentFormBarcodeQuery({ ...query, context: { kind: "TRANSFER_DRAFT" } }));
+});
+
+test("merged barcode keeps pricing wire negotiation and barcode-only host isolation", async () => {
+  for (const restricted of [false, true]) {
+    const app = Fastify(), p = protocol();
+    app.register(createCurrentFormHttpPlugin({ reader: p.reader, authenticate: async () => actor,
+      ...(restricted ? { routeScope: "BARCODE_ONLY" as const } : {}) }));
+    try {
+      const request = { method: "POST" as const, url: "/current-form/barcode/query", payload: { ...input(), includeProductSkus: true } };
+      const result = await app.inject({ ...request, headers: { "x-naijue-product-pricing": "product-pricing-v2" } });
+      if (restricted) {
+        assert.equal(result.statusCode, 400);
+        assert.equal(p.connects(), 0);
+      } else {
+        assert.equal(result.statusCode, 200);
+        assert.equal(result.json().product.minimumPrice, "10.00");
+        assert.equal(result.json().skus.length, 2);
+        assert.equal((await app.inject(request)).json().product.minimumPrice, undefined);
+      }
+    } finally { await app.close(); }
+  }
 });
