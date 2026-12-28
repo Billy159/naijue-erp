@@ -714,6 +714,41 @@ test('Hefei mall payroll template includes 岗位津贴（店长补贴） under 
   assert.match(pageSrc, /includePositionAllowance=\{isMall && inferWarehouseCity\(currentStore\?\.name \?\? ''\) === '合肥'\}/);
 });
 
+test('insertPayrollColumn inherits group merges, shifts formulas, and deletePayrollColumn preserves group titles', async () => {
+  const { makePayrollWorkbook, insertPayrollColumn, deletePayrollColumn } = await import('../src/v2/pages/finance/payroll-formula.ts');
+  const book = makePayrollWorkbook('mall') as {
+    sheets: { payroll: { cellData: Record<string, Record<string, { v?: unknown; f?: string; s?: unknown }>>; mergeData: Array<{ startRow: number; endRow: number; startColumn: number; endColumn: number }> } };
+  };
+  const baseMatrix = {
+    ...book.sheets.payroll.cellData,
+    '2': { '0': { v: '刘淑玲' }, '2': { v: 560 }, '3': { v: 240 }, '4': { v: 266 }, '5': { f: '=SUM(C3:E3)', v: 1066 } },
+  };
+  const baseMerges = book.sheets.payroll.mergeData;
+
+  // Insert on right of 其他薪资 (col 3 -> atCol 4, anchorCol 3): extends 基础薪资 (2..4) and shifts SUM(C3:E3) -> SUM(C3:F3)
+  const inserted = insertPayrollColumn(baseMatrix, baseMerges, 4, '岗位津贴（店长补贴）', 3);
+  assert.equal(inserted.matrix['0']?.['2']?.v, '基础薪资');
+  assert.equal(inserted.matrix['0']?.['4']?.v, '');
+  assert.equal(inserted.matrix['1']?.['4']?.v, '岗位津贴（店长补贴）');
+  assert.equal(inserted.matrix['1']?.['5']?.v, '社保补贴/扣款');
+  assert.equal(inserted.matrix['2']?.['6']?.f, '=SUM(C3:F3)');
+  assert.deepEqual(inserted.merges[1], { startRow: 0, endRow: 0, startColumn: 2, endColumn: 4 });
+  assert.deepEqual(inserted.merges[2], { startRow: 0, endRow: 0, startColumn: 7, endColumn: 8 });
+
+  // Delete leftmost col of 基础薪资 (col 2): preserves 基础薪资 title on col 2 and shrinks merge to 2..3
+  const deleted = deletePayrollColumn(inserted.matrix, inserted.merges, 2);
+  assert.equal(deleted.matrix['0']?.['2']?.v, '基础薪资');
+  assert.equal(deleted.matrix['1']?.['2']?.v, '其他薪资');
+  assert.deepEqual(deleted.merges[1], { startRow: 0, endRow: 0, startColumn: 2, endColumn: 3 });
+
+  // Verify PayrollUniverSheet handles Cmd+Z/Y via single window handler (no double-fire) and triggers onSheetChange on undo/redo
+  const sheetSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/pages/finance/PayrollUniverSheet.tsx'), 'utf8');
+  assert.equal((sheetSrc.match(/\bundo\(\);/g) ?? []).length, 1, 'undo() must be invoked in a single keydown handler');
+  assert.equal((sheetSrc.match(/\bredo\(\);/g) ?? []).length, 1, 'redo() must be invoked in a single keydown handler');
+  assert.match(sheetSrc, /const undo = useCallback\(\(\) => \{[\s\S]*?onSheetChangeRef\.current\?\.\(\);[\s\S]*?\}, \[\]\);/);
+  assert.match(sheetSrc, /const redo = useCallback\(\(\) => \{[\s\S]*?onSheetChangeRef\.current\?\.\(\);[\s\S]*?\}, \[\]\);/);
+});
+
 test('finance exports use the accepted response filters and are disabled during each list or detail request', () => {
   const page = (name: string) => fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/pages/finance', 'Finance' + name + 'PageV2.tsx'), 'utf8');
   for (const name of ['Bookkeeping', 'Accounts', 'Reconciliation', 'Profit']) {
