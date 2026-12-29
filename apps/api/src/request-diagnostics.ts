@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { FastifyInstance } from 'fastify';
 const readRoutes = new Set([
+  "/products/:productId/chatgpt-images", "/product-chatgpt-images/files/:imageId/:variant",
   "/accounts/detail/query", "/accounts/query",
   "/auth/session",
   "/catalog-bootstrap/query",
@@ -61,6 +62,8 @@ const readRoutes = new Set([
 ]);
 const routes = new Set([
   ...readRoutes,
+  "/products/:productId/chatgpt-images/:colorId/:role/:slotIndex", "/products/:productId/chatgpt-images/:colorId/batch",
+  "/products/:productId/chatgpt-images/:imageId", "/products/:productId/chatgpt-images/colors/:colorId",
   '/auth/login', '/auth/logout', '/auth/password',
   '/catalogue/categories/commands', '/catalogue/colors/commands', '/catalogue/fits/commands',
   '/customers/commands',
