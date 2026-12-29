@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   beijingClock,
@@ -212,7 +213,7 @@ test("buildWecomMarkdownMessage includes all 6 metrics, deep link, and stays und
 
   const md = buildWecomMarkdownMessage(report, {
     appOrigin: "https://1n5635n614.goho.co",
-    cutoffNote: "定时推送 · 截至 22:00 已审核数据",
+    cutoffNote: "定时推送 · 截至 22:00",
   });
   assert.match(md, /【每日业绩报告】2026-12-08/);
   assert.match(md, /一楼女装厅/);
@@ -380,3 +381,73 @@ test("WeCom settings persist the day mode and scheduling rejects a stale mode", 
   assert.equal(claims, 1);
   assert.equal(sends, 1);
 });
+
+test("sales performance never filters to approved documents alone", () => {
+  const source = readFileSync(new URL("../adapters/postgres/src/sales-performance-store.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /\bstatus\s*=\s*'APPROVED'/i);
+});
+
+for (const usePerfSummary of [false, true]) {
+  test(`sales performance includes drafts with correct hall bindings (summary=${usePerfSummary})`, async () => {
+    const { PostgresSalesPerformanceStore } = await import("../adapters/postgres/src/sales-performance-store.ts");
+    const { MvccDomainCache } = await import("../adapters/postgres/src/mvcc-domain-cache.ts");
+    const { entityId } = await import("../packages/domain/src/values.ts");
+    const accountId = entityId("account", "11111111-1111-4111-8111-111111111111");
+    const actor = { accountId, hallId: null };
+    const date = "2026-12-08";
+    const calls: { sql: string; params: unknown[] }[] = [];
+    const pool = {
+      connect: async () => ({
+        query: async (sql: string, params: unknown[] = []) => {
+          if (sql.includes("sales_performance:identity")) return { rows: [{ account_id: accountId, login_enabled: true, role: "ADMIN", roles: ["ADMIN"], employment_status: "在职", hall_id: null }] };
+          if (sql.includes("sales_performance:ready")) return { rows: [{ ready: true, snapshot_at: new Date("2026-12-08T14:00:00Z") }] };
+          if (sql.includes("perf-v3:regclass")) return { rows: [{ has_touch: true, has_perf: usePerfSummary }] };
+          if (sql.includes("perf-v3:mvcc-stamp")) return { rows: [{ ready: true, snap: "1:2:", stamp: "sales" }] };
+          if (sql.includes("sales_performance:wecom_summary_check")) return { rows: [{ ready: usePerfSummary }] };
+          if (/naijue_erp\.(sales_header|hall_daily_performance_summary)/.test(sql)) calls.push({ sql, params });
+          return { rows: [] };
+        },
+        release: () => {},
+      }),
+    };
+    const makeStore = () => new PostgresSalesPerformanceStore(pool as never, { mvccCache: new MvccDomainCache() });
+    function checkScope(sql: string, canUseSummary: boolean) {
+      assert.doesNotMatch(sql, /'VOID'/);
+      if (usePerfSummary && canUseSummary) {
+        assert.match(sql, /hall_daily_performance_summary[\s\S]*UNION ALL/);
+        assert.match(sql, /status = 'DRAFT'/);
+        assert.doesNotMatch(sql, /'APPROVED'/);
+      } else {
+        assert.doesNotMatch(sql, /hall_daily_performance_summary/);
+        assert.match(sql, /status IN \('APPROVED', 'DRAFT'\)/);
+      }
+    }
+    for (const method of ["queryReport", "queryWecomPreview"] as const) {
+      calls.length = 0;
+      await makeStore()[method](actor, { date });
+      assert.equal(calls.length, 7);
+      assert.equal(calls.filter(c => c.sql.includes("wecom_net_map")).length, 4);
+      assert.equal(calls.filter(c => c.sql.includes("wecom_split")).length, 1);
+      assert.equal(calls.filter(c => c.sql.includes("wecom_streak")).length, 1);
+      for (const { sql, params } of calls) {
+        checkScope(sql, !sql.includes("wecom_split"));
+        assert.equal(params.length, sql.includes("wecom_streak") ? 1 : 2);
+      }
+    }
+    for (const hallKey of ["UNASSIGNED", "22222222-2222-4222-8222-222222222222"]) {
+      calls.length = 0;
+      await makeStore().queryHallDetail(actor, { date, hallKey });
+      assert.equal(calls.length, 4);
+      for (const { sql, params } of calls) {
+        const totals = sql.includes("per_doc");
+        checkScope(sql, totals);
+        const unassigned = hallKey === "UNASSIGNED";
+        assert.match(sql, unassigned ? /h\.hall_id IS NULL/ : /h\.hall_id = \$3(?:::text)?::uuid/);
+        if (usePerfSummary && totals) assert.match(sql, /hall_key = \$3/);
+        const expected = unassigned && !(usePerfSummary && totals) ? [date, date] : [date, date, hallKey];
+        assert.deepEqual(params, expected);
+        assert.equal(Math.max(...Array.from(sql.matchAll(/\$(\d+)/g), m => Number(m[1]))), expected.length);
+      }
+    }
+  });
+}

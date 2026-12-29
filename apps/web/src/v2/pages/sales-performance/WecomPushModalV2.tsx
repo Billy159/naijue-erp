@@ -75,7 +75,7 @@ export function WecomPushModalV2(p: WecomPushModalV2Props) {
         </div>
       </UiModal>
       <UiModal visible={confirmPushOpen} title="确认立即补发到企业微信群？" width={440} onCancel={() => { if (!p.pushing) setConfirmPushOpen(false); }} footer={<><UiButton disabled={p.pushing} onClick={() => setConfirmPushOpen(false)}>取消</UiButton><UiButton type="primary" loading={p.pushing} onClick={() => { setConfirmPushOpen(false); void p.onPushNow(); }}>确认发送</UiButton></>}>
-        <p className="sp-confirm-copy">即将向企业微信群发送<strong>【{MODE_LABELS[activeMode]}】{activePeriodLabel}</strong>的全公司及各营业厅已审核业绩数据，发送后无法撤回，确认继续吗？</p>
+        <p className="sp-confirm-copy">即将向企业微信群发送<strong>【{MODE_LABELS[activeMode]}】{activePeriodLabel}</strong>的全公司及各营业厅业绩数据（含未审核），发送后无法撤回，确认继续吗？</p>
       </UiModal>
     </>
   );
