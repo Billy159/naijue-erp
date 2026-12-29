@@ -1,42 +1,40 @@
+import type { PayrollStaffFilterState } from './PayrollStaffTabV2.tsx';
+import type { PayrollSummaryFilterState } from './PayrollSummaryTabV2.tsx';
 import { formatMinorMoney } from '../../../../../../packages/domain/src/finance.ts';
 import type { FinanceDocumentDetail, FinanceDocumentDraftValues, FinanceDocumentListItem, FinanceReferencesResult, FundAccountLedgerEntry } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceAdjustDirection, FinanceDocKind, FinancePartyKind, FinanceScopeKind } from '../../../../../../packages/domain/src/finance.ts';
 import { ADJUST_DIRECTION_LABELS, DOC_KIND_LABELS, todayIso } from '../../../finance/client.ts';
-import {
-  FINANCE_V2_ROUTE_SPECS,
-  createFinanceRoutePrompts,
-  formatAccountsHash,
-  formatBookkeepingHash,
-  formatReconciliationHash,
-  parseAccountsHash,
-  parseBookkeepingHash,
-  parseReconciliationHash,
-  type AccountsRouteState,
-  type BookkeepingDocKind,
-  type BookkeepingRouteState,
-  type BookkeepingTab,
-  type EmptyFinanceRouteState,
-  type FinanceRouteKey,
-  type ReconciliationRouteState,
-} from '../../app/route-specs.ts';
-
+import type { BookkeepingDocKind, BookkeepingTab } from '../../app/route-specs.ts';
 export {
-  FINANCE_V2_ROUTE_SPECS,
-  createFinanceRoutePrompts,
-  formatAccountsHash,
-  formatBookkeepingHash,
-  formatReconciliationHash,
-  parseAccountsHash,
-  parseBookkeepingHash,
-  parseReconciliationHash,
-  type AccountsRouteState,
-  type BookkeepingDocKind,
-  type BookkeepingRouteState,
-  type BookkeepingTab,
-  type EmptyFinanceRouteState,
-  type FinanceRouteKey,
-  type ReconciliationRouteState,
-};
+  FINANCE_V2_ROUTE_SPECS, createFinanceRoutePrompts, formatAccountsHash, formatBookkeepingHash, formatPayrollHash, formatReconciliationHash,
+  parseAccountsHash, parseBookkeepingHash, parsePayrollHash, parseReconciliationHash,
+  type AccountsRouteState, type BookkeepingDocKind, type BookkeepingRouteState, type BookkeepingTab, type EmptyFinanceRouteState,
+  type FinanceRouteKey, type PayrollRouteState, type PayrollTab, type ReconciliationRouteState,
+} from '../../app/route-specs.ts';
+export const payrollAccounts = { public6385Minor:'对公6385', public5733Minor:'对公5733', private4203Minor:'工行4203', private4861Minor:'工行4861', private8547Minor:'工行8547', private6877Minor:'农行6877', otherPrivateMinor:'其余对私' };
+export type PayrollSummaryAccount = keyof typeof payrollAccounts;
+export const isPayrollSummaryAccount = (v: unknown): v is PayrollSummaryAccount => typeof v === 'string' && Object.prototype.hasOwnProperty.call(payrollAccounts, v);
+const payrollFilterKeys = { summary: 'nj_payroll_summary_filters', staff: 'nj_payroll_staff_filters', railSearch: 'nj_payroll_rail_search' };
+function readPayrollFilters(accountId: string, tab: keyof typeof payrollFilterKeys): Record<string, unknown> {
+  try { return JSON.parse(sessionStorage.getItem(payrollFilterKeys[tab] + ':' + accountId) ?? '{}') ?? {}; } catch { return {}; }
+}
+export function readPayrollSummaryFilters(accountId: string): PayrollSummaryFilterState {
+  const { store, account, unpaidOnly } = readPayrollFilters(accountId, 'summary');
+  return typeof store === 'string' && (account === '' || isPayrollSummaryAccount(account)) && typeof unpaidOnly === 'boolean'
+    ? { store, account, unpaidOnly } : { store: '', account: '', unpaidOnly: false };
+}
+export function readPayrollStaffFilters(accountId: string): PayrollStaffFilterState {
+  const { storeFilter, statusFilter, keyword } = readPayrollFilters(accountId, 'staff');
+  const validStore = typeof storeFilter === 'string' && (storeFilter === '__WAREHOUSE__' || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(storeFilter));
+  return typeof storeFilter === 'string' && (statusFilter === 'ACTIVE' || statusFilter === 'LEFT' || statusFilter === 'ALL') && typeof keyword === 'string'
+    ? { storeFilter: validStore ? storeFilter : '', statusFilter, keyword } : { storeFilter: '', statusFilter: 'ACTIVE', keyword: '' };
+}
+export function readPayrollRailSearch(accountId: string): string {
+  const { railSearch } = readPayrollFilters(accountId, 'railSearch'); return typeof railSearch === 'string' ? railSearch : '';
+}
+export function writePayrollFilters(accountId: string, ...[tab, filters]: ['summary', PayrollSummaryFilterState] | ['staff', PayrollStaffFilterState] | ['railSearch', { railSearch: string }]) {
+  try { sessionStorage.setItem(payrollFilterKeys[tab] + ':' + accountId, JSON.stringify(filters)); } catch { /* Keep in-memory filters. */ }
+}
 
 type ProfitDatePreset = 'THIS_MONTH' | 'LAST_MONTH' | 'THIS_QUARTER' | 'YTD';
 type FinanceCrossLinkKind = 'SALES' | 'PURCHASE' | 'PAYMENT' | 'RECEIPT' | 'EXPENSE' | 'OTHER_INCOME' | 'ACCOUNT_TRANSFER' | 'PRODUCT_EDIT';

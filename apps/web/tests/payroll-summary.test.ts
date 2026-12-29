@@ -9,9 +9,16 @@ test('payroll separates payment from edit and scopes progress to store and accou
     stdin: { resolveDir: import.meta.dirname, loader: 'tsx', contents: `
       import '@arco-design/web-react/es/_util/react-19-adapter';
       import { createRoot } from 'react-dom/client';
+      import { useState } from 'react';
       import { PayrollSummaryTabV2 } from '../src/v2/pages/finance/PayrollSummaryTabV2.tsx';
       export const root = createRoot(document.getElementById('root'));
-      root.render(<PayrollSummaryTabV2 client={window.client} month="2026-11" cache={{summaries:new Map(),revision:0}} invalidate={()=>{}} />);
+      const cache = { summaries: new Map(), revision: 0 };
+      function Summary() {
+        const [filters, setFilters] = useState({ store: '', account: '', unpaidOnly: false });
+        return <PayrollSummaryTabV2 client={window.client} month="2026-11" cache={cache} invalidate={()=>{}}
+          filters={filters} onFiltersChange={patch => setFilters(prev => ({ ...prev, ...patch }))} />;
+      }
+      root.render(<Summary />);
     ` },
     bundle: true, write: false, format: 'iife', globalName: 'payrollTest', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.css': 'empty' },
@@ -111,7 +118,9 @@ test('payroll staff saves the global cap in minor units and invalidates cached s
       const cache = {staff:new Map(),revision:0};
       function Staff() {
         const [config, setConfig] = useState({ publicCapMinor: 480000 });
+        const [filters, setFilters] = useState({ storeFilter: '', statusFilter: 'ACTIVE', keyword: '' });
         return <PayrollStaffTabV2 client={window.client} stores={[]} cache={cache} invalidate={window.invalidate}
+          filters={filters} onFiltersChange={patch => setFilters(prev => ({ ...prev, ...patch }))}
           globalCapMinor={config.publicCapMinor} onCapSaved={setConfig} />;
       }
       root.render(<Staff />);

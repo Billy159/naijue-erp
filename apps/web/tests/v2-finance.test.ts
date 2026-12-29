@@ -20,6 +20,12 @@ import {
   copyEditorAsNew,
   detailToEditor,
   editorDirtySnapshot,
+  parsePayrollHash,
+  formatPayrollHash,
+  readPayrollSummaryFilters,
+  readPayrollStaffFilters,
+  readPayrollRailSearch,
+  writePayrollFilters,
   formatAccountsHash,
   formatBookkeepingHash,
   formatExactMoney,
@@ -46,6 +52,72 @@ import {
 } from '../src/v2/pages/finance/finance-v2-core.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+test('payroll resolves tab hashes and canonicalizes path aliases', () => {
+  for (const [suffix, tab] of [
+    ['', 'sheet'], ['?tab=sheet', 'sheet'], ['?tab=summary', 'summary'], ['?tab=staff', 'staff'],
+    ['/summary', 'summary'], ['/staff', 'staff'], ['/staff?tab=summary', 'summary'],
+    ['/unknown', 'sheet'], ['?tab=invalid', 'sheet'], ['/summary?tab=', 'sheet'],
+  ] as const) {
+    const hash = '#finance/payroll' + suffix;
+    const canonical = '#finance/payroll' + (tab === 'sheet' ? '' : '?tab=' + tab);
+    assert.deepEqual(parsePayrollHash(hash), { tab });
+    assert.equal(formatPayrollHash({ tab }), canonical);
+    const resolved = resolveV2Hash(hash, FINANCE_V2_ROUTE_SPECS);
+    assert.ok(resolved.kind === 'v2');
+    assert.equal(resolved.entry.key, 'finance/payroll');
+    assert.deepEqual(resolved.routeState, { tab });
+    assert.equal(resolved.canonicalHash, canonical);
+  }
+});
+
+test('payroll session filters round-trip independently and reject malformed values', () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const data = new Map<string, string>();
+  const summary = { store: 'A店', account: 'public5733Minor', unpaidOnly: true } as const;
+  const staff = { storeFilter: '12345678-ABCD-0000-1234-0123456789ab', statusFilter: 'LEFT', keyword: '小王' } as const;
+  const defaults = () => {
+    assert.deepEqual(readPayrollSummaryFilters('A'), { store: '', account: '', unpaidOnly: false });
+    assert.deepEqual(readPayrollStaffFilters('A'), { storeFilter: '', statusFilter: 'ACTIVE', keyword: '' });
+  };
+  try {
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+    } });
+    defaults();
+    writePayrollFilters('A', 'summary', summary);
+    writePayrollFilters('A', 'staff', staff);
+    assert.deepEqual(readPayrollSummaryFilters('A'), summary);
+    assert.deepEqual(readPayrollStaffFilters('A'), staff);
+    writePayrollFilters('A', 'railSearch', { railSearch: '仓库' });
+    assert.equal(readPayrollRailSearch('A'), '仓库');
+    assert.equal(readPayrollRailSearch('B'), '');
+    assert.equal(readPayrollSummaryFilters('B').store, '');
+    assert.equal(readPayrollStaffFilters('B').keyword, '');
+    for (const storeFilter of ['__WAREHOUSE__', '', 'bad-id', '12345678-ABCD-0000-1234-0123456789ab!']) {
+      writePayrollFilters('B', 'staff', { ...staff, storeFilter });
+      assert.deepEqual(readPayrollStaffFilters('B'), { ...staff, storeFilter: storeFilter === '__WAREHOUSE__' ? storeFilter : '' });
+    }
+    assert.deepEqual(readPayrollStaffFilters('A'), staff);
+    for (const [a, b] of [
+      ['{', '{'], ['null', '[]'], ['{}', '{}'],
+      [JSON.stringify({ ...summary, account: 'constructor' }), JSON.stringify({ ...staff, statusFilter: 'left' })],
+      [JSON.stringify({ ...summary, unpaidOnly: 'false' }), JSON.stringify({ ...staff, keyword: 1 })],
+      [JSON.stringify({ ...summary, store: false }), JSON.stringify({ ...staff, storeFilter: null })],
+    ] as const) {
+      data.set('nj_payroll_summary_filters:A', a);
+      data.set('nj_payroll_staff_filters:A', b);
+      defaults();
+    }
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { throw Error('blocked'); } });
+    writePayrollFilters('A', 'summary', summary);
+    defaults();
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'sessionStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
 
 test('finance keeps error classification while translating server and transport failures', async () => {
   const client = (fetch: () => Promise<Response>) => createFinanceHttpClient({ origin: 'https://example.test', basePath: '/api', fetch });
@@ -812,5 +884,148 @@ test('profit keeps A export and dirty hint while B loads or fails, then accepts 
     await wait(() => pending.length === 1);
     pending.shift()!(ok());
     await wait(() => !dirty() && !button('导出 Excel').disabled);
+  } finally { app.root.unmount(); w.close(); }
+});
+
+test('payroll summary keeps the store during loading and ignores stale month and cap responses', async () => {
+  const { createRequire } = await import('node:module');
+  const { JSDOM } = createRequire(import.meta.url)('jsdom');
+  const { build } = await import('esbuild');
+  const bundle = await build({
+    stdin: { resolveDir: import.meta.dirname, loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import { PayrollSummaryTabV2 } from '../src/v2/pages/finance/PayrollSummaryTabV2.tsx';
+      export const root = createRoot(document.getElementById('root'));
+      export const cache = { summaries: new Map(), revision: 0 };
+      export function show(month, publicCapMinor) {
+        root.render(<PayrollSummaryTabV2 client={window.client} month={month} publicCapMinor={publicCapMinor}
+          cache={cache} invalidate={()=>{}} filters={{store:'A店', account:'', unpaidOnly:false}}
+          onFiltersChange={window.patch} />);
+      }
+    ` },
+    bundle: true, write: false, format: 'iife', globalName: 'summaryTest', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.css': 'empty' },
+  });
+  const w = new JSDOM('<div id="root"></div>', { url: 'https://erp.invalid/', pretendToBeVisual: true, runScripts: 'outside-only' }).window;
+  w.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} };
+  const pending: Array<(splits: object[]) => void> = [];
+  const stores: string[] = [];
+  w.patch = (patch: { store: string }) => stores.push(patch.store);
+  w.client = { post: (_: string, { periodMonth }: { periodMonth: string }) =>
+    new Promise(resolve => pending.push(splits => resolve({ periodMonth, splits, totals: {} }))) };
+  const app = w.eval(bundle.outputFiles[0]!.text + '\nsummaryTest');
+  const wait = async (ready: () => boolean) => {
+    for (let i = 0; i < 200 && !ready(); i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(ready(), w.document.body.textContent);
+  };
+  try {
+    app.show('2026-10', 400000);
+    await wait(() => pending.length === 1);
+    app.show('2026-11', 400000);
+    await wait(() => pending.length === 2);
+    app.show('2026-11', 500000);
+    await wait(() => pending.length === 3);
+    pending[2]!([{ employeeId: '1', employeeName: '当月员工', storeNamesSummary: 'A店', payableMinor: 100 }]);
+    await wait(() => w.document.body.textContent.includes('当月员工'));
+    pending[0]!([]);
+    pending[1]!([]);
+    await new Promise(r => w.requestAnimationFrame(() => w.requestAnimationFrame(r)));
+    assert.ok(w.document.body.textContent.includes('当月员工'));
+    app.show('2026-12', 500000);
+    await wait(() => pending.length === 4 && !w.document.body.textContent.includes('当月员工'));
+    assert.deepEqual(stores, []);
+    const other = { employeeId: '2', employeeName: '其他员工', storeNamesSummary: 'B店', payableMinor: 200 };
+    const selected = { employeeId: '1', employeeName: '原门店员工', storeNamesSummary: 'A店', payableMinor: 123400 };
+    const table = () => w.document.querySelector('.payroll-summary-table').textContent;
+    const storeLabel = () => w.document.querySelector('.payroll-summary-progress .arco-select').textContent;
+    pending[3]!([other]);
+    await wait(() => table().includes('其他员工') && storeLabel().includes('全部门店/仓库'));
+    app.show('2026-11', 500000);
+    await wait(() => pending.length === 5 && table().includes('当月员工'));
+    pending[4]!([selected, other]);
+    await wait(() => table().includes('原门店员工') && storeLabel().includes('A店'));
+    assert.ok(!table().includes('其他员工'));
+    assert.ok(table().includes('1,234'));
+    app.cache.summaries.clear();
+    app.cache.revision++;
+    app.show('2026-11', 600000);
+    await wait(() => pending.length === 6);
+    assert.ok(!table().includes('1,234') && !table().includes('原门店员工'));
+    pending[5]!([other]);
+    await wait(() => table().includes('其他员工'));
+    assert.deepEqual(stores, []);
+  } finally { app.root.unmount(); w.close(); }
+});
+
+test('payroll guards pending, saving and failed edits, rolls back external tabs and waits for retry', async () => {
+  const { createRequire } = await import('node:module');
+  const { JSDOM } = createRequire(import.meta.url)('jsdom');
+  const { build } = await import('esbuild');
+  const bundle = await build({
+    stdin: { resolveDir: import.meta.dirname, loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import '@arco-design/web-react/es/_util/react-19-adapter';
+      import { FinancePayrollPageV2 } from '../src/v2/pages/finance/FinancePayrollPageV2.tsx';
+      const http = { origin: 'https://erp.invalid', basePath: '/api', fetch: window.fetch };
+      export const root = createRoot(document.getElementById('root'));
+      export function show(tab) {
+        root.render(<FinancePayrollPageV2 session={{http}} principal={{accountId:'A'}} initialRoute={{tab}}
+          registerLeaveGuard={fn => window.guard = fn} onRouteChange={route => window.rollback = route.tab} />);
+      }
+    ` },
+    plugins: [{ name: 'sheet', setup(b) {
+      b.onResolve({ filter: /PayrollUniverSheet\.tsx$/ }, () => ({ path: 'sheet', namespace: 'mock' }));
+      b.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ resolveDir: import.meta.dirname, contents: `
+        import { forwardRef, useImperativeHandle } from 'react';
+        export const PayrollReadOnlyGrid = () => null;
+        export const PayrollUniverSheet = forwardRef((props, ref) => {
+          useImperativeHandle(ref, () => ({getSnapshotAndEntries: () => ({workbook:{}, entries:[]})}));
+          window.edit = props.onSheetChange;
+          return null;
+        });
+      ` }));
+    } }],
+    bundle: true, write: false, format: 'iife', globalName: 'guardTest', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.css': 'empty' },
+  });
+  const w = new JSDOM('<div id="root"></div>', { url: 'https://erp.invalid/', pretendToBeVisual: true, runScripts: 'outside-only' }).window;
+  w.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} };
+  const saves: Array<(res: Response) => void> = [];
+  w.fetch = async (url: string, init: { body: string }) => {
+    const { periodMonth } = JSON.parse(init.body);
+    if (url.endsWith('/bootstrap')) return Response.json({ periodMonth, stores: [{ id: 's', name: 'A店', status: 'OPEN' }] });
+    if (url.endsWith('/mall-sheet/save')) return new Promise<Response>(resolve => saves.push(resolve));
+    return Response.json({ periodMonth, splits: [], totals: {} });
+  };
+  const app = w.eval(bundle.outputFiles[0]!.text + '\nguardTest');
+  const wait = async (ready: () => boolean) => {
+    for (let i = 0; i < 200 && !ready(); i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(ready(), w.document.body.textContent);
+  };
+  try {
+    app.show('sheet');
+    await wait(() => !!w.edit);
+    assert.equal(w.guard().canLeave, true);
+    w.edit();
+    assert.equal(w.guard().canLeave, false);
+    w.guard().forceDiscard();
+    assert.equal(w.guard().canLeave, true);
+    w.edit();
+    app.show('staff');
+    await wait(() => saves.length === 1);
+    assert.equal(w.guard().canLeave, false);
+    assert.match(w.guard().blockedTitle, /正在保存/);
+    assert.equal(w.guard().forceDiscard, undefined);
+    assert.equal(w.document.querySelector('.payroll-staff'), null);
+    saves[0]!(Response.json({}, { status: 500 }));
+    await wait(() => w.rollback === 'sheet');
+    assert.equal(w.guard().canLeave, false);
+    assert.equal(typeof w.guard().forceDiscard, 'function');
+    app.show('summary');
+    await wait(() => saves.length === 2);
+    assert.equal(w.document.querySelector('.payroll-summary'), null);
+    saves[1]!(Response.json({ sheetId: 'saved', version: 1 }));
+    await wait(() => !!w.document.querySelector('.payroll-summary'));
+    assert.equal(w.guard().canLeave, true);
   } finally { app.root.unmount(); w.close(); }
 });

@@ -172,13 +172,11 @@ export interface BookkeepingRouteState { readonly tab: BookkeepingTab; readonly 
 export interface ReconciliationRouteState { readonly tab: 'summary' | 'debts'; readonly partyKind: FinancePartyKind | null; readonly partyId: string | null }
 export interface AccountsRouteState { readonly accountId: string | null }
 export interface EmptyFinanceRouteState { readonly kind: 'default' }
-
 export const createFinanceRoutePrompts = (label: string, itemLabel = '财务单据'): V2UnsavedPrompts => ({
   documentLabel: label, leaveTitle: `这张${itemLabel}还没保存`, leaveBody: '刚才填写的内容还没存，直接离开会丢失，要继续离开吗？',
   passwordTitle: '修改密码前先确认', passwordBody: `当前${itemLabel}还有未保存的内容，将先关闭当前编辑页并打开修改密码窗口，刚才改的内容会丢失，要继续吗？`,
   logoutTitle: '退出登录前先确认', logoutBody: `当前${itemLabel}还有未保存的内容，退出后会丢失，要继续退出吗？`, forbiddenMessage: `当前账号无权查看${label}。`,
 });
-
 const BK_PATH_MAP: Readonly<Record<string, BookkeepingRouteState>> = {
   'finance/bookkeeping/receipts': { tab: 'receipts', docId: null, createKind: null },
   'finance/bookkeeping/transfers': { tab: 'transfers', docId: null, createKind: null },
@@ -206,7 +204,6 @@ export function formatBookkeepingHash(s: BookkeepingRouteState): string {
   if (s.createKind) return BK_CREATE_HASH[s.createKind];
   return s.tab === 'receipts' ? '#finance/bookkeeping/receipts' : s.tab === 'transfers' ? '#finance/bookkeeping/transfers' : '#finance/bookkeeping';
 }
-
 export function parseReconciliationHash(rawHash: string): ReconciliationRouteState {
   const { path } = splitHash(rawHash);
   if (path === 'finance/reconciliation/debts') return { tab: 'debts', partyKind: null, partyId: null };
@@ -219,12 +216,10 @@ export function parseReconciliationHash(rawHash: string): ReconciliationRouteSta
   }
   return { tab: 'summary', partyKind: null, partyId: null };
 }
-
 export function formatReconciliationHash(s: ReconciliationRouteState): string {
   if (s.partyKind && s.partyId) return `#finance/reconciliation/party/${s.partyKind}/${encodeURIComponent(s.partyId)}`;
   return s.tab === 'debts' ? '#finance/reconciliation/debts' : '#finance/reconciliation';
 }
-
 export function parseAccountsHash(rawHash: string): AccountsRouteState {
   const { path } = splitHash(rawHash);
   if (path.startsWith('finance/accounts/ledger/')) {
@@ -233,18 +228,26 @@ export function parseAccountsHash(rawHash: string): AccountsRouteState {
   }
   return { accountId: null };
 }
-
 export function formatAccountsHash(s: AccountsRouteState): string {
   return s.accountId ? `#finance/accounts/ledger/${encodeURIComponent(s.accountId)}` : '#finance/accounts';
 }
-
 const parseEmptyFinance = (): EmptyFinanceRouteState => ({ kind: 'default' });
+export type PayrollTab = 'sheet' | 'summary' | 'staff';
+export interface PayrollRouteState { readonly tab: PayrollTab }
+export function parsePayrollHash(rawHash: string): PayrollRouteState {
+  const { path, params } = splitHash(rawHash);
+  const seg = path.startsWith('finance/payroll/') ? path.slice('finance/payroll/'.length) : '';
+  const raw = params.get('tab') ?? seg;
+  const tab: PayrollTab = raw === 'summary' || raw === 'staff' ? raw : 'sheet';
+  return { tab };
+}
+export function formatPayrollHash(s: PayrollRouteState): string { return s.tab === 'sheet' ? '#finance/payroll' : `#finance/payroll?tab=${s.tab}`; }
 export const FINANCE_V2_ROUTE_SPECS: readonly (Omit<V2RouteDefinition<any, null>, 'component'> & { readonly key: FinanceRouteKey; readonly component: null })[] = [
   { key: 'finance/bookkeeping', label: '财务记账', defaultHash: '#finance/bookkeeping', matchPath: p => p === 'finance' || p === 'finance/bookkeeping' || p.startsWith('finance/bookkeeping/'), parseHash: parseBookkeepingHash, formatHash: formatBookkeepingHash, canAccess: s => canAccessRoute('finance/bookkeeping', s), prompts: createFinanceRoutePrompts('财务记账', '财务单据'), component: null },
   { key: 'finance/profit', label: '经营利润表', defaultHash: '#finance/profit', matchPath: p => p === 'finance/profit', parseHash: parseEmptyFinance, formatHash: () => '#finance/profit', canAccess: s => canAccessRoute('finance/profit', s), prompts: createFinanceRoutePrompts('经营利润表', '经营利润表'), component: null },
   { key: 'finance/reconciliation', label: '往来对账表', defaultHash: '#finance/reconciliation', matchPath: p => p === 'finance/reconciliation' || p.startsWith('finance/reconciliation/'), parseHash: parseReconciliationHash, formatHash: formatReconciliationHash, canAccess: s => canAccessRoute('finance/reconciliation', s), prompts: createFinanceRoutePrompts('往来对账表', '欠账单'), component: null },
   { key: 'finance/accounts', label: '资金余额与流水', defaultHash: '#finance/accounts', matchPath: p => p === 'finance/accounts' || p.startsWith('finance/accounts/'), parseHash: parseAccountsHash, formatHash: formatAccountsHash, canAccess: s => canAccessRoute('finance/accounts', s), prompts: createFinanceRoutePrompts('资金余额与流水', '资金流水'), component: null },
-  { key: 'finance/payroll', label: '工资管理', defaultHash: '#finance/payroll', matchPath: p => p === 'finance/payroll', parseHash: parseEmptyFinance, formatHash: () => '#finance/payroll', canAccess: s => canAccessRoute('finance/payroll', s), prompts: createFinanceRoutePrompts('工资管理', '工资表'), component: null },
+  { key: 'finance/payroll', label: '工资管理', defaultHash: '#finance/payroll', matchPath: p => p === 'finance/payroll' || p.startsWith('finance/payroll/'), parseHash: parsePayrollHash, formatHash: formatPayrollHash, canAccess: s => canAccessRoute('finance/payroll', s), prompts: createFinanceRoutePrompts('工资管理', '工资表'), component: null },
 ];
 
 export interface StoresRouteState { readonly tab: StoreSettingsKind }

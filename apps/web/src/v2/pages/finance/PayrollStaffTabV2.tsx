@@ -2,13 +2,11 @@ import { useCallback, useLayoutEffect, useState } from 'react';
 import { Drawer, Input, Message } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
 import { UiSegmented, UiDataTable, UiFilterInput, UiFilterRegion, UiPagination, UiEmpty, UiButton, UiCellLink, UiSelect, UiSwitch, UiStatusTag } from '../../ui/index.ts';
-export interface EmployeeRow {
-  custom_public_cap_minor?: number | null;
+export interface EmployeeRow { custom_public_cap_minor?: number | null;
   id: string; name: string; kind: 'MALL' | 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; current_store_id?: string | null;
   store_name?: string | null; default_pay_account?: string; overflow_pay_account?: string; bank_account_no?: string; bank_name?: string; id_card?: string; phone?: string;
   is_retired?: boolean; default_comm_minor?: number; default_pension_minor?: number; default_medical_minor?: number; default_unemployment_minor?: number;
-  default_extra_social_minor?: number; default_tax_minor?: number; note?: string;
-}
+  default_extra_social_minor?: number; default_tax_minor?: number; note?: string; }
 const KINDS = [ { label: '门店营业员', value: 'MALL' }, { label: '仓库正式', value: 'WAREHOUSE_FULLTIME' }, { label: '仓库计时', value: 'WAREHOUSE_HOURLY' }, ];
 const PAY_ACCOUNTS = [
   { label: '工行奈爵对公 6385', short: '对公6385', value: 'PUBLIC_6385', tone: 'info', pub: true },
@@ -19,8 +17,7 @@ const PAY_ACCOUNTS = [
   { label: '农行 6877', short: '农行6877', value: 'PRIVATE_6877', tone: 'neutral', pub: false },
   { label: '其余对私', short: '其余对私', value: 'OTHER_PRIVATE', tone: 'neutral', pub: false },
 ] as const;
-const PRIVATE_ACCOUNTS = PAY_ACCOUNTS.filter(a => !a.pub);
-const PUBLIC_ACCOUNTS = PAY_ACCOUNTS.filter(a => a.pub);
+const PRIVATE_ACCOUNTS = PAY_ACCOUNTS.filter(a => !a.pub), PUBLIC_ACCOUNTS = PAY_ACCOUNTS.filter(a => a.pub);
 const publicAccount = (e: EmployeeRow) => PUBLIC_ACCOUNTS.find(a => a.value === e.default_pay_account);
 function privateAccount(e: EmployeeRow) {
   const code = publicAccount(e) ? e.overflow_pay_account : e.default_pay_account || e.overflow_pay_account;
@@ -53,18 +50,18 @@ export function CopyIconBtn({ onClick, title }: { onClick: () => void; title: st
     </button>
   );
 }
-export function PayrollStaffTabV2({ client, stores, cache, invalidate, globalCapMinor, onCapSaved }: {
+export type PayrollStaffStatusFilter = 'ACTIVE' | 'LEFT' | 'ALL';
+export interface PayrollStaffFilterState { readonly storeFilter: string; readonly statusFilter: PayrollStaffStatusFilter; readonly keyword: string }
+export function PayrollStaffTabV2({ filters, onFiltersChange, client, stores, cache, invalidate, globalCapMinor, onCapSaved }: {
+  filters: PayrollStaffFilterState; onFiltersChange: (patch: Partial<PayrollStaffFilterState>) => void;
   globalCapMinor: number | undefined; onCapSaved: (config: { publicCapMinor: number }) => void;
   cache: { staff: Map<string, EmployeeRow[]>; revision: number }; invalidate: () => void; client: PayrollHttpClient; stores: readonly { id: string; name: string }[] }) {
   const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(20), [loading, setLoading] = useState(false); const [rows, setRows] = useState<EmployeeRow[]>([]);
-  const [keyword, setKeyword] = useState(''); const [storeFilter, setStoreFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'LEFT' | 'ALL'>('ACTIVE'); const [editing, setEditing] = useState<EmployeeRow | null>(null);
+  const { keyword, storeFilter, statusFilter } = filters;
+  const [editing, setEditing] = useState<EmployeeRow | null>(null), [refresh, setRefresh] = useState(0);
   const [history, setHistory] = useState<{ entries?: Record<string, unknown>[]; totalNetMinor?: number } | null>(null); const [historyName, setHistoryName] = useState('');
-  const load = useCallback(
-    () => client.post<EmployeeRow[]>('employees/query', { keyword, ...(storeFilter ? { storeId: storeFilter } : {}), ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}), }),
-    [client, keyword, storeFilter, statusFilter],
-  );
-  const [refresh, setRefresh] = useState(0);
+  const load = useCallback(() => client.post<EmployeeRow[]>('employees/query', { keyword, ...(storeFilter ? { storeId: storeFilter } : {}), ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}), }),
+    [client, keyword, storeFilter, statusFilter]);
   useLayoutEffect(() => setPage(1), [load]);
   useLayoutEffect(() => {
     const key = JSON.stringify([keyword,storeFilter,statusFilter]), cached = cache.staff.get(key), revision = cache.revision;
@@ -72,8 +69,7 @@ export function PayrollStaffTabV2({ client, stores, cache, invalidate, globalCap
     void load().then(x => { if (live && revision === cache.revision && Array.isArray(x)) { if (!keyword) cache.staff.set(key,x); setRows(x); } }).catch(e => { if (live) { setRows([]); Message.error(String(e)); } }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [load, cache, keyword, storeFilter, statusFilter, refresh]);
-  const [globalDraft, setGlobalDraft] = useState<string>();
-  const [savingCap, setSavingCap] = useState(false);
+  const [globalDraft, setGlobalDraft] = useState<string>(), [savingCap, setSavingCap] = useState(false);
   const saveGlobalCap = async () => {
     if (globalDraft === undefined || globalCapMinor === undefined || savingCap) return;
     const publicCapMinor = Number(globalDraft) * 100;
@@ -132,14 +128,11 @@ export function PayrollStaffTabV2({ client, stores, cache, invalidate, globalCap
       <UiFilterRegion aria-label="发薪配置筛选">
       <div className="payroll-staff-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <UiSelect popupMatchWidth={false}
-            ariaLabel="按归属筛选" allowClear placeholder="按归属筛选" {...(storeFilter ? { value: storeFilter } : {})}
-            onChange={v => setStoreFilter(v ?? '')}
-            className="payroll-store-filter"
-            choices={[{ label: '仓库', value: '__WAREHOUSE__' }, ...stores.map(s => ({ label: s.name, value: s.id }))]}
-          />
-          <UiSelect ariaLabel="在职状态" showSearch={false} value={statusFilter} onChange={v => setStatusFilter(v as typeof statusFilter)} className="payroll-status-filter" choices={[{ label: '在职', value: 'ACTIVE' }, { label: '已离职', value: 'LEFT' }, { label: '全部', value: 'ALL' }]} />
-          <UiFilterInput aria-label="搜索姓名、门店或卡号" placeholder="搜索姓名、门店或卡号" value={keyword} onChange={setKeyword} style={{ width: 210 }} />
+          <UiSelect popupMatchWidth={false} ariaLabel="按归属筛选" allowClear placeholder="按归属筛选" {...(storeFilter ? { value: storeFilter } : {})}
+            onChange={v => onFiltersChange({ storeFilter: v ?? '' })} className="payroll-store-filter"
+            choices={[{ label: '仓库', value: '__WAREHOUSE__' }, ...stores.map(s => ({ label: s.name, value: s.id }))]} />
+          <UiSelect ariaLabel="在职状态" showSearch={false} value={statusFilter} onChange={v => onFiltersChange({ statusFilter: v as PayrollStaffStatusFilter })} className="payroll-status-filter" choices={[{ label: '在职', value: 'ACTIVE' }, { label: '已离职', value: 'LEFT' }, { label: '全部', value: 'ALL' }]} />
+          <UiFilterInput aria-label="搜索姓名、门店或卡号" placeholder="搜索姓名、门店或卡号" value={keyword} onChange={keyword => onFiltersChange({ keyword })} style={{ width: 210 }} />
           <span style={{ fontSize: 12, color: 'var(--nj-color-text-muted)' }}>共 {rows.length} 人</span>
         </div>
         <div className="payroll-staff-actions">

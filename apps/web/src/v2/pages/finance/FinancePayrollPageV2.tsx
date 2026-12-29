@@ -6,32 +6,25 @@ import { UiModal, UiSelect, UiDataTable, UiFilterInput, UiButton, UiCellLink, Ui
 import { FinanceMonthPickerV2, FinanceTabs } from './finance-v2-shared.tsx';
 import { createPayrollHttpClient, PAYROLL_ENDPOINTS } from '../../../payroll/client.ts';
 import { PayrollReadOnlyGrid, PayrollUniverSheet, type PayrollUniverSheetHandle, type SeniorityHintItem } from './PayrollUniverSheet.tsx';
-import { PayrollSummaryTabV2, type SummaryRes } from './PayrollSummaryTabV2.tsx';
-import { PayrollStaffTabV2, type EmployeeRow } from './PayrollStaffTabV2.tsx';
+import { PayrollSummaryTabV2, type PayrollSummaryFilterState, type SummaryRes } from './PayrollSummaryTabV2.tsx';
+import { PayrollStaffTabV2, type PayrollStaffFilterState, type EmployeeRow } from './PayrollStaffTabV2.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { inferWarehouseCity, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 import { shiftFormulaRow, type CellMatrix } from './payroll-formula.ts';
+import { readPayrollRailSearch, readPayrollStaffFilters, readPayrollSummaryFilters, writePayrollFilters, type PayrollRouteState, type PayrollTab } from './finance-v2-core.ts';
 import './payroll-v2.css';
-interface StoreRow {
-  id: string; name: string; status: 'OPEN' | 'CLOSED'; paid_minor?: string | number; open_questions?: number; cycle_type?: 'NATURAL_MONTH' | 'CUSTOM_DAY_RANGE';
-  cycle_start_day?: number; cycle_end_day?: number; days_mode?: 'NATURAL_DAYS' | 'MANUAL'; is_verified?: boolean;
-}
-interface WhRow {
-  id: string; name: string; count?: number; is_fixed_group?: boolean; kind?: 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; paid_minor?: string | number; open_questions?: number;
-  is_verified?: boolean;
-}
+interface StoreRow { id: string; name: string; status: 'OPEN' | 'CLOSED'; paid_minor?: string | number; open_questions?: number; cycle_type?: 'NATURAL_MONTH' | 'CUSTOM_DAY_RANGE';
+  cycle_start_day?: number; cycle_end_day?: number; days_mode?: 'NATURAL_DAYS' | 'MANUAL'; is_verified?: boolean; }
+interface WhRow { id: string; name: string; count?: number; is_fixed_group?: boolean; kind?: 'WAREHOUSE_FULLTIME' | 'WAREHOUSE_HOURLY'; employment_status?: 'ACTIVE' | 'LEFT'; paid_minor?: string | number; open_questions?: number;
+  is_verified?: boolean; }
 interface BootstrapRes { config?: { publicCapMinor: number }; periodMonth: string; latestPeriodMonth?: string; stores?: StoreRow[]; warehouseFixed?: WhRow; warehouse?: WhRow[]; }
 interface SalesCheck { startDate: string; endDate: string; erpSalesMinor: number; tableSalesMinor: number; diffMinor: number; }
 interface QuestionRow { period_month?: string; id: string; cell_ref: string; row_label?: string; col_label?: string; question_note: string; status: 'OPEN' | 'RESOLVED'; resolution_note?: string; }
-interface SheetRes {
-  availableYears?: string[]; store?: StoreRow; sheet?: { id?: string | null; period_month?: string; version?: number; workbook_json?: unknown }; isVerified?: boolean; verifiedMonths?: string[]; isNewStore?: boolean;
+interface SheetRes { availableYears?: string[]; store?: StoreRow; sheet?: { id?: string | null; period_month?: string; version?: number; workbook_json?: unknown }; isVerified?: boolean; verifiedMonths?: string[]; isNewStore?: boolean;
   questions?: QuestionRow[]; salesCheck?: SalesCheck;
-  seniorityHints?: SeniorityHintItem[];
-}
-interface SalesDetailRes {
-  storeName: string; startDate: string; endDate: string; totalNetMinor: number; byDay: Array<{ businessDate: string; docCount: number; netMinor: number }>;
-  byStaff: Array<{ staffName: string; docCount: number; netMinor: number }>;
-}
+  seniorityHints?: SeniorityHintItem[]; }
+interface SalesDetailRes { storeName: string; startDate: string; endDate: string; totalNetMinor: number; byDay: Array<{ businessDate: string; docCount: number; netMinor: number }>;
+  byStaff: Array<{ staffName: string; docCount: number; netMinor: number }>; }
 const fmtYuan = (minor: unknown): string => ((Number(minor) || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtYuanInt = (minor: unknown): string => Math.round((Number(minor) || 0) / 100).toLocaleString('zh-CN');
 function legacyYear(workbook: unknown, year: string) {
@@ -56,35 +49,51 @@ function sortStoresByInventoryOrder(list: readonly StoreRow[]): StoreRow[] {
   const byId = new Map(list.map(s => [s.id, s])); const ordered = orderedWarehouses({ warehouses: list.map(s => ({ id: s.id, name: s.name, province: inferWarehouseProvince(s.name), city: inferWarehouseCity(s.name), })), });
   return ordered.map(w => byId.get(w.id)!).filter(Boolean);
 }
-export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>) {
+export function FinancePayrollPageV2({ session, principal: { accountId }, registerLeaveGuard, initialRoute, onRouteChange }: V2RegisteredPageProps<PayrollRouteState>) {
   const client = useMemo(() => {
     const base = `${session.http.origin.replace(/\/$/, '')}${session.http.basePath.replace(/\/$/, '')}`;
     return createPayrollHttpClient(session.http.fetch.bind(session.http), base);
   }, [session.http]);
-  const sheetRef = useRef<PayrollUniverSheetHandle>(null);
   const initialSavedMonth = useMemo(() => {
     try { const m = sessionStorage.getItem('nj_payroll_month') ?? ''; return /^20\d{2}-(0[1-9]|1[0-2])$/.test(m) ? m : ''; } catch { return ''; }
   }, []);
-  const userPickedMonthRef = useRef(Boolean(initialSavedMonth));
+  const sheetRef = useRef<PayrollUniverSheetHandle>(null), userPickedMonthRef = useRef(Boolean(initialSavedMonth));
   const [month, setMonth] = useState(() => initialSavedMonth || shiftMonth(new Date().toISOString().slice(0, 7), -1));
   const [boot, setBoot] = useState<BootstrapRes>({ periodMonth: '' }); const [selectedId, setSelectedId] = useState('');
   const [isMall, setIsMall] = useState(true); const [workbook, setWorkbook] = useState<unknown>(undefined);
-  const [, setVersion] = useState(0); const versionRef = useRef(0);
-  const [saveState, setSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle'); const autoSaveTimerRef = useRef<number | null>(null);
-  const [loadError,setLoadError] = useState(false);
+  const [, setVersion] = useState(0), versionRef = useRef(0), [loadError, setLoadError] = useState(false);
+  const [saveState, renderSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle'); const autoSaveTimerRef = useRef<number | null>(null);
+  const saveStateRef = useRef(saveState);
+  const hasUnsaved = () => saveStateRef.current === 'pending' || saveStateRef.current === 'error' || autoSaveTimerRef.current !== null;
+  const cancelAutoSave = () => { if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; };
+  const setSaveState = useCallback((state: typeof saveState) => { saveStateRef.current = state; renderSaveState(state); }, []);
+  useLayoutEffect(() => {
+    registerLeaveGuard?.(() => {
+      if (saveStateRef.current === 'saving') return { canLeave: false, blockedTitle: '工资表正在保存', blockedReason: '请等工资表保存完成后再离开。' };
+      return hasUnsaved() ? { canLeave: false, forceDiscard: () => { cancelAutoSave(); setSaveState('idle'); } } : { canLeave: true };
+    });
+    return () => registerLeaveGuard?.(() => ({ canLeave: true }));
+  }, [registerLeaveGuard, setSaveState]);
   const [attendance, setAttendance] = useState(false), [ready, setReady] = useState(''); const fixed = selectedId === '__WAREHOUSE_FIXED__', year = month.slice(0,4);
   const whMode = fixed ? 'fixed' : attendance ? 'timesheet' : 'annual', annual = !isMall && whMode === 'annual';
   const target = useMemo(() => ({ employeeId: selectedId, periodMonth: month, mode: whMode, year }), [selectedId, month, whMode, year]);
   const key = [isMall ? 'M' : 'W',selectedId,whMode,month].join(':');
-  const selectedMonth = useRef(month); selectedMonth.current = month;
-  const activeTargetRef = useRef(key);
-  activeTargetRef.current = key;
-  const [sheetData, setSheetData] = useState<SheetRes>({}); const [tab, setTab] = useState('sheet');
+  const selectedMonth = useRef(month), activeTargetRef = useRef(key);
+  selectedMonth.current = month; activeTargetRef.current = key;
+  const [sheetData, setSheetData] = useState<SheetRes>({}), [tab, setTab] = useState<PayrollTab>(() => initialRoute?.tab ?? 'sheet');
+  const tabRef = useRef(tab), onRouteChangeRef = useRef(onRouteChange);
+  tabRef.current = tab; onRouteChangeRef.current = onRouteChange;
+  const [summaryFilters, setSummaryFilters] = useState(() => readPayrollSummaryFilters(accountId)), [staffFilters, setStaffFilters] = useState(() => readPayrollStaffFilters(accountId));
+  const updateSummaryFilters = (patch: Partial<PayrollSummaryFilterState>) => {
+    const next = { ...summaryFilters, ...patch }; setSummaryFilters(next); writePayrollFilters(accountId, 'summary', next);
+  };
+  const updateStaffFilters = (patch: Partial<PayrollStaffFilterState>) => {
+    const next = { ...staffFilters, ...patch }; setStaffFilters(next); writePayrollFilters(accountId, 'staff', next);
+  };
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ 在营门店: true, 仓库: true });
   const [historyWh, setHistoryWh] = useState<'annual' | 'timesheet' | 'fixed'>('annual');
   const historyAnnual = !isMall && historyWh === 'annual', historyTime = !isMall && historyWh === 'timesheet';
-  const historyRequest = useRef(0);
-  const [railSearch, setRailSearch] = useState(''); const [railCollapsed, setRailCollapsed] = useState(false);
+  const [railSearch, setRailSearch] = useState(() => readPayrollRailSearch(accountId)); const [railCollapsed, setRailCollapsed] = useState(false);
   const [newStoreTplSource, setNewStoreTplSource] = useState(''); const [forceBlankNewStore, setForceBlankNewStore] = useState(false);
   const [cellRef, setCellRef] = useState('A1');
   // 历史对照抽屉（多月连续流）
@@ -92,7 +101,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const [historyMonth, setHistoryMonth] = useState(() => shiftMonth(new Date().toISOString().slice(0, 7), -1)); const [historyItems, setHistoryItems] = useState<Array<{ periodMonth: string; title: string; workbookJson: unknown; staffCount: number; salesMinor: number; netMinor: number }>>([]);
   const [historyHasMore, setHistoryHasMore] = useState(false); const [historyLoading, setHistoryLoading] = useState(false);
   const [historySyncScroll, setHistorySyncScroll] = useState(true); const [historyHideEmpty, setHistoryHideEmpty] = useState(true);
-  const historyWrapsRef = useRef<Array<HTMLDivElement | null>>([]); const historySyncingRef = useRef(false);
+  const historyWrapsRef = useRef<Array<HTMLDivElement | null>>([]); const historySyncingRef = useRef(false), historyRequest = useRef(0);
   // 销货单明细抽屉
   const [salesOpen, setSalesOpen] = useState(false); const [salesDetail, setSalesDetail] = useState<SalesDetailRes | null>(null);
   // 疑问与已解决留痕
@@ -101,11 +110,9 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
   const [settingOpen, setSettingOpen] = useState(false); const [cfgCycleType, setCfgCycleType] = useState<'NATURAL_MONTH' | 'CUSTOM_DAY_RANGE'>('NATURAL_MONTH');
   const [cfgStartDay, setCfgStartDay] = useState('26'); const [cfgEndDay, setCfgEndDay] = useState('25');
   const [cfgDaysMode, setCfgDaysMode] = useState<'NATURAL_DAYS' | 'MANUAL'>('NATURAL_DAYS'); const [cfgCopyFrom, setCfgCopyFrom] = useState('');
-  const handleCellSelected = useCallback((ref: string) => setCellRef(ref), []);
   const bootCacheRef = useRef(new Map<string, BootstrapRes>()), sheetCacheRef = useRef(new Map<string, SheetRes>());
-  const bootSeq = useRef(0), sheetSeq = useRef(0), adoptedMonth = useRef('');
+  const bootSeq = useRef(0), sheetSeq = useRef(0), adoptedMonth = useRef(''), [refresh, setRefresh] = useState(0);
   const tabs = useMemo(() => ({ summaries: new Map<string, SummaryRes>(), staff: new Map<string, EmployeeRow[]>(), revision: 0 }), []);
-  const [refresh, setRefresh] = useState(0);
   const invalidate = useCallback((reload = true) => {
     tabs.revision++; tabs.summaries.clear(); tabs.staff.clear();
     bootSeq.current++; sheetSeq.current++; bootCacheRef.current.clear(); sheetCacheRef.current.clear();
@@ -170,7 +177,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     return () => { sheetSeq.current++; };
   }, [loadCurrentSheet, refresh]);
   const saveSheet = useCallback(async (saveAsTemplate = false, silent = false, isVerifiedOverride?: boolean, imported?: Record<string, unknown>): Promise<string | null> => {
-    if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+    cancelAutoSave();
     if (!selectedId || activeTargetRef.current !== key || ready !== key) return null;
     const snap = imported ? { workbook: imported, entries: [] } : sheetRef.current?.getSnapshotAndEntries();
     if (!snap) { if (!silent) Message.error('电子表格尚未就绪'); return null; }
@@ -220,30 +227,39 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       return null;
     }
   }, [client, isMall, month, selectedId, key, ready, target, fixed, attendance, invalidate, boot.stores, reloadBoot]);
-  const canSwitch = useCallback(async () => saveState !== 'saving' && (!(autoSaveTimerRef.current || saveState === 'error') || !!await saveSheet(false,true)), [saveState,saveSheet]);
+  const canSwitch = useCallback(async () => {
+    if (saveStateRef.current === 'saving') return false;
+    return !hasUnsaved() || (!!await saveSheet(false, true) && !hasUnsaved());
+  }, [saveSheet]);
+  useEffect(() => {
+    const next = initialRoute?.tab ?? 'sheet'; if (next === tabRef.current) return;
+    let live = true;
+    void canSwitch().then(ok => {
+      if (!live) return;
+      if (!ok) return onRouteChangeRef.current?.({ tab: tabRef.current });
+      setReady(''); setTab(next);
+    });
+    return () => { live = false; };
+  }, [initialRoute?.tab]);
   const switchTarget = useCallback(async (nextIsMall: boolean, nextId: string) => {
-    if (nextIsMall === isMall && nextId === selectedId) return;
-    if (!await canSwitch()) return;
+    if ((nextIsMall === isMall && nextId === selectedId) || !await canSwitch()) return;
     setAttendance(false); setIsMall(nextIsMall); setSelectedId(nextId);
   }, [isMall, selectedId, canSwitch]);
   const switchMonth = useCallback(async (nextMonth: string) => {
-    if (nextMonth === month) return;
-    if (!await canSwitch()) return;
+    if (nextMonth === month || !await canSwitch()) return;
     userPickedMonthRef.current = true;
     try { sessionStorage.setItem('nj_payroll_month', nextMonth); } catch { /* ignore */ }
     setMonth(nextMonth);
   }, [month, canSwitch]);
   const scheduleAutoSave = useCallback(() => {
-    sheetSeq.current++; setSaveState('pending');
-    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    sheetSeq.current++; cancelAutoSave(); setSaveState('pending');
     autoSaveTimerRef.current = window.setTimeout(() => { autoSaveTimerRef.current = null; void saveSheet(false, true); }, 800);
   }, [saveSheet]);
-  useEffect(() => () => { if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current); }, []);
+  useEffect(() => cancelAutoSave, []);
   const openSettings = () => {
     const st = boot.stores?.find(x => x.id === selectedId); setCfgCycleType(st?.cycle_type === 'CUSTOM_DAY_RANGE' ? 'CUSTOM_DAY_RANGE' : 'NATURAL_MONTH');
     setCfgStartDay(String(st?.cycle_start_day ?? 26)); setCfgEndDay(String(st?.cycle_end_day ?? 25));
-    setCfgDaysMode(st?.days_mode === 'MANUAL' ? 'MANUAL' : 'NATURAL_DAYS'); setCfgCopyFrom('');
-    setSettingOpen(true);
+    setCfgDaysMode(st?.days_mode === 'MANUAL' ? 'MANUAL' : 'NATURAL_DAYS'); setCfgCopyFrom(''); setSettingOpen(true);
   };
   const saveSettings = async () => {
     try {
@@ -251,9 +267,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
         storeId: selectedId, cycleType: cfgCycleType, cycleStartDay: Math.min(31, Math.max(1, Number(cfgStartDay) || 1)),
         cycleEndDay: Math.min(31, Math.max(1, Number(cfgEndDay) || 31)), daysMode: cfgDaysMode, ...(cfgCopyFrom ? { copyTemplateFromStoreId: cfgCopyFrom } : {}),
       });
-      setSettingOpen(false);
-      invalidate();
-      Message.success('门店工资设置已保存');
+      setSettingOpen(false); invalidate(); Message.success('门店工资设置已保存');
     } catch (e) { Message.error(String(e)); }
   };
   const addQuestionForCell = async (input: { cellRef: string; rowLabel: string; colLabel: string; note: string }) => {
@@ -261,19 +275,15 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
       if (ready !== key || saveState === 'saving') return;
       const sid = autoSaveTimerRef.current || !sheetData.sheet?.id || saveState === 'error' ? await saveSheet(false) : sheetData.sheet.id;
       if (!sid) return;
-      await client.post(PAYROLL_ENDPOINTS.questionSave, {
-        sheetId: sid, periodMonth: month, cellRef: input.cellRef, rowLabel: input.rowLabel, colLabel: input.colLabel, questionNote: input.note,
-      });
-      invalidate();
-      Message.success('疑问已标记');
+      await client.post(PAYROLL_ENDPOINTS.questionSave, { sheetId: sid, periodMonth: month, cellRef: input.cellRef, rowLabel: input.rowLabel, colLabel: input.colLabel, questionNote: input.note });
+      invalidate(); Message.success('疑问已标记');
     } catch (e) { Message.error(String(e)); }
   };
   const resolveQuestionById = async (questionId: string, note: string) => {
     try {
       if (!await canSwitch()) return;
       await client.post(PAYROLL_ENDPOINTS.questionResolve, { questionId, resolutionNote: note.trim(), });
-      invalidate();
-      Message.success('疑问已标记解决并留痕');
+      invalidate(); Message.success('疑问已标记解决并留痕');
     } catch (e) { Message.error(String(e)); }
   };
   const createQuestion = async () => {
@@ -349,15 +359,16 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
     if (!selectedId || !newStoreTplSource) return;
     try {
       await client.post(PAYROLL_ENDPOINTS.settingsSave, { storeId: selectedId, copyTemplateFromStoreId: newStoreTplSource, });
-      invalidate();
-      Message.success('已套用该门店的工资模板');
+      invalidate(); Message.success('已套用该门店的工资模板');
     } catch (e) { Message.error(String(e)); }
   };
   return (
     <main className="payroll-page">
       <UiPageHeader className="fin-v2-header-tabbed" title="工资管理" />
       <div className="payroll-tab-strip">
-        <FinanceTabs activeKey={tab} onChange={async v => { if (v !== tab && await canSwitch()) { setReady(''); setTab(v); } }} items={[ { key: 'sheet', label: '算工资' }, { key: 'summary', label: '汇总发薪' }, { key: 'staff', label: '发薪配置' }, ]} />
+        <FinanceTabs activeKey={tab} onChange={async v => { if (v !== tab && await canSwitch()) {
+          const next = v as PayrollTab; setReady(''); setTab(next); onRouteChangeRef.current?.({ tab: next });
+        } }} items={[ { key: 'sheet', label: '算工资' }, { key: 'summary', label: '汇总发薪' }, { key: 'staff', label: '发薪配置' }, ]} />
         <div className="payroll-tab-strip-right"><FinanceMonthPickerV2 value={month} onChange={v => { void switchMonth(v); }} /></div>
       </div>
       {tab === 'sheet' && (
@@ -365,7 +376,7 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           {!railCollapsed && (
             <aside className="payroll-list">
               <div className="payroll-rail-head">
-                <UiFilterInput aria-label="搜门店 / 人员" placeholder="搜门店 / 人员" value={railSearch} onChange={setRailSearch} />
+                <UiFilterInput aria-label="搜门店 / 人员" placeholder="搜门店 / 人员" value={railSearch} onChange={railSearch => { setRailSearch(railSearch); writePayrollFilters(accountId, 'railSearch', { railSearch }); }} />
                 <button type="button" className="payroll-rail-toggle" title="收起门店栏，扩大表格视野" onClick={() => setRailCollapsed(true)}>‹</button>
               </div>
               <div className="payroll-rail-scroll">
@@ -432,10 +443,8 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
                   highlightMonth={whMode === 'annual' && !isMall ? month : undefined} hideAddRow={!isMall && selectedId !== '__WAREHOUSE_FIXED__'}
                   key={key + revision} ref={sheetRef} workbookJson={workbook} kind={isMall ? 'mall' : 'warehouse'}
                   includePositionAllowance={isMall && inferWarehouseCity(currentStore?.name ?? '') === '合肥'}
-                  questions={sheetData.questions}
-                  seniorityHints={sheetData.seniorityHints} onCellSelected={handleCellSelected} onSheetChange={scheduleAutoSave} onAddQuestion={addQuestionForCell}
-                  onResolveQuestion={resolveQuestionById}
-                />
+                  questions={sheetData.questions} seniorityHints={sheetData.seniorityHints} onCellSelected={setCellRef} onSheetChange={scheduleAutoSave} onAddQuestion={addQuestionForCell}
+                  onResolveQuestion={resolveQuestionById} />
                 {isMall && sc && (
                   <div className="payroll-sales-footer">
                     <span>销货单实销（{sc.startDate.slice(5)} ~ {sc.endDate.slice(5)}）：<strong>¥{fmtYuan(sc.erpSalesMinor)}</strong></span>
@@ -453,8 +462,10 @@ export function FinancePayrollPageV2({ session }: V2RegisteredPageProps<unknown>
           </section>
         </div>
       )}
-      {tab === 'summary' && <PayrollSummaryTabV2 key={`${month}:${boot.config?.publicCapMinor}`} cache={tabs} invalidate={invalidate} client={client} month={month} />}
-      {tab === 'staff' && <PayrollStaffTabV2 cache={tabs} invalidate={invalidate} client={client} stores={openStores}
+      {tab === 'summary' && <PayrollSummaryTabV2 publicCapMinor={boot.config?.publicCapMinor}
+        filters={summaryFilters} onFiltersChange={updateSummaryFilters} cache={tabs} invalidate={invalidate} client={client} month={month} />}
+      {tab === 'staff' && <PayrollStaffTabV2 filters={staffFilters} onFiltersChange={updateStaffFilters}
+        cache={tabs} invalidate={invalidate} client={client} stores={openStores}
         globalCapMinor={boot.config?.publicCapMinor} onCapSaved={config => setBoot(prev => ({ ...prev, config }))} />}
       <UiModal unmountOnExit visible={pasteOpen} width={580} title={`粘贴导入 · ${currentWh?.name} ${month} 计时出勤表`} onCancel={closePaste}
         footer={<><UiButton disabled={busy} onClick={closePaste}>取消</UiButton><UiButton type="primary" loading={busy} disabled={parsed.daysCount === 0} onClick={confirmPaste}>确认填入出勤表</UiButton></>}>
