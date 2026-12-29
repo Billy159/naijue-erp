@@ -22,6 +22,8 @@ import { registerStocktakeRoutes } from "./routes/stocktake-routes.ts";
 import { registerLabelPrintingRoutes } from "./routes/label-printing-routes.ts";
 import { registerReplenishmentRoutes } from "./routes/replenishment-routes.ts";
 import { registerDispatchReferenceRoutes } from "./routes/dispatch-reference-routes.ts";
+import { PostgresProductChatgptImageStore } from "../../../adapters/postgres/src/product-chatgpt-image-store.ts";
+import { createProductChatgptImageHttpPlugin } from "./product-chatgpt-image-http.ts";
 import { PostgresProductColorPhotoStore } from "../../../adapters/postgres/src/product-color-photo-store.ts";
 import { PostgresCatalogBootstrapReader } from "../../../adapters/postgres/src/catalog-bootstrap-reader.ts";
 import { SharpProductImageCodec } from "../../../adapters/media/src/sharp-product-image-codec.ts";
@@ -208,6 +210,12 @@ export async function createPostgresApplicationApi(
     registerLabelPrintingRoutes(app, { pool, auth, issuer, now: authConfig.now, mvccCache });
     registerReplenishmentRoutes(app, { pool, auth, now: authConfig.now, mvccCache });
     registerDispatchReferenceRoutes(app, { pool, auth, now: authConfig.now, transferDependencies, mvccCache });
+    if (media !== undefined) {
+      app.register(createProductChatgptImageHttpPlugin({
+        authenticate: auth.authenticateTransfer, store: new PostgresProductChatgptImageStore(pool),
+        codec: new SharpProductImageCodec(), mediaRoot: media.root,
+      }));
+    }
     if (colorPhotoOptions !== null) {
       app.register(createProductColorPhotoHttpPlugin(colorPhotoOptions));
     }

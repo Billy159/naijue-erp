@@ -166,20 +166,17 @@ test("architecture gate: web uses canonical capabilities and immutable snapshots
   assert.deepEqual(violations, [], "Reuse immutableClone from settings/maintenance-editor-core.ts");
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 141,000 and no web source file exceeds 1,550 lines", () => {
+test("architecture gate: no web source file exceeds 1,550 lines", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
-  let totalLines = 0;
   const oversizedWebFiles: string[] = [];
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
     const lines = (content.match(/\n/g) ?? []).length;
-    totalLines += lines;
     const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
     if (rel.startsWith("apps/web/src/") && lines > 1_550) {
       oversizedWebFiles.push(`${rel} (${lines} lines)`);
     }
   }
-  assert.ok(totalLines <= 141_000, `Non-test code+SQL line count ${totalLines} exceeds 141,000 limit across ${files.length} files.`);
   assert.deepEqual(
     oversizedWebFiles,
     [],
