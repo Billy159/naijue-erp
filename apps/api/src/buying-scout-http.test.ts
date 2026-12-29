@@ -31,6 +31,13 @@ test("scout protects both business data and private images without a media confi
 test("scout HTTP, PostgreSQL, real image codec and disk", { skip: !process.env.NAIJUE_TEST_PG_URL }, async t => {
   const url = new URL(process.env.NAIJUE_TEST_PG_URL!);
   const admin = new pg.Pool({ connectionString: url.href });
+  for (const [role, opts] of [
+    ["erp35_owner_20261110_r3", "LOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS"],
+    ["erp_unified27_runtime_2393dbc6db9581c2", "NOLOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS"],
+  ] as const) {
+    const ex = await admin.query("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1", [role]);
+    if (ex.rowCount === 0) await admin.query(`CREATE ROLE ${role} ${opts}`);
+  }
   const db = "scout_test_" + randomUUID().replaceAll("-","");
   await admin.query("CREATE DATABASE " + db);
   url.pathname = "/" + db;
