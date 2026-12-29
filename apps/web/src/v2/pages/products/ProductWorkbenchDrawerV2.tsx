@@ -50,6 +50,7 @@ import {
 } from './adapters.ts';
 import { BarcodeSchemeDetailModalV2, DictionaryEntryModalV2, buildCatalogueCapability } from './CataloguePanelsV2.tsx';
 import { ProductEditorBarcodesPanelV2 } from './ProductBarcodesStockV2.tsx';
+import { ProductImageLibrariesV2 } from './ChatgptImagesPanelV2.tsx';
 import { MobileColorPhotosPanelV2, RetouchedPhotosPanelV2, useV2EditorMedia, type MobilePhotoSummary } from './ProductMediaPanelsV2.tsx';
 import {
   PRODUCT_THICKNESS_OPTIONS,
@@ -1035,7 +1036,10 @@ function EditableProductWorkbenchSession(p: {
 
               <div style={{ display: activeTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: mediaSubTab === 'retouched' ? 'block' : 'none' }}>
-                  <RetouchedPhotosPanelV2 styleCode={values.productCode} images={media.images} colors={selection.colors.map(id => ({ id, label: labels.get(id) ?? id }))} onPickColors={() => setActiveTab('specs')} scope={p.scope} readOriginal={media.readOriginal} denied={deniedHttp} topBarLeft={mediaSegmented} loading={media.loading} loadError={media.loadError} onRetryLoad={() => void media.reload()} versionMismatch={media.versionMismatch} error={media.error} pendingUploads={media.pendingUploads} onRetryUpload={media.retryUpload} onRemoveUpload={media.removeUpload} {...(media.canEdit ? { edit: { add: media.add, setMain: media.setMain, remove: media.remove } } : { unavailableEditReason: writeBusy ? '正在保存，暂不能修改图片。' : !mediaUpload ? '当前入口未接通精修图上传能力。' : '图片资料还在同步中，请点刷新后再修改。' })} />
+                  <ProductImageLibrariesV2 key={p.productId} productId={p.productId} baseUrl={p.http.basePath}
+                    topBarLeft={mediaSegmented} onAccessFailure={p.onAccessFailure}>
+                    <RetouchedPhotosPanelV2 styleCode={values.productCode} images={media.images} colors={selection.colors.map(id => ({ id, label: labels.get(id) ?? id }))} onPickColors={() => setActiveTab('specs')} scope={p.scope} readOriginal={media.readOriginal} denied={deniedHttp} topBarLeft={mediaSegmented} loading={media.loading} loadError={media.loadError} onRetryLoad={() => void media.reload()} versionMismatch={media.versionMismatch} error={media.error} pendingUploads={media.pendingUploads} onRetryUpload={media.retryUpload} onRemoveUpload={media.removeUpload} {...(media.canEdit ? { edit: { add: media.add, setMain: media.setMain, remove: media.remove } } : { unavailableEditReason: writeBusy ? '正在保存，暂不能修改图片。' : !mediaUpload ? '当前入口未接通精修图上传能力。' : '图片资料还在同步中，请点刷新后再修改。' })} />
+                  </ProductImageLibrariesV2>
                 </div>
                 <div style={{ display: mediaSubTab === 'mobile' ? 'block' : 'none' }}>
                   <MobileColorPhotosPanelV2 productId={base?.productId ?? p.productId} baseUrl={p.http.basePath} canEdit={!writeBusy} topBarLeft={mediaSegmented} onAccessFailure={p.onAccessFailure} onSummaryChange={setMobilePhotoSummary} onBusyChange={setMobileBusy} />

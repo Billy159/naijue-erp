@@ -12,6 +12,7 @@ import { UiAlertBar, UiButton, UiSegmented, UiDataTable, UiDrawer, UiStatusTag, 
 import { isAccessDeniedError, readProductsErrorMessage } from './adapters.ts';
 import { BarcodeSchemeDetailModalV2 } from './CataloguePanelsV2.tsx';
 import { ProductReadOnlyBarcodesPanelV2 } from './ProductBarcodesStockV2.tsx';
+import { ProductImageLibrariesV2 } from './ChatgptImagesPanelV2.tsx';
 import { MobileColorPhotosPanelV2, RetouchedPhotosPanelV2, type MobilePhotoSummary } from './ProductMediaPanelsV2.tsx';
 import { PRODUCT_PRICE_FIELDS, formatProductPrice, resolveColorSwatchHex } from './routes-core.ts';
 import { type DrawerTab, type MediaSubTab, ProductCodeCopy, PRICE_COLUMNS } from './ProductWorkbenchSharedV2.tsx';
@@ -229,7 +230,12 @@ export function ReadOnlyProductWorkbench(p: {
               ) : null}
 
               <div style={{ display: activeTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: mediaSubTab === 'retouched' ? 'block' : 'none' }}><RetouchedPhotosPanelV2 styleCode={basics?.code ?? ''} images={images?.images ?? []} colors={specs?.colors ?? null} scope={p.scope} readOriginal={readOriginal} denied={deniedHttp} topBarLeft={roMediaSegmented} /></div>
+                <div style={{ display: mediaSubTab === 'retouched' ? 'block' : 'none' }}>
+                  <ProductImageLibrariesV2 key={p.productId} productId={p.productId} baseUrl={p.http.basePath}
+                    topBarLeft={roMediaSegmented} onAccessFailure={p.onAccessFailure}>
+                    <RetouchedPhotosPanelV2 styleCode={basics?.code ?? ''} images={images?.images ?? []} colors={specs?.colors ?? null} scope={p.scope} readOriginal={readOriginal} denied={deniedHttp} topBarLeft={roMediaSegmented} />
+                  </ProductImageLibrariesV2>
+                </div>
                 <div style={{ display: mediaSubTab === 'mobile' ? 'block' : 'none' }}><MobileColorPhotosPanelV2 productId={p.productId} baseUrl={p.http.basePath} canEdit={false} topBarLeft={roMediaSegmented} onAccessFailure={p.onAccessFailure} onSummaryChange={setMobilePhotoSummary} /></div>
               </div>
             </div>
