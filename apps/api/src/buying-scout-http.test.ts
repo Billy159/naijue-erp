@@ -167,9 +167,9 @@ test("scout HTTP, PostgreSQL, real image codec and disk", { skip: !process.env.N
       INSERT INTO product_category VALUES (1,'短袖T恤'),(2,'长袖T恤');
       INSERT INTO product VALUES ('${a}','A','A',2026,'翻领',49,1,null),('${b}','B','B',2026,'圆领',79.5,1,null),('${c}','C','C',2024,'立领',80,2,null);
       INSERT INTO product_color_photo VALUES ('${pic}','${a}',0,now());
-      INSERT INTO color VALUES (1,'红'); INSERT INTO size VALUES (1,'L');
+      INSERT INTO color VALUES (1,'红'); INSERT INTO size VALUES (1,'L'),(2,'空尺码');
       INSERT INTO hall VALUES (1,'甲'),(2,'乙');
-      INSERT INTO sku VALUES (1,'${a}',1,1),(2,'${b}',1,1);
+      INSERT INTO sku VALUES (1,'${a}',1,1),(2,'${b}',1,1),(4,'${a}',1,2);
       INSERT INTO inventory_balance VALUES (1,1),(1,1),(2,80);
       INSERT INTO hall_sku_daily_sales_summary VALUES
         ('${a}',1,1,'2026-01-01',4,44000),('${a}',1,2,'2026-12-31',4,40000),
@@ -198,7 +198,7 @@ test("scout HTTP, PostgreSQL, real image codec and disk", { skip: !process.env.N
     assert.equal(detail.photos[0].originalUrl,mediaPath(a,main)+"/original");
     assert.equal(detail.photos[2].id,pic);
     assert.deepEqual(detail.colors,[{ name:"红",sold:8,stock:2 }]);
-    assert.equal(detail.sizes[0].sold,8);
+    assert.deepEqual(detail.sizes,[{ name:"L",sold:8,stock:2 }]);
     assert.equal(detail.halls.length,2);
     const stage = randomUUID();
     const folder = "color-photos/"+a+"/"+randomUUID();
@@ -220,6 +220,20 @@ test("scout HTTP, PostgreSQL, real image codec and disk", { skip: !process.env.N
       assert.deepEqual((await app.inject(photo.thumbnailUrl.slice(4))).rawPayload,webp);
       assert.deepEqual((await app.inject(photo.originalUrl.slice(4))).rawPayload,png);
     }
+    const white=randomUUID(), color=randomUUID(), front=randomUUID();
+    await pool.query(`INSERT INTO naijue_erp.product_image VALUES
+      (gen_random_uuid(),$1,$2,'image/jpeg',42,'DETAIL',0),
+      ($3,$1,'white','image/jpeg',42,'WHITE_BACKGROUND',9),
+      ($4,$1,'color','image/jpeg',42,'COLOR',5),
+      ($5,$1,'front','image/jpeg',42,'FRONT',0)`,[a,"staged-product-media:"+stage,white,color,front]);
+    await pool.query(`INSERT INTO naijue_erp.product_color_photo
+      SELECT gen_random_uuid(),product_id,1,now(),file_path,thumb_path,mime
+      FROM naijue_erp.product_color_photo WHERE id=$1`,[pic]);
+    const ranked = await get("/"+a);
+    assert.equal(ranked.photos.length,6);
+    assert.deepEqual(ranked.photos.slice(0,4).map((p: { id:string }) => p.id),[main,white,color,front]);
+    assert.equal(ranked.photos[5].id,pic);
+    assert.equal((await app.inject(pub+"/catalog/"+a)).json().photos.length,2);
     await pool.query("UPDATE naijue_erp.product SET category_id=3 WHERE id=$1",[a]);
     assert.equal((await app.inject(list.items[0].thumbnailUrl.slice(4))).statusCode,404);
   });

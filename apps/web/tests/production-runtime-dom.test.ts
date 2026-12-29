@@ -53,6 +53,7 @@ test('production build emits unified V2 index.html, v2.html, replenish-mobile.ht
     const scoutHtml = fs.readFileSync(path.join(outdir, 'buying-scout.html'), 'utf8');
     assert.ok(scoutHtml.includes('/assets/test-verify/buying-scout.js') && !scoutHtml.includes('v2.js'));
     assert.ok(scoutHtml.includes('no-referrer'));
+    await verifyScout(scoutHtml, fs.readFileSync(path.join(outdir, 'buying-scout.js'), 'utf8'));
     const mobileHtml = fs.readFileSync(path.join(outdir, 'mobile-photo.html'), 'utf8');
     assert.ok(mobileHtml.includes('/assets/test-verify/mobile-photo.js'), 'Expected mobile-photo.html to reference mobile-photo.js');
 
@@ -119,3 +120,51 @@ test('production build emits unified V2 index.html, v2.html, replenish-mobile.ht
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+async function verifyScout(html: string, bundle: string) {
+  const { JSDOM } = (await import('node:module')).createRequire(import.meta.url)('jsdom');
+  const w = new JSDOM(html, { url: 'https://erp.invalid/m/buying/fixture-1234567890', runScripts: 'outside-only' }).window;
+  const doc: Document = w.document;
+  // jsdom does not implement the modal top layer.
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  w.HTMLDialogElement.prototype.close = function () { this.open = false; };
+  const items = [0, 29, 30, 44, 45].map((sellThroughPct, id) => ({
+    productId: String(id), productCode: 'T'+id, year: 2026, collar: '翻领', purchasePrice: 75,
+    sold: id, stock: id ? 166 : 0, avgDealPrice: 180, sellThroughPct, thumbnailUrl: null,
+  }));
+  const photos = Array.from({ length: 45 }, (_, id) => ({ id: String(id), thumbnailUrl: '/thumb/'+id, originalUrl: '/original/'+id }));
+  w.fetch = async (url: string) => Response.json(url.endsWith('/board') ? { items: [], suppliers: [] } :
+    url.includes('/catalog?') ? { items, summary: { y26Count: 5, totalCount: 5, withImageCount: 0, collars: ['翻领'] } } :
+      { ...items[0], photos, halls: [], colors: [], sizes: [{ name: '空尺码', stock: 0, sold: 0 }, { name: 'L', stock: 1, sold: 0 }] });
+  async function find(selector: string) {
+    for (let i=0; i<100; i++) {
+      const element = doc.querySelector<HTMLElement>(selector);
+      if (element) return element;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw Error('Missing scout element '+selector);
+  }
+  try {
+    w.eval(bundle);
+    const row = await find('.bs-list button');
+    assert.equal(doc.querySelector('select'), null);
+    assert.deepEqual(Array.from(doc.querySelectorAll('.bs-line em'), el => el.className),
+      ['bs-red', 'bs-red', 'bs-amber', 'bs-amber', 'bs-green']);
+    assert.match(row.textContent, /进¥75.*存 0/);
+    (await find('.bs-panel .bs-grid button')).click();
+    (await find('.bs-options [aria-pressed=true]')).click();
+    (await find('.bs-page:not(:has(.bs-options)) .bs-list button')).click();
+    (await find('.bs-gallery button')).click();
+    assert.equal((await find('.bs-lightbox img')).getAttribute('src'), '/original/0');
+    assert.doesNotMatch(doc.body.textContent, /空尺码/);
+    (await find('.bs-lightbox')).dispatchEvent(new w.Event('cancel', { cancelable: true }));
+    (await find('.bs-sheet:not(:has(.bs-lightbox)) header button')).click();
+    (await find('nav button:last-child')).click();
+    (await find('.bs-capture button')).click();
+    await find('.bs-empty-photos button');
+    assert.match((await find('.bs-states [aria-pressed=true]')).textContent, /待定/);
+    assert.equal(doc.querySelector('.bs-tags [aria-pressed=true]'), null);
+  } finally {
+    w.close();
+  }
+}
