@@ -318,7 +318,10 @@ test("architecture gate: strict layered import matrix (runtime and type imports)
         if (rel.startsWith("apps/web/src/v2/") && resolved.startsWith("apps/web/src/app/")) {
           violations.push(`${rel} -> ${resolved} (apps/web/src/v2 must remain decoupled from legacy apps/web/src/app; place shared modules under apps/web/src/<domain>/)`);
         }
-        if (!rel.startsWith("apps/web/src/app/") && !rel.startsWith("apps/web/src/v2/") && (resolved.startsWith("apps/web/src/app/") || resolved.startsWith("apps/web/src/v2/"))) {
+        // This standalone production entry mounts just its page, never the authenticated workbench.
+        const mobilePageEntry = rel === "apps/web/src/buying-scout-mobile/bootstrap.ts"
+          && resolved === "apps/web/src/v2/pages/buying-scout/index.ts";
+        if (!mobilePageEntry && !rel.startsWith("apps/web/src/app/") && !rel.startsWith("apps/web/src/v2/") && (resolved.startsWith("apps/web/src/app/") || resolved.startsWith("apps/web/src/v2/"))) {
           violations.push(`${rel} -> ${resolved} (shared apps/web/src/<domain> modules cannot depend upward on app/ or v2/ UI shells)`);
         }
       } else if (/^apps\/api\/src\/[^/]+-http\.ts$/.test(rel)) {
@@ -366,6 +369,7 @@ test("architecture gate: frontend single-tree hygiene (no orphan tsconfigs or un
     path.join(webSrcRoot, "v2/bootstrap.tsx"),
     path.join(webSrcRoot, "v2/help-sales-bootstrap.tsx"),
     path.join(webSrcRoot, "mobile-photo/bootstrap.ts"),
+    path.join(webSrcRoot, "buying-scout-mobile/bootstrap.ts"),
     path.join(webSrcRoot, "v2/mobile-replenish/bootstrap.ts"),
     path.join(webSrcRoot, "production-host/configuration.ts"),
   ];

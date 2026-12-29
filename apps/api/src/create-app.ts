@@ -1,3 +1,5 @@
+import { PostgresBuyingScoutStore } from "../../../adapters/postgres/src/buying-scout-store.ts";
+import { createBuyingScoutHttpPlugin } from "./buying-scout-http.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
@@ -198,7 +200,12 @@ export async function createPostgresApplicationApi(
       codec: new SharpProductImageCodec(),
       mediaRoot: media.root,
     } : null;
-    registerProductRoutes(app, { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media, colorPhotoUpload: colorPhotoOptions ? createProductColorPhotoMediaUploadHandler(colorPhotoOptions) : null, mvccCache });
+    const productMedia = registerProductRoutes(app, { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media, colorPhotoUpload: colorPhotoOptions ? createProductColorPhotoMediaUploadHandler(colorPhotoOptions) : null, mvccCache });
+    app.register(createBuyingScoutHttpPlugin({
+      authenticate: auth.authenticateTransfer, store: new PostgresBuyingScoutStore(pool),
+      productMedia, authorization: policies.products,
+      ...(media ? { mediaRoot: media.root, codec: new SharpProductImageCodec() } : {}),
+    }));
     registerInventoryRoutes(app, { pool, authenticate: auth.authenticate, authorization: policies.inventory, issuer, outputSpool: options.inventoryOutputSpool, mvccCache });
     registerSalesRoutes(app, { pool, auth, authorization: policies.sales, issuer, now: authConfig.now, currentForms: options.currentForms, documentCommands: options.documentCommands, mvccCache });
     registerSalesPerformanceRoutes(app, { pool, auth, appOrigin: authConfig.trustedOrigin, mvccCache });

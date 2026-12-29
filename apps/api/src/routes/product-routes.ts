@@ -40,7 +40,7 @@ interface ProductRoutesOptions {
   readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 
-export function registerProductRoutes(app: FastifyInstance, input: ProductRoutesOptions): void {
+export function registerProductRoutes(app: FastifyInstance, input: ProductRoutesOptions) {
   const { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media, mvccCache } = input;
   const { authenticate } = auth;
   const now = options.authentication.now;
@@ -132,4 +132,5 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
       }));
     }
   }
+  return productMedia;
 }

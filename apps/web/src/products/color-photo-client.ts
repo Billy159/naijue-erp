@@ -19,9 +19,9 @@ async function compressViaCanvas(source: CanvasImageSource, w: number, h: number
   }
   return null;
 }
-export async function preparePhotoForUpload(file: File): Promise<{ readonly blob: Blob; readonly mime: 'image/jpeg' | 'image/png' | 'image/webp' }> {
+export async function preparePhotoForUpload(file: File, forceJpeg = false): Promise<{ readonly blob: Blob; readonly mime: 'image/jpeg' | 'image/png' | 'image/webp' }> {
   const supported = file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp';
-  if (supported && file.size <= 600_000) return { blob: file, mime: file.type as 'image/jpeg' | 'image/png' | 'image/webp' };
+  if (!forceJpeg && supported && file.size <= 600_000) return { blob: file, mime: file.type as 'image/jpeg' | 'image/png' | 'image/webp' };
   // Prefer HTMLImageElement over createImageBitmap to avoid Android/WeChat XWeb EXIF orientation crop/black-bar bugs.
   if (typeof Image === 'function' && typeof URL?.createObjectURL === 'function') {
     const url = URL.createObjectURL(file);
@@ -37,6 +37,7 @@ export async function preparePhotoForUpload(file: File): Promise<{ readonly blob
       try { const out = await compressViaCanvas(bm, bm.width, bm.height); if (out) return { blob: out, mime: 'image/jpeg' }; } finally { bm.close(); }
     } catch { /* fallback */ }
   }
+  if (forceJpeg) throw new Error("图片压缩失败，请换一张图片重试");
   if (!supported) throw new Error('仅支持 JPG、PNG、WebP 图片格式');
   if (file.size > 8 * 1024 * 1024) throw new Error('图片超过 8MB，请换一张重试');
   return { blob: file, mime: file.type as 'image/jpeg' | 'image/png' | 'image/webp' };

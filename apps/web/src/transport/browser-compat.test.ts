@@ -396,6 +396,7 @@ test('regression guard: all production web entrypoints import browser-compat fir
     'apps/web/src/v2/bootstrap.tsx',
     'apps/web/src/v2/help-sales-bootstrap.tsx',
     'apps/web/src/mobile-photo/bootstrap.ts',
+    'apps/web/src/buying-scout-mobile/bootstrap.ts',
   ];
   for (const rel of entries) {
     const firstLine = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').trimStart().split('\n')[0]?.trim() ?? '';

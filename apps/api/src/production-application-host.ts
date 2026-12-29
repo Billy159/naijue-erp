@@ -178,7 +178,7 @@ export async function createProductionRequestHandler(options: ProductionApplicat
       }); return;
     }
     let name: string;
-    try { name = pathname === "/" ? entry : pathname === "/v2" || pathname.startsWith("/v2/") ? (assets.has("v2.html") ? "v2.html" : entry) : pathname.startsWith("/m/replenish/") ? (assets.has("replenish-mobile.html") ? "replenish-mobile.html" : assets.has("v2.html") ? "v2.html" : entry) : pathname === "/help/sales" || pathname === "/help/sales/" ? (assets.has("help-sales.html") ? "help-sales.html" : entry) : pathname.startsWith("/m/photo/") ? (assets.has("mobile-photo.html") ? "mobile-photo.html" : entry) : pathname.startsWith("/assets/") ? decodeURIComponent(pathname.slice(8)) : ""; }
+    try { name = pathname === "/" ? entry : pathname === "/v2" || pathname.startsWith("/v2/") ? (assets.has("v2.html") ? "v2.html" : entry) : pathname.startsWith("/m/replenish/") ? (assets.has("replenish-mobile.html") ? "replenish-mobile.html" : assets.has("v2.html") ? "v2.html" : entry) : pathname === "/help/sales" || pathname === "/help/sales/" ? (assets.has("help-sales.html") ? "help-sales.html" : entry) : pathname.startsWith("/m/buying/") ? "buying-scout.html" : pathname.startsWith("/m/photo/") ? (assets.has("mobile-photo.html") ? "mobile-photo.html" : entry) : pathname.startsWith("/assets/") ? decodeURIComponent(pathname.slice(8)) : ""; }
     catch { return failure(response, 400); }
     const buildPrefix = `${config.build.buildId}/`, immutablePrefix = "immutable/";
     let viaImmutablePrefix = false;

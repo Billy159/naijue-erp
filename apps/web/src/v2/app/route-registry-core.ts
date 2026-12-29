@@ -84,6 +84,7 @@ const formatAliasHash = (alias: { readonly path: string; readonly defaultTab?: s
 
 export function canAccessRouteForRole(target: string, role: string): boolean {
   const rawBase = splitHashPath(target).path, base = getLegacyV2RouteAlias(rawBase)?.path ?? rawBase;
+  if (base === 'buying-scout') return role === 'ADMIN' || role === 'WAREHOUSE';
   if (base === 'stocktake' || base.startsWith('stocktake/')) return false;
   if (role === 'SALESPERSON') return base === 'inventory' || matchSeg(base, 'transfer') || matchSeg(base, 'replenish') || matchSeg(base, 'sales');
   if (role === 'WAREHOUSE') return base !== 'finance' && !base.startsWith('finance/') && base !== 'settings/finance-categories' && base !== 'settings/staff' && base !== 'settings/accounts';
@@ -101,7 +102,7 @@ export const canAccessRoute = (target: string, subject: RoleSubject): boolean =>
   return roles.length > 0 && roles.some(role => canAccessRouteForRole(target, role));
 };
 
-const V2_EXACT_PATHS = new Set(['inventory', 'dispatch-reference', 'sales-performance', 'product-categories', 'product-settings', 'barcode-schemes', 'label-printing', 'settings/stores', 'settings/warehouses', 'settings/parties', 'customers', 'suppliers', 'settings/staff', 'settings/accounts', 'settings/payments', 'settings/fundAccounts', 'settings/finance-categories']);
+const V2_EXACT_PATHS = new Set(['buying-scout', 'inventory', 'dispatch-reference', 'sales-performance', 'product-categories', 'product-settings', 'barcode-schemes', 'label-printing', 'settings/stores', 'settings/warehouses', 'settings/parties', 'customers', 'suppliers', 'settings/staff', 'settings/accounts', 'settings/payments', 'settings/fundAccounts', 'settings/finance-categories']);
 const V2_SEG_PREFIXES = ['transfer', 'purchase', 'sales', 'replenish', 'finance', 'products'] as const;
 
 function isV2ManagedPath(rawPath: string): boolean {

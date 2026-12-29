@@ -34,6 +34,7 @@ const NAV_GROUPS: readonly NavGroupSpec[] = [
       { key: 'dispatch-reference', label: '货品分析' },
       { key: 'transfer', label: '调拨单' },
       { key: 'purchase', label: '进货单' },
+      { key: 'buying-scout', label: '进货助手' },
       { key: 'replenish', label: '补货表' },
     ],
   },
