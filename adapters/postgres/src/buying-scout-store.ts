@@ -8,8 +8,8 @@ function required(row?: Row) {
   if (!row) throw new ScoutError("NOT_FOUND", "记录不存在或已删除", 404);
   return row;
 }
-const palette = ["#7c3aed", "#087e79", "#c15420", "#2563eb", "#be185d", "#476c23"];
-const supplierFields = 'id, name, color_hex AS "colorHex", created_at AS "createdAt", updated_at AS "updatedAt"';
+const palette = ["#b45309", "#087e79", "#c15420", "#2563eb", "#be185d", "#476c23"];
+const supplierFields = `id, name, CASE WHEN lower(color_hex)='#7c3aed' THEN '#b45309' ELSE color_hex END AS "colorHex", created_at AS "createdAt", updated_at AS "updatedAt"`;
 const itemFields = `id, supplier_id AS "supplierId", purchase_price::float8 AS "purchasePrice",
   status, tags, note, created_at AS "createdAt", updated_at AS "updatedAt"`;
 async function supplier(q: PgQuery, name: string, account: string | null) {
@@ -52,12 +52,21 @@ async function products(q: PgQuery, categories: string[], id: string | null) {
     JOIN naijue_erp.sku s ON s.id=b.sku_id JOIN target ON target.id=s.product_id GROUP BY s.product_id
   )
   SELECT t.*,a.sold,a.revenue_cents,b.stock,
-    ARRAY(SELECT i.id FROM naijue_erp.product_color_photo i WHERE i.product_id=t.id
+    ARRAY(SELECT i.id FROM (
+      SELECT DISTINCT ON (file_path) id,display_order,created_at
+      FROM naijue_erp.product_color_photo WHERE product_id=t.id
+      ORDER BY file_path,display_order,created_at,id
+    ) i
       ORDER BY i.display_order,i.created_at,i.id) color_ids,
     (SELECT jsonb_agg(jsonb_build_object('id',i.id,'fileRef',i.file_ref,'mime',i.mime,
       'byteSize',i.byte_size,'displayOrder',i.display_order)
-      ORDER BY (i.image_role='MAIN') DESC NULLS LAST,i.display_order,i.id)
-      FROM naijue_erp.product_image i WHERE i.product_id=t.id) images
+      ORDER BY i.priority,i.display_order,i.id)
+      FROM (
+        SELECT DISTINCT ON (file_ref) id,file_ref,mime,byte_size,display_order,
+          array_position(ARRAY['MAIN','WHITE_BACKGROUND','COLOR','FRONT'],image_role::text) priority
+        FROM naijue_erp.product_image WHERE product_id=t.id
+        ORDER BY file_ref,priority,display_order,id
+      ) i) images
     FROM target t LEFT JOIN sales a ON a.product_id=t.id LEFT JOIN inventory b ON b.product_id=t.id
     ORDER BY t.product_code,t.id`, [categories, id]);
   return result.rows.map(r => {
@@ -102,7 +111,7 @@ export class PostgresBuyingScoutStore implements BuyingScoutStore {
       const halls = await q(`SELECT h.name,sum(sold) sold,sum(revenue_cents) revenue_cents
         FROM naijue_erp.hall_sku_daily_sales_summary a JOIN naijue_erp.hall h ON h.id=a.hall_id
         WHERE product_id=$1 AND ${year} GROUP BY h.id,h.name ORDER BY sold DESC,h.name`, [id]);
-      return { ...product, colors: by(0), sizes: by(1),
+      return { ...product, colors: by(0), sizes: by(1).filter(r => r.sold !== 0 || r.stock !== 0),
         halls: halls.rows.map(r => ({ name: String(r.name), sold: Number(r.sold), avgDealPrice: average(r) })) };
     });
   }

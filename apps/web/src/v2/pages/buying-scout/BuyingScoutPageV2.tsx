@@ -10,7 +10,7 @@ const statusKeys = Object.keys(statuses) as Status[];
 const tags = ['翻领','圆领','中领','面料好','款特别','价格贵','起批高'];
 const toggle = (list: string[], id: string) => list.includes(id) ? list.filter(v => v !== id) : [...list,id];
 
-function Sheet({ title, close, children, busy }: { title: string; close: () => void; children: ReactNode; busy?: boolean }) {
+function Sheet({ title, close, children, busy, subtitle }: { title: string; subtitle?: string; close: () => void; children: ReactNode; busy?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current!;
@@ -19,30 +19,59 @@ function Sheet({ title, close, children, busy }: { title: string; close: () => v
   }, []);
   return <dialog ref={ref} className="bs bs-sheet" aria-label={title} onCancel={e => { e.preventDefault(); if (!busy) close(); }}
     onClick={e => { if (!busy && e.target === e.currentTarget) close(); }}>
-    <div><header><strong>{title}</strong><button aria-label="关闭" disabled={busy} onClick={close}>×</button></header>
+    <div><header><div><strong>{title}</strong>{subtitle && <small>{subtitle}</small>}</div><button aria-label="关闭" disabled={busy} onClick={close}>×</button></header>
       {children}</div>
   </dialog>;
 }
-function Photos({ photos, remove, children }: { photos: Photo[]; remove?: (p: Photo) => void; children?: ReactNode }) {
-  const [large,setLarge] = useState<Photo>();
-  return <div className="bs-grid bs-photos">
-    {photos.map((p,i) => <div key={p.id}>
-      <button onClick={() => setLarge(p)}><img alt={'查看第'+(i+1)+'张大图'} src={p.thumbnailUrl}/></button>
-      {remove && <button className="bs-x" aria-label="删除照片" onClick={() => remove(p)}>×</button>}
-    </div>)}
-    {children}
-    {large && <Sheet title="查看大图" close={() => setLarge(undefined)}>
-      <img className="bs-large" src={large.originalUrl} alt="款式大图" onClick={() => setLarge(undefined)}/>
-    </Sheet>}
-  </div>;
+function Lightbox({ photos, start, close }: { photos: Photo[]; start: number; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [index,setIndex] = useState(start);
+  const step = (delta: number) => setIndex(i => (i + delta + photos.length) % photos.length);
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return <dialog ref={ref} className="bs-lightbox" aria-label="查看大图"
+    onCancel={e => { e.preventDefault(); e.stopPropagation(); close(); }}
+    onClick={e => { if (e.target === e.currentTarget) close(); }}
+    onKeyDown={e => {
+      if (e.key === 'ArrowLeft') step(-1);
+      if (e.key === 'ArrowRight') step(1);
+    }}>
+    <span aria-live="polite">{index+1} / {photos.length}</span>
+    <button aria-label="关闭大图" onClick={close}>×</button>
+    <img key={index} src={photos[index]!.originalUrl} alt={'款式原图 '+(index+1)}/>
+    {photos.length > 1 && <>
+      <button aria-label="上一张" onClick={() => step(-1)}>‹</button>
+      <button aria-label="下一张" onClick={() => step(1)}>›</button>
+    </>}
+  </dialog>;
+}
+
+function Photos({ photos, remove, children, strip }: { photos: Photo[]; remove?: (p: Photo) => void; children?: ReactNode; strip?: boolean }) {
+  const [large,setLarge] = useState<number>();
+  if (strip && !photos.length) return null;
+  return <>
+    <div className={strip ? 'bs-gallery' : undefined}>
+      {strip && <small>共 {photos.length} 张</small>}
+      <div className={strip ? 'bs-strip bs-photos' : 'bs-grid bs-photos'}>
+        {photos.map((p,i) => <div key={p.id}>
+          <button onClick={() => setLarge(i)}><img loading="lazy" alt={'查看第'+(i+1)+'张大图'} src={p.thumbnailUrl}/></button>
+          {remove && <button className="bs-x" aria-label="删除照片" onClick={() => remove(p)}>×</button>}
+        </div>)}
+        {children}
+      </div>
+    </div>
+    {large !== undefined && <Lightbox photos={photos} start={large} close={() => setLarge(undefined)}/>}
+  </>;
 }
 function ProductDetail({ data }: { data: Detail }) {
   return <>
-    <p>{data.name} · {data.collar} {data.year}</p>
-    <Photos photos={data.photos}/>
+    <Photos photos={data.photos} strip/>
     <div className="bs-metrics">{[['进价',money(data.purchasePrice)],['26销',data.sold],['现存',data.stock],['售罄率',data.sellThroughPct+'%']].map(([k,v]) =>
       <span key={k}>{k}<b>{v}</b></span>)}</div>
-    {([['颜色',data.colors],['尺码',data.sizes],['各厅表现',data.halls]] as const).map(([k,rows]) =>
+    {([['颜色',data.colors],['尺码',data.sizes.filter(r => r.sold !== 0 || r.stock !== 0)],['各厅表现',data.halls]] as const).map(([k,rows]) =>
       <table key={k}><thead><tr><th>{k}</th><th>2026 销量</th><th>{k === '各厅表现' ? '均成交价' : '现存'}</th></tr></thead>
         <tbody>{rows.map((r,i) => <tr key={i}><td>{r.name}</td><td>{r.sold}</td><td>{'stock' in r ? r.stock : money(r.avgDealPrice)}</td></tr>)}
           {!rows.length && <tr><td colSpan={3}>暂无记录</td></tr>}</tbody></table>)}
@@ -53,8 +82,11 @@ const filters = {
   costBand: { all: '全部进价', lt50: '¥50以下', '50_79': '¥50–79', ge80: '¥80以上' },
   sort: { score: '真爆款', sold: '销量高', rate: '售罄高', cost_asc: '进价低', cost_desc: '进价高' },
 };
+const filterLabels = { scope:'年份', costBand:'进价带', sort:'排序' };
+type Filter = keyof typeof filters;
 const initial = { category:'short',scope:'y26',costBand:'all',sort:'score',collar:'',onlyWithImage:'0' };
 function CatalogTab({ api }: { api: Api }) {
+  const [picker,setPicker] = useState<Filter>();
   const [q,setQ] = useState(initial);
   const [data,setData] = useState<Catalog>();
   const [selected,setSelected] = useState('');
@@ -81,16 +113,23 @@ function CatalogTab({ api }: { api: Api }) {
   const summary = data?.summary;
   return <>
     <div className="bs-row bs-head">
-      {['short','long'].map((v,i) => <button key={v} aria-pressed={q.category===v}
-        onClick={() => setQ({ ...initial,category:v,scope:i ? 'all':'y26' })}>{i ? '长袖' : '短袖'} T 恤</button>)}
+      <div className="bs-segment">{['short','long'].map((v,i) => <button key={v} aria-pressed={q.category===v}
+        onClick={() => setQ({ ...initial,category:v,scope:i ? 'all':'y26' })}>{i ? '长袖' : '短袖'} T 恤</button>)}</div>
       {summary && <small>{q.scope==='y26' ? '26新款 '+summary.y26Count : '共 '+summary.totalCount}款 · {summary.withImageCount}款有图</small>}
     </div>
     <section className="bs-panel">
-      <div className="bs-grid">{(Object.keys(filters) as (keyof typeof filters)[]).map((k,i) =>
-        <select key={k} aria-label={['年份','进价带','排序'][i]} value={q[k]}
-          onChange={e => setQ({ ...q,[k]:e.target.value,...(k==='scope' ? { collar:'' } : {}) })}>
-          {Object.entries(filters[k]).map(([v,label]) => <option key={v} value={v}>{label}</option>)}
-        </select>)}</div>
+      <div className="bs-grid">{(Object.keys(filters) as Filter[]).map(k => {
+        const options: Record<string,string> = filters[k];
+        return <button key={k} aria-haspopup="dialog" aria-expanded={picker===k}
+          onClick={() => setPicker(k)}>{k==='sort' && '排序：'}{options[q[k]]} ▾</button>;
+      })}</div>
+      {picker && <Sheet title={filterLabels[picker]} close={() => setPicker(undefined)}>
+        <div className="bs-options">{Object.entries(filters[picker]).map(([value,label]) =>
+          <button key={value} aria-pressed={q[picker]===value} onClick={() => {
+            setQ({ ...q,[picker]:value,...(picker==='scope' ? { collar:'' } : {}) });
+            setPicker(undefined);
+          }}>{label}{q[picker]===value && <span>✓</span>}</button>)}</div>
+      </Sheet>}
       <div className="bs-row"><div className="bs-strip">{['',...(summary?.collars ?? [])].map(v =>
         <button key={v} aria-pressed={q.collar===v} onClick={() => setQ({ ...q,collar:v })}>{v || '全部'}</button>)}</div>
         <button role="switch" aria-checked={q.onlyWithImage==='1'} onClick={() => setQ({ ...q,onlyWithImage:q.onlyWithImage==='1'?'0':'1' })}>🖼️ 仅看有图</button>
@@ -98,15 +137,20 @@ function CatalogTab({ api }: { api: Api }) {
     </section>
     {error && !selected ? <button className="bs-error" onClick={() => setQ({ ...q })}>{error} · 重试</button> :
       loading ? <p>加载中…</p> : <div className="bs-list">{data?.items.map(p => {
-        const warn = p.sellThroughPct < 30 && p.stock > 0;
-        return <button key={p.productId} onClick={() => setSelected(p.productId)}>
-          {p.thumbnailUrl ? <img loading="lazy" alt={p.productCode} src={p.thumbnailUrl}/> : <span className="bs-none">无图</span>}
-          <span><span className="bs-line"><b>{p.productCode}</b>{p.collar} {p.year ?? '—'}<strong>{money(p.purchasePrice)}</strong></span>
-            <span className="bs-line">26销 {p.sold}　均卖 {money(p.avgDealPrice)}
-              <em className={warn ? 'bs-red' : p.sellThroughPct >= 70 ? 'bs-green' : ''}>{warn && '⚠ '}售罄 {p.sellThroughPct}%</em></span></span>
+        const rate = p.sellThroughPct;
+        return <button key={p.productId} onClick={() => { setDetail(undefined); setSelected(p.productId); }}>
+          {p.thumbnailUrl ? <img loading="lazy" alt="" src={p.thumbnailUrl}/> : <span className="bs-none">{p.collar || '—'}<br/>无图</span>}
+          <span><span className="bs-line"><b>{p.productCode}</b>
+            {p.collar && <small className={p.collar==='翻领' ? 'bs-polo' : undefined}>{p.collar}</small>}
+            <small>{p.year === null ? '—' : String(p.year).slice(-2)+'年'}</small>
+            <strong>进{money(p.purchasePrice)}</strong></span>
+            <span className="bs-line"><span>26销 <b>{p.sold}</b> · 均卖 {money(p.avgDealPrice)} · 存 {p.stock}</span>
+              <em className={rate >= 45 ? 'bs-green' : rate >= 30 ? 'bs-amber' : 'bs-red'}>
+                {rate < 30 && p.stock > 0 && '⚠ '}售罄 {rate}%</em></span></span>
         </button>;
       })}{!data?.items.length && <p>没有符合条件的款式</p>}</div>}
-    {selected && <Sheet title={detail?.productCode ?? '款式详情'} close={() => setSelected('')}>
+    {selected && <Sheet title={detail?.productCode ?? '款式详情'}
+      subtitle={detail ? [detail.name,detail.collar,detail.year].filter(Boolean).join(' · '): ""} close={() => setSelected('')}>
       {detailError || (detail ? <ProductDetail data={detail}/> : '加载中…')}
     </Sheet>}
   </>;
@@ -242,15 +286,15 @@ function BoardTab({ api, busy, setBusy }: { api: Api; busy: boolean; setBusy: (v
         if (name.trim()) void run(async () => { select(await api.supplier(name.trim())); setName(''); });
       }}>
         <input placeholder="输入档口名，回车切换" maxLength={80} value={name} onChange={e => setName(e.target.value)}/>
-        <button className="bs-primary">+ 新增</button>
+        <button className="bs-dark">+ 新档口</button>
       </form>
       <div className="bs-row"><div className="bs-strip">
-        <button aria-pressed={!current} onClick={() => setCurrent('')}>全部</button>
+        <button aria-pressed={!current} onClick={() => setCurrent('')}>全部 ({items.length})</button>
         {suppliers.slice(0,4).map(s => <SupplierChip key={s.id} supplier={s} active={s.id===current} select={() => select(s)}/>)}
-      </div><button onClick={() => open('suppliers')}>全部{suppliers.length}家 ▾</button></div>
-      <div className="bs-actions">
+      </div><button onClick={() => open('suppliers')}>全部 {suppliers.length} 家 ▾</button></div>
+      <div className="bs-actions bs-capture">
         <button className="bs-primary" onClick={() => { setForm(draft(shop?.name ?? '')); open('new'); }}>📷 拍一款（最多9张）</button>
-        <Picker label={'📥 导相册 → '+(shop?.name ?? '当前家')} choose={files => {
+        <Picker label="📥 导相册进这家" choose={files => {
           if (!shop) { setError('请先选择档口'); return; }
           void run(() => importPhotos(files));
         }} disabled={!shop}/>
@@ -283,31 +327,32 @@ function BoardTab({ api, busy, setBusy }: { api: Api; busy: boolean; setBusy: (v
           <div className="bs-status"><StatusButtons value={i.status} change={v => void run(() => api.patch(i.id,{ status:v }))}/></div>
         </article>;
       })}</div>
-      {!visible.length && !busy && <p>{suppliers.length ? '暂无符合条件的款卡' : '先输入档口名，再拍一款'}</p>}
+      {!visible.length && !busy && <p>{items.length ? '暂无符合条件的款卡' : '暂无拍款记录，直接点上方「拍一款」或先输档口名开始'}</p>}
     </fieldset>
     {panel && <Sheet title={({ new:'拍一款',suppliers:'全部档口',move:'换归属档口',album:'款式相册',compare:'对比进价',price:'修改进价' })[panel]}
       busy={busy} close={() => open('')}>
       <fieldset disabled={busy}>
         {(panel==='suppliers' || panel==='move') && <>
-          <input type="search" placeholder="搜索档口" value={search} onChange={e => setSearch(e.target.value)}/>
+          {!suppliers.length && <p>还没有档口，先在顶部输入档口名新增</p>}
+          {!!suppliers.length && <input type="search" placeholder="搜索档口" value={search} onChange={e => setSearch(e.target.value)}/>}
           <div className="bs-wall">{suppliers.filter(s => s.name.toLowerCase().includes(search.trim().toLowerCase())).map(s =>
             <SupplierChip key={s.id} supplier={s} select={() => select(s)} active={s.id===(item?.supplierId ?? current)}/>)}</div>
         </>}
         {panel==='new' && <>
           <label>归属档口<input placeholder="输入档口名" maxLength={80} value={form.name} onChange={e => setForm({ ...form,name:e.target.value })}/></label>
-          <div className="bs-grid bs-photos">{form.files.map((f,i) =>
+          <div className={form.files.length ? "bs-grid bs-photos" : "bs-empty-photos"}>{form.files.map((f,i) =>
             <div key={i}><Preview file={f}/><button className="bs-x" aria-label="移除照片" onClick={() =>
               setForm({ ...form,files:form.files.filter((_,n) => n!==i) })}>×</button></div>)}
-            {form.files.length<9 && <Picker label={'＋ 拍照 / 选图 '+form.files.length+'/9'} choose={files => {
+            {form.files.length<9 && <Picker label={form.files.length ? '+ 补拍' : '📸 点击拍照或选图（最多 9 张）'} choose={files => {
               const all = [...form.files,...files];
               setError(all.length > 9 ? '最多9张，已保留前9张' : '');
               setForm({ ...form,files:all.slice(0,9) });
             }}/>}
           </div>
-          <label>进价<input inputMode="decimal" placeholder="¥" value={form.cost} onChange={e => setForm({ ...form,cost:e.target.value })}/></label>
+          <label>进价<span className="bs-price">¥<input inputMode="decimal" value={form.cost} onChange={e => setForm({ ...form,cost:e.target.value })}/></span></label>
           <label>备注<textarea rows={2} value={form.note} onChange={e => setForm({ ...form,note:e.target.value })}/></label>
-          <div className="bs-actions bs-states"><StatusButtons value={form.status} change={v => setForm({ ...form,status:v })}/></div>
-          <div className="bs-tags">{tags.map(v => <button key={v} aria-pressed={form.tags.includes(v)}
+          决策状态<div className="bs-actions bs-states"><StatusButtons value={form.status} change={v => setForm({ ...form,status:v })}/></div>
+          速记小标<div className="bs-tags">{tags.map(v => <button key={v} aria-pressed={form.tags.includes(v)}
             onClick={() => setForm({ ...form,tags:toggle(form.tags,v) })}>{v}</button>)}</div>
           <div className="bs-actions"><button onClick={() => save(false)}>保存关闭</button>
             <button className="bs-primary" onClick={() => save(true)}>保存并拍下一款 →</button></div>
