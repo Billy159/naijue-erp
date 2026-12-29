@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { payrollAccounts as accounts, isPayrollSummaryAccount, type PayrollSummaryAccount as Account } from './finance-v2-core.ts';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Message, Table } from '@arco-design/web-react';
 import type { PayrollHttpClient } from '../../../payroll/client.ts';
 import { UiButton, UiSelect, UiSwitch } from '../../ui/index.ts';
@@ -6,23 +7,16 @@ import { CopyIconBtn, copyText } from './PayrollStaffTabV2.tsx';
 import { FinanceKpiStrip } from './finance-v2-shared.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { inferWarehouseCity, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
-interface SplitRow {
-  paidAccounts?: readonly string[];
+interface SplitRow { paidAccounts?: readonly string[];
   employeeId: string; employeeName: string; storeNamesSummary?: string; payableMinor: number; public6385Minor: number; public5733Minor: number; private4203Minor: number;
-  private4861Minor?: number; private8547Minor?: number; private6877Minor?: number; otherPrivateMinor: number; payAccountLabel?: string; bankRemark?: string; isManualOverride?: boolean;
-}
-export interface SummaryRes {
-  periodMonth: string; config?: { publicCapMinor?: number }; splits: SplitRow[]; totals: Record<string, number>; printRows?: SplitRow[];
-  progress?: { verifiedMallCount: number; totalOpenMallCount: number; verifiedWhCount: number; totalActiveWhCount: number };
-}
-const accounts = { public6385Minor:'对公6385', public5733Minor:'对公5733', private4203Minor:'工行4203', private4861Minor:'工行4861', private8547Minor:'工行8547', private6877Minor:'农行6877', otherPrivateMinor:'其余对私' };
-type Account = keyof typeof accounts;
-const codes: Record<Account, string> = {
-  public6385Minor: 'PUBLIC_6385', public5733Minor: 'PUBLIC_5733', private4203Minor: 'PRIVATE_4203',
-  private4861Minor: 'PRIVATE_4861', private8547Minor: 'PRIVATE_8547', private6877Minor: 'PRIVATE_6877', otherPrivateMinor: 'OTHER_PRIVATE',
-};
-const keys = Object.keys(accounts) as Account[];
-const remaining: Account[] = ['private4861Minor', 'private8547Minor', 'private6877Minor', 'otherPrivateMinor'];
+  private4861Minor?: number; private8547Minor?: number; private6877Minor?: number; otherPrivateMinor: number; payAccountLabel?: string; bankRemark?: string; isManualOverride?: boolean; }
+export interface SummaryRes { periodMonth: string; config?: { publicCapMinor?: number }; splits: SplitRow[]; totals: Record<string, number>; printRows?: SplitRow[];
+  progress?: { verifiedMallCount: number; totalOpenMallCount: number; verifiedWhCount: number; totalActiveWhCount: number }; }
+export { isPayrollSummaryAccount, type PayrollSummaryAccount } from './finance-v2-core.ts';
+export interface PayrollSummaryFilterState { readonly store: string; readonly account: Account | ''; readonly unpaidOnly: boolean }
+const codes: Record<Account, string> = { public6385Minor: 'PUBLIC_6385', public5733Minor: 'PUBLIC_5733', private4203Minor: 'PRIVATE_4203',
+  private4861Minor: 'PRIVATE_4861', private8547Minor: 'PRIVATE_8547', private6877Minor: 'PRIVATE_6877', otherPrivateMinor: 'OTHER_PRIVATE' };
+const keys = Object.keys(accounts) as Account[], remaining: Account[] = ['private4861Minor', 'private8547Minor', 'private6877Minor', 'otherPrivateMinor'];
 const choices = [{value:'all',label:'全部账户'}, ...Object.entries(accounts).map(([value,label])=>({value,label}))];
 const other = (r: SplitRow) => remaining.reduce((n, key) => n + (r[key] ?? 0), 0);
 const active = (r: SplitRow, fields = keys) => fields.filter(k => (r[k] ?? 0) > 0);
@@ -36,9 +30,7 @@ function storeKeys(row: SplitRow) {
 }
 function transfers(rows: SplitRow[], account: Account | '') {
   if (!account) return rows;
-  return rows.filter(row => (row[account] ?? 0) > 0).map(row => ({
-    ...row, payableMinor: row[account]!, payAccountLabel: accounts[account],
-  }));
+  return rows.filter(row => (row[account] ?? 0) > 0).map(row => ({ ...row, payableMinor: row[account]!, payAccountLabel: accounts[account] }));
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const moneyBlankZero = (v: unknown): string => { const n = Number(v) || 0; return n === 0 ? '' : (n / 100).toLocaleString('zh-CN'); };
@@ -49,40 +41,44 @@ function accountTone(label: string) {
   if (label.includes('4203') || label.includes('4861')) return 'warning';
   return 'neutral';
 }
-export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cache: { summaries: Map<string, SummaryRes>; revision: number }; invalidate: () => void; client: PayrollHttpClient; month: string }) {
+export function PayrollSummaryTabV2({ client, month, cache, invalidate, filters, onFiltersChange, publicCapMinor }: {
+  cache: { summaries: Map<string, SummaryRes>; revision: number }; invalidate: () => void; client: PayrollHttpClient; month: string; publicCapMinor?: number | undefined;
+  filters: PayrollSummaryFilterState; onFiltersChange: (patch: Partial<PayrollSummaryFilterState>) => void;
+}) {
+  const { account, unpaidOnly } = filters, scope = account ? accounts[account] : '全部账户';
   const [summary, setSummary] = useState<SummaryRes>(() => cache.summaries.get(month) ?? { periodMonth: month, splits: [], totals: {} });
-  const [editing, setEditing] = useState<{ id: string; field: EditField } | null>(null);
-  const [changes, setChanges] = useState<Change[]>([]);
-  const queues = useRef(new Map<string, Promise<void>>());
-  const paidRevision = useRef(0);
+  const [editing, setEditing] = useState<{ id: string; field: EditField } | null>(null), [changes, setChanges] = useState<Change[]>([]);
+  const queues = useRef(new Map<string, Promise<void>>()), paidRevision = useRef(0), request = useRef(0);
+  useLayoutEffect(() => {
+    setEditing(null); setChanges([]);
+    setSummary(cache.summaries.get(month) ?? { periodMonth: month, splits: [], totals: {} });
+  }, [cache, month, publicCapMinor]);
   const load = useCallback(async (): Promise<void> => {
-    const before = paidRevision.current;
-    const revision = cache.revision;
+    const seq = ++request.current, before = paidRevision.current, revision = cache.revision;
     const v = await client.post<SummaryRes>('monthly-summary/query', { periodMonth: month });
-    if (revision !== cache.revision) return;
+    if (seq !== request.current || revision !== cache.revision || (v.periodMonth && v.periodMonth !== month)) return;
     if (before !== paidRevision.current) return load();
     cache.summaries.set(month, v); setSummary(v);
-  }, [client, month, cache]);
-  useEffect(() => { void load().catch(e => Message.error(String(e))); }, [load]);
-  const [account, setAccount] = useState<Account | ''>('');
-  const scope = account ? accounts[account] : '全部账户';
-  const [store, setStore] = useState(''), [unpaidOnly, setUnpaidOnly] = useState(false);
+  }, [client, month, cache, publicCapMinor]);
+  const currentLoad = useRef(load);
+  useLayoutEffect(() => {
+    currentLoad.current = load; void load().catch(e => Message.error(String(e)));
+    return () => { request.current++; };
+  }, [load]);
   const stores = useMemo(() => {
     const names = new Set(summary.splits.flatMap(storeKeys));
     const warehouse = names.delete('__WAREHOUSE__') ? [{ value: '__WAREHOUSE__', label: '仓库' }] : [];
     const sorted = orderedWarehouses({ warehouses: [...names].map(name => ({ id: name, name, province: inferWarehouseProvince(name), city: inferWarehouseCity(name) })) });
     return [...warehouse, ...sorted.map(({ name }) => ({ value: name, label: name }))];
   }, [summary.splits]);
-  const scoped = useMemo(() => transfers(summary.splits.filter(row => !store || storeKeys(row).includes(store)).map(row => {
+  const effectiveStore = filters.store && stores.some(s => s.value === filters.store) ? filters.store : '';
+  const scoped = useMemo(() => transfers(summary.splits.filter(row => !effectiveStore || storeKeys(row).includes(effectiveStore)).map(row => {
     const pending = changes.filter(c => c.employeeId === row.employeeId);
     if (!pending.length) return row;
     const paid = new Set(row.paidAccounts);
-    for (const c of pending) for (const code of c.accounts) {
-      if (c.paid) paid.add(code);
-      else paid.delete(code);
-    }
+    for (const c of pending) for (const code of c.accounts) c.paid ? paid.add(code) : paid.delete(code);
     return { ...row, paidAccounts: [...paid] };
-  }), account), [summary.splits, changes, account, store]);
+  }), account), [summary.splits, changes, account, effectiveStore]);
   const progressCounts = scoped.reduce((counts, row) => {
     for (const field of active(row, account ? [account] : keys)) {
       counts.total++;
@@ -110,17 +106,15 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
     add('otherPriv',rest && rest === totals.private8547Minor ? '工行陈松桃 8547' : '其余对私',rest);
   }
   const toggle = (row: SplitRow, fields: Account[]) => {
-    const id = row.employeeId;
-    const change = { employeeId: id, accounts: fields.map(k => codes[k]), paid: !allPaid(row, fields) };
+    const id = row.employeeId, change = { employeeId: id, accounts: fields.map(k => codes[k]), paid: !allPaid(row, fields) };
     setChanges(prev => [...prev, change]);
     // Serialize writes per employee so a late response cannot undo a newer click.
     const next = (queues.current.get(id) ?? Promise.resolve()).then(async () => {
       try {
         const result = await client.post<{ paidAccounts: string[] }>('payment-paid/toggle', { periodMonth: month, ...change });
-        paidRevision.current++;
-        cache.summaries.delete(month);
+        paidRevision.current++; cache.summaries.delete(month);
         const update = (rows: SplitRow[]) => rows.map(r => r.employeeId === id ? { ...r, paidAccounts: result.paidAccounts } : r);
-        setSummary(prev => ({ ...prev, splits: update(prev.splits), ...(prev.printRows && { printRows: update(prev.printRows) }) }));
+        setSummary(prev => prev.periodMonth && prev.periodMonth !== month ? prev : ({ ...prev, splits: update(prev.splits), ...(prev.printRows && { printRows: update(prev.printRows) }) }));
       } catch (e) { Message.error(String(e)); }
       finally { setChanges(prev => prev.filter(c => c !== change)); }
     });
@@ -141,7 +135,7 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
         periodMonth: month, employeeId: row.employeeId, employeeName: row.employeeName,
         public6385Minor: row.public6385Minor, public5733Minor: row.public5733Minor, [field]: next,
       });
-      invalidate(); await load();
+      invalidate(); await currentLoad.current();
       Message.success('已保存');
     } catch (e) { Message.error(String(e)); }
   };
@@ -206,9 +200,9 @@ export function PayrollSummaryTabV2({ client, month, cache, invalidate }: { cach
       <FinanceKpiStrip columns={5} items={kpiItems} />
       <div className="payroll-summary-bar">
         <div className="payroll-summary-progress">
-          <div style={{width:152}}><UiSelect ariaLabel="门店筛选" allowClear popupMatchWidth={false} choices={stores} value={store} placeholder="全部门店/仓库" onChange={setStore} /></div>
-          <div style={{width:112}}><UiSelect ariaLabel="付款账户筛选" choices={choices} value={account || 'all'} placeholder="全部账户" showSearch={false} onChange={v=>setAccount(v === 'all' ? '' : v as Account)} /></div>
-          <UiSwitch ariaLabel="只看未付" label="只看未付" size="small" checked={unpaidOnly} onChange={setUnpaidOnly} />
+          <div style={{width:152}}><UiSelect ariaLabel="门店筛选" allowClear popupMatchWidth={false} choices={stores} value={effectiveStore} placeholder="全部门店/仓库" onChange={store => onFiltersChange({ store: store ?? '' })} /></div>
+          <div style={{width:112}}><UiSelect ariaLabel="付款账户筛选" choices={choices} value={account || 'all'} placeholder="全部账户" showSearch={false} onChange={v => onFiltersChange({ account: isPayrollSummaryAccount(v) ? v : '' })} /></div>
+          <UiSwitch ariaLabel="只看未付" label="只看未付" size="small" checked={unpaidOnly} onChange={unpaidOnly => onFiltersChange({ unpaidOnly })} />
           {progressCounts.total > 0 && progressCounts.paid === progressCounts.total
             ? <span className="payroll-paid-stat is-done">✓ 全部已付</span>
             : <span className="payroll-paid-stat">已付 {progressCounts.paid}/{progressCounts.total} 笔 · 待付 ¥{moneyYuan(progressCounts.unpaidMinor)}</span>}
