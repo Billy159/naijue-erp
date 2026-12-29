@@ -16,7 +16,7 @@ import { createProductChatgptImageHttpPlugin } from "./product-chatgpt-image-htt
 
 const productId = randomUUID(), colorId = randomUUID(), accountId = entityId("account", randomUUID());
 const base = `/products/${productId}/chatgpt-images`, target = `${base}/${colorId}`;
-const limits = { MAIN: 5, WHITE_BACKGROUND: 2, HANG_TAG: 1, DETAIL: 7, COLOR: 1 };
+const limits = { MAIN: 6, WHITE_BACKGROUND: 2, HANG_TAG: 1, DETAIL: 8, COLOR: 1 };
 const png = await sharp({ create: { width: 12, height: 8, channels: 3, background: "red" } }).png().toBuffer();
 const item = (role: string, slotIndex: number) => ({ role, slotIndex, mime: "image/png", base64Data: png.toString("base64") });
 const all = Object.entries(limits).flatMap(([role, limit]) => Array.from({ length: limit }, (_, i) => item(role, i)));
@@ -105,7 +105,7 @@ test("ChatGPT exact slot bounds, invalid IDs and inactive colors", async t => {
   for (const slot of ["MAIN/-1", "MAIN/1.5", "MAIN/1x", "FRONT/0", "constructor/0"]) assert.equal((await post(slot)).statusCode, 400);
   assert.equal((await app.inject("/products/bad/chatgpt-images")).statusCode, 400);
   assert.equal((await app.inject({ method: "POST", url: base + "/" + randomUUID() + "/batch", payload: { items: [all[0]] } })).statusCode, 404);
-  assert.equal(stats().calls, 16);
+  assert.equal(stats().calls, 18);
 });
 
 test("ChatGPT slot replacement changes UUID and removes both old files, serves private variants", async t => {
@@ -138,16 +138,16 @@ test("ChatGPT slot replacement changes UUID and removes both old files, serves p
   assert.equal((await get(image.originalUrl)).statusCode, 404);
 });
 
-test("ChatGPT decodes all 16 serially, supports patch and default replace, and deletes one or a set", async t => {
+test("ChatGPT decodes all 18 serially, supports patch and default replace, and deletes one or a set", async t => {
   const { batch, del, files, stats, rows } = await setup(t);
   const full = (await batch(all)).json();
-  assert.equal(full.count, 16);
-  assert.deepEqual(stats(), { max: 1, calls: 16 });
-  assert.equal((await files()).length, 32);
+  assert.equal(full.count, 18);
+  assert.deepEqual(stats(), { max: 1, calls: 18 });
+  assert.equal((await files()).length, 36);
   assert.equal((await batch([all[0]], false)).json().count, 1);
-  assert.equal(rows.size, 16);
+  assert.equal(rows.size, 18);
   assert.ok(!rows.has(full.images[0].id) && rows.has(full.images[1].id));
-  assert.equal((await files()).length, 32);
+  assert.equal((await files()).length, 36);
   const result = (await batch(all.slice(0, 3))).json();
   assert.equal(rows.size, 3);
   assert.equal((await files()).length, 6);
@@ -161,10 +161,13 @@ test("ChatGPT decodes all 16 serially, supports patch and default replace, and d
 
 test("ChatGPT rejects malformed batches and oversized or mismatched images", async t => {
   const { batch, post, stats } = await setup(t);
-  for (const items of [null, {}, [], [null], [all[0], all[0]], [...all, all[0]], [item("MAIN", 5)], [item("BAD", 0)],
+  for (const items of [null, {}, [], [null], [all[0], all[0]], [item("MAIN", 6)], [item("DETAIL", 8)], [item("BAD", 0)],
     [{ ...all[0], slotIndex: "0" }], [{ ...all[0], base64Data: "" }], [{ ...all[0], base64Data: "!!" }]]) {
     assert.equal((await batch(items)).statusCode, 400);
   }
+  const oversized = await batch([...all, all[0]]);
+  assert.equal(oversized.statusCode, 400);
+  assert.match(oversized.json().error.message, /每批请上传 1 至 18 张图片/);
   assert.equal((await batch(all, "false")).statusCode, 400);
   assert.equal((await batch([{ ...all[0], base64Data: Buffer.alloc(8388609).toString("base64") }])).statusCode, 413);
   assert.equal((await post("MAIN/0", Buffer.alloc(8388609))).statusCode, 413);
