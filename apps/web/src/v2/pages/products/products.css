@@ -188,6 +188,10 @@
 .nj-prod-media-card-title { font-size: var(--nj-font-size-body); font-weight: var(--nj-font-weight-semibold); color: var(--nj-color-text); }
 .nj-prod-photo-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .nj-prod-photo-tile { position: relative; width: 102px; height: 102px; border-radius: var(--nj-radius-group); border: 1px solid var(--nj-color-border); background: var(--nj-color-surface-header); overflow: hidden; flex: 0 0 auto; }
+button.nj-prod-photo-tile { padding: 0; cursor: pointer; }
+button.nj-prod-photo-tile:hover { border-color: var(--nj-color-primary); }
+.nj-prod-library-empty, .nj-prod-library-missing { display: grid; place-items: center; color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-small); }
+.nj-prod-library-empty { padding: 40px 14px; text-align: center; }
 .nj-prod-photo-tile.is-main { border-color: var(--nj-color-primary); }
 .nj-prod-photo-tile.is-mobile { width: 96px; height: 96px; }
 .nj-prod-photo-tile img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
