@@ -42,7 +42,7 @@ function format({ id, productId, colorId, role, displayOrder, mime, byteSize, cr
 function parseBatch(body: unknown) {
   const { items, replaceColorSet = true } = (body ?? {}) as Record<string, unknown>;
   if (typeof replaceColorSet !== "boolean" || !Array.isArray(items) || !items.length || items.length > CHATGPT_IMAGE_MAX_BATCH_ITEMS) {
-    throw new ProductChatgptImageError("INVALID_BATCH", "批量参数无效，每批请上传 1 至 16 张图片", 400);
+    throw new ProductChatgptImageError("INVALID_BATCH", `批量参数无效，每批请上传 1 至 ${CHATGPT_IMAGE_MAX_BATCH_ITEMS} 张图片`, 400);
   }
   const seen = new Set<string>();
   const uploads = items.map((item): Upload => {

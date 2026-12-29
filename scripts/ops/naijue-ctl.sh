@@ -57,6 +57,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0046_payment_account_bank_details_and_note.sql"
   "adapters/postgres/migrations/0047_product_chatgpt_images.sql"
   "adapters/postgres/migrations/0048_buying_scout.sql"
+  "adapters/postgres/migrations/0049_product_chatgpt_image_slots.sql"
 )
 
 remote() {

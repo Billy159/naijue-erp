@@ -1,6 +1,6 @@
 export type ChatgptImageRole = "MAIN" | "WHITE_BACKGROUND" | "HANG_TAG" | "DETAIL" | "COLOR";
-export const CHATGPT_IMAGE_ROLE_LIMITS = { MAIN: 5, WHITE_BACKGROUND: 2, HANG_TAG: 1, DETAIL: 7, COLOR: 1 } as const;
-export const CHATGPT_IMAGE_MAX_BATCH_ITEMS = 16;
+export const CHATGPT_IMAGE_ROLE_LIMITS = { MAIN: 6, WHITE_BACKGROUND: 2, HANG_TAG: 1, DETAIL: 8, COLOR: 1 } as const;
+export const CHATGPT_IMAGE_MAX_BATCH_ITEMS = 18;
 export type ChatgptImageMime = "image/png" | "image/jpeg" | "image/webp";
 export class ProductChatgptImageError extends Error {
   readonly code: string; readonly status: number;
