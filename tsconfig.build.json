@@ -19,6 +19,7 @@
     "**/*.test.tsx",
     "**/tests/**",
     "apps/web/src/v2/**",
-    "apps/web/src/mobile-photo/**"
+    "apps/web/src/mobile-photo/**",
+    "apps/web/src/buying-scout-mobile/**"
   ]
 }

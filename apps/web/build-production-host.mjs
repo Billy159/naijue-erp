@@ -176,7 +176,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
         return { path: path.join(root, 'node_modules/@arco-design/web-react/es/_util/react-19-adapter.js'), sideEffects: false };
       });
       if (inlinePageCss) {
-        builder.onLoad({ filter: LAZY_PAGE_CSS_RE }, async args => {
+        builder.onLoad({ filter: inlinePageCss === true ? LAZY_PAGE_CSS_RE : inlinePageCss }, async args => {
           const buf = await input(args.path);
           const min = await transform(buf.toString('utf8'), {
             loader: 'css',
@@ -254,8 +254,9 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     // Pass 2: Single-file standalone bundles for public guide and mobile photo uploader (eliminates HTTP/1.1 multi-chunk waterfall)
     build({
       ...sharedEsbuildOptions,
-      plugins: [makePlugin()],
+      plugins: [makePlugin({ inlinePageCss: /buying-scout\.css$/ })],
       entryPoints: {
+        'buying-scout': 'apps/web/src/buying-scout-mobile/bootstrap.ts',
         'help-sales': 'apps/web/src/v2/help-sales-bootstrap.tsx',
         'mobile-photo': 'apps/web/src/mobile-photo/bootstrap.ts',
       },
@@ -378,6 +379,13 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     + `<body><div id="root">${REPLENISH_MOBILE_INSTANT_SHELL}</div>`
     + `<script type="module" src="${attribute(releaseAssetReference(checked, 'replenish-mobile.js'))}"></script></body></html>`;
   await writeFile(path.join(outdir, 'replenish-mobile.html'), replenishMobileHtml);
+
+  const buyingScoutHtml =
+    `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">`
+    + `<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>杰威亚服饰 · 进货助手</title>`
+    + `<link rel="icon" href="${BRAND_FAVICON}"><style>*{box-sizing:border-box}html,body,#root{height:100%;margin:0}#root{display:flex}#root>p{margin:auto;padding:24px}</style></head>`
+    + `<body><div id="root"></div><script type="module" src="${attribute(releaseAssetReference(checked, 'buying-scout.js'))}"></script></body></html>`;
+  await writeFile(path.join(outdir, 'buying-scout.html'), buyingScoutHtml);
 
   const mobilePhotoHtml =
     `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">`

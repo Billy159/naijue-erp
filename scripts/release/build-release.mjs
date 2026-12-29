@@ -123,6 +123,12 @@ export async function buildRelease({ buildId, outDir, allowDirty = false, keepRe
     sourceCheckpoint: sourceCommit,
   });
 
+  for (const asset of ['buying-scout.html', 'buying-scout.js']) {
+    if (!web.outputs.some(output => output.path === asset && output.bytes > 0)) {
+      throw new Error('Missing buying scout mobile asset: ' + asset);
+    }
+  }
+
   await mkdir(path.join(stageDir, 'backend'), { recursive: true });
   await build({
     absWorkingDir: ROOT,

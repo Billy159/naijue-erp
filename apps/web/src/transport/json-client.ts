@@ -9,7 +9,7 @@ export function guardBusinessFetch(send: Send, base: string, current: () => bool
     const path = new URL(url, base + '/').pathname;
     const root = new URL(base).pathname.replace(/\/$/, '');
     const route = path.startsWith(root + '/') ? path.slice(root.length) : '';
-    if (!/^\/(?:auth\/(?:session|login|logout)$|(?:mobile-photos|replenishment)\/public\/)/.test(route)) {
+    if (!/^\/(?:auth\/(?:session|login|logout)$|(?:mobile-photos|replenishment|buying-scout)\/public\/)/.test(route)) {
       for (;;) {
         init.signal?.throwIfAborted();
         if (!current()) throw new Error('账号已变更，请重新核对单据。');

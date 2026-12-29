@@ -50,6 +50,9 @@ test('production build emits unified V2 index.html, v2.html, replenish-mobile.ht
       assert.ok(!html.includes('source-styles/'), `${htmlName} must not load retired legacy source-styles/`);
     }
 
+    const scoutHtml = fs.readFileSync(path.join(outdir, 'buying-scout.html'), 'utf8');
+    assert.ok(scoutHtml.includes('/assets/test-verify/buying-scout.js') && !scoutHtml.includes('v2.js'));
+    assert.ok(scoutHtml.includes('no-referrer'));
     const mobileHtml = fs.readFileSync(path.join(outdir, 'mobile-photo.html'), 'utf8');
     assert.ok(mobileHtml.includes('/assets/test-verify/mobile-photo.js'), 'Expected mobile-photo.html to reference mobile-photo.js');
 
@@ -99,7 +102,7 @@ test('production build emits unified V2 index.html, v2.html, replenish-mobile.ht
     assert.ok(v2CssBytes <= 650 * 1024, `Expected standalone v2.css <= 650KB, got ${v2CssBytes}B`);
 
     // Mobile and public standalone entries must stay single-file (zero static chunk waterfall under HTTP/1.1)
-    for (const standaloneEntry of ['replenish-mobile.js', 'mobile-photo.js', 'help-sales.js']) {
+    for (const standaloneEntry of ['buying-scout.js', 'replenish-mobile.js', 'mobile-photo.js', 'help-sales.js']) {
       const outKey = Object.keys(meta.outputs).find(k => path.relative(outdir, path.resolve(REPO_ROOT, k)).replace(/\\/g, '/') === standaloneEntry);
       assert.ok(outKey, `Missing standalone entry ${standaloneEntry}`);
       const staticDeps = (meta.outputs[outKey]!.imports ?? []).filter(i => i.kind === 'import-statement');

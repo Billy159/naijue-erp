@@ -101,6 +101,14 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     prompts: createDocumentRoutePrompts('进货单'),
     component: PurchasePageV2,
   },
+  {
+    key: 'buying-scout', label: '进货助手', defaultHash: '#buying-scout',
+    matchPath: path => path === 'buying-scout',
+    parseHash: () => ({}), formatHash: () => '#buying-scout',
+    canAccess: subject => canAccessRoute('buying-scout', subject),
+    prompts: createDocumentRoutePrompts('进货助手'),
+    component: createLazyV2Page(() => import('../pages/buying-scout/index.ts').then(m => m.BuyingScoutPageV2)),
+  },
   ...PRODUCTS_V2_ROUTES,
   {
     key: 'label-printing',

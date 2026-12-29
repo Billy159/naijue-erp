@@ -62,6 +62,10 @@ const readRoutes = new Set([
 ]);
 const routes = new Set([
   ...readRoutes,
+  '/buying-scout/public-link', '/buying-scout/public/:token/product-images/:source/:imageId/:variant',
+  ...['/buying-scout', '/buying-scout/public/:token'].flatMap(prefix =>
+    ['/catalog', '/catalog/:productId', '/board', '/suppliers', '/items', '/items/:itemId', '/items/:id',
+      '/items/:itemId/photos', '/photos/:id', '/files/:photoId/:variant'].map(route => prefix + route)),
   "/products/:productId/chatgpt-images/:colorId/:role/:slotIndex", "/products/:productId/chatgpt-images/:colorId/batch",
   "/products/:productId/chatgpt-images/:imageId", "/products/:productId/chatgpt-images/colors/:colorId",
   '/auth/login', '/auth/logout', '/auth/password',
