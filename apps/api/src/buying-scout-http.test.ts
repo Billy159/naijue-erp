@@ -28,6 +28,45 @@ test("scout protects both business data and private images without a media confi
   }
   assert.equal((await app.inject({ url: base + "/catalog?scope=bad", headers: { role: "multi" } })).statusCode,400);
 });
+test("scout searches both categories before resolving photos and keeps normal filters intact", async t => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const store = new PostgresBuyingScoutStore({ async connect() { throw Error("unexpected access"); } });
+  store.getPublicToken = async () => "fixture";
+  const product = (productCode: string, score = 0, sold = 0, year: number | null = 2024) => ({
+    productId: randomUUID(), productCode, score, sold, year, name: "T", categoryName: "长袖T恤",
+    stock: 1, collar: "圆领", purchasePrice: 30, avgDealPrice: null, sellThroughPct: 0, images: [], colorIds: [],
+  });
+  const short = { ...product("002Ab2012", 1, 2, 2026), categoryName: "短袖T恤", colorIds: [randomUUID()] };
+  const rows = [product("X2012X", 99), product("2012A", 98), product("D2012", 1, 2, null),
+    product("C2012", 1, 2), product("B2012", 1, 2), product("Z2012", 1, 3), product("Y2012", 2),
+    short, product("2012"), { ...product("OTHER"), get images(): never { throw Error("unmatched photo"); } }];
+  store.catalog = async category => category === "all" ? rows : category === "short" ? [short] : [];
+  app.register(createBuyingScoutHttpPlugin({ store, authenticate: async () => ({ accountId, hallId: null, role: "ADMIN" }) }));
+  for (const prefix of [base, base + "/public/fixture"]) {
+    const get = (params: string) => app.inject(prefix + "/catalog?" + params);
+    const result = (await get("search=%202012%20&scope=y26&costBand=ge80&collar=other&onlyWithImage=1&sort=sold")).json();
+    assert.equal(result.search, "2012");
+    assert.equal(result.category, "short");
+    assert.deepEqual(result.items.map((r: typeof short) => r.productCode),
+      ["2012", "Y2012", "Z2012", "002Ab2012", "B2012", "C2012", "D2012", "2012A", "X2012X"]);
+    assert.equal(result.items[0].sold, 0);
+    assert.equal(result.items[0].categoryName, "长袖T恤");
+    assert.deepEqual(result.summary, { totalCount: 9, y26Count: 1, withImageCount: 1, collars: [] });
+    for (const search of ["002", "aB"]) {
+      const hit = (await get("category=long&scope=all&search=" + search)).json();
+      assert.deepEqual(hit.items.map((r: typeof short) => r.productCode), [short.productCode]);
+    }
+    assert.equal((await get("search=" + "a".repeat(81))).statusCode, 400);
+    assert.equal((await get("search=a&search=b")).statusCode, 400);
+    const normal = (await get("")).json();
+    assert.equal(normal.search, undefined);
+    assert.equal(normal.items.length, 1);
+    assert.deepEqual(normal.summary.collars, ["圆领"]);
+    assert.deepEqual((await get("search=%20")).json(), normal);
+    assert.deepEqual((await get("costBand=ge80")).json().items, []);
+  }
+});
 test("scout HTTP, PostgreSQL, real image codec and disk", { skip: !process.env.NAIJUE_TEST_PG_URL }, async t => {
   const url = new URL(process.env.NAIJUE_TEST_PG_URL!);
   const admin = new pg.Pool({ connectionString: url.href });

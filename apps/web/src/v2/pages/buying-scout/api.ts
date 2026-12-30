@@ -3,11 +3,12 @@ import type { HttpQueryOptions } from '../../../transport/http-query.ts';
 
 export type Photo = { id: string; thumbnailUrl: string; originalUrl: string };
 export type Product = {
-  productId: string; productCode: string; name: string; collar: string; year: number | null;
+  productId: string; productCode: string; categoryName?: string; name: string; collar: string; year: number | null;
   purchasePrice: number | null; sold: number; stock: number; sellThroughPct: number;
   avgDealPrice: number | null; thumbnailUrl: string | null;
 };
 export type Catalog = {
+  search?: string;
   summary: { totalCount: number; y26Count: number; withImageCount: number; collars: string[] };
   items: Product[];
 };

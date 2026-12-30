@@ -23,7 +23,7 @@ export interface ScoutProduct {
 type Breakdown = { name: string; sold: number; stock: number };
 type Row = Record<string, unknown>;
 export interface BuyingScoutStore {
-  catalog(category: "short" | "long"): Promise<ScoutProduct[]>;
+  catalog(category: "short" | "long" | "all"): Promise<ScoutProduct[]>;
   detail(id: string): Promise<ScoutProduct & {
     colors: Breakdown[]; sizes: Breakdown[]; halls: { name: string; sold: number; avgDealPrice: number | null }[];
   }>;
