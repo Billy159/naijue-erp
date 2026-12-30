@@ -85,10 +85,40 @@ const filters = {
 const filterLabels = { scope:'年份', costBand:'进价带', sort:'排序' };
 type Filter = keyof typeof filters;
 const initial = { category:'short',scope:'y26',costBand:'all',sort:'score',collar:'',onlyWithImage:'0' };
+function highlightCode(code: string, search: string) {
+  if (!search) return code;
+  const lower = code.toLowerCase(), needle = search.toLowerCase();
+  const parts: ReactNode[] = [];
+  let start = 0;
+  for (let i = lower.indexOf(needle); i !== -1; i = lower.indexOf(needle, start)) {
+    parts.push(code.slice(start,i), <mark className="bs-hit" key={i}>{code.slice(i,i+needle.length)}</mark>);
+    start = i + needle.length;
+  }
+  return [...parts,code.slice(start)];
+}
 function CatalogTab({ api }: { api: Api }) {
   const [picker,setPicker] = useState<Filter>();
   const [q,setQ] = useState(initial);
-  const [data,setData] = useState<Catalog>();
+  const [catalog,setCatalog] = useState<Catalog>();
+  const [results,setResults] = useState<Catalog>();
+  const [searchText,setSearchText] = useState('');
+  const [debouncedSearch,setDebouncedSearch] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  const activeSearch = debouncedSearch.trim();
+  const data = activeSearch ? results : catalog;
+  function clearSearch() {
+    setSearchText('');
+    setDebouncedSearch('');
+  }
+  function changeFilters(next: typeof initial) {
+    clearSearch();
+    setQ(next);
+  }
+  useEffect(() => {
+    if (!searchText.trim()) return;
+    const timer = setTimeout(() => setDebouncedSearch(searchText), 200);
+    return () => clearTimeout(timer);
+  }, [searchText]);
   const [selected,setSelected] = useState('');
   const [detail,setDetail] = useState<Detail>();
   const [error,setError] = useState('');
@@ -98,10 +128,12 @@ function CatalogTab({ api }: { api: Api }) {
     let active = true;
     setError('');
     setLoading(true);
-    api.catalog(q).then(d => { if (active) setData(d); }).catch(e => { if (active) setError(message(e)); })
+    const setData = activeSearch ? setResults : setCatalog;
+    api.catalog(activeSearch ? { ...q, search: activeSearch } : q)
+      .then(d => { if (active) setData(d); }).catch(e => { if (active) setError(message(e)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  },[api,q]);
+  },[api,q,activeSearch]);
   useEffect(() => {
     if (!selected) return;
     let active = true;
@@ -110,15 +142,27 @@ function CatalogTab({ api }: { api: Api }) {
     api.detail(selected).then(d => { if (active) setDetail(d); }).catch(e => { if (active) setDetailError(message(e)); });
     return () => { active = false; };
   },[api,selected]);
-  const summary = data?.summary;
+  const summary = catalog?.summary;
   return <>
     <div className="bs-row bs-head">
       <div className="bs-segment">{['short','long'].map((v,i) => <button key={v} aria-pressed={q.category===v}
-        onClick={() => setQ({ ...initial,category:v,scope:i ? 'all':'y26' })}>{i ? '长袖' : '短袖'} T 恤</button>)}</div>
-      {summary && <small>{q.scope==='y26' ? '26新款 '+summary.y26Count : '共 '+summary.totalCount}款 · {summary.withImageCount}款有图</small>}
+        onClick={() => changeFilters({ ...initial,category:v,scope:i ? 'all':'y26' })}>{i ? '长袖' : '短袖'} T 恤</button>)}</div>
+      {activeSearch ? <small>{loading ? '搜索中…' : error ? '搜索失败' : '找到 '+(data?.items.length ?? 0)+' 款'}</small> : summary && <small>{q.scope==='y26' ? '26新款 '+summary.y26Count : '共 '+summary.totalCount}款 · {summary.withImageCount}款有图</small>}
     </div>
     <section className="bs-panel">
-      <div className="bs-grid">{(Object.keys(filters) as Filter[]).map(k => {
+      <div className="bs-search">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <circle cx="6.7" cy="6.7" r="5"/><path d="m10.5 10.5 4 4" strokeLinecap="round"/>
+        </svg>
+        <input ref={searchInput} type="text" inputMode="text" autoComplete="off" autoCorrect="off" autoCapitalize="off"
+          spellCheck={false} enterKeyHint="search" aria-label="搜货号" placeholder="搜货号（如后4位 2012 或前3位 002）"
+          value={searchText} onChange={e => {
+            setSearchText(e.target.value);
+            if (!e.target.value.trim()) setDebouncedSearch('');
+          }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/>
+        {searchText && <button type="button" aria-label="清空搜索" onClick={clearSearch}>×</button>}
+      </div>
+      <div className={activeSearch ? 'bs-grid bs-dim' : 'bs-grid'}>{(Object.keys(filters) as Filter[]).map(k => {
         const options: Record<string,string> = filters[k];
         return <button key={k} aria-haspopup="dialog" aria-expanded={picker===k}
           onClick={() => setPicker(k)}>{k==='sort' && '排序：'}{options[q[k]]} ▾</button>;
@@ -126,21 +170,26 @@ function CatalogTab({ api }: { api: Api }) {
       {picker && <Sheet title={filterLabels[picker]} close={() => setPicker(undefined)}>
         <div className="bs-options">{Object.entries(filters[picker]).map(([value,label]) =>
           <button key={value} aria-pressed={q[picker]===value} onClick={() => {
-            setQ({ ...q,[picker]:value,...(picker==='scope' ? { collar:'' } : {}) });
+            changeFilters({ ...q,[picker]:value,...(picker==='scope' ? { collar:'' } : {}) });
             setPicker(undefined);
           }}>{label}{q[picker]===value && <span>✓</span>}</button>)}</div>
       </Sheet>}
-      <div className="bs-row"><div className="bs-strip">{['',...(summary?.collars ?? [])].map(v =>
-        <button key={v} aria-pressed={q.collar===v} onClick={() => setQ({ ...q,collar:v })}>{v || '全部'}</button>)}</div>
-        <button role="switch" aria-checked={q.onlyWithImage==='1'} onClick={() => setQ({ ...q,onlyWithImage:q.onlyWithImage==='1'?'0':'1' })}>🖼️ 仅看有图</button>
+      <div className={activeSearch ? 'bs-row bs-dim' : 'bs-row'}><div className="bs-strip">{['',...(summary?.collars ?? [])].map(v =>
+        <button key={v} aria-pressed={q.collar===v} onClick={() => changeFilters({ ...q,collar:v })}>{v || '全部'}</button>)}</div>
+        <button role="switch" aria-checked={q.onlyWithImage==='1'} onClick={() => changeFilters({ ...q,onlyWithImage:q.onlyWithImage==='1'?'0':'1' })}>🖼️ 仅看有图</button>
       </div>
     </section>
     {error && !selected ? <button className="bs-error" onClick={() => setQ({ ...q })}>{error} · 重试</button> :
-      loading ? <p>加载中…</p> : <div className="bs-list">{data?.items.map(p => {
+      loading ? <p>加载中…</p> : <div className="bs-list" onTouchStart={() => {
+        if (document.activeElement === searchInput.current) searchInput.current?.blur();
+      }}>
+      {activeSearch && !!data?.items.length && <div className="bs-search-hint">全库找到 {data.items.length} 款（已暂忽略筛选）</div>}
+      {data?.items.map(p => {
         const rate = p.sellThroughPct;
         return <button key={p.productId} onClick={() => { setDetail(undefined); setSelected(p.productId); }}>
           {p.thumbnailUrl ? <img loading="lazy" alt="" src={p.thumbnailUrl}/> : <span className="bs-none">{p.collar || '—'}<br/>无图</span>}
-          <span><span className="bs-line"><b>{p.productCode}</b>
+          <span><span className="bs-line"><b>{highlightCode(p.productCode,activeSearch)}</b>
+            {activeSearch && p.categoryName && <small className="bs-cat">{p.categoryName.replace(/T恤$/, '')}</small>}
             {p.collar && <small className={p.collar==='翻领' ? 'bs-polo' : undefined}>{p.collar}</small>}
             <small>{p.year === null ? '—' : String(p.year).slice(-2)+'年'}</small>
             <strong>进{money(p.purchasePrice)}</strong></span>
@@ -148,7 +197,9 @@ function CatalogTab({ api }: { api: Api }) {
               <em className={rate >= 45 ? 'bs-green' : rate >= 30 ? 'bs-amber' : 'bs-red'}>
                 {rate < 30 && p.stock > 0 && '⚠ '}售罄 {rate}%</em></span></span>
         </button>;
-      })}{!data?.items.length && <p>没有符合条件的款式</p>}</div>}
+      })}{!data?.items.length && (activeSearch ?
+        <p>没找到含「{activeSearch}」的货号<br/><button type="button" onClick={clearSearch}>清空搜索</button></p> :
+        <p>没有符合条件的款式</p>)}</div>}
     {selected && <Sheet title={detail?.productCode ?? '款式详情'}
       subtitle={detail ? [detail.name,detail.collar,detail.year].filter(Boolean).join(' · '): ""} close={() => setSelected('')}>
       {detailError || (detail ? <ProductDetail data={detail}/> : '加载中…')}

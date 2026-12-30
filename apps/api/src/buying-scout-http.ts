@@ -69,13 +69,27 @@ function input(body: unknown, create: boolean) {
 function query(q: Record<string, unknown>) {
   const category = choice(q.category, ["short", "long"], "short");
   if (q.collar !== undefined && typeof q.collar !== "string") invalid();
-  return { category, collar: q.collar ?? "",
+  if (q.search !== undefined && (typeof q.search !== "string" || q.search.trim().length > 80)) invalid();
+  return { category, search: (q.search ?? "").trim(), collar: q.collar ?? "",
     scope: choice(q.scope, ["y26", "y2526", "all"], category === "short" ? "y26" : "all"),
     costBand: choice(q.costBand, ["all", "lt50", "50_79", "ge80"], "all"),
     onlyWithImage: choice(q.onlyWithImage, ["0", "1"], "0"),
     sort: choice(q.sort, ["score", "sold", "rate", "cost_asc", "cost_desc"], "score") };
 }
 function catalog(rows: (Omit<Product, "images" | "colorIds"> & { thumbnailUrl: string | null })[], q: ReturnType<typeof query>) {
+  if (q.search) {
+    const needle = q.search.toLowerCase();
+    const rank = (value: string) => {
+      const code = value.toLowerCase();
+      return code === needle ? 0 : code.endsWith(needle) ? 1 : code.startsWith(needle) ? 2 : 3;
+    };
+    const items = rows.sort((a,b) => rank(a.productCode) - rank(b.productCode) ||
+      b.score - a.score || b.sold - a.sold || (b.year ?? -Infinity) - (a.year ?? -Infinity) ||
+      a.productCode.localeCompare(b.productCode));
+    return { category: q.category, search: q.search, summary: { totalCount: items.length,
+      y26Count: items.filter(r => r.year === 2026).length, withImageCount: items.filter(r => r.thumbnailUrl).length,
+      collars: [] }, items };
+  }
   const scoped = rows.filter(r => q.scope === "all" ? r.sold > 0 : r.year === 2026 || (q.scope === "y2526" && r.year === 2025));
   const items = scoped.filter(r => {
     if ((q.collar && r.collar !== q.collar) || (q.onlyWithImage === "1" && !r.thumbnailUrl)) return false;
@@ -195,7 +209,9 @@ export function createBuyingScoutHttpPlugin({ authenticate, store, mediaRoot, co
     for (const prefix of [root, publicRoot]) {
       app.get(prefix + "/catalog", async req => {
         const q = query(req.query as Record<string, unknown>);
-        const rows = await store.catalog(q.category);
+        const needle = q.search.toLowerCase();
+        const products = await store.catalog(needle ? "all" : q.category);
+        const rows = needle ? products.filter(r => r.productCode.toLowerCase().includes(needle)) : products;
         const items = [];
         for (let i = 0; i < rows.length; i += 6) {
           items.push(...await Promise.all(rows.slice(i,i+6).map(r => present(r,req))));

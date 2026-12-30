@@ -90,8 +90,8 @@ export class PostgresBuyingScoutStore implements BuyingScoutStore {
   private read<T>(work: (q: PgQuery) => Promise<T>) {
     return runRepeatableReadSnapshot(this.pool, { assertActive() {} }, work);
   }
-  catalog(category: keyof typeof categoryNames) {
-    return this.read(q => products(q, [categoryNames[category]], null));
+  catalog(category: keyof typeof categoryNames | "all") {
+    return this.read(q => products(q, category === "all" ? Object.values(categoryNames) : [categoryNames[category]], null));
   }
   detail(id: string) {
     return this.read(async q => {

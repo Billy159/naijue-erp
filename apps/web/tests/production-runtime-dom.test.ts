@@ -133,9 +133,20 @@ async function verifyScout(html: string, bundle: string) {
     sold: id, stock: id ? 166 : 0, avgDealPrice: 180, sellThroughPct, thumbnailUrl: null,
   }));
   const photos = Array.from({ length: 45 }, (_, id) => ({ id: String(id), thumbnailUrl: '/thumb/'+id, originalUrl: '/original/'+id }));
-  w.fetch = async (url: string) => Response.json(url.endsWith('/board') ? { items: [], suppliers: [] } :
-    url.includes('/catalog?') ? { items, summary: { y26Count: 5, totalCount: 5, withImageCount: 0, collars: ['翻领'] } } :
-      { ...items[0], photos, halls: [], colors: [], sizes: [{ name: '空尺码', stock: 0, sold: 0 }, { name: 'L', stock: 1, sold: 0 }] });
+  const requests: URLSearchParams[] = [];
+  w.fetch = async (url: string) => {
+    if (url.endsWith('/board')) return Response.json({ items: [], suppliers: [] });
+    if (url.includes('/catalog?')) {
+      const query = new URL(url).searchParams;
+      requests.push(query);
+      const search = query.get('search');
+      const matches = search === 'ab' ? [{ ...items[0], productCode: '002Ab2012', categoryName: '长袖T恤' }] : [];
+      const rows = search ? matches : items;
+      return Response.json({ items: rows, search, summary: { y26Count: rows.length, totalCount: rows.length,
+        withImageCount: 0, collars: search ? [] : ['翻领'] } });
+    }
+    return Response.json({ ...items[0], photos, halls: [], colors: [], sizes: [{ name: '空尺码', stock: 0, sold: 0 }, { name: 'L', stock: 1, sold: 0 }] });
+  };
   async function find(selector: string) {
     for (let i=0; i<100; i++) {
       const element = doc.querySelector<HTMLElement>(selector);
@@ -151,6 +162,44 @@ async function verifyScout(html: string, bundle: string) {
     assert.deepEqual(Array.from(doc.querySelectorAll('.bs-line em'), el => el.className),
       ['bs-red', 'bs-red', 'bs-amber', 'bs-amber', 'bs-green']);
     assert.match(row.textContent, /进¥75.*存 0/);
+    const input = await find('.bs-search input[aria-label="搜货号"]') as HTMLInputElement;
+    function typeCode(value: string) {
+      Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    }
+    (await find('.bs-panel .bs-strip button:last-child')).click();
+    await find('.bs-strip button:last-child[aria-pressed=true]');
+    input.focus();
+    typeCode('a');
+    typeCode(' ab ');
+    input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.notEqual(doc.activeElement, input);
+    assert.equal((await find('mark.bs-hit')).textContent, 'Ab');
+    assert.deepEqual(requests.filter(q => q.has('search')).map(q => q.get('search')), ['ab']);
+    assert.equal((await find('.bs-cat')).textContent, '长袖');
+    assert.equal((await find('.bs-head small')).textContent, '找到 1 款');
+    assert.match((await find('.bs-search-hint')).textContent, /全库找到 1 款（已暂忽略筛选）/);
+    assert.equal((await find('.bs-dim .bs-strip [aria-pressed=true]')).textContent, '翻领');
+    input.focus();
+    (await find('.bs-list')).dispatchEvent(new w.Event('touchstart', { bubbles: true }));
+    assert.notEqual(doc.activeElement, input);
+    (await find('.bs-search [aria-label="清空搜索"]')).click();
+    await find('.bs-list > button:nth-child(5)');
+    assert.equal(input.value, '');
+    assert.equal(requests.at(-1)?.has('search'), false);
+    assert.equal(requests.at(-1)?.get('collar'), '翻领');
+    assert.equal(doc.querySelector('.bs-hit, .bs-cat, .bs-dim'), null);
+    typeCode('missing');
+    assert.match((await find('.bs-list p')).textContent, /没找到含「missing」的货号/);
+    (await find('.bs-list p button')).click();
+    await find('.bs-list > button:nth-child(5)');
+    assert.equal(input.value, '');
+    typeCode('ab');
+    await find('mark.bs-hit');
+    (await find('.bs-dim .bs-strip button:first-child')).click();
+    await find('.bs-list > button:nth-child(5)');
+    assert.equal(input.value, '');
+    assert.equal(requests.at(-1)?.get('collar'), '');
     (await find('.bs-panel .bs-grid button')).click();
     (await find('.bs-options [aria-pressed=true]')).click();
     (await find('.bs-page:not(:has(.bs-options)) .bs-list button')).click();
