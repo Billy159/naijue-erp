@@ -69,10 +69,10 @@ export function UiSwitch({
   );
   if (label === undefined) return control;
   return (
-    <span className={`nj-switch-wrap${disabled ? ' is-disabled' : ''}`}>
+    <label className={`nj-switch-wrap${disabled ? ' is-disabled' : ''}`}>
       {control}
       <span className="nj-switch-label">{label}</span>
-    </span>
+    </label>
   );
 }
 

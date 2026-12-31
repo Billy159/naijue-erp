@@ -15,6 +15,9 @@
   gap: var(--nj-space-10);
   min-height: var(--nj-control-height);
 }
+.nj-switch-wrap:not(.is-disabled) {
+  cursor: pointer;
+}
 .nj-switch-label {
   font-size: var(--nj-font-size-body);
   color: var(--nj-color-text);
@@ -24,7 +27,7 @@
   color: var(--nj-color-text-muted);
 }
 .arco-modal-mask:has(+ .nj-modal-wrap) {
-  z-index: 1099;
+  z-index: 1100;
 }
 .nj-modal-wrap.arco-modal-wrapper {
   z-index: 1100;

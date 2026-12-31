@@ -61,6 +61,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const [query, setQuery] = useState(() => createInventoryViewQuery(scope, inventoryReader));
   const state = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot);
 
+  const totalFilter = useRef('');
   const totalGeneration = useRef(0);
   const [summary, setSummary] = useState<IndependentTotalState>({ phase: 'idle' });
   const independentTotal = useMemo(() => createIndependentInventoryTotal(scope, inventoryReader, setSummary, error => {
@@ -107,6 +108,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const success = state.success;
   const data = success?.data;
   const busy = state.phase === 'loading';
+  const replacingPage = busy && (!success || JSON.stringify(state.request?.parameters) !== JSON.stringify(success.parameters));
 
   useEffect(() => {
     mountedRef.current = true;
@@ -190,10 +192,16 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     denied: p.session.onAccessFailure, onBatchMatch: handleBatchMatch,
   });
 
-  const run = useCallback((parameters?: InventoryParameters, refreshTotal = true) => {
-    setSettingsOpen(false);
-    setFilterNotice(null);
-    setExportError(null);
+  const run = useCallback((
+    parameters?: InventoryParameters,
+    refreshTotal = true,
+    source: 'user' | 'resume' = 'user',
+  ) => {
+    if (source === 'user') {
+      setSettingsOpen(false);
+      setFilterNotice(null);
+      setExportError(null);
+    }
     const rawParams: InventoryParameters = parameters ?? { filter: effectiveDraft, page: 1, pageSize };
     const productChanged =
       !parameters
@@ -211,15 +219,19 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       : { ...rawParams, filter: normalizeFilterForQuery(cleanedFilter) };
     const input = inventoryParametersWithoutRestricted(targetParams, showSupplier, showYear);
     const generation = refreshTotal ? ++totalGeneration.current : totalGeneration.current;
-    if (refreshTotal) independentTotal.reset();
     void query.run(input).then(outcome => {
-      if (refreshTotal && generation === totalGeneration.current && mountedRef.current && outcome.status === 'success' && outcome.data.allMatchesTotal === undefined) {
-        void independentTotal.start(input);
+      if (refreshTotal && generation === totalGeneration.current && mountedRef.current && outcome.status === 'success') {
+        totalFilter.current = JSON.stringify(input.filter);
+        if (outcome.data.allMatchesTotal === undefined) void independentTotal.start(input);
+        else independentTotal.reset();
       }
     });
   }, [draft.colors, effectiveDraft, normalizeFilterForQuery, pageSize, showSupplier, showYear, success, independentTotal, query]);
 
-  useReactivation(p.active, () => state.phase !== 'loading' && success && run(success.parameters));
+  useReactivation(p.active, () => {
+    const current = query.getSnapshot();
+    if (current.phase === 'success' && current.success) run(current.success.parameters, true, 'resume');
+  });
   const latestRef = useRef({ run, success });
   latestRef.current = { run, success };
 
@@ -387,7 +399,8 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     && JSON.stringify(normalizeFilterForCompare(effectiveDraft, showSupplier, showYear))
       !== JSON.stringify(normalizeFilterForCompare(success.parameters.filter, showSupplier, showYear)),
   );
-  const total = data?.allMatchesTotal ?? (summary.phase === 'ready' ? summary.total : undefined);
+  const sameFilter = Boolean(success && totalFilter.current === JSON.stringify(success.parameters.filter));
+  const total = data?.allMatchesTotal ?? (sameFilter && summary.phase === 'ready' ? summary.total : undefined);
 
   const paginationSummary = data ? (
     total ? (total.completeness === 'complete' ? `合计：${totalLabel(total)} 件` : `合计：${totalLabel(total)}`)
@@ -625,7 +638,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         actions={
           <>
             {originalQuery ? <UiButton onClick={returnToOriginal}>返回原查询</UiButton> : null}
-            {data && !busy && data.products.length > 0 ? (
+            {data && !replacingPage && data.products.length > 0 ? (
               <>
                 <Radio.Group
                   name="inv-v2-view-level"
@@ -730,11 +743,14 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       </UiFilterRegion>
 
       <div ref={viewportRef} className="inv-v2-matrix-surface" role="region" aria-label="库存矩阵，可横向及纵向滚动" aria-busy={busy} tabIndex={0}>
-        {busy ? <InventoryMatrixSkeleton label="正在查询库存…" />
+        {replacingPage ? <InventoryMatrixSkeleton label="正在查询库存…" />
         : data ? (
           data.products.length > 0 ? (
             <InventoryMatrixV2
-              visible={!busy} data={data} settings={settings} viewport={viewportRef}
+              visible={p.active !== false}
+              data={data}
+              settings={settings}
+              viewport={viewportRef}
               foldProducts={foldProducts} foldColors={foldColors} activeProductId={viewedProduct?.id ?? null}
               {...(hasProductScope ? { colorOptions: productColorSummaries, activeColors: appliedColors, onApplyColors: applyInlineColors } : {})}
               toggleProduct={id => toggleSet(setFoldProducts, id)} toggleColor={id => toggleSet(setFoldColors, id)}

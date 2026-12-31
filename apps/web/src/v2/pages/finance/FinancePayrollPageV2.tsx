@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Drawer, Dropdown, Input, Menu, Message, Modal, Tag } from '@arco-design/web-react';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { parseTimesheetPaste, TIMESHEET_OCR_PROMPT } from '../../../../../../packages/domain/src/warehouse-payroll.ts';
@@ -64,13 +65,25 @@ export function FinancePayrollPageV2({ session, principal: { accountId }, regist
   const [, setVersion] = useState(0), versionRef = useRef(0), [loadError, setLoadError] = useState(false);
   const [saveState, renderSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle'); const autoSaveTimerRef = useRef<number | null>(null);
   const saveStateRef = useRef(saveState);
-  const hasUnsaved = () => saveStateRef.current === 'pending' || saveStateRef.current === 'error' || autoSaveTimerRef.current !== null;
+  const hasUnsaved = () => Boolean(sheetRef.current?.hasUncommittedDraft())
+    || saveStateRef.current === 'pending'
+    || saveStateRef.current === 'error'
+    || autoSaveTimerRef.current !== null;
   const cancelAutoSave = () => { if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; };
   const setSaveState = useCallback((state: typeof saveState) => { saveStateRef.current = state; renderSaveState(state); }, []);
   useLayoutEffect(() => {
     registerLeaveGuard?.(() => {
       if (saveStateRef.current === 'saving') return { canLeave: false, blockedTitle: '工资表正在保存', blockedReason: '请等工资表保存完成后再离开。' };
-      return hasUnsaved() ? { canLeave: false, forceDiscard: () => { cancelAutoSave(); setSaveState('idle'); } } : { canLeave: true };
+      if (!hasUnsaved()) return { canLeave: true };
+      return {
+        canLeave: false,
+        forceDiscard: () => {
+          cancelAutoSave();
+          // 导航可能在同一次点击里再次检查离开条件。
+          flushSync(() => sheetRef.current?.discardUncommittedDraft());
+          setSaveState('idle');
+        },
+      };
     });
     return () => registerLeaveGuard?.(() => ({ canLeave: true }));
   }, [registerLeaveGuard, setSaveState]);
@@ -140,6 +153,7 @@ export function FinancePayrollPageV2({ session, principal: { accountId }, regist
     void reloadBoot().catch(e => Message.error(String(e)));
   }, [reloadBoot, month, refresh]);
   const loadCurrentSheet = useCallback(async () => {
+    if (sheetRef.current?.hasUncommittedDraft()) return;
     if (!selectedId || activeTargetRef.current !== key || tab !== 'sheet' || autoSaveTimerRef.current) return;
     const seq = ++sheetSeq.current, cached = sheetCacheRef.current.get(key);
     const apply = (data: SheetRes) => {
@@ -157,7 +171,7 @@ export function FinancePayrollPageV2({ session, principal: { accountId }, regist
       if (!cached) setLoadError(true);
       throw error;
     });
-    if (!r || !current()) return;
+    if (!r || !current() || sheetRef.current?.hasUncommittedDraft()) return;
     if (annual && r.sheet?.period_month === 'ALL') {
       r.sheet = { ...r.sheet, id:null, version:0, workbook_json: legacyYear(r.sheet.workbook_json,year) };
       r.questions = (r.questions ?? []).filter(q => q.period_month?.startsWith(year));
@@ -228,6 +242,10 @@ export function FinancePayrollPageV2({ session, principal: { accountId }, regist
     }
   }, [client, isMall, month, selectedId, key, ready, target, fixed, attendance, invalidate, boot.stores, reloadBoot]);
   const canSwitch = useCallback(async () => {
+    if (sheetRef.current?.hasUncommittedDraft()) {
+      Message.warning('请先按回车确认单元格内容，或按 Esc 取消编辑后再切换。');
+      return false;
+    }
     if (saveStateRef.current === 'saving') return false;
     return !hasUnsaved() || (!!await saveSheet(false, true) && !hasUnsaved());
   }, [saveSheet]);

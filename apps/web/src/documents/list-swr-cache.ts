@@ -22,7 +22,7 @@ const storageKey = (kind: ListKind, accountId: string, sessionRevision: string, 
   SWR_PREFIX + JSON.stringify([kind, accountId, sessionRevision, signature]);
 
 export function readDocumentListSwrSnapshot<T>(kind: ListKind, accountId: string | null | undefined, sessionRevision = '', signature = ''): T | null {
-  if (!accountId || !sessionRevision) return null;
+  if (kind === 'staff' || !accountId || !sessionRevision) return null;
   try {
     const key = storageKey(kind, accountId, sessionRevision, signature);
     const raw = sessionStorage.getItem(key);
@@ -37,7 +37,7 @@ export function readDocumentListSwrSnapshot<T>(kind: ListKind, accountId: string
 }
 
 export function writeDocumentListSwrSnapshot<T>(kind: ListKind, accountId: string | null | undefined, sessionRevision: string, data: T, signature = '', started = revision): void {
-  if (!accountId || !sessionRevision || started !== revision) return;
+  if (kind === 'staff' || !accountId || !sessionRevision || started !== revision) return;
   try {
     const key = storageKey(kind, accountId, sessionRevision, signature);
     const raw = JSON.stringify({ savedAt: Date.now(), accountId, sessionRevision, data });
@@ -62,6 +62,12 @@ export function clearAllDocumentListSwrSnapshots(): void {
 export function bindListSwrOwner(owner: string): void {
   try {
     if (sessionStorage.getItem(OWNER) !== owner) clearAllDocumentListSwrSnapshots();
+    else {
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const key = sessionStorage.key(i);
+        if (key?.startsWith(SWR_PREFIX + '["staff",')) sessionStorage.removeItem(key);
+      }
+    }
     currentOwner = owner;
   } catch { /* storage disabled */ }
 }

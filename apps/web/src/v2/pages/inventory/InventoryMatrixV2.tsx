@@ -544,11 +544,11 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
     setGeometry({ data: p.data, measurementKey, fontRevision, layout, gap, fixed, width: viewport.width });
   }, [p.data, measurementKey, sections, viewport?.width, geometry === null, p.visible, fontRevision]);
 
-  const current = geometry?.data === p.data && geometry.measurementKey === measurementKey ? geometry : null;
+  const current = geometry?.measurementKey === measurementKey ? geometry : null;
   const model = useMemo(
     () =>
       current
-        ? new InventoryWindowModel(p.data, {
+        ? new InventoryWindowModel(current.data, {
             ...current.layout,
             subtotal: p.settings.subtotal,
             total: p.settings.total,
@@ -556,7 +556,7 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
             collapsedColors: p.foldColors,
           })
         : null,
-    [current, p.data, p.foldProducts, p.foldColors, p.settings.subtotal, p.settings.total],
+    [current, p.foldProducts, p.foldColors, p.settings.subtotal, p.settings.total],
   );
   const view =
     viewport && current
@@ -752,7 +752,7 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
               size: s.size,
               warehouse: s.warehouse,
               skuId: s.cell.skuId,
-              readReference: p.data.readReference,
+              readReference: current!.data.readReference,
             }));
           const address = (): InventoryLogicalCell | null => {
             const firstSrc = sources()[0];

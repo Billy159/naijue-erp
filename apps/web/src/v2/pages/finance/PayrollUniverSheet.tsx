@@ -4,7 +4,12 @@ import { UiButton } from '../../ui/index.ts';
 import { colIndexToLetter, deletePayrollColumn, extractFormulaRefColors, formatCompactHeader, FORMULA_FUNCS, groupAccentClass, gridSpans, insertPayrollColumn, makePayrollWorkbook, timeBand, gridColumns, fmtVal as formatDisplayVal, payrollSnapshot, parseCellRef, recalculateMatrix, shiftFormulaOffset, shiftFormulaRow, toCellRef, type CellMatrix, type MergeRange, type SheetCell } from './payroll-formula.ts';
 
 export interface PayrollEntry { employeeNameSnapshot: string; workDays: number | null; actualSalesMinor: number; netPayMinor: number; [key: string]: unknown; }
-export interface PayrollUniverSheetHandle { getSnapshotAndEntries(): { workbook: Record<string, unknown>; entries: PayrollEntry[] }; focusCell(cellRef: string): void; }
+export interface PayrollUniverSheetHandle {
+  getSnapshotAndEntries(): { workbook: Record<string, unknown>; entries: PayrollEntry[] };
+  focusCell(cellRef: string): void;
+  hasUncommittedDraft(): boolean;
+  discardUncommittedDraft(): void;
+}
 interface SheetQuestionItem { id: string; cell_ref: string; question_note: string; status: 'OPEN' | 'RESOLVED'; resolution_note?: string; }
 export interface SeniorityHintItem { employeeName: string; currentAmount: number; monthsAtCurrent: number; currentSince: string; stepYuan: number; capYuan: number; suggestedAmount: number | null; segments: Array<{ amount: number; from: string; to: string; months: number }>; }
 interface PayrollUniverSheetProps {
@@ -117,6 +122,15 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     const hoverTimerRef = useRef<number | null>(null);
     const draggingRef = useRef(false);
     const gridWrapRef = useRef<HTMLDivElement>(null);
+    const finishingEdit = useRef(false);
+    const focusGridAfterEdit = () => {
+      finishingEdit.current = true;
+      try {
+        gridWrapRef.current?.focus({ preventScroll: true });
+      } finally {
+        finishingEdit.current = false;
+      }
+    };
     const inlineInputRef = useRef<HTMLInputElement>(null);
     const formulaInputRef = useRef<HTMLInputElement>(null);
 
@@ -184,6 +198,11 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     }, [matrix]);
 
     const commitDraft = useCallback((rawText: string, r: number, c: number) => {
+      if (rawText === getCellRaw(r, c)) {
+        setEditing(false);
+        setFnPos(null);
+        return;
+      }
       let normalized = rawText;
       if (normalized.trim().startsWith('=')) {
         const opens = (normalized.match(/\(/g) ?? []).length;
@@ -202,7 +221,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       pushMatrix(next);
       setEditing(false);
       setFnPos(null);
-    }, [matrix, pushMatrix]);
+    }, [matrix, pushMatrix, getCellRaw]);
 
     const getActiveInput = () =>
       document.activeElement === formulaInputRef.current
@@ -269,6 +288,12 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
       r >= selBounds.r0 && r <= selBounds.r1 && c >= selBounds.c0 && c <= selBounds.c1;
 
     useImperativeHandle(ref, () => ({
+      hasUncommittedDraft: () => editing && draft !== getCellRaw(anchor.r, anchor.c),
+      discardUncommittedDraft: () => {
+        setEditing(false);
+        setFnPos(null);
+        setDraft(getCellRaw(anchor.r, anchor.c));
+      },
       getSnapshotAndEntries() {
         const finalMatrix = recalculateMatrix(matrix);
         const sheet = { ...parsed.sheet, rowCount, columnCount: colCount, cellData: finalMatrix, mergeData: merges };
@@ -287,7 +312,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
           gridWrapRef.current?.focus({ preventScroll: true });
         });
       },
-    }), [matrix, merges, parsed, rowCount, colCount, kind, visibleSet]);
+    }), [matrix, merges, parsed, rowCount, colCount, kind, visibleSet, editing, draft, getCellRaw, anchor]);
 
     // Row actions: add / delete / move up / move down
     const addEmployeeRow = () => {
@@ -459,6 +484,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
     useEffect(() => {
       if (readOnly) return;
       const onWinKey = (e: KeyboardEvent) => {
+        if (!gridWrapRef.current?.getClientRects().length) return;
         if (e.defaultPrevented) return;
         const meta = e.metaKey || e.ctrlKey;
         if (!meta) return;
@@ -751,7 +777,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
         setFocus({ r, c });
         draggingRef.current = true;
       }
-      gridWrapRef.current?.focus({ preventScroll: true });
+      focusGridAfterEdit();
     };
 
     const handleCellMouseEnter = (r: number, c: number) => {
@@ -979,23 +1005,23 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                       commitDraft(draft, r, c);
                       setAnchor({ r: Math.min(rowCount - 1, r + 1), c });
                       setFocus({ r: Math.min(rowCount - 1, r + 1), c });
-                      gridWrapRef.current?.focus();
+                      focusGridAfterEdit();
                     } else if (e.key === 'Tab') {
                       e.preventDefault();
                       commitDraft(draft, r, c);
                       const nc = Math.max(0, Math.min(colCount - 1, c + (e.shiftKey ? -1 : 1)));
                       setAnchor({ r, c: nc });
                       setFocus({ r, c: nc });
-                      gridWrapRef.current?.focus();
+                      focusGridAfterEdit();
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
                       setEditing(false);
                       setFnPos(null);
-                      gridWrapRef.current?.focus();
+                      focusGridAfterEdit();
                     }
                   }}
                   onBlur={() => {
-                    if (formulaPickRef.current) return;
+                    if (finishingEdit.current || formulaPickRef.current) return;
                     if (document.activeElement !== formulaInputRef.current) { commitDraft(draft, r, c); }
                   }}
                 />
@@ -1058,7 +1084,7 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                 setAnchor({ r, c: 0 });
                 setFocus({ r, c: colCount - 1 });
               }
-              gridWrapRef.current?.focus({ preventScroll: true });
+              focusGridAfterEdit();
             }}
             onContextMenu={e => {
               if (!canDragRow) return;
@@ -1129,16 +1155,16 @@ export const PayrollUniverSheet = forwardRef<PayrollUniverSheetHandle, PayrollUn
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     commitDraft(draft, anchor.r, anchor.c);
-                    gridWrapRef.current?.focus();
+                    focusGridAfterEdit();
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
                     setEditing(false);
                     setFnPos(null);
-                    gridWrapRef.current?.focus();
+                    focusGridAfterEdit();
                   }
                 }}
                 onBlur={() => {
-                  if (formulaPickRef.current) return;
+                  if (finishingEdit.current || formulaPickRef.current) return;
                   if (editing && document.activeElement !== inlineInputRef.current) { commitDraft(draft, anchor.r, anchor.c); }
                 }}
               />

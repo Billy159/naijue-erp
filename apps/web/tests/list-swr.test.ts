@@ -6,7 +6,7 @@ import { beginListRefresh } from '../src/v2/app/list-swr.ts';
 import { createV2Session } from '../src/v2/app/runtime.ts';
 
 const identity = { accountId: 'a', sessionRevision: '3', permissionRevision: 'admin' };
-const kinds = ['purchase', 'replenish', 'dispatch', 'stores', 'parties', 'staff', 'payments', 'finance-categories'] as const;
+const kinds = ['purchase', 'replenish', 'dispatch', 'stores', 'parties', 'payments', 'finance-categories'] as const;
 const params = ['stores', { search: 'abc', page: 1, pageSize: 20 }];
 const key = listSignature(identity, params);
 const rows = { items: ['first'] };
@@ -27,7 +27,7 @@ function installStorage(t: TestContext) {
   });
 }
 
-test('all eight lists isolate identity, role, filter, tab, page and size, replacing only the matching snapshot', t => {
+test('cacheable lists isolate identity, role, filter, tab, page and size, replacing only the matching snapshot', t => {
   installStorage(t);
   const scope = new ReadContext(identity).createScope('list');
   for (const kind of kinds) {
@@ -44,7 +44,7 @@ test('all eight lists isolate identity, role, filter, tab, page and size, replac
     beginListRefresh(kind, scope, params)({ items: [] });
     assert.deepEqual(read(kind, 'a', '3', key), { items: [] });
   }
-  const late = beginListRefresh('staff', scope, params);
+  const late = beginListRefresh('purchase', scope, params);
   sessionStorage.setItem('unrelated', '1');
   clearAllDocumentListSwrSnapshots();
   late(rows);
@@ -52,19 +52,34 @@ test('all eight lists isolate identity, role, filter, tab, page and size, replac
   assert.equal(sessionStorage.getItem('unrelated'), '1');
 });
 
+test('staff snapshots never enter storage and rebinding removes legacy staff keys only', t => {
+  installStorage(t);
+  bindListSwrOwner('a');
+  write('purchase', 'a', '3', rows, key);
+  const before = sessionStorage.length;
+  write('staff', 'a', '3', rows, key);
+  assert.equal(sessionStorage.length, before);
+  const legacy = 'nj.erp.doclist.swr.v1:' + JSON.stringify(['staff', 'a', '3', key]);
+  sessionStorage.setItem(legacy, JSON.stringify({ accountId: 'a', sessionRevision: '3', savedAt: Date.now(), data: rows }));
+  assert.equal(read('staff', 'a', '3', key), null);
+  bindListSwrOwner('a');
+  assert.equal(sessionStorage.getItem(legacy), null);
+  assert.deepEqual(read('purchase', 'a', '3', key), rows);
+});
+
 test('reload checks owner, oversize entries and storage failures are misses', t => {
   installStorage(t);
   bindListSwrOwner('a');
-  write('staff', 'a', '3', rows, key);
+  write('purchase', 'a', '3', rows, key);
   bindListSwrOwner('a');
-  assert.deepEqual(read('staff', 'a', '3', key), rows);
+  assert.deepEqual(read('purchase', 'a', '3', key), rows);
   bindListSwrOwner('b');
-  assert.equal(read('staff', 'a', '3', key), null);
-  write('staff', 'a', '3', 'x'.repeat(600000), key);
-  assert.equal(read('staff', 'a', '3', key), null);
+  assert.equal(read('purchase', 'a', '3', key), null);
+  write('purchase', 'a', '3', 'x'.repeat(600000), key);
+  assert.equal(read('purchase', 'a', '3', key), null);
   sessionStorage.setItem = () => { throw Error('quota'); };
-  write('staff', 'a', '3', rows, key);
-  assert.equal(read('staff', 'a', '3', key), null);
+  write('purchase', 'a', '3', rows, key);
+  assert.equal(read('purchase', 'a', '3', key), null);
 });
 
 test('V2 clears all seeds before a write finishes and on 401/403, query POST preserves seeds', async t => {

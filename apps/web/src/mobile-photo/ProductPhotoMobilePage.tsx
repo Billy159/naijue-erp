@@ -30,6 +30,9 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   const [activeProduct, setActiveProduct] = useState<ProductColorPhotosDto | null>(null);
   const [activeColorId, setActiveColorId] = useState('');
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [photoNotice, setPhotoNotice] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const slotLocks = useRef(new Set<string>());
   const [uploadingSlots, setUploadingSlots] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingDetails, setPendingDetails] = useState<readonly { readonly id: string; readonly productId: string; readonly colorId: string; readonly previewUrl: string }[]>([]);
   const [previewGallery, setPreviewGallery] = useState<{ items: readonly { url: string; label: string; filename: string }[]; index: number; hint?: string } | null>(null);
@@ -41,7 +44,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
 
   const activeProductIdRef = useRef<string | null>(null), scrollTargetColorRef = useRef<string | null>(null), pendingDetailsRef = useRef(pendingDetails);
   pendingDetailsRef.current = pendingDetails;
-  const openSeqRef = useRef(0), queueSeqRef = useRef(0), scanSeqRef = useRef(0), tabRef = useRef(tab), queryRef = useRef(query);
+  const detailSeqRef = useRef(0), queueSeqRef = useRef(0), scanSeqRef = useRef(0), tabRef = useRef(tab), queryRef = useRef(query);
   tabRef.current = tab; queryRef.current = query;
   const debounceTimerRef = useRef<number | undefined>(undefined), skipDebounceQueryRef = useRef<string | null>(null), toastTimer = useRef<number | undefined>(undefined);
   const videoRef = useRef<HTMLVideoElement | null>(null), streamRef = useRef<MediaStream | null>(null), scanTimer = useRef<number | undefined>(undefined);
@@ -55,35 +58,40 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   const loadQueue = useCallback(async (targetTab: 'pending' | 'done', targetQuery: string, append = false, currentCount = 0) => {
     window.clearTimeout(debounceTimerRef.current); debounceTimerRef.current = undefined;
     const seq = ++queueSeqRef.current;
+    const isCurrent = () => queueSeqRef.current === seq
+      && queryRef.current === targetQuery && tabRef.current === targetTab;
+    setLinkError('');
     if (append) setLoadingMore(true); else { setLoadingMore(false); setLoadingQueue(true); }
     try {
       const data = await client.readQueue(targetTab, targetQuery, append ? currentCount : 0, 100);
-      if (queueSeqRef.current !== seq) return null;
+      if (!isCurrent()) return null;
       setQueue(old => append ? { ...data, items: [...old.items, ...data.items], loadedTab: targetTab, loadedQuery: targetQuery } : { ...data, loadedTab: targetTab, loadedQuery: targetQuery });
-      setLinkError('');
       return data;
     } catch (e) {
-      if (queueSeqRef.current !== seq) return null;
+      if (!isCurrent()) return null;
       if (!append) setQueue(old => ({ ...old, hasMore: false, items: [] }));
       setLinkError(e instanceof Error ? e.message : '加载待拍列表失败');
       return null;
     } finally {
-      if (queueSeqRef.current === seq) { if (append) setLoadingMore(false); else setLoadingQueue(false); }
+      if (isCurrent()) { if (append) setLoadingMore(false); else setLoadingQueue(false); }
     }
   }, [client]);
 
   useEffect(() => {
     if (skipDebounceQueryRef.current === query) { skipDebounceQueryRef.current = null; return; }
+    setLinkError('');
+    setLoadingQueue(true);
     debounceTimerRef.current = window.setTimeout(() => { void loadQueue(tab, query); }, query.trim() ? 220 : 0);
     return () => { window.clearTimeout(debounceTimerRef.current); debounceTimerRef.current = undefined; };
   }, [tab, query, loadQueue]);
 
   const openItem = useCallback(async (productId: string, colorId: string) => {
-    const seq = ++openSeqRef.current; activeProductIdRef.current = productId; scrollTargetColorRef.current = colorId;
+    setPhotoNotice('');
+    const seq = ++detailSeqRef.current; activeProductIdRef.current = productId; scrollTargetColorRef.current = colorId;
     setView('shoot'); setRetouchedTab('MAIN'); setActiveProduct(null); setActiveColorId(colorId); setLoadingDetail(true);
     try {
       const detail = await client.readProduct(productId);
-      if (openSeqRef.current !== seq || activeProductIdRef.current !== productId) return;
+      if (detailSeqRef.current !== seq || activeProductIdRef.current !== productId) return;
       if (detail.colors.length === 0) {
         showToast('该款暂无启用颜色，请重新选择'); activeProductIdRef.current = null; setActiveProduct(null); setView('queue');
         void loadQueue(tabRef.current, queryRef.current); return;
@@ -91,9 +99,9 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       const matched = detail.colors.some(c => c.colorId === colorId) ? colorId : detail.colors[0]!.colorId;
       scrollTargetColorRef.current = matched; setActiveProduct(detail); setActiveColorId(matched);
     } catch (e) {
-      if (openSeqRef.current !== seq) return;
+      if (detailSeqRef.current !== seq || activeProductIdRef.current !== productId) return;
       showToast(e instanceof Error ? e.message : '读取商品照片失败'); activeProductIdRef.current = null; setView('queue');
-    } finally { if (openSeqRef.current === seq) setLoadingDetail(false); }
+    } finally { if (detailSeqRef.current === seq) setLoadingDetail(false); }
   }, [client, showToast, loadQueue]);
 
   useEffect(() => {
@@ -108,14 +116,35 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     scanSeqRef.current++; window.clearInterval(scanTimer.current); scanTimer.current = undefined;
     streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; setScanning(false);
   }, []);
-  useEffect(() => () => stopScanner(), [stopScanner]);
+  useEffect(() => {
+    window.addEventListener('pagehide', stopScanner);
+    return () => {
+      window.removeEventListener('pagehide', stopScanner);
+      stopScanner();
+    };
+  }, [stopScanner]);
+
+  const writing = uploadingSlots.size > 0 || pendingDetails.length > 0 || deleting;
+  useEffect(() => {
+    if (!writing) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [writing]);
 
   const handleDecodedBarcode = useCallback(async (raw: string) => {
     const code = raw.trim();
     if (!code) return;
-    stopScanner(); skipDebounceQueryRef.current = code; setQuery(code);
+    stopScanner();
+    if (queryRef.current !== code) skipDebounceQueryRef.current = code;
+    queryRef.current = code;
+    setQuery(code);
     const data = await loadQueue(tabRef.current, code);
-    const hit = data?.items.find(i => i.exactBarcodeMatch) ?? null;
+    if (!data) return;
+    const hit = data.items.find(i => i.exactBarcodeMatch) ?? null;
     if (hit) { showToast(`扫中：${hit.productCode} ${hit.colorName}`); void openItem(hit.productId, hit.colorId); }
     else showToast(`已识别条码 ${code}，未匹配到启用款色`);
   }, [stopScanner, loadQueue, showToast, openItem]);
@@ -187,11 +216,45 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
           await handleDecodedBarcode(raw);
         } catch { /* ignore */ } finally { busyFrame = false; }
       }, 240);
-    } catch { stopScanner(); showToast('未能打开摄像头，请检查微信相机权限或直接输货号'); }
+    } catch {
+      if (scanSeqRef.current !== myScanSeq) return;
+      stopScanner();
+      showToast('未能打开摄像头，请检查微信相机权限或直接输货号');
+    }
   };
 
+  const returnToQueue = () => {
+    activeProductIdRef.current = null;
+    detailSeqRef.current++;
+    setView('queue');
+    void loadQueue(tab, query);
+  };
+
+  const refreshPhotos = async (productId: string, actionDoneLabel: string) => {
+    if (activeProductIdRef.current !== productId) return null;
+    const seq = ++detailSeqRef.current;
+    const isCurrent = () => detailSeqRef.current === seq && activeProductIdRef.current === productId;
+    try {
+      const refreshed = await client.readProduct(productId);
+      if (!isCurrent()) return null;
+      setActiveProduct(refreshed);
+      setPhotoNotice('');
+      return refreshed;
+    } catch {
+      if (isCurrent()) setPhotoNotice(actionDoneLabel);
+      return null;
+    } finally {
+      if (isCurrent()) setLoadingDetail(false);
+    }
+  };
+
+  const uploadingActive = Boolean(activeProduct && (
+    [...uploadingSlots].some(key => key.startsWith(`${activeProduct.productId}:`))
+    || pendingDetails.some(item => item.productId === activeProduct.productId)
+  ));
+
   const handleUploadFiles = async (targetColorId: string, slot: ColorPhotoSlot, fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0 || !activeProduct) return;
+    if (!fileList || fileList.length === 0 || !activeProduct || photoNotice || deleting) return;
     const targetColor = activeProduct.colors.find(c => c.colorId === targetColorId);
     if (!targetColor) return;
     const targetProductId = activeProduct.productId;
@@ -205,10 +268,16 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       setPendingDetails(old => [...old, ...jobs.map(({ id, productId, colorId, previewUrl }) => ({ id, productId, colorId, previewUrl }))]);
       let uploadedCount = 0, lastErr: unknown = null, latestProduct: ProductColorPhotosDto | null = null;
       for (const job of jobs) {
-        try { await client.upload(targetProductId, targetColorId, 'DETAIL', job.file); uploadedCount++; }
-        catch (e) { lastErr = e; }
-        finally { if (job.previewUrl) URL.revokeObjectURL(job.previewUrl); setPendingDetails(old => old.filter(x => x.id !== job.id)); }
-        try { const refreshed = await client.readProduct(targetProductId); latestProduct = refreshed; if (activeProductIdRef.current === targetProductId) setActiveProduct(refreshed); } catch { /* ignore */ }
+        try {
+          await client.upload(targetProductId, targetColorId, 'DETAIL', job.file);
+          uploadedCount++;
+          latestProduct = await refreshPhotos(targetProductId, '照片已上传');
+        } catch (e) {
+          lastErr = e;
+        } finally {
+          if (job.previewUrl) URL.revokeObjectURL(job.previewUrl);
+          setPendingDetails(old => old.filter(x => x.id !== job.id));
+        }
       }
       if (uploadedCount > 0) void loadQueue(tabRef.current, queryRef.current);
       const updatedColor = latestProduct?.colors.find(c => c.colorId === targetColorId);
@@ -218,16 +287,22 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       return;
     }
     const uploadKey = `${targetProductId}:${targetColorId}:${slot}`;
-    setUploadingSlots(old => new Set([...old, uploadKey]));
+    if (uploadingSlots.has(uploadKey) || slotLocks.current.has(uploadKey)) return;
+    slotLocks.current.add(uploadKey);
+    setUploadingSlots(new Set(slotLocks.current));
     try {
       await client.upload(targetProductId, targetColorId, slot, fileList[0]!);
-      const refreshed = await client.readProduct(targetProductId);
-      if (activeProductIdRef.current === targetProductId) setActiveProduct(refreshed);
+      const refreshed = await refreshPhotos(targetProductId, '照片已上传');
+      void loadQueue(tabRef.current, queryRef.current);
+      if (!refreshed) return;
       const updatedColor = refreshed.colors.find(c => c.colorId === targetColorId);
       showToast(!wasDone && updatedColor?.isComplete ? `${refreshed.productCode} ${updatedColor.colorName} 已拍齐 ✓，已移出待拍列表` : '已自动上传到线上 ✓');
-      void loadQueue(tabRef.current, queryRef.current);
-    } catch (e) { showToast(e instanceof Error ? e.message : '上传失败，请重试'); }
-    finally { setUploadingSlots(old => { const next = new Set(old); next.delete(uploadKey); return next; }); }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '上传失败，请重试');
+    } finally {
+      slotLocks.current.delete(uploadKey);
+      setUploadingSlots(new Set(slotLocks.current));
+    }
   };
 
   const openSinglePreview = (url: string, label: string, filename = 'photo.jpg') => setPreviewGallery({ items: [{ url, label, filename }], index: 0 });
@@ -262,14 +337,19 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   };
 
   const handleDeletePhoto = async (photo: ColorPhotoDto) => {
-    if (!activeProduct) return;
+    if (!activeProduct || uploadingActive || deleting || photoNotice) return;
     const targetProductId = activeProduct.productId;
+    setDeleting(true);
     try {
       await client.remove(photo.id);
-      const refreshed = await client.readProduct(targetProductId);
-      if (activeProductIdRef.current === targetProductId) setActiveProduct(refreshed);
-      showToast('已删除照片'); void loadQueue(tabRef.current, queryRef.current);
-    } catch (e) { showToast(e instanceof Error ? e.message : '删除失败'); }
+      const refreshed = await refreshPhotos(targetProductId, '照片已删除');
+      if (refreshed) showToast('已删除照片');
+      void loadQueue(tabRef.current, queryRef.current);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '删除失败');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const nextPendingProduct = useMemo(() => {
@@ -352,7 +432,12 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
 
           <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 14 }}>
             {loadingQueue ? <div style={{ padding: 40, textAlign: 'center', color: '#86909c', fontSize: 13 }}>正在读取线上待拍货品…</div>
-              : groupedQueue.length === 0 ? <div style={{ background: '#fff', borderRadius: 14, padding: 36, textAlign: 'center', color: '#86909c', fontSize: 13 }}>{query.trim() ? `未找到匹配 “${query}” 的商品` : tab === 'pending' ? '太棒了，所有进货商品都已拍完！' : '暂无已拍完的商品'}</div>
+              : linkError ? (
+                <div role="alert">
+                  {linkError}
+                  <button type="button" onClick={() => void loadQueue(tab, query)}>重试</button>
+                </div>
+              ) : groupedQueue.length === 0 ? <div style={{ background: '#fff', borderRadius: 14, padding: 36, textAlign: 'center', color: '#86909c', fontSize: 13 }}>{query.trim() ? `未找到匹配 “${query}” 的商品` : tab === 'pending' ? '太棒了，所有进货商品都已拍完！' : '暂无已拍完的商品'}</div>
                 : groupedQueue.map(([key, g]) => (
                   <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0 4px', fontSize: 12, fontWeight: 600, color: '#4e5969' }}><span>📅 {g.label}</span><span style={{ color: '#86909c', fontWeight: 400 }}>{g.styles.length} 款</span></div>
@@ -387,7 +472,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                     })}
                   </div>
                 ))}
-            {queue.hasMore && !loadingQueue && queue.loadedTab === tab && queue.loadedQuery === query && (
+            {queue.hasMore && !linkError && !loadingQueue && queue.loadedTab === tab && queue.loadedQuery === query && (
               <button type="button" disabled={loadingMore} onClick={() => void loadQueue(tab, query, true, queue.items.length)} style={{ width: '100%', border: '1px solid #e5e6eb', borderRadius: 12, background: '#fff', color: '#4e5969', padding: '11px 0', fontSize: 13, fontWeight: 600 }}>{loadingMore ? '正在加载更多…' : '加载更多货品'}</button>
             )}
           </div>
@@ -402,7 +487,10 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         <div>
           <div style={{ position: 'sticky', top: 0, zIndex: 20, background: '#fff', borderBottom: '1px solid #e5e6eb', padding: '10px 12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <button type="button" onClick={() => { activeProductIdRef.current = null; setView('queue'); void loadQueue(tab, query); }} style={{ border: 0, borderRadius: 8, background: '#f2f3f5', color: '#4e5969', padding: '7px 10px', fontSize: 12, fontWeight: 600 }}>
+              <button
+                type="button"
+                onClick={returnToQueue}
+                style={{ border: 0, borderRadius: 8, background: '#f2f3f5', color: '#4e5969', padding: '7px 10px', fontSize: 12, fontWeight: 600 }}>
                 ← 回待拍
               </button>
               <div style={{ flex: 1, minWidth: 0, textAlign: 'center' }}>
@@ -418,6 +506,21 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
               </span>
             </div>
 
+            {photoNotice && (
+              <div role="alert" style={{ background: '#fff3e0', color: '#873800', padding: 10, marginTop: 8 }}>
+                {photoNotice}，列表刷新失败，请刷新核对。
+                {photoNotice === '照片已上传' && '无需重复上传。'}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = activeProductIdRef.current;
+                    if (id) void refreshPhotos(id, photoNotice);
+                  }}
+                >
+                  刷新照片
+                </button>
+              </div>
+            )}
             {activeProduct && activeProduct.colors.length > 1 && (
               <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginTop: 8, paddingBottom: 2 }}>
                 {activeProduct.colors.map(c => {
@@ -508,17 +611,57 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                                   : photo ? (<>
                                     <img src={photo.thumbnailUrl} alt={title} onClick={() => openSinglePreview(photo.originalUrl, `${activeProduct.productCode} · ${color.colorName} · ${title}`, `${activeProduct.productCode}_${color.colorName}_${title}.jpg`)} style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }} />
                                     <span style={{ position: 'absolute', top: 4, left: 4, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(0,154,41,0.88)', color: '#fff', fontWeight: 600 }}>{title} ✓</span>
-                                    <button type="button" onClick={() => void handleDeletePhoto(photo)} style={{ position: 'absolute', top: 4, right: 4, border: 0, width: 22, height: 22, borderRadius: 99, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 13, lineHeight: '22px', padding: 0 }}>×</button>
+                                    <button
+                                      type="button"
+                                      disabled={uploadingActive || deleting || Boolean(photoNotice)}
+                                      onClick={() => void handleDeletePhoto(photo)}
+                                      style={{ position: 'absolute', top: 4, right: 4, border: 0, width: 22, height: 22, borderRadius: 99, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 13, lineHeight: '22px', padding: 0 }}
+                                    >
+                                      ×
+                                    </button>
                                   </>) : (
                                     <label style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, cursor: 'pointer' }}>
                                       <span style={{ fontSize: 22 }}>📷</span><span style={{ fontSize: 12, fontWeight: 600, color: '#4e5969' }}>{title}</span><span style={{ fontSize: 10, color: '#86909c' }}>点击拍照</span>
-                                      <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, slot, e.target.files); e.target.value = ''; }} />
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        capture="environment"
+                                        disabled={busy || deleting || Boolean(photoNotice)}
+                                        style={{ display: 'none' }}
+                                        onChange={e => {
+                                          void handleUploadFiles(color.colorId, slot, e.target.files);
+                                          e.target.value = '';
+                                        }}
+                                      />
                                     </label>
                                   )}
                               </div>
                               <div style={{ display: 'flex', gap: 4 }}>
-                                <label style={{ flex: 1, textAlign: 'center', fontSize: 11, padding: '5px 0', borderRadius: 7, background: '#1d2129', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>{photo ? '重拍' : '拍照'}<input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, slot, e.target.files); e.target.value = ''; }} /></label>
-                                <label style={{ padding: '5px 7px', borderRadius: 7, background: '#f2f3f5', color: '#4e5969', fontSize: 11, cursor: 'pointer' }}>相册<input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, slot, e.target.files); e.target.value = ''; }} /></label>
+                                <label style={{ flex: 1, textAlign: 'center', fontSize: 11, padding: '5px 0', borderRadius: 7, background: '#1d2129', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>{photo ? '重拍' : '拍照'}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    capture="environment"
+                                    disabled={busy || deleting || Boolean(photoNotice)}
+                                    style={{ display: 'none' }}
+                                    onChange={e => {
+                                      void handleUploadFiles(color.colorId, slot, e.target.files);
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                </label>
+                                <label style={{ padding: '5px 7px', borderRadius: 7, background: '#f2f3f5', color: '#4e5969', fontSize: 11, cursor: 'pointer' }}>相册
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={busy || deleting || Boolean(photoNotice)}
+                                    style={{ display: 'none' }}
+                                    onChange={e => {
+                                      void handleUploadFiles(color.colorId, slot, e.target.files);
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                </label>
                               </div>
                             </div>
                           );
@@ -533,8 +676,32 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                       </div>
                       {remaining > 0 && (
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
-                          <label style={{ textAlign: 'center', padding: '9px 0', borderRadius: 10, background: '#f2f3f5', color: '#1d2129', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>📷 现拍 1 张<input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, 'DETAIL', e.target.files); e.target.value = ''; }} /></label>
-                          <label style={{ textAlign: 'center', padding: '9px 0', borderRadius: 10, background: '#e8ffea', color: '#009a29', border: '1px solid #aff0b5', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>🖼️ 相册多选 (余 {remaining})<input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, 'DETAIL', e.target.files); e.target.value = ''; }} /></label>
+                          <label style={{ textAlign: 'center', padding: '9px 0', borderRadius: 10, background: '#f2f3f5', color: '#1d2129', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>📷 现拍 1 张
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              disabled={deleting || Boolean(photoNotice)}
+                              style={{ display: 'none' }}
+                              onChange={e => {
+                                void handleUploadFiles(color.colorId, 'DETAIL', e.target.files);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          <label style={{ textAlign: 'center', padding: '9px 0', borderRadius: 10, background: '#e8ffea', color: '#009a29', border: '1px solid #aff0b5', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>🖼️ 相册多选 (余 {remaining})
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              disabled={deleting || Boolean(photoNotice)}
+                              style={{ display: 'none' }}
+                              onChange={e => {
+                                void handleUploadFiles(color.colorId, 'DETAIL', e.target.files);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
                         </div>
                       )}
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
@@ -542,7 +709,14 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                           <div key={d.id} style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 10, overflow: 'hidden', border: '1px solid #e5e6eb', background: '#f7f8fa' }}>
                             <img src={d.thumbnailUrl} alt={`细节图 ${idx + 1}`} onClick={() => openSinglePreview(d.originalUrl, `${activeProduct.productCode} · ${color.colorName} · 细节图 ${idx + 1}`, `${activeProduct.productCode}_${color.colorName}_细节${idx + 1}.jpg`)} style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }} />
                             <span style={{ position: 'absolute', bottom: 4, left: 4, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(0,0,0,0.58)', color: '#fff' }}>细节 {idx + 1}</span>
-                            <button type="button" onClick={() => void handleDeletePhoto(d)} style={{ position: 'absolute', top: 4, right: 4, border: 0, width: 22, height: 22, borderRadius: 99, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 13, lineHeight: '22px', padding: 0 }}>×</button>
+                            <button
+                              type="button"
+                              disabled={uploadingActive || deleting || Boolean(photoNotice)}
+                              onClick={() => void handleDeletePhoto(d)}
+                              style={{ position: 'absolute', top: 4, right: 4, border: 0, width: 22, height: 22, borderRadius: 99, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 13, lineHeight: '22px', padding: 0 }}
+                            >
+                              ×
+                            </button>
                           </div>
                         ))}
                         {curPending.map(p => (
@@ -554,7 +728,17 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                         {remaining > 0 && (
                           <label style={{ aspectRatio: '1 / 1', borderRadius: 10, border: '2px dashed #c9cdd4', background: '#f7f8fa', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, cursor: 'pointer' }}>
                             <span style={{ fontSize: 20 }}>📷</span><span style={{ fontSize: 11, fontWeight: 600, color: '#4e5969' }}>{usedCount === 0 ? '拍细节图' : '拍下一张'}</span>
-                            <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, 'DETAIL', e.target.files); e.target.value = ''; }} />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              disabled={deleting || Boolean(photoNotice)}
+                              style={{ display: 'none' }}
+                              onChange={e => {
+                                void handleUploadFiles(color.colorId, 'DETAIL', e.target.files);
+                                e.target.value = '';
+                              }}
+                            />
                           </label>
                         )}
                       </div>
@@ -566,7 +750,13 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
           )}
 
           <div style={{ position: 'fixed', bottom: 0, left: '50%', transform: 'translateX(-50%)', width: '100%', maxWidth: 520, boxSizing: 'border-box', background: '#fff', borderTop: '1px solid #e5e6eb', padding: '10px 14px', zIndex: 25 }}>
-            <button type="button" onClick={() => { if (nextPendingProduct) void openItem(nextPendingProduct.productId, nextPendingProduct.colorId); else { setView('queue'); void loadQueue(tab, query); } }} style={{ width: '100%', border: 0, borderRadius: 12, background: '#1d2129', color: '#fff', padding: '13px 16px', fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <button
+              type="button"
+              onClick={() => {
+                if (nextPendingProduct) void openItem(nextPendingProduct.productId, nextPendingProduct.colorId);
+                else returnToQueue();
+              }}
+              style={{ width: '100%', border: 0, borderRadius: 12, background: '#1d2129', color: '#fff', padding: '13px 16px', fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {nextPendingProduct ? `下一款待拍：${nextPendingProduct.productCode}（${nextPendingProduct.productName}）→` : '返回待拍货品列表'}
             </button>
           </div>
