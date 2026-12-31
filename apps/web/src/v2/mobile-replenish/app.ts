@@ -146,6 +146,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   let stream: MediaStream | null = null, scanTimer: number | undefined, scanSeq = 0;
   let searchTimer: number | undefined, searchSeq = 0, searchAbort: AbortController | null = null;
   const searchCache = new Map<string, SearchCacheEntry>();
+  let ordersLoading = false;
   let ordersSeq = 0, toastTimer: number | undefined;
   let lastStoreSig = '', lastStaffSig = '';
 
@@ -449,7 +450,14 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
 
   const renderOrdersList = () => {
     const locked = formLocked();
-    if (ordersErr) { listContentEl.replaceChildren(makeAlert('danger', '加载失败', [ordersErr])); return; }
+    if (ordersLoading) {
+      listContentEl.replaceChildren(h('div', 'mrp-list-empty', '正在读取本店进度…'));
+      return;
+    }
+    if (ordersErr) {
+      listContentEl.replaceChildren(makeAlert('danger', '加载失败', [ordersErr], makeLink('重试', () => loadOrders(hallId))));
+      return;
+    }
     if (!orders.length) { listContentEl.replaceChildren(h('div', 'mrp-list-empty', '本店暂无补货记录')); return; }
     const stack = h('div', 'mrp-stack');
     for (const o of orders) {
@@ -616,14 +624,27 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   const loadOrders = (targetHallId: string) => {
     if (!targetHallId) return;
     const seq = ++ordersSeq;
+    ordersLoading = true;
     orders = []; ordersErr = ''; expandedOrders.clear(); detailLoadingIds.clear();
     for (const k of Object.keys(detailById)) delete detailById[k];
     for (const k of Object.keys(detailErrById)) delete detailErrById[k];
     writeMobilePref(LS_HALL, COOKIE_HALL, targetHallId);
     renderTabs(); renderOrdersList();
     void client.listOrders(targetHallId).then(
-      r => { if (destroyed || seq !== ordersSeq) return; orders = r.items; renderTabs(); renderOrdersList(); queryMissingTrackings(); },
-      e => { if (destroyed || seq !== ordersSeq) return; ordersErr = e instanceof Error ? e.message : '加载本店进度失败'; renderOrdersList(); },
+      r => {
+        if (destroyed || seq !== ordersSeq) return;
+        ordersLoading = false;
+        orders = r.items;
+        renderTabs();
+        renderOrdersList();
+        queryMissingTrackings();
+      },
+      e => {
+        if (destroyed || seq !== ordersSeq) return;
+        ordersLoading = false;
+        ordersErr = e instanceof Error ? e.message : '加载本店进度失败';
+        renderOrdersList();
+      },
     );
   };
 

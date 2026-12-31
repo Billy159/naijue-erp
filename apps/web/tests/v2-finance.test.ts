@@ -979,7 +979,11 @@ test('payroll guards pending, saving and failed edits, rolls back external tabs 
         import { forwardRef, useImperativeHandle } from 'react';
         export const PayrollReadOnlyGrid = () => null;
         export const PayrollUniverSheet = forwardRef((props, ref) => {
-          useImperativeHandle(ref, () => ({getSnapshotAndEntries: () => ({workbook:{}, entries:[]})}));
+          useImperativeHandle(ref, () => ({
+            getSnapshotAndEntries: () => ({workbook:{}, entries:[]}),
+            hasUncommittedDraft: () => Boolean(window.dirty),
+            discardUncommittedDraft: () => { window.dirty = false; },
+          }));
           window.edit = props.onSheetChange;
           return null;
         });
@@ -1005,6 +1009,14 @@ test('payroll guards pending, saving and failed edits, rolls back external tabs 
   try {
     app.show('sheet');
     await wait(() => !!w.edit);
+    w.dirty = true;
+    assert.equal(w.guard().canLeave, false);
+    app.show('summary');
+    await wait(() => w.rollback === 'sheet');
+    assert.equal(saves.length, 0);
+    w.guard().forceDiscard();
+    assert.equal(w.dirty, false);
+    w.rollback = undefined;
     assert.equal(w.guard().canLeave, true);
     w.edit();
     assert.equal(w.guard().canLeave, false);

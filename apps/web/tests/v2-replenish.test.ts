@@ -715,10 +715,17 @@ test('mobile replenish disallows free-text staff and locks retry banner under pe
     }),
   };
 
+  let progressAttempts = 0;
+  let failProgress: (() => void) | undefined;
   let fetchedHallAFresh = false;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes(`hallId=${HALL_A}`)) fetchedHallAFresh = true;
+    if (url.includes(`hallId=${HALL_B}`) && ++progressAttempts === 1) {
+      return new Promise<Response>(resolve => {
+        failProgress = () => resolve(makeResp({}, 503));
+      });
+    }
     return makeResp({ items: [], totalCount: 0, totalQuantity: 0, page: 1, pageSize: 20 });
   }) as typeof fetch;
 
@@ -732,6 +739,17 @@ test('mobile replenish disallows free-text staff and locks retry banner under pe
     assert.equal(root.querySelector<HTMLSelectElement>('#mrp-store-select')!.disabled, true);
     const retryBtn = Array.from(root.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === '重试恢复')!;
     assert.equal(retryBtn.disabled, true, 'retry withdraw banner button must be disabled while pendingSubmit locks form');
+    assert.match(root.textContent!, /正在读取本店进度…/);
+    assert.doesNotMatch(root.textContent!, /本店暂无补货记录/);
+    failProgress!();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const retry = [...root.querySelectorAll('button')].find(b => b.textContent === '重试');
+    assert.ok(retry);
+    retry.click();
+    assert.match(root.textContent!, /正在读取本店进度…/);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(progressAttempts, 2);
+    assert.match(root.textContent!, /本店暂无补货记录/);
     // Mismatched HALL_A orders prefetch must have been discarded on first miss so later HALL_A read fetches fresh
     const freshClient = createPublicReplenishmentClient('tok-lock');
     const res = await freshClient.listOrders(HALL_A);
